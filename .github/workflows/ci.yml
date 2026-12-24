@@ -32,6 +32,11 @@ jobs:
         run: |
           bash scripts/ci/classify-changes.test.sh
 
+      - name: Check agent guide size and import invariants
+        run: |
+          bash scripts/ci/check-agent-guides.test.sh
+          bash scripts/ci/check-agent-guides.sh
+
       - name: Classify changed paths
         id: classify
         env:

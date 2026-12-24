@@ -1,6 +1,7 @@
-//! # Slicing
+//! # Prism
 //!
-//! Code slicing algorithms for defect-focused automated code review.
+//! Code Property Graph (CPG) engine and 30 code slicing algorithms for defect-focused
+//! automated code review and whole-repo structural navigation.
 //!
 //! ## Paper Algorithms (arXiv:2505.17928)
 //!
@@ -28,6 +29,21 @@
 //! - **VerticalSlice**: End-to-end feature path
 //! - **AngleSlice**: Cross-cutting concern trace
 //! - **ThreeDSlice**: Temporal-structural risk integration
+//!
+//! ## Novel Extensions
+//!
+//! - **AbsenceSlice**: Missing counterparts (open/close, lock/unlock)
+//! - **ResonanceSlice**: Co-change coupling from git history
+//! - **SymmetrySlice**: Broken symmetric pairs (serialize/deserialize)
+//! - **GradientSlice**: Continuous relevance scoring with distance decay
+//! - **ProvenanceSlice**: Data origin classification
+//! - **PhantomSlice**: Recently deleted code dependencies
+//! - **MembraneSlice**: Cross-file API caller impact
+//! - **EchoSlice**: Downstream callers missing error/null handling
+//! - **ContractSlice**: Implicit precondition/postcondition violation detection
+//! - **PeerConsistencySlice**: Sibling-function NULL-guard divergence (C/C++)
+//! - **CallbackDispatcherSlice**: Struct function-pointer dispatch resolution
+//! - **PrimitiveSlice**: Security-primitive fingerprints
 
 // P7: `navigation::queries::call_stats`'s `serde_json::json!({...})` literal grew
 // past the default macro recursion limit (128) with the new property-access

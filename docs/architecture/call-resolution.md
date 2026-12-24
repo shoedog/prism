@@ -1,0 +1,470 @@
+# Call Resolution, Scope Graphs & Module Routes
+
+> Subsystem specifications referenced from `AGENTS.md` (loaded on demand).
+
+## S3 Call Resolution Ladder, Rust Scope Graph & Go Package Resolution
+
+Navigation and CPG call resolution share one ordered ladder (S3),
+`CallGraph::resolve_call_site` in `src/resolution.rs`, which returns each callee
+with a `ResolutionConfidence` (`Exact` | `NameOnly`) and a `ResolutionKind`. The
+rungs (R1–R7): qualified `T::m`/`mod::T::m` and `Self::`/`self.`/receiver-var
+calls bind via a per-`(owner, name)` method index (Rust trait impls are dual-keyed
+under the trait, demoted when >1 impl); authoritative Rust `Self::` calls reach
+the dedicated Self allow-list. The caller must be a direct method of a module-level
+impl, whose raw self type resolves to the selected in-repo type scope (never a
+trait-only key for an alias or external self type), with no nested named item between the method and the call. Closures, async
+blocks and inline const blocks retain Self. The singleton target must always be inherent, with an unambiguous syntax identity
+checked before the same-impl shortcut. Otherwise it must have identical whitespace-normalized
+self-type syntax (including generic arguments). If either impl has generic
+parameters or a where clause, both generics and where clauses must also match
+textually. Normalization compares syntax-token sequences, preserving token
+boundaries and literal contents. Cross-impl generic/composite self types or
+constrained headers additionally require the same lexical module (same file and
+enclosing module nodes); plain nominal paths retain cross-file support. This is
+a conservative restriction because equal argument/bound text can name different
+types in different modules. All trait targets (including same-impl targets), local impls, missing syntax/owner evidence,
+trait-default callers, any in-repo trait default with the callee name, and pools
+with zero or multiple candidates drop as UnknownName; there is no NameOnly fan-out.
+The target must be accessible: public methods pass, pub(crate) requires the same
+crate root, and private or other restricted forms require the caller's module to
+be the defining module or a descendant (including out-of-line modules). Other
+pub(super)/pub(in ...) cases conservatively refuse. A same-named variant on any
+in-repo enum with the self type's name vetoes the edge; variants on differently
+named enums do not. Enum and variant names canonicalize raw identifier spelling.
+Only new Self edges (main gives UnknownName) refuse when the caller's modeled
+crate or a reachable in-repo dependency contains a non-ASCII Rust identifier token
+(references and macro tokens count; literals/comments do not); unassigned files
+count toward every possible crate. Main's outcomes and source-spelled FunctionIds
+are preserved; main's identifier byte comparison belongs to #528.
+Trait-impl callers may still call inherent targets.
+Ambiguous impl metadata and macro-token calls without a parsed call expression
+also refuse.
+External, std, derive and macro-generated impls remain outside the existing owner
+index model. Rust std/core/alloc paths, scope-selected imports/aliases and known external crate paths filter each owner/function candidate against declarations in that target's own crate using a graph-cached lookup that excludes generic barriers, only with complete scope facts and external-prefix proof; lexical in-repo roots and receiver annotations take precedence, surviving targets retain main's kind/confidence, and missing facts, poisoned roots, macro-hidden declarations, facade re-exports, chained imports and external globs keep main's behavior; the eight-corpus audit identifies no correct-edge losses among 88 Exact/204 total removals. Accepted cost: a crate that declares a type or trait with the std name loses correct edges to its own impls of or for the std item (for example `std::error::Error::source(e)` in a crate that declares `enum Error` and implements `std::error::Error` loses its correct NameOnly candidates; the `ExitCode` fixture is one instance). The filter also fails open, keeping wrong edges, when the `std` root lookup is Poisoned by an unexpanded glob or macro, or when the target file is attached to no crate because its `mod` is macro-hidden. Mixed-edition workspaces and `extern crate self` supply no external proof.
+A Rust `pub(in path)` item is visible to call sites inside the named ancestor module: after population `rust_populator/restrict.rs` places the path (`crate`/`self`/`super` anchor, each segment naming the next module on the item's own module chain) and sets the binding's restrict; a path it cannot place (not anchored, not an ancestor, through a re-export, `pub(in ..) use`) stays unknown and refuses as before.
+A Rust self import (`use p::{self}`, `use p::{self as m}`) binds the module in the type namespace only (Rust Reference, "self imports"), and `{self as m}` binds `m` to `p` (the trailing `self` marker is not a path segment; a leading `self::` anchor is kept). A `crate`/`self`/`super::super` prefix written before a macro-argument call (`assert!(super::super::f(x))`) is kept in `CallSite::path_anchor` and read only by the authoritative route (`resolution/rust/path_anchor.rs`); `callee_name`, the span and every other consumer see the chain from its first identifier as before. Qualified paths start at the enclosing module and do not see block-scope imports or modules (#768); the newly admitted forms refuse where that matters: a `{self as m}` path with a block-scope `m` between the site and its module.
+
+A Rust `#[path = "x.rs"] mod m;` resolves relative to the DECLARING FILE'S directory, not its `<stem>/` directory (Rust Reference, "Modules", the `path` attribute; #765): `src/a.rs` mounts `src/x.rs`, `src/a/mod.rs` and a crate root mount beside themselves. Inside an inline `mod` block the path is relative to that module's directory (the file's directory for a mod-rs file, `<stem>/` for a non-mod-rs file, plus the inline names); an inline module's own `#[path = "p"]` is the directory its children live in, relative to the file's directory. A `#[path]`-loaded file is treated like a mod-rs file, so its children are its siblings. `.`/`..` segments are normalized, and an absolute or root-escaping path names no file; `#[cfg_attr(.., path = ..)]` is not read (the default `m.rs` location is used). A module declared inside a block (a fn body) drops the pending `<stem>/` of a non-mod-rs file: `fn f() { mod i { #[path = "x.rs"] mod m; } }` in `src/a/b.rs` is `src/a/i/x.rs`; an inline module whose own `#[path]` is absolute or climbs out of the repository leaves its children nothing to find. A file loaded by more than one `mod` item (a plain `mod b;` and `#[path = "b.rs"] mod b;`) is populated once per OCCURRENCE with its own parent and child directory (an active-file stack stops `#[path]` cycles); a site inside such a file (`ScopeGraph::multi_occurrence_files`) cannot be tied to one occurrence and keeps only an unqualified callee whose targets are in its own file (a `crate::`/`super::`/module path can mean a different item per occurrence). Crate roots by convention are the package-level `tests/*.rs`, `benches/*.rs`, `examples/*.rs` (never below a `src/` segment, which holds modules) plus `src/lib.rs`, `src/main.rs`, `src/bin/*`; a real `tests/probe.rs` that is also `#[path]`-mounted is two occurrences. Because the placement is rustc's, no resolution rung guards against a misplaced mount.
+
+A Rust local is in scope only after the statement that binds it: `let report = report(2);`, `for x in x(..)`, `if let Some(x) = x(..)` and a `let .. else` block call the fn, not the new local (#765 PR D). A std expression macro that can introduce no item or binding (`env! option_env! concat! include_str! include_bytes! cfg! line! column! file! module_path! stringify! matches! compile_error!`, unqualified or `std::`/`core::`/`alloc::`) does not poison the lookup of the names after it, unless the repo can bind the spelling to another macro: a `macro_rules!` definition, or a `use` item that can bring a macro under it (a path rooted outside the repo other than the std item of that name, `use other::env;` and `use ext::anything as env;` included, or an in-repo `as <spelling>` alias of an in-repo macro, chains followed; an unaliased in-repo `use super::write;` of a fn and an in-repo alias of a fn taint nothing), or a `#[macro_use] extern crate` of a non-std crate anywhere (an unqualified spelling then; `std::env!` stays trusted). A glob import of a macro named like a prelude macro is rustc error E0659 and cannot occur in a compiling crate, so `use ext::*;` taints nothing. This census applies to the E2 list only: `TRANSPARENT_ARG_MACROS` keeps main's `macro_rules!`-names-only shadow set (a `use pretty_assertions::assert_eq;` must not stop call extraction repo-wide; main's alias hole on that list is #773). `thread_local!`, `include!`, user macros, imported or aliased names and every item-position macro still poison (an item-position `thread_local!` poisoning the fns after it is the largest recall loss, #771). The list is `NON_BINDING_EXPR_MACROS` (`call_graph/rust/macro_args.rs`), separate from `TRANSPARENT_ARG_MACROS` so call extraction does not move. Out of model (owner 2026-11-08, #772): three import-provenance forms under which a user macro reaches a listed spelling that the census still trusts: an external macro re-exported under another name and then aliased to the spelling (`pub use ext::make as bridge;` then `use crate::a::bridge as env;`), a named in-repo import of the spelling from a module whose only source for it is an external glob re-export (`pub use ext::*;` then `use crate::a::env;`), and an external crate whose name also occurs as an unrelated in-repo module spelling (`mod unrelated { pub mod ext {} }` then `use ext::env;`); none occurs on prism's tree or the Tier-A corpora.
+A Python bare-name call is judged from its OWN lexical position, whatever function owns the record (`src/resolution/python/local_names.rs` and `local_names/extract.rs`, #1069): the facts are one scope tree per file indexed by source byte, so every copy of a call inside a nested function gets the verdict of the scope Python evaluates it in. The scope is found by syntax ancestry: the innermost function whose BODY holds the call (a nested definition's default, decorator, annotation, return annotation, class bases and keywords are evaluated in the enclosing scope, and a lambda or comprehension inside such a header is walked there), then a lambda or comprehension region around the call (a lambda default and a comprehension's first iterable belong to the enclosing scope), searched outwards through enclosing functions, never class bodies. If the nearest scope that mentions the name binds it by a parameter, assignment, `for`/`with`/`except .. as` including tuple and list targets, walrus or `match` target, or a lambda or comprehension variable, the call is a call of that local and gets no repository callee. If it binds the name only by exactly one nested `def`, the only target kept is that definition, identified by its function id (a decorated nested def is treated as the def, exactly as a decorated module-level def is: decorators are not modelled) (sibling closures, a module function of the same name and every other target drop; a site left with one true target becomes a certificate site); only by exactly one nested `class`, the call builds the class and gets no callee. A call directly in a class body keeps the earlier route (class-body lookup), as does a file with a non-ASCII identifier and a mangled (`__x`) callee name inside a class. A local import, a `global` declaration, two or more defs of the name, or a def beside a rebinding in the nearest scope that mentions the name keeps the earlier route (a known limit on #1069, pinned by `-known-limit` matrix rows); `nonlocal` defers to the enclosing function. This is a static-binding rule: a call through a local variable or parameter is not a binding of that name to a function whatever value it holds, so following a local alias (`f = original`, `def run(handler=handler)`) is not modelled (measured on the two Python corpora: no site C1 drops has a local that provably holds the dropped function).
+A Python bare-name call loses its cross-file candidates only when its file never binds the spelling (`src/resolution/python/bare_import.rs`, #1087); every other site keeps the ladder's outcome (same targets, kind and confidence), and nothing is added or regraded. The rule applies only to a source call record whose call node's function child is the bare identifier with the call's spelling (a witness the census records per call node); a record the indirect or callback resolvers synthesize (`box.cb = relay` in another module, then `box.cb()`, a local alias, indexed dispatch) and every record without that witness keep the ladder's outcome exactly. The cross-file rung (R5) drops its Python candidates (`UnknownName`) when the caller's file binds the call's spelling nowhere, so the name is a builtin or undefined: the census covers every binding form in any scope (assignment, annotated and augmented targets with unpacking, `for` and comprehension targets, `with`/`except`/`case` aliases, walrus, `import` and `from` imports and their aliases wherever the module lives, `def`/`class`, parameters, `global`/`nonlocal`, `del`, type aliases and type parameters, and every identifier of a `case` pattern). The census is kept per file with the #1069 scope facts (`FileScopes::bare`). Inside a class the compiler mangles a private name (`__x`, not ending in `__`) to `_Class__x`, so a private name bound inside a class also counts under its mangled spelling for every enclosing class, and a private call lexically inside a class keeps the ladder's outcome. A file with a star import, a parse error, a non-ASCII identifier, a Python 2 `exec` statement, or ANY identifier token spelled `globals`, `locals`, `vars`, `exec`, `execfile`, `eval`, `__import__`, `__builtins__`, `builtins` or `__dict__`, or both `sys` and `modules` (each anywhere as an identifier token: a call, an attribute name, a keyword, whatever the formatting, grouping or comments around it), makes no claim for any of its sites. This token belt is conservative (`vars(obj)` and `obj.__dict__` also make no claim), not a model of reflection. Reflective writes are out of model, under the static-binding contract (runtime mutation and reflective writes are out of model for every rung): a write the caller's file does not spell, such as an alias of `globals` imported from another module or a name another module injects into `builtins` (`builtins.relay = relay` in `donor.py`, then a bare `relay()` in a file that imports `donor`); such a site drops (pinned by `known_limit_a_name_another_module_injects_into_builtins_drops`). Non-Python callers are untouched.
+Full resolution removes the candidates of a Python call `x.prop(..)` that prism classifies as property accessors (`src/resolution/python/accessors.rs`, #1133): Python reads `x.prop`, which runs the getter with no argument (or takes a cached value), and calls what it returned, so a class-owned `def` decorated `property`, `cached_property`, `cache_readonly`, `classproperty`, `abstractproperty` or `hybrid_property` (last segment, any place in the stack) or `@x.getter`/`.setter`/`.deleter`/`.expression`/`.comparator`/`.update_expression` with `x` ending in the decorated name leaves every candidate pool after the ladder, with no promotion and no later rung; a site left empty drops as `PythonAccessor` (`dropped_python_accessor` in `nav call-stats`). The attribute it reads is recorded as below. `ex = property(_ex)` and an in-repo decorator that wraps `property` are not recognised.
+Python reads and writes of an accessor (`src/resolution/python/attribute_access.rs`, `class_slots.rs`, `class_lineage.rs`, #1133) become nav-only records: `property_access` for `o.x`, also as the called attribute of `o.x(..)` or inside a target (`o.x[k] = v`), and `property_write` for `o.x = v`, `o.x += v` and `del o.x`, each pointing to a definition prism classifies as an accessor of that role. A cached value can satisfy a read without running the getter. A record belongs to the innermost indexed function whose body contains the site, once per site and accessor; in a lambda body, in a class body, and in a nested definition's default or decorator only called attributes are recorded, for the enclosing function. The class of `o` comes from the evidence method calls use (`self` in an instance method, an annotated formal, a constructed local, the last two through a proven import too; an outer function lends its evidence while no scope in between binds the name). The evidence is about one binding of `o`: where another one can reach the access, whatever its form (an assignment before it, in the same statement or in a loop around it, an import, `del`, a capture, a walrus in a nested default, a walrus anywhere in the statement, a comprehension or class body that binds the name, `global`, `nonlocal`), nothing is Exact: a rebound `self` reads the accessor of its class as NameOnly, any other receiver is unknown. The class body is read top to bottom through definitions, assignments and literal `__slots__` (last binding wins, `@Base.x.setter` copies the other roles of `Base.x`, differing branches leave several objects; a `__slots__` that is computed or bound twice can hold any name; after `coords = tuple`, where `tuple` is an accessor of the body, `coords` is not known: a second name of an accessor is not followed); any other statement that binds or deletes the name leaves the answer open, and a branch that leaves it unbound adds what the base holds. Then one same-file base is asked, also when the header has a keyword such as `metaclass=`, but not for a receiver whose class is reached through an import. One accessor of the role is Exact if nothing else can fill the slot (a stub or a value on another path makes it NameOnly); several are NameOnly, and so is a read where the class or a followed base defines `__getattribute__` (with several bases, or a base in another file, it is not looked for). Exact is the binding by the declared class, as for a method call: an object of a subclass can run its own accessor; where the hierarchy is known, a typed receiver keeps those getters beside the Exact one as NameOnly, `self` does not. A class that binds the name to something else (`x = ..`, a `def`), stores `self.x` with every base in the file and none holding `x`, or has no bases and no `metaclass=` or `**kw` in its header, settles the access without an edge (counted for plain reads in `property_access_settled_without_accessor`); `__getattribute__` in the class or a followed base keeps it open, and so does `__getattr__` for the last two. At a receiver other than the method's own `self`, a settled plain read still keeps as NameOnly the getters of its subclasses, those of the classes above it where it only annotates the name (`x: T` binds nothing) and a base is not known, and all for a class with `Protocol` as a direct base, provided the name has at most three getters in the repository. Subclasses are found by base name, through import aliases, relative and star imports, dotted names, assignments and renaming re-exports; a computed base counts as any class. So does a name that the module it is imported from does not bind, if that module has an undecorated `def __getattr__` (or `async def`) at its top level, or if the import is relative and the module is not found or has no `import *`. An `import *` is followed, and counts as any class if it names a relative module that is not found. Otherwise such a name counts only as itself. Of a module are read: classes, imports, `x = Base`, `import *` for a name the module does not bind itself, and an undecorated `def __getattr__` (or `async def`) at its top level (any name it does not show). Not read: a module `__getattr__` that stands under an `if`, is decorated or comes from another module, and a star import that replaces an earlier binding. A class of the repository that is itself named `Protocol` counts as the protocol base. The getters kept beside a known class are those of the older rule, `@property` and `@cached_property`: a subclass's `cache_readonly` is not among them, nor is a getter that a subclass gets from a sibling base. A known class that leaves the question open gives `self` nothing and any other receiver the older rule. An unknown receiver keeps the older rule, and so does a class receiver (`cls.x`, `C.x`), beside its Exact edge to a `classproperty`: a plain read goes to every `@property`/`@cached_property` of the name, at most three, NameOnly; a write, a called attribute or a read inside a target gets nothing, so a metaclass property or a class-side hybrid can execute and go unrecorded. Limits: a quoted annotation is unknown and no base beyond the first same-file one is followed, both as for `o.m()`; `@y.setter def x` with another name than `y` is an ordinary method; a descriptor class written by hand (`__get__`) gets no edge; `__getattr__` run because a getter or an unset slot raises `AttributeError`, a member replaced by `__setattr__`, `setattr`, a class decorator or a metaclass, `@dataclass(slots=True)` over a property of a base, `@staticmethod` over `@property`, a private name (`__x`) looked up through a subclass and names equal only after NFKC are not seen.
+Import-qualified `pkg.f()` narrows by file
+stem with no permissive fall-through (a Go `q.F()` by import identity, below); `Class.m()` binds
+when the qualifier is itself an owner key; unqualified calls prefer a local free
+definition, then Java/C++ implicit-`this`, then cross-file free functions
+(methods excluded — a method needs a receiver; a Python caller can lose them, above; from a caller parsed as JS/TS/TSX, every
+cross-file `free_single` hit reports NameOnly with the same kind and target, never dropped
+(#891): a name match is no binding proof between JS files. The demotion changes only the
+reported call-resolution grade (`CallGraph::reported_confidence`, `src/resolution/free.rs`): the
+public resolution, the navigation score and grade of the call edge, the `call-stats` grade
+counters, the CPG Call/Return edges (and CHA override edges minted from such a hit,
+`src/cpg/free_single_cha.rs`) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b,
+Step 5c, argument-follow, guards, props and every walk decision are main's: the CPG decides by
+the binding grade (`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of
+demoted calls is left to a later slice that carries the grade on each edge. The Exact-only
+slice algorithms (barrier, spiral, 3-D, vertical) no longer follow these calls; see `js-ts-known-gaps.md` §1.3); unknown-receiver `x.m()` uses
+**P6-lite** syntactic receiver typing behind a swappable `ReceiverClassifier` seam
+(`resolution.rs`, `legacy ↔ expanded`): Rust/Go typed params + constructor locals,
+plus Phase-IP PR-2's Go type-assertion (`x.(Module).M()`) and `var`-declared
+(`var r Runner`) receivers, with a std-wrapper peel list and shadow-bail; recovered
+receivers route through the existing `owner_lookup → interface_impls → drop` ladder
+(recover-and-route — recovery is syntactic, routing decides interface-vs-concrete).
+It otherwise demotes a single in-repo owner / drops a multi-owner collision (the
+precision floor); module-qualified free functions fall back to file-stem matching.
+The relative candidate list `js_ts_relative_module_candidates` serves import-member, re-export and
+namespace resolution and the class-identity consumers (receiver typing through an imported class,
+imported props types). It keeps a specifier's existing list when it has one; otherwise a literal `.js`
+path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find the directory index, and
+`//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
+`./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
+rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
+JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
+binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
+what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
+`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A, below). `File` names the file that runs; a
+`.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
+Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
+extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
+`route_ambiguous`). Files on disk that prism does not index compete: `x.json`/`x.node`/an extension-less `x`
+where Node reads them first, and platform variants (`x.native.ts`). A file beats the directory index only in the
+same file family and with no `package.json` in the directory; `.`, `..` and a trailing `/` read the directory
+only; a lone declaration file is `declaration_only`. `moduleSuffixes` or a second `rootDirs` entry in a config
+of the importer (`module_suffixes`, `root_dirs`), a `browser` map naming the file (`browser_map`) and a
+directory prism could not list (`inventory_incomplete`) refuse.
+`InRepoPackage { dir, reason }` is certificate P: a unique in-repo `package.json` of that name in a complete
+inventory, matched by the nearest workspace manifest (`workspaces` or `pnpm-workspace.yaml`) and linked by the
+nearest `package.json` that declares it, a member or the root, under the package manager read beside the
+manifest (`routes/manager.rs`): `workspace:*`, `^`, `~` or a range (not under npm or yarn 1;
+`workspace:<other>@..` is `link_alias`), and D's own path after `workspace:` under pnpm only; a path to D:
+`file:` under npm only (yarn copies the folder, pnpm hard-links its files), `link:` under yarn and pnpm,
+`portal:` under yarn 2+; `*` or D's own version bare or behind `^`/`~` under npm, yarn 1, yarn 2+ (unless
+`enableTransparentWorkspaces: false`) and pnpm only with `link-workspace-packages`; undeclared under npm, yarn 1
+and yarn 2+ `nodeLinker: node-modules` without hoisting limits; or self-reference (D's own manifest nearest,
+with `exports`). Under Plug'n'Play the importer's own `package.json` must declare the name. An unknown or bun
+manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `package.json`, and self-reference.
+Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
+`pkg_declared_elsewhere`, and a `pnpm-workspace.yaml` that could hold an `overrides` key outside a closed YAML
+subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-line flow map) is `override_unread`
+(P and N). `reason` stays `entry_uncertified` until certificate E.
+`External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
+only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
+`@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An
+npm `$name` override counts as the spec that the install root (npm's lock file or `packageManager`, and the
+workspace manifest if there is one) declares for `name` in any of its four dependency maps. No entry, entries
+that disagree, an entry that is itself a reference, another manager or another directory is `override_unread`, and
+so is a top-level npm override that changes the spec of the root's own dependency (npm: `EOVERRIDE`).
+Competing claims come before P and N: a TypeScript config that can govern the importer (`tsconfig*.json` or
+`jsconfig*.json` above it, or one whose `include`/`files` reach it) and claims the specifier or cannot be read
+goes to certificate A alone, and a relative import under a config that cannot be read gives `alias_may_claim`; `declare module`
+gives `ambient_claim` (a `*` pattern refuses N only); TypeScript's Classic walk finding a file above the
+importer `classic_candidate`; a bundler, jest or babel config above the importer, under a file name listed in
+`routes/bundler.rs`, whose TEXT names the package in an alias table it reads `bundler_alias`, and one that
+cannot be parsed `bundler_config_unread` (never executed). The tables read are the value of a key or variable
+named `alias`, `moduleNameMapper`, `resolveAlias`, `extraNodeModules`, `fallback` or `_moduleAliases`, an
+assignment through one, and the first argument of a call named `alias`. N also refuses `builtin_collision`.
+Known limits, assumed and not refused: a base config outside the repository claims nothing (counted,
+`alias_external_parent`); a bundler alias whose name is computed (counted, `bundler_computed_alias`) or added by
+a plugin or an imported file, and one that maps a relative specifier; bundler alias forms not read, for which
+the package stays `External` or `InRepoPackage`: `Object.assign` onto a table, webpack-chain `.set` and
+`.merge`, `.push`/`.unshift` onto an array table, `addWebpackAlias`, `mix.alias`, `resolve.modules`, babel's
+`root`, a config not above the importer, and config names not listed (`webpack.common.js`, `webpack.dev.js`,
+`webpack.prod.js`, `webpack.mix.js`, `vue.config.*`, `quasar.config.*`, `.umirc.*`, `gatsby-node.js`,
+`.storybook/main.*`); TypeScript's substitutions `x.jsx` to `x.ts` and `x.css` to `x.d.css.ts`; the installed
+tree (a registry copy nested below the root link, home-directory or environment settings of a package manager);
+a config of another file name used only on a command line; an importer that joins a program only through another
+file's import; an off-chain config that does not parse; `.mts`/`.cts` files (not indexed, they only compete);
+other extensions (`.vue`, `.css`) and case-folded names; caches marked `CACHEDIR.TAG`. Resolver profiles
+covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler` and Classic; profiles that name
+different files refuse, a profile that names nothing does not.
+Certificate A (slice 1a, `routes/alias.rs`; contract and closed reason list in the module docs) names the one
+indexed `.ts`/`.tsx` file a tsconfig `paths` key maps a specifier to, for every config above the importer
+(included or not) and every module mode, or refuses with one reason: `alias_specifier_form`,
+`alias_config_unread`, `alias_config_external_parent`, `alias_config_option`, `alias_target_list`,
+`alias_key_tie`, `alias_base_url` (claimed by `baseUrl` alone), `no_file`, `alias_nearest_silent`,
+`alias_configs_disagree`, `alias_candidate_uncertifiable`, `alias_candidate_ambiguous`,
+`alias_target_dir_manifest`, `alias_declared_dependency`, `alias_classic_candidate`,
+`alias_package_conflict`, `ambient_claim`, `ambient_unread`, `alias_bundler_conflict`,
+`alias_bundler_unread`, `browser_map`. A repository package that a manifest above the importer declares counts only when
+certificate P proves the link (else `alias_declared_dependency`); an undeclared one keeps the edge unless a copy
+is installed. Bundler tables are read as text (`routes/bundler/values.rs`), never executed. EVERY entry the text
+spells that some tool matches must name the certified file or nothing on disk; another file is
+`alias_bundler_conflict`. A table is read completely when it is a literal, a `const` used for nothing else or a
+conditional of these. One with a spread, a call, an import, an assignment, or a value or regular expression outside
+the closed lists is `alias_bundler_unread` when a spelled entry matches the specifier or the unread text spells it;
+otherwise the edge stands, and `bundler_computed_alias` counts it when the table has a part whose names the text does
+not spell. A part no reader follows (the table handed to a variable or a call, `??=`, `alias({ entries })`) refuses
+only when nothing else in the same file is counted that way; some forms are not seen (`js-ts-known-gaps.md`). An
+unread `package.json` above the importer refuses. So does a
+matching entry whose `<rootDir>` is not known (`projects`, a spread that may set `rootDir`, a second mention of
+`rootDir`), or whose value has no extension while a file of a configured one (`moduleFileExtensions`,
+`resolve.extensions`; from a list that is not a literal in place, `.json` and every string of the file that could be one) stands
+beside the certified file. The table of the tools' rules is in
+`routes/bundler/alias.rs`.
+An ESM named or default import without a merged `Project` row then binds through the row
+(`PathVia::Certified`, `resolution/js_ts/path_modules.rs`; kind `import_member`, Exact), with an export table
+that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
+(other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
+`.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
+imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
+ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
+Counted in `js_module_routes`, admitted although a program may
+name something else: `alias_reference_output` (the file or its terminal lies in a referenced project),
+`alias_bundler_elsewhere`, `alias_types_uninstalled`, `bundler_computed_alias`; `alias_merged_refused` counts
+merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
+`node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
+`docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
+Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+`CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
+`JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
+`remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
+proof, external kind, refusal reason, link proof and manager, the census specifier class), a key present only
+when the graph holds a JS-family import binding. Every input (manifests, lock-file heads, `.yarnrc.yml`, the
+`.npmrc` settings read, bundler and extended configs, listing completeness) joins the snapshot topology as
+`js_paths_module_routes`, only for a repository with JS-family sources. A route also asks whether files of any
+other name exist, so a full cache hit is kept only when no file or directory name changed since the table was
+built, or when the table computed again over the current names is the same
+(`CallGraph::js_module_routes_current`); otherwise it is a miss. Consumers: track js-calls (the non-relative
+module step, `iq_external_specifier` drops only on `External`) and lane 9 argument following.
+Language-family admission (`src/languages/family.rs`, `ResolutionOutcome::retain_family` in
+`src/resolution/free.rs`; {C, C++}, {JS, TS, TSX}, every other language its own family) is
+removal-only: the rung, kind and confidence come from the unfiltered pool, then targets in another
+family than the caller are dropped, a pool left empty refuses with no later rung consulted, and a
+filter never promotes (a multi-owner NameOnly pool left with one target stays NameOnly with the
+same kind). Free-function pools filter inside their rungs; method rungs (R1, R3b, R4b, self and
+receiver-variable owner lookups, recovered receivers, R6) share one admission on the public full
+resolution (`resolve_call_site_full`). `resolve_call_site_candidates` is the unfiltered view. Every binary root of a workspace member with in-repo `[dependencies]` (explicit `[[bin]]` paths, else `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`; bin-only members included) is keyed with those dependencies under their in-source names (`Builder::finish`, `RustCrateConfig::member_bin_roots`, enumeration shared with `binary_library_deps` in `repo_loader/bin_roots.rs`), so `prism::m::f()` in `crates/prism-review/src/main.rs` resolves like the same path in a library file; a dependency named like the member's own library is keyed for neither, `build.rs`/`tests/`/`examples`/`benches` roots stay unkeyed (they also see unparsed build/dev dependencies), `autobins = false`, a `[[bin]]` with its own `edition` and the 2018+/uniform-edition gate still exclude, and a result in such a dependency refuses when a block or callable scope binds the path's first segment in the type namespace (`resolution/rust/bin_dep_guard.rs`; #768). `#[path]` placement for these entries is rustc's (#765), with no guard of their own. The `T::m` owner-pool fail-open in `rust_authoritative_nonself` is inherited and unchanged.
+
+Navigation maps confidence to `score` (Exact 1.0 / NameOnly 0.6) with a
+`Reason::Resolution` and a `Collision` warning when same-name receiver sites are
+dropped. Phase-IP type-confirmed dispatch has **shipped** Go embedding promotion
+(#95) and Go interface satisfaction (#96); remaining gaps (spec §2.4): Python
+inheritance, field/return-typed receivers (the S3.1 struct-field-index candidate),
+cross-package concrete-asserted keys, and package-level `var` receivers.
+`prism nav call-stats --repo <dir>` reports the resolution-kind histogram and drop
+classification; `prism nav interface-manifest --repo <dir>` emits the PR-2 in-scope
+interface-dispatch manifest (the §8a denominator for the precision gate report).
+
+A Go `q.F()` call resolves by the import its file really holds, never by a file stem or a directory's base
+name (#1088 PRs 1c and 1g; route `src/resolution/go/import_route.rs`, class
+`src/resolution/go/import_identity.rs`, index `src/call_graph/go/import_index.rs`). The qualifier must be an
+import of the file at that site (`binding_at`; `import "C"` is never a repository package). A directory's
+import path is the module path of its nearest enclosing `go.mod` (the `module` line as written, `/vN`
+included; nothing for `module std` with a `cmd/go.mod` declaring `module cmd` beside it, which is the Go
+distribution) plus its path below that file, and an import names the directories whose import path EQUALS its
+own. One such directory with one function `F` among the files the caller can see (non-test files; `_test.go`
+files only for a `_test.go` caller of that directory; `.go` and `_test.go` are matched by case, as Go does)
+is one `Exact` edge. Two directories of one import path, or one function beside a `var` or `type` of the
+name, are `NameOnly`. Two or more functions `F` in one directory are build alternatives, of which each build
+compiles one: every one is a `NameOnly` edge of kind `build_alternative`. The caller's own build decides
+first: when a declaration of `F` can be compiled with the caller's file, a file that cannot
+(`go_builds_together` in `src/resolution/go/build_profile.rs`, the reader of the bare-call rung, finds no
+build that satisfies both build lines and file names) is no part of the package for it, neither its
+declaration nor its package clause. So a `linux` caller of a `linux`/`windows` pair has one `Exact` edge, in
+a review too when it did not load the `windows` file. The builds considered: GOOS, GOARCH and `unix` have the
+values of one platform, and a build that passes a platform name through `-tags` (`-tags=windows` on linux) is
+out of model; every GOOS/GOARCH pair counts, supported or not, and every other tag is free (`cgo`, `race`,
+`gc`/`gccgo`, release and architecture feature tags; `boringcrypto` is `goexperiment.boringcrypto`), so an
+alternative that no real build combines with the caller can stay. A constraint prism cannot read, one of more
+than eight other tags and the `cgo` need of an `import "C"` file exclude nothing, and a single declaration is
+never excluded. Known limits: a file that no build compiles (`g_windows.go` with `//go:build linux`) stays an
+alternative for an unconstrained caller, and a byte-order mark hides a file's constraint. File names are read
+as go/build does, up to the first dot (`v1.x_linux.go` is unconstrained, `z_linux.pb.go` is for linux). No
+directory drops the site: as `import_external` when the repository has a function named `F`, else as
+`unknown_name`, like any name it does not have. A directory without a function `F` drops it as
+`unknown_name`, and one whose `F` is in a file outside the graph as `import_outside_graph`
+(`dropped_import_outside_graph` in `nav call-stats`). The default name of an import is the package clause of
+the directory, never the path's last segment, and is proved only when every non-test file an importer can get
+carries it. A file read as `package documentation` is part of no package (go ignores it), and one read as
+`package main` only of the package that its own external test (`package main_test`, in that directory)
+imports; so a `lib_test` file importing its own directory beside a `package main` generator is Exact. A file
+with a parse error counts as a possible part of the package whatever its clause, so a damaged `package main`
+or `package documentation` file can keep a right edge at `NameOnly`. An aliased import of a directory with
+several other clauses is `NameOnly` too. Files go ignores by name (`_x.go`, `.x.go`) declare nothing and hide
+nothing. A `//go:build ignore` line alone proves nothing. A qualifier that no local, no package-level name of
+the caller's package (any of its files) and no import with a known name binds is an external package whose
+clause prism cannot read (`redis` of `"github.com/redis/go-redis/v9"`): the site drops with the reason of a
+missing directory, and never reaches the receiver rungs for an unrelated type of that name; with a dot import
+that may declare it (an exported qualifier the caller's package does not declare), or an unread file in the
+caller's package, the ladder's edges stay as `NameOnly`, but with every premise proved not those its import
+filter draws from the spelling of another import's path. A directory with no `go.mod` above it is only named
+by the trailing segments of an import and is never Exact. Prism does not read `go.work`, `replace` or
+`vendor/` for this: the in-repository package is the target of its own import path whether a given build
+takes it from the workspace or from a published or vendored copy. A qualifier shadowed by a local at the
+site, or declared by the caller's package, gets no edge from the ladder's import filter (`unknown_name`); its
+receiver rungs are unchanged, and so are those of a qualifier the receiver scan proves a local in a file with
+a parse error. A class whose premises are not all proved (below) makes nothing Exact and removes nothing: its
+edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
+call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
+(`BoundaryExited`, `not_exact`): a site demoted from `Exact` therefore also loses its return-flow edges and
+its level-3 callback edges, which need an `Exact` call.
+
+The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
+of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
+file that binds `q`, by alias or by the package clause of its directory, and the one directory whose import
+path is that import's. So `caddy.Context` of `".../caddy/v2"` is a type of the root package, and two imports
+with the same last segment are told apart. Two directories of one import path, or a directory with two
+clauses, name no owner. An import without a directory makes the receiver external. Where a premise of the
+call class is not proved (a partial build, an unread `go.mod`, a path with a `_x`, `.x`, `testdata` or
+`vendor` segment, a lost file, a file of the package whose clause is not read, a path that `replace` leads to
+a directory with another module line), the lookup by the spelled import map stays as it was. A syntax error
+elsewhere in the file or in the package is no such premise: a type name has no nearer `q`. A doubt about
+another import of the file does not count once one import is known to bind `q`: Go rejects a second. The
+callee of the right side is a function of a package only where `q` is proved an import (or `F` is no local):
+a method of the name does not count, and a local or an unread binding (every one in a file with a syntax
+error) gives no type. A result whose type prism does not read (two values that are not a value and an error)
+gives no type; the local's own spelling is looked up next only where the spelled import map leads to the same
+callee. A receiver name has the type that its own declaration writes
+(`src/call_graph/go/receiver_declaration.rs`): the lexical binder that classes `q.F()` (`binding_at`) names
+the declaration the name denotes at the call, and another declaration of the name never gives the type. This
+holds for a local of any spelling, one that hides the method's receiver or an import or is called `self` or
+`this` included. Where no declared result of the call is selected and the evidence on it conflicts or is
+uncertain, the lookup by the method's name is closed, unless the older scan finds the name bound more than
+once in the function; a bare call of a local `F` leaves it open. A parameter, a named result, a `var`, and a
+`:=` of `T{}`, `&T{}` or a call (its first result) give a type, in a closure too; a `range` variable, a
+received value, a constant, a second result, an index expression and a call of a value give none, and `x :=
+NewT()` gives a `T` by its spelling only when a file of the directory declares a function `NewT` (the check
+does not tell builds or an external test package apart); a local `NewT` gives none, and `var x = NewT()`
+takes the spelling without the check. A local without a type is no import and no type: the method of a type
+of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
+the file imports (`src/resolution/go/local_name.rs`, #1157); so is the answer of the method's receiver for a
+local that hides it. The name of a type switch has the clause's type in a clause that lists one concrete type.
+In a clause that lists one interface it has none here: its implementers can include types that the operand
+never holds. In `default`, `case nil` and a clause of several types it has the type that the operand's
+declaration gives, if the operand is a plain name of a local (`src/call_graph/go/type_switch.rs`). A type that
+prism cannot follow further (generic, external, or a promoted method it does not find) closes the lookup by the method's
+name, for a named result as for a parameter. An assignment, or a later `:=` that reuses the local, does not
+change its type. A name that is no local has the type of the package-level `var`. The base `b` of `b.f.M()`
+is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
+function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
+but a name that both packages declare as a type of their own, no alias, is two types
+(`src/resolution/go/satisfiers/supply.rs`): `http.Dir.Open` is no `fs.FS.Open`. Known limits: an alias of a
+type under a version path is not followed; `x := &T[A]{}` has no type and keeps the lookup by the method's
+name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
+version path the older scan can type a receiver there by a wrong declaration.
+
+A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
+declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is
+proved. `b` must be the receiver by the declaration at that byte (a shadowing local, a parameter or a loop
+variable of the same name is not); the receiver's type a struct of the caller's package, `T` or `*T`; each hop
+a field written in that struct itself, its type read in the file that declares it; `M` one method the caller
+sees on the last type, which is no interface. Every declaration used, the last type and any alias of it
+included, must be the only one of its name in any build: it is in a file without a build constraint, or every
+file of its directory was read (a review does not load all siblings). A site with a step not proved keeps the
+answer it had and is counted by that step in `go_receiver_prereq_drops` (`receiver_base_*`): a promoted field,
+an alias or defined type or a generic type as the receiver, three or more hops, and a field of an interface
+type (`receiver_base_interface`): interface satisfaction can miss an implementer, and an `Exact` set would
+hide it.
+
+A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
+
+## Go Import Specs & Site-Local Binding
+
+Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.
+
+## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
+
+`Exact` is a static-binding grade: the site's name resolves, by the language's declaration, scope, import
+and export syntax as prism models it, to exactly one callable. It does not assert runtime truth. Runtime
+mutation of module objects (monkey-patching, reflective writes, `eval`, host globals, re-acquisition through
+`require`/`import()`), from the same file or another, is out of model for every rung and every language
+(replan probes, 2026-09-25). Producer-side mutation is modeled only where mutation is the construction
+idiom (CJS `module.exports`, `src/ast/js_cjs_export_barriers.rs`). A slice that wants to model runtime
+mutation proposes it as a new contract, not as a precision fix to an existing rung.
+JS-family property-write guards assume an intrinsic is intact unless the analyzed file rebinds, assigns, deletes or shadows its name or a global-object alias of it, with replacement through input data, another script or an accessor outside the proof model.
+For Go, Exact does not depend on the workspace, on `replace` lines, on vendor mode or on the directory `go` is started in, and prism chooses no build configuration: only the caller's own constraints narrow the declarations of an imported function, and the build alternatives left are `NameOnly` (#1088 PR 1g).
+Rust Exact does not depend on build configuration: a site is Exact only if, in every configuration in
+which the site itself compiles, it binds the same callable; conditions implied by the caller's own `#[cfg]`
+context are assumed true. Rungs do not evaluate `#[cfg]`/`#[cfg_attr]`: every cfg-gated item is a candidate,
+and cfg alternatives that meet in one pool demote or refuse. A cfg-gated target whose competitor the rung
+cannot see stays a documented gap (#527 measured 0 cfg-caused wrong Exacts in 57 adjudicated tokio sites;
+fencing failed its cost bound). Tier-A's rust-analyzer oracle uses default features and the host target.
+Known JS/TS, React and Node resolution gaps, with options and tracking issues, are listed in
+`docs/features/language-coverage/js-ts-known-gaps.md`; update it when a slice closes or finds one.
+
+A JS/TS local alias is followed when a bounded chain
+of unique, unwritten `const` bindings reaches one callable, an import, or a namespace-import
+member proven per export (a source-backed span, a relative module); that route is binding
+evidence, spelling alone is not. An alias that is not followed, or whose terminal is not proven,
+keeps the earlier resolution. A JS/TS `const x = H(...)`, `const { k } = H(...)` or `const [a, x] = H(...)`
+(`H` a bare identifier proven to be exactly one in-repo function, by the same routes) is followed one
+returned-value step: when every value-returning statement of `H` selects the same callable from an object
+or array literal (spread-after-key, computed key, accessor, duplicate key, async/generator, a parameter or a
+call result all refuse), the site binds that callable as seen from `H`'s file; a site the fact does not
+prove (not exactly one Exact target) has exactly the earlier records, and no edge is removed.
+
+A JS/TS call through a top-level relative `require` binds Exact (kind `import_member`, a followed binding) when it names a
+callable the producer's CommonJS exports prove: `m(..)` for `const|let|var m = require('./x')` with `module.exports = f`
+(`f` a declared function, or a `const|let|var` arrow or function expression), `m.f(..)` and `require('./x').f(..)` for
+`module.exports = { f }`, `{ f: g }`, `module.exports.f = f`, `exports.f = f` (or a function expression member, named `g` with any `f`: #627), `module.exports = function g() {}` and `{ f: function g() {} }` (a named function expression written in place; the target is the indexed callable with the expression's own bytes, never a same-spelled declaration; anonymous, arrow, parenthesized and generator values, a duplicate or mutated export object, and any producer with an ESM export refuse these forms; ESM importers of a CJS producer gain these facts too, as they have for declared exports),
+and `f(..)` for `const|let|var f = require('./x').f`. The proof is `JsExportFacts::cjs_callables`/`cjs_module_callable`
+(`src/ast/js_cjs_terminal.rs`), recorded only behind the export-object barrier and the terminal proof, in a file with no
+ESM export (a file with a program-level `export`, TS `export =` included, is an ES module: its `exports`/`module` writes are no export claim for any consumer form, require, destructured, `.f`, ESM import or namespace, #664; an `export` only inside a namespace does not count); the route is `src/resolution/js_ts/cjs.rs`, the binder `src/ast/js_cjs_module_calls.rs`. The declaration must be
+a direct statement of the program, unwritten and unshadowed, with one plain relative string literal and a `require`
+proved unshadowed at its own occurrence (no declaration, no write, no enclosing `with` body); a member site `m.f(..)` is
+also refused when the consumer file writes `m.f`, any `m[..]`, or passes `m` first to `Object.assign`/`defineProperty`/
+`defineProperties`/`setPrototypeOf` or `Reflect.set`/`defineProperty`/`deleteProperty`/`setPrototypeOf` (file-wide, by
+spelling: a consumer-side stub; this is a partial guard, and other mutation routes such as an alias `n = m; n.f = …`,
+`with (m)`, re-acquisition through `require`, reflective or computed mutator calls, or passing `m` to a function stay
+under the runtime-mutation rule above); anything else, anonymous exports, class
+exports, `exports.default` (not the module value), ESM producers and `new m()` keeps the earlier outcome with no new
+edge. A proven site replaces earlier NameOnly or indirect records at that site, as slice L does (an R6 single-owner
+method of an unrelated class becomes the Exact export; textual indirect records for the same member stand down for the one
+Source record).
+An anonymous or module-level caller (#597) is admitted by its own route (`src/resolution/js_ts/anonymous/cjs.rs`, evidence
+`src/ast/js_cjs_anonymous.rs`, recorded in the proof index) only for a binding that is a direct top-level `const` or
+`var` statement of the program (owner 2026-11-04 admitted `var`; `let` stays out), declared once in the resolved
+program scope (hoisted declarations count: a second declaration of the name at program scope, or a `var` of it in a
+nested block, loop, `try`, `switch` or labeled statement, is the binder's `duplicate_declaration`; a declaration inside
+a nested function does not), with no write resolving to that binding (compound assignment, `++`/`--`, destructuring
+targets, bare `delete`, `for (m in/of ..)` heads and writes in nested functions make the binder answer `MayCall`; a
+write to a different binding of the same spelling does not count), and with the binding walk from the site reaching
+the program scope without another declaration of the name. This is the binder's per-binding proof, distinct from the
+file-wide consumer-stub guard on `m.f(..)` above. A declarator in a multi-declarator statement
+(`var a = 1, m = require('./x')`) is judged on its own. The shapes are `m(..)`, `m.f(..)`, `f(..)` for
+`const f = require('./x').f`, and `f(..)` for `const { f } = require('./x')` / `{ k: f }` (the existing flat-pattern
+admission, `js_ts_object_pattern_key`: no rest, default, nested or string-key entry, and every bound name unique in
+the pattern). The producer proof is the one above, plus the anonymous boundary's supported-file-environment check. The
+route answers only with a certificate; whenever it cannot issue one it returns nothing and the site keeps its earlier
+outcome. `let`, inline `require('./x').f(..)` and everything else keep the earlier outcome. Named callers' resolution
+route and outcomes are unchanged (the proof index does extract the evidence for every JS/TS site). A module-level call
+that runs before its declaration (`var a = m(1), m = require('./x')`) is Exact under the static-binding contract: the
+binding never holds another callable.
+
+## JS/TS Bare-Name Resolution (#891)
+
+The resolution ladder's R5 rung binds an unqualified call to the one free function of that
+name anywhere in the repository (`free_single`). From a caller parsed as JS/TS/TSX every
+cross-file hit reports NameOnly with the same kind and target, never dropped (#891,
+`CallGraph::reported_confidence` in `src/resolution/free.rs`): a name match is no binding proof
+between JS files. The demotion changes only the reported call-resolution grade: the public resolution
+(`resolve_call_site_full`), the navigation score and grade of the call edge (callers, callees
+and their evidence; `ego` prints its edges without a grade), the `call-stats` grade counters, the CPG Call/Return edges (and a CHA override
+edge minted from such a hit) and the confidence of review findings that come from the call
+edge's own grade. Every DataFlow edge and its label (an argument edge stays `exact`), Step 5b
+with its guards and seeds, rest and literal transfers, Step 5c, argument-follow, props and every
+taint-walk decision are main's: the CPG decides by the binding grade
+(`resolve_call_site_binding`, main's Exact). Labelling the data-flow edges of demoted calls is
+left to a later slice that carries the grade on each edge. Readers of the call edge's grade by
+design: `--min-confidence exact` drops findings graded by it, and the Exact-only slice
+algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) no longer
+follow these calls. Same-file, import-proven and non-JS
+resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
+
+## Go Import Identity Facts (#1088)
+
+Go import identity facts (#1088, PRs 1b and 1c): the Go dispatch pass builds a module-path directory index
+(`src/call_graph/go/import_index.rs`, boundaries in `import_index/modules.rs`; a directory without a `go.mod`
+above it is only named by trailing path segments), per-directory inventories (package clause, package-level
+names) and, per Go `q.F()` site, the site-local binding of `q` (`src/call_graph/go/import_sites.rs`, one pass
+per file over its sites in byte order, the qualifier found by the selector operand's syntax node, so a
+comment before the dot is allowed), all serialized on the `CallGraph`. `PRISM_GO_IMPORT_TRACE=1` adds a
+`go_import_identity` block to `nav call-stats` (its legacy columns are the shared ladder's answer) and writes
+one stderr line naming #1088 for the first site of each NameOnly or Unknown reason. CALLS only: a qualified
+type key (`q.T` in a type position) keeps its own lookup. A definitive class (`Exact`, a pool, any drop)
+stands only when every premise of one function, `CallGraph::go_unproved_premise`, is proved; else it is
+`Unknown(<the first unproved premise>)`. The closed list, in order: `partial_build` (the build is one
+complete load: the loader's record `ScopeGraphBuildInputs::go_inventory`, set by `load_repo` alone and never
+serialized, its file set, and its process-unique `LoadId` on every parsed file; or a review whose unloaded
+siblings were read, below); `module_path_unread` (every `go.mod` prism saw outside `testdata` and `vendor`
+gives its module path; a symlinked, unreadable or non-UTF-8 one, or one with no or two `module` lines, is a
+loss for the whole repository); `path_not_one_to_one` (no path needed a lossy normalisation, such as a
+literal backslash); `import_path_not_plain` (every import path the site may bind, its alias spec's or every
+default spec's of its file, was read and is plain: each segment without a leading `.` or `_`, not `testdata`
+or `vendor`, and made only of ASCII letters, digits and `-._~+`); `inventory_incomplete` (no unread input may
+hide a directory or declaration of such an import path); `target_parse_error` (no visible target file with a
+parse error); `binding_unknown` (the qualifier's binding is known; a `NameOnly` class carries this doubt as a
+reason instead). Unread inputs (`src/repo_loader/go_inventory.rs`) are judged by what they can hide: a `.go`
+file (over the size limit, not UTF-8, unreadable, unparsable, or a symlink to a file) its own directory, and
+a `_test.go` one only from that directory's `_test.go` callers; a symlink to a directory, an unreadable
+directory and a skipped `node_modules`, `target` or `vendor` the subtree at its own path; an entry of unknown
+type both; `go.work` its module root; any other file nothing. A root `build` or `dist`, which the loader
+skips, is read for the names of Go input only: each directory below it that holds a `.go` file, and the
+module path of each `go.mod`. A default import also asks for the packages of the file's other default
+imports, since an unread one could carry the name. Losses exist only in a repository with a parsed Go file,
+and their identity is the `go-inventory:aggregate` entry of `LoadedRepo::manifest_hashes` (navigation cache
+topology), which prism-mcp's freshness probe recomputes from the disk on each check
+(`GoInventoryProbe::is_current`: the loader's classifier over its last walk, the root `build` and `dist`
+included, which is repeated when the stamp of a directory, manifest, link or refused file it rests on
+changed). One manifest walk (`src/repo_loader/manifest_walk.rs`) makes the loader's skip records for the
+builds that load no whole tree, and one classifier reads both, so a review gives a definitive class only
+where a full load does. A review parses the diff's files only, so it reads the texts of the unloaded `.go`
+files of every directory its Go files import (without a `go.mod` above, every directory a trailing part of
+the path names), and of the directory of a file with a default or dot import, for this index alone
+(`src/repo_loader/go_siblings.rs`: each directory once, no graph node, no edge; again for the files a context
+round admits): a sibling that declares `F` (`unloaded_declaration`) or carries another package clause makes
+the edge `NameOnly` unless its constraint, read with its text, excludes it for the caller, one that cannot be
+read or parsed is a loss (a regular file where the directory would be is none), and the texts join the review
+cache key as `go-inventory:siblings`. A `--scoped-cpg` review counts its out-of-scope loaded files the same
+way. `CallGraph::build` and any build without either record is `Unknown(partial_build)`; a graph that does
+not run the pass (`build_skeleton`, `build_direct_subset`, or after `remove_files` or `merge`, until
+`apply_go_interface_dispatch` recomputes the facts) has no class and keeps the ladder. Known limits: an
+unread directory that holds its own `go.mod` with a module path outside its place is not seen for that path
+(read only below `build` and `dist`); a vendor-mode repository with a replaced local copy binds the copy, not
+the vendored files the compiler builds; a target file that a review did not load is no graph node, so its
+site has no edge.
