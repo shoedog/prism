@@ -2,7 +2,9 @@
 //!
 //! Weak means "the operation is sensitive and the data reaches it, but not in an exploitable
 //! form": SQL with a constant query text (taint can only arrive as a bound parameter), an ORM
-//! expression clause, an auto-escaping template render. A weak finding is emitted at
+//! expression clause, an auto-escaping template render. This takes a proof, with one exception:
+//! Python `write` and `send` are weak unless something says web response (`py_output.rs`,
+//! #1014), because 109 of 117 such findings in real code write none. A weak finding is emitted at
 //! `suggestion` severity instead of `warning`; the set of findings is unchanged. A line is
 //! weak only when every sink call a rule recognises on it is weak and nothing else (a
 //! caller-supplied sink name, a structured non-SQL sink) is on the line. Languages without
