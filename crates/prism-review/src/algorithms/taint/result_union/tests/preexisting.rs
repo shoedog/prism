@@ -115,3 +115,47 @@ fn a_new_preexisting_sink_in_a_context_file_is_added() {
     assert_eq!(result.findings.len(), 1);
     assert_eq!(result.findings[0].category.as_deref(), Some(OLD));
 }
+
+#[test]
+fn go_multi_return_context_preserves_main_sink_and_source() {
+    let mut possible = route("ctx.py");
+    possible
+        .evidence
+        .go_return_notes
+        .push("interface return".into());
+
+    // An expanded Go witness cannot upgrade a pre-existing main finding.
+    let f = fixture(OLD, "taint_sink", vec![possible.clone()]);
+    let result = f.run().unwrap().result;
+    assert_eq!(bytes(&result.findings), bytes(&f.baseline.findings));
+
+    // A baseline Go witness cannot claim a sink main gets from the expanded run.
+    let mut f = fixture(OLD, "taint_sink", vec![route("ctx.py")]);
+    f.baseline.evidence[1] = Some(possible.evidence.clone());
+    let normal = route("ctx.py");
+    f.attribution.sinks[0].licensed.push(possible.clone());
+    f.sink(
+        "zctx.py",
+        17,
+        Some(possible.evidence.clone()),
+        vec![possible],
+    );
+    f.source("other.py", 5, Some(normal.evidence.clone()));
+    let result = f.run().unwrap().result;
+    assert_eq!(
+        summary(&result),
+        rows(&[
+            ("taint_sink", 3),
+            ("taint_sink", 12),
+            ("taint_sink", 9),
+            ("taint_sink", 17),
+            ("taint_source", 5),
+        ])
+    );
+    let source = result.findings.last().unwrap();
+    assert_eq!(source.related_files, ["original.py"]);
+    assert_eq!(
+        witness(result.evidence.last().unwrap()),
+        witness(&Some(normal.evidence))
+    );
+}

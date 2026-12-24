@@ -55,6 +55,10 @@ impl ExitPaths {
         self.judged.entry(line.clone()).or_insert(walk);
     }
 
+    pub(super) fn judged(&self, line: &(String, usize)) -> bool {
+        self.judged.contains_key(line)
+    }
+
     /// Whether no walk before `walk` decided about a sink on `line`.
     pub(super) fn may_judge(&self, line: &(String, usize), walk: Option<ExitWalk>) -> bool {
         self.judged.get(line).is_none_or(|by| *by >= walk)

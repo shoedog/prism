@@ -714,6 +714,14 @@ impl WalkProofs {
 }
 
 impl CodePropertyGraph {
+    pub(super) fn go_entry_needs_conservative_search(&self) -> bool {
+        with_proofs(|proofs| {
+            proofs.is_some_and(|p| {
+                p.real.fence || p.real.rules.iter().any(|r| *r != Rule::ReturnInput)
+            })
+        })
+    }
+
     /// With a real rule on, the crossing kind of a recursive Use binding the ordinary crossing
     /// test does not see (a graph-only guarantee DESIGN 5.2 needs: such a hop is a
     /// `self_param` exit, never local flow). `None` (one `Option` test) when no real rule is

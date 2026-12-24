@@ -1,5 +1,6 @@
 //! Return flow: owner-local read selection, with the original serial mutations.
 use super::*;
+use crate::cpg::go_returns::{GoReturnSites, ReturnPool};
 
 #[cfg(test)]
 #[path = "step5c_blank_tests.rs"]
@@ -21,7 +22,7 @@ impl CodePropertyGraph {
         graph: &mut DiGraph<CpgNode, CpgEdge>,
         location_index: &mut BTreeMap<(String, usize), Vec<NodeIndex>>,
         files: &BTreeMap<String, ParsedFile>,
-    ) -> ReturnFlowStats {
+    ) -> (ReturnFlowStats, GoReturnSites) {
         #[cfg(test)]
         go_satisfiers.set_phase(2);
         #[cfg(test)]
@@ -42,95 +43,98 @@ impl CodePropertyGraph {
         crate::cpg::s1_trace::capture::run_after_collect(files);
         let shared_returns = callee_returns::ReturnCache::new(files);
         let mut stats = ReturnFlowStats::default();
+        let mut go_sites = GoReturnSites::default();
+        let mut singleton_inputs = BTreeSet::new();
         let mut return_value_index: BTreeMap<
             (String, String, usize, usize, usize, usize),
             NodeIndex,
         > = BTreeMap::new();
 
-        for (caller_id, facts, trace_sites) in callers {
-            // The collection-time snapshot, never a fresh `enabled()` read.
-            let trace = trace_sites.is_some();
-            let trace_sites = trace_sites.unwrap_or_default();
-            for (index, facts) in facts.into_iter().enumerate() {
-                let facts::SiteFacts {
-                    lvalues,
-                    resolved: candidates,
-                    rhs_uses,
-                } = facts;
-                let Some(resolved) = facts::singleton_exact(&candidates) else {
-                    let has_exact = candidates
-                        .iter()
-                        .any(|item| item.confidence == ResolutionConfidence::Exact);
-                    let has_nameonly = candidates
-                        .iter()
-                        .any(|item| item.confidence == ResolutionConfidence::NameOnly);
-                    if has_exact && has_nameonly {
-                        stats.return_flow_skipped_mixed += 1;
-                    } else if has_exact && candidates.len() > 1 {
-                        stats.return_flow_skipped_multi += 1;
-                    } else {
-                        stats.return_flow_skipped_nameonly += 1;
-                    }
-                    continue;
-                };
+        let sites = callers.iter().flat_map(|(caller, facts, metadata)| {
+            facts
+                .iter()
+                .enumerate()
+                .map(move |(index, facts)| (*caller, index, facts, metadata))
+        });
+        for (caller_id, index, facts, metadata) in sites {
+            let facts::SiteFacts {
+                lvalues,
+                resolved: candidates,
+                rhs_uses,
+            } = facts;
+            let caller = &files[&caller_id.file];
+            let interface_site = metadata.interface.get(&index).copied();
 
-                if lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty()) {
-                    stats.return_flow_skipped_non_simple_lhs += 1;
+            let pool = ReturnPool::classify(caller, interface_site, candidates);
+            if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
+                reason.record(&mut stats);
+                continue;
+            }
+            let invalid_lhs =
+                lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty());
+            if invalid_lhs && (interface_site.is_some() || matches!(pool, ReturnPool::Single(_))) {
+                stats.return_flow_skipped_non_simple_lhs += 1;
+                continue;
+            }
+
+            // Count destination refusals once for a Go interface site.
+            let mut destinations = None;
+            if interface_site.is_some() {
+                destinations = destination_slots(
+                    graph,
+                    var_index,
+                    caller_id,
+                    caller.language,
+                    lvalues,
+                    &mut stats,
+                );
+                if destinations.is_none() {
                     continue;
                 }
+            }
 
+            let singleton;
+            let interface;
+            let (callees, multi) = match pool {
+                ReturnPool::Single(target) => {
+                    singleton = [target];
+                    (singleton.as_slice(), false)
+                }
+                ReturnPool::Interface(targets) => {
+                    interface = targets;
+                    (interface.as_slice(), true)
+                }
+                ReturnPool::Skipped(reason) => {
+                    reason.record(&mut stats);
+                    continue;
+                }
+            };
+
+            let mut partial = false;
+            for &resolved in callees {
                 let Some(callee_parsed) = files.get(&resolved.target.file) else {
+                    partial = true;
                     continue;
                 };
                 let cell = shared_returns.get(resolved.target);
                 let Some(returns) = cell.get().expect("initialized return facts").as_ref() else {
+                    partial = true;
                     continue;
                 };
 
-                let go_blank = |lhs: &crate::ast::PathSpan| {
-                    files
-                        .get(&caller_id.file)
-                        .is_some_and(|f| f.language == crate::languages::Language::Go)
-                        && lhs.path.base == "_"
+                if destinations.is_none() {
+                    destinations = destination_slots(
+                        graph,
+                        var_index,
+                        caller_id,
+                        caller.language,
+                        lvalues,
+                        &mut stats,
+                    );
+                }
+                let Some(targets) = &destinations else {
+                    break;
                 };
-                let mut missing = false;
-                let targets: Vec<Option<NodeIndex>> = lvalues
-                    .iter()
-                    .map(|lhs| {
-                        if go_blank(lhs) {
-                            return None;
-                        }
-                        let found = var_index
-                            .get_ref(
-                                graph,
-                                VarKeyRef {
-                                    file: &caller_id.file,
-                                    function: &caller_id.name,
-                                    function_start_line: caller_id.start_line,
-                                    line: lhs.line,
-                                    path: &lhs.path,
-                                    access: VarAccess::Def,
-                                },
-                            )
-                            .filter(|&idx| {
-                                matches!(
-                                    &graph[idx],
-                                    CpgNode::Variable { start_byte, end_byte, .. }
-                                        if *start_byte == lhs.start_byte && *end_byte == lhs.end_byte
-                                )
-                            });
-                        missing |= found.is_none();
-                        found
-                    })
-                    .collect();
-                if missing {
-                    stats.return_flow_skipped_non_simple_lhs += 1;
-                    continue;
-                }
-                if targets.iter().all(|slot| slot.is_none()) {
-                    stats.return_flow_skipped_blank_lhs += 1;
-                    continue;
-                }
 
                 let mut modeled: Vec<(NodeIndex, NodeIndex)> = Vec::new();
                 let mut complete_returns = !returns.is_empty();
@@ -156,7 +160,7 @@ impl CodePropertyGraph {
                         continue;
                     }
 
-                    for (value, target) in ret.values.iter().zip(&targets) {
+                    for (value, target) in ret.values.iter().zip(targets) {
                         let Some(target) = *target else {
                             continue;
                         };
@@ -248,13 +252,20 @@ impl CodePropertyGraph {
                                 for input in inputs {
                                     graph.add_edge(input, synthetic, CpgEdge::ReturnInput);
                                     stats.return_input_edges += 1;
-                                    if trace {
+                                    if metadata.traced.is_some() {
                                         crate::cpg::s1_trace::return_input(graph, input, synthetic);
                                     }
                                 }
                                 synthetic
                             }
                         };
+                        if matches!(graph[endpoint], CpgNode::ReturnValue { .. }) {
+                            if multi {
+                                go_sites.extra_inputs.insert(endpoint.index());
+                            } else {
+                                singleton_inputs.insert(endpoint.index());
+                            }
+                        }
                         modeled.push((endpoint, target));
                     }
                 }
@@ -277,18 +288,19 @@ impl CodePropertyGraph {
                     })
                 });
                 let certified = complete_returns && all_rhs_uses_bound && !modeled.is_empty();
-                if trace {
+                partial |= !complete_returns;
+                if let Some(traced) = metadata.traced.as_ref().filter(|_| !multi) {
                     crate::cpg::s1_trace::suppression(
-                        trace_sites[index],
+                        traced[index],
                         resolved.target,
                         certified,
                         complete_returns,
                         all_rhs_uses_bound,
                     );
                 }
-                if certified {
+                if certified && !multi {
                     stats.return_flow_suppression_certified += 1;
-                } else {
+                } else if !multi {
                     if !complete_returns {
                         stats.return_flow_suppression_void_incomplete_returns += 1;
                     }
@@ -296,18 +308,79 @@ impl CodePropertyGraph {
                         stats.return_flow_suppression_void_unbound_uses += 1;
                     }
                 }
+                if multi && !modeled.is_empty() {
+                    go_sites.record(
+                        interface_site.expect("interface call"),
+                        callees,
+                        resolved.target,
+                        certified,
+                        modeled.iter().map(|&(_, to)| to),
+                    );
+                }
                 for (from, to) in modeled {
                     graph.add_edge(
                         from,
                         to,
                         CpgEdge::ReturnFlow {
-                            suppress_shortcut: certified,
+                            suppress_shortcut: certified && !multi,
                         },
                     );
                     stats.return_flow_edges += 1;
                 }
             }
+            if multi && partial {
+                stats.return_flow_go_partial += 1;
+            }
         }
-        stats
+        go_sites
+            .extra_inputs
+            .retain(|node| !singleton_inputs.contains(node));
+        (stats, go_sites)
     }
+}
+
+pub(super) fn destination_slots(
+    graph: &DiGraph<CpgNode, CpgEdge>,
+    var_index: &VarIndex,
+    caller: &FunctionId,
+    language: crate::languages::Language,
+    lvalues: &[crate::ast::PathSpan],
+    stats: &mut ReturnFlowStats,
+) -> Option<Vec<Option<NodeIndex>>> {
+    let mut slots = Vec::with_capacity(lvalues.len());
+    for lhs in lvalues {
+        if language == crate::languages::Language::Go && lhs.path.base == "_" {
+            slots.push(None);
+            continue;
+        }
+        let found = var_index
+            .get_ref(
+                graph,
+                VarKeyRef {
+                    file: &caller.file,
+                    function: &caller.name,
+                    function_start_line: caller.start_line,
+                    line: lhs.line,
+                    path: &lhs.path,
+                    access: VarAccess::Def,
+                },
+            )
+            .filter(|&idx| {
+                matches!(
+                    &graph[idx],
+                    CpgNode::Variable { start_byte, end_byte, .. }
+                        if (*start_byte, *end_byte) == (lhs.start_byte, lhs.end_byte)
+                )
+            });
+        let Some(node) = found else {
+            stats.return_flow_skipped_non_simple_lhs += 1;
+            return None;
+        };
+        slots.push(Some(node));
+    }
+    if slots.iter().all(Option::is_none) {
+        stats.return_flow_skipped_blank_lhs += 1;
+        return None;
+    }
+    Some(slots)
 }

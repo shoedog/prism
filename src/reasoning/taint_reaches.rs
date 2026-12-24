@@ -1,6 +1,6 @@
 //! Tier-2 `taint_reaches` query.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
@@ -93,12 +93,21 @@ fn frontier_mode(
         trace,
     ));
 
+    let mut marked_lines = BTreeSet::new();
+    let mut notes = BTreeSet::new();
     let mut items = Vec::new();
     for node in trace.frontier() {
         let graph_node = node_to_graph_node(&session.index.cpg, node);
-        let Some((source, depth)) = nearest_source(trace, sources, node) else {
+        let Some((source, depth, go_return)) = nearest_source(trace, sources, node) else {
             continue;
         };
+        if let Some(hop) = go_return {
+            notes.insert(&trace.go_return_hops[&hop]);
+            marked_lines.insert((
+                graph_node.location.file.clone(),
+                graph_node.location.start_line,
+            ));
+        }
         items.push(EvidenceItem {
             symbol: graph_node.symbol,
             location: graph_node.location,
@@ -123,6 +132,12 @@ fn frontier_mode(
     });
 
     let frontier_count = items.len();
+    warnings.extend(
+        notes
+            .into_iter()
+            .map(|note| go_return_warning(note.clone())),
+    );
+    warnings.extend(go_return_lines(&marked_lines));
     Evidence {
         query: "taint_reaches".into(),
         items,
@@ -162,6 +177,7 @@ fn witness_mode(
     };
     let mut node_map = BTreeMap::new();
     let mut per_sink = Vec::new();
+    let mut marked_lines = BTreeSet::new();
     let sanitizers = SanitizerHops::new(&session.repo.files, &session.index.cpg);
 
     for sink in sinks {
@@ -291,6 +307,20 @@ fn witness_mode(
                         if !display_hits.is_empty() {
                             attach_sanitizer_steps(&mut witness, &idx_of, display_hits);
                         }
+                        let hops = display_trace.witness_hops(source.node, sink.node);
+                        let mut through_return = false;
+                        for &(from, to, relation) in hops.iter().rev() {
+                            if relation == Relation::ReturnFlow {
+                                if let Some(note) = display_trace.go_return_hops.get(&(from, to)) {
+                                    through_return = true;
+                                    warnings.push(go_return_warning(note.clone()));
+                                }
+                            }
+                            if through_return && idx_of.contains_key(&to) {
+                                let node = session.index.cpg.node(to);
+                                marked_lines.insert((node.file().to_owned(), node.line()));
+                            }
+                        }
                         let sink_key =
                             graph_node_key(&node_to_graph_node(&session.index.cpg, sink.node));
                         graph_node = merge_witness(&mut union, &mut node_map, witness, &sink_key);
@@ -342,6 +372,7 @@ fn witness_mode(
         });
     }
 
+    warnings.extend(go_return_lines(&marked_lines));
     let reachability = ReasoningSummary::aggregate(&per_sink, 0);
     Ok(Evidence {
         query: "taint_reaches".into(),
@@ -374,13 +405,39 @@ fn concrete_seeds(seeds: &[ResolvedSeed]) -> Vec<ConcreteSeed> {
     out
 }
 
-/// The source that explains `node`: the nearest one, a source that reaches it by a cross-line hop
-/// of a wrapped assignment only after every other.
+fn go_return_warning(message: String) -> Warning {
+    Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
+        message,
+        location: None,
+    }
+}
+
+fn go_return_lines(lines: &BTreeSet<(String, usize)>) -> Option<Warning> {
+    if lines.is_empty() {
+        return None;
+    }
+    let shown: Vec<_> = lines
+        .iter()
+        .take(5)
+        .map(|(file, line)| format!("{file}:{line}"))
+        .collect();
+    let mut locations = shown.join(", ");
+    if lines.len() > shown.len() {
+        locations.push_str(&format!(" and {} more", lines.len() - shown.len()));
+    }
+    Some(Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
+        message: format!("Go interface return on the recorded paths to {locations}"),
+        location: None,
+    })
+}
+
 fn nearest_source<'a>(
     trace: &Trace,
     sources: &'a [ConcreteSeed],
     node: NodeIndex,
-) -> Option<(&'a ConcreteSeed, usize)> {
+) -> Option<(&'a ConcreteSeed, usize, Option<(NodeIndex, NodeIndex)>)> {
     sources
         .iter()
         .filter(|source| {
@@ -389,16 +446,17 @@ fn nearest_source<'a>(
                 .get(&source.node)
                 .is_some_and(|frontier| frontier.contains(&node))
         })
-        .filter_map(|source| depth(trace, source.node, node).map(|depth| (source, depth)))
-        .min_by_key(|(source, depth)| {
-            let added = trace.added.contains(source.node, node);
-            (added, *depth)
+        .filter_map(|source| {
+            let hops = trace.witness_hops(source.node, node);
+            if source.node != node && !hops.last().is_some_and(|hop| hop.0 == source.node) {
+                return None;
+            }
+            Some((source, hops.len(), trace.added.go_return(source.node, node)))
         })
-}
-
-fn depth(trace: &Trace, root: NodeIndex, node: NodeIndex) -> Option<usize> {
-    let hops = trace.witness_hops(root, node);
-    (root == node || hops.last().is_some_and(|hop| hop.0 == root)).then_some(hops.len())
+        .min_by_key(|(source, depth, go_return)| {
+            let added = trace.added.contains(source.node, node);
+            (go_return.is_some(), added, *depth)
+        })
 }
 
 /// P10: append a `"SanitizedBy"` witness step for each proven sanitizer hit — a new `GraphNode` for

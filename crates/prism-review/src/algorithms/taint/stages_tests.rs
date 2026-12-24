@@ -86,7 +86,7 @@ fn split_judges_a_path_by_its_own_traversal() {
     assert_eq!(shape(&paths[start..]), [(1, vec![2, 3]), (1, vec![2, 3])]);
     // The hop to 3 is the seed's in the first stage and the walk's in the second.
     let of = |path: usize, edge: usize, second| {
-        let evidence = evidence_of(&evidence, &paths[path].edges[edge], second);
+        let evidence = evidence_of(&evidence, &paths[path].edges[edge], second, false);
         (evidence.crossed_unlabeled, evidence.added)
     };
     assert_eq!(of(0, 0, false), (false, false));

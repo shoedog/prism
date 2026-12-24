@@ -23,16 +23,38 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 /// ([`ReplayState`]). Then the second stage adds what the wrapped assignments feed across lines
 /// (`trace_feeds`).
 macro_rules! walk_root {
-    ($cpg:expr, $framed:expr, $($arg:expr),+ $(,)?) => {
-        let mut vetoes = ReturnVetoes::default();
-        let fallback =
-            $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, &mut vetoes);
+    ($cpg:expr, $framed:expr, $vetoes:expr; $($arg:expr),+ $(,)?) => {
+        let vetoes = $vetoes;
+        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, vetoes);
         if fallback && vetoes.any() {
-            $cpg.taint_trace_from_root::<ReplayState>($($arg),+, &mut vetoes);
+            $cpg.taint_trace_from_root::<ReplayState>($($arg),+, vetoes);
         } else if !$framed || fallback {
-            $cpg.taint_trace_from_root::<NodeState>($($arg),+, &mut vetoes);
+            $cpg.taint_trace_from_root::<NodeState>($($arg),+, vetoes);
         }
-        $cpg.add_wrapped_reach($framed, $($arg),+, &mut vetoes);
+        $cpg.add_wrapped_reach($framed, $($arg),+, vetoes);
+    };
+}
+
+pub(super) use walk_root;
+
+macro_rules! walk_and_add_go_returns {
+    ($cpg:expr, $framed:expr, $add:expr, $trace:expr, $root:expr, $file:expr, $line:expr,
+     $scope:expr, $cfg:expr, $order:expr, ($view:expr, $proof:expr), $descent:expr,
+     $excluded:expr, $mode:expr, $policy:expr, $ledger:expr $(,)?) => {
+        let mut vetoes = ReturnVetoes::default();
+        vetoes.track_go_entries = $add && $framed && $view.is_some()
+            && !$cpg.go_return_sites.is_empty();
+        walk_root!(
+            $cpg, $framed, &mut vetoes;
+            $trace, $root, $file, $line, $scope, $cfg, $order,
+            ($view, $proof), $descent, $excluded, $mode, $policy, $ledger,
+        );
+        if vetoes.track_go_entries {
+            $cpg.add_go_returns(
+                $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
+                &vetoes, $descent, $proof,
+            );
+        }
     };
 }
 
@@ -108,7 +130,7 @@ pub trait SameLineOrderView {
     ) -> OrderingDecision;
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Trace {
     /// Reached nodes per seeded root. The frontier is the union of these — see [`Trace::in_frontier`]
     /// / [`Trace::frontier`]. Keeping only the per-root maps avoids a frontier/per-root desync (which
@@ -118,6 +140,8 @@ pub struct Trace {
     /// Concrete DataFlow hop payloads for parent entries whose relation is
     /// `DataFlow`; other relations remain explicit conservative bridges.
     pub data_flow_hops: BTreeMap<(NodeIndex, NodeIndex), EvidenceHop>,
+    /// Target-specific Go interface return notes, keyed by the graph hop.
+    pub go_return_hops: BTreeMap<(NodeIndex, NodeIndex), String>,
     /// Distinct refused-hop records per root. Parallel hops may retain different reasons
     /// or diagnostics. Warning emission deduplicates separately.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -125,10 +149,30 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
-    /// What the second stage added, with the routes of its nodes. Of the maps above only
-    /// `frontier_by_root` and `data_flow_hops` hold anything for it; every other entry is the one
-    /// the walk without the cross-line hops of wrapped assignments has.
+    /// What wrapped assignments and Go interface returns added, with their routes. Of the maps above only
+    /// `frontier_by_root`, `data_flow_hops`, and the Go return evidence include the added routes.
     pub added: super::trace_feeds::AddedReach,
+}
+
+impl std::fmt::Debug for Trace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("Trace");
+        debug
+            .field("frontier_by_root", &self.frontier_by_root)
+            .field("parents_by_root", &self.parents_by_root)
+            .field("data_flow_hops", &self.data_flow_hops)
+            .field("boundary", &self.boundary)
+            .field("cuts", &self.cuts)
+            .field("degraded", &self.degraded)
+            .field("warnings", &self.warnings)
+            .field("ordering_warnings", &self.ordering_warnings)
+            .field("added", &self.added);
+        // Keep legacy traces byte-identical when the Go return rule contributed no evidence.
+        if !self.go_return_hops.is_empty() {
+            debug.field("go_return_hops", &self.go_return_hops);
+        }
+        debug.finish()
+    }
 }
 
 impl Trace {
@@ -304,9 +348,10 @@ impl CodePropertyGraph {
             };
             let no_exclusions: ExcludedHops = &|_, _, _| false;
             for root in roots {
-                walk_root!(
+                walk_and_add_go_returns!(
                     self,
                     framed,
+                    true,
                     &mut trace,
                     root,
                     file,
@@ -344,7 +389,14 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, &|_, _, _| false, return_flow_mode, "primary")
+        self.taint_trace_nodes_impl(
+            roots,
+            order,
+            &|_, _, _| false,
+            return_flow_mode,
+            "primary",
+            true,
+        )
     }
 
     /// P14 fix-wave BLOCKER fix: like [`Self::taint_trace_nodes`], but every hop `(from, to)` in
@@ -385,16 +437,17 @@ impl CodePropertyGraph {
         excluded: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
     ) -> Trace {
-        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass")
+        self.taint_trace_nodes_impl(roots, order, excluded, return_flow_mode, "bypass", true)
     }
 
-    fn taint_trace_nodes_impl(
+    pub(super) fn taint_trace_nodes_impl(
         &self,
         roots: &[NodeIndex],
         order: Option<&dyn SameLineOrderView>,
         excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         walk: &'static str,
+        add_go_returns: bool,
     ) -> Trace {
         super::trace_proofs::check_walk_proofs();
         let framed = Self::walk_proof_frames(return_flow_mode);
@@ -452,9 +505,10 @@ impl CodePropertyGraph {
             };
 
             for root in selected_roots {
-                walk_root!(
+                walk_and_add_go_returns!(
                     self,
                     framed,
+                    add_go_returns,
                     &mut trace,
                     root,
                     &file,
@@ -531,19 +585,24 @@ impl CodePropertyGraph {
     }
 
     pub(crate) fn node_file_fn(&self, idx: NodeIndex) -> Option<(String, String, usize)> {
+        let (file, function, line) = self.node_owner(idx)?;
+        Some((file.to_owned(), function.to_owned(), line))
+    }
+
+    pub(super) fn node_owner(&self, idx: NodeIndex) -> Option<(&str, &str, usize)> {
         match &self.graph[idx] {
             CpgNode::Variable {
                 file,
                 function,
                 function_start_line,
                 ..
-            } => Some((file.clone(), function.clone(), *function_start_line)),
+            } => Some((file, function, *function_start_line)),
             CpgNode::ReturnValue {
                 file,
                 function,
                 function_start_line,
                 ..
-            } => Some((file.clone(), function.clone(), *function_start_line)),
+            } => Some((file, function, *function_start_line)),
             _ => None,
         }
     }
@@ -585,6 +644,8 @@ impl CodePropertyGraph {
 
     /// Tier-1 opt-in adapter: preserve the existing FlowPath fan shape while
     /// sourcing reachability from the same mode-aware trace walker as Tier-2.
+    /// Follows singleton returns. The additional Go interface returns require parsed
+    /// files to certify the call and its return operands, which this entry point lacks.
     pub fn taint_forward_cfg_with_return_flow(
         &self,
         sources: &[(String, usize)],
@@ -592,6 +653,8 @@ impl CodePropertyGraph {
         self.taint_forward_cfg_with_return_flow_labeled(sources).0
     }
 
+    /// The labeled form of [Self::taint_forward_cfg_with_return_flow], with the same
+    /// parsed-file requirement for Go interface returns.
     pub fn taint_forward_cfg_with_return_flow_labeled(
         &self,
         sources: &[(String, usize)],
@@ -625,6 +688,7 @@ impl CodePropertyGraph {
         let trace = self.taint_trace_lines(sources, ReturnFlowMode::On, policy, site_view);
         let mut paths = Vec::new();
         let mut evidence = BTreeMap::new();
+        let mut go_returns = BTreeMap::<_, Vec<_>>::new();
         for (root, frontier) in &trace.frontier_by_root {
             let Some(source) = self.to_var_location(*root) else {
                 continue;
@@ -632,7 +696,15 @@ impl CodePropertyGraph {
             let mut targets: Vec<_> = frontier
                 .iter()
                 .filter(|&&node| node != *root)
-                .filter_map(|&node| self.to_var_location(node).map(|location| (location, node)))
+                .filter_map(|&node| {
+                    let location = self.to_var_location(node)?;
+                    if trace.added.go_return(*root, node).is_some() {
+                        go_returns.entry(*root).or_default().push((location, node));
+                        None
+                    } else {
+                        Some((location, node))
+                    }
+                })
                 .collect();
             // Of two nodes at one location, the one the walk reached in its first stage stands.
             targets.sort_by_key(|(at, node)| (at.clone(), trace.added.contains(*root, *node)));
@@ -656,6 +728,33 @@ impl CodePropertyGraph {
                     .collect(),
                 cleansed_for: BTreeSet::new(),
             });
+        }
+        // A Go return can share a legacy location key with an ordinary or wrapped witness.
+        // Finish collecting main's paths first so the new witness cannot overwrite that key.
+        for (root, mut targets) in go_returns {
+            let source = self.to_var_location(root).expect("walk root location");
+            targets.sort_by(|left, right| left.0.cmp(&right.0));
+            let edges: Vec<_> = targets
+                .into_iter()
+                .filter_map(|(to, node)| {
+                    let entry = evidence.entry((source.clone(), to.clone()));
+                    if let std::collections::btree_map::Entry::Vacant(entry) = entry {
+                        entry.insert(EvidencePath::from_trace(&trace, root, node));
+                        Some(crate::data_flow::FlowEdge {
+                            from: source.clone(),
+                            to,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !edges.is_empty() {
+                paths.push(crate::data_flow::FlowPath {
+                    edges,
+                    cleansed_for: BTreeSet::new(),
+                });
+            }
         }
         (paths, evidence)
     }
