@@ -81,8 +81,7 @@ pub(in crate::cpg) fn return_flow_certificate(
         })
     };
     if let Some((call, targets)) = cpg.go_return_sites.result_binding(to) {
-        // A whole RHS has only one assigned call for this exact receiver Def. The build
-        // already checked the source origin, whole RHS and binding of that call.
+        // The build retained the source call for this exact receiver definition.
         let target = targets
             .iter()
             .find(|target| matches_owner(target, &callee_owner))
@@ -90,7 +89,6 @@ pub(in crate::cpg) fn return_flow_certificate(
         source_call_at(caller, call.span).ok_or("no_site")?;
         let assignment = caller
             .assignment_for_exact_call(call.span.0, call.span.1)
-            .filter(|assignment| call.span == (assignment.rhs_start_byte, assignment.rhs_end_byte))
             .ok_or("no_site")?;
         let slot = receiver_slot(&assignment).ok_or("no_site")?;
         let cert = certify(call.span, target, slot, assignment.lvalues.len()).ok_or("no_site")?;

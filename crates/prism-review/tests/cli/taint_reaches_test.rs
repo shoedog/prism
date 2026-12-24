@@ -100,6 +100,15 @@ fn go_multi_return_frontier_marks_distinct_lines() {
         let control = go_return_frontier(dir.path(), "app.go:12", format);
         assert!(!control.contains("frontier lines include"), "{control}");
     }
+
+    let one_line = GO_MULTI_RETURN.replace(
+        "cmd := i.M()\n    exec.Command(cmd)",
+        "cmd := i.M(); exec.Command(cmd)",
+    );
+    std::fs::write(dir.path().join("app.go"), one_line).unwrap();
+    let out = go_return_frontier(dir.path(), "app.go:7", "json");
+    assert_eq!(out.matches("Go: recorded paths to 1 frontier line include a return from one of several possible methods").count(), 1, "{out}");
+    assert!(!out.contains("frontier lines include"), "{out}");
 }
 
 fn go_return_frontier(repo: &std::path::Path, seed: &str, format: &str) -> String {
@@ -218,6 +227,108 @@ fn go_multi_return_partial_names_the_method_and_reason() {
         !caller_only.contains("! "),
         "visiting the assignment alone reported an omission: {caller_only}"
     );
+}
+
+#[test]
+fn go_multi_return_nav_does_not_repeat_a_crossing_limit_as_a_boundary() {
+    let source = r#"package p
+type I interface { M() string }
+type A struct{}
+type B struct{}
+func origin() string {
+    seed := "one"
+    return seed
+}
+func relay() string {
+    value := origin()
+    return value
+}
+func (A) M() string {
+    value := relay()
+    return value
+}
+func (B) M() string { return "safe" }
+func run(i I) {
+    result := i.M()
+    _ = result
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    for receiver in ["I", "A"] {
+        std::fs::write(
+            dir.path().join("app.go"),
+            source.replace("run(i I)", &format!("run(i {receiver})")),
+        )
+        .unwrap();
+        let out = go_return_frontier(dir.path(), "app.go:6", "text");
+        let omission = "Go: returns from 1 call were left out because Prism reached its limit on steps between functions, first at app.go:19 (M)";
+        let boundary = "taint reached a cross-function boundary at result";
+        assert_eq!(
+            out.matches(omission).count(),
+            usize::from(receiver == "I"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches(boundary).count(),
+            usize::from(receiver == "A"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn go_multi_return_nav_witness_names_empty_and_wrong_arity_alternatives() {
+    let original = "return \"true\"";
+    for (body, expected) in [
+        (original, None),
+        ("panic(\"stopped\")", Some("no return statement found")),
+        (
+            "return \"true\", nil",
+            Some("number of returned values could not be matched to the assignment"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = GO_MULTI_RETURN.replace(original, body);
+        std::fs::write(dir.path().join("app.go"), source).unwrap();
+        let out = crate::prism_bin()
+            .unwrap()
+            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+            .arg(dir.path())
+            .args([
+                "--source",
+                "app.go:7",
+                "--sink",
+                "app.go:13",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let evidence: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(evidence["reasoning"]["reachability"], "Reached", "{body}");
+        let warnings = evidence["warnings"].as_array().unwrap();
+        assert!(
+            warnings.iter().any(|warning| warning["message"]
+                .as_str()
+                .unwrap()
+                .contains("Go interface return via `A.M`")),
+            "{body}"
+        );
+        let omissions: Vec<_> = warnings
+            .iter()
+            .filter(|warning| warning["kind"] == "SkippedPath")
+            .map(|warning| warning["message"].as_str().unwrap())
+            .collect();
+        let expected: Vec<_> = expected.into_iter().map(|reason| format!(
+            "Go: at 1 call some of the possible methods return their value in a form that prism does not follow, first at app.go:12 (B.M: {reason})"
+        )).collect();
+        assert_eq!(omissions, expected, "{body}");
+    }
 }
 
 #[test]

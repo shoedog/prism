@@ -1,12 +1,12 @@
 //! Immutable caller-file work; collection order is also serial emission order.
 use super::*;
 use crate::ast::PathSpan;
-use crate::cpg::go_returns::whole_rhs;
+use crate::cpg::go_returns::tracked_site;
 use crate::resolution::ResolvedCallee;
 use rayon::prelude::*;
 
 pub(super) struct SiteFacts<'a> {
-    pub(super) lvalues: Vec<PathSpan>,
+    pub(super) lvalues: Option<Vec<PathSpan>>,
     pub(super) resolved: Vec<ResolvedCallee<'a>>,
     pub(super) rhs_uses: Vec<NodeIndex>,
 }
@@ -57,21 +57,19 @@ pub(super) fn collect<'a>(
                         };
                         for site in sites {
                             let Some(parsed) = parsed else { break };
-                            let Some(assignment) =
-                                parsed.assignment_for_exact_call(site.start_byte, site.end_byte)
-                            else {
-                                continue;
-                            };
-                            let outcome = resolver.resolve_call_site_full(site);
-                            if parsed.language == crate::languages::Language::Go
-                                && outcome.resolved.len() > 1
-                                && outcome
-                                    .resolved
-                                    .iter()
-                                    .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch)
-                                && whole_rhs(site, &assignment)
+                            let assignment =
+                                parsed.assignment_for_exact_call(site.start_byte, site.end_byte);
+                            if assignment.is_none()
+                                && (parsed.language != crate::languages::Language::Go
+                                    || site.origin != crate::call_graph::CallSiteOrigin::Source)
                             {
+                                continue;
+                            }
+                            let outcome = resolver.resolve_call_site_full(site);
+                            if let Some(site) = tracked_site(parsed, site, &outcome.resolved) {
                                 metadata.interface.insert(facts.len(), site);
+                            } else if assignment.is_none() {
+                                continue;
                             }
                             if let Some(traced) = metadata.traced.as_mut() {
                                 traced.push(site);
@@ -80,12 +78,13 @@ pub(super) fn collect<'a>(
                             // singleton exact callee and simple LHS. Keep that gate so
                             // unresolved calls never trigger semantic-use walks.
                             let rhs_uses = if singleton_exact(&outcome).is_some()
-                                && !assignment.lvalues.is_empty()
-                                && assignment
-                                    .lvalues
-                                    .iter()
-                                    .all(|lhs| lhs.path.fields.is_empty())
-                            {
+                                && assignment.as_ref().is_some_and(|assignment| {
+                                    !assignment.lvalues.is_empty()
+                                        && assignment
+                                            .lvalues
+                                            .iter()
+                                            .all(|lhs| lhs.path.fields.is_empty())
+                                }) {
                                 uses.within_certificate(
                                     caller,
                                     site.start_byte,
@@ -96,7 +95,7 @@ pub(super) fn collect<'a>(
                                 Vec::new()
                             };
                             facts.push(SiteFacts {
-                                lvalues: assignment.lvalues,
+                                lvalues: assignment.map(|assignment| assignment.lvalues),
                                 resolved: outcome.resolved,
                                 rhs_uses,
                             });

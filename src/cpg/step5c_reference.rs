@@ -1,6 +1,8 @@
 //! Serial return-flow reference, retaining both full-graph scans.
 use super::*;
-use crate::cpg::go_returns::{whole_rhs, Coverage, GoReturnSites, PartialReason, ReturnPool};
+use crate::cpg::go_returns::{
+    tracked_site, Coverage, GapKind, GoReturnSites, PartialReason, ReturnPool,
+};
 use std::cell::Cell;
 
 thread_local! { static REFERENCE: Cell<bool> = const { Cell::new(false) }; }
@@ -40,31 +42,37 @@ impl CodePropertyGraph {
                 continue;
             };
             for site in sites {
-                let Some(assignment) =
-                    caller_parsed.assignment_for_exact_call(site.start_byte, site.end_byte)
-                else {
+                let assignment =
+                    caller_parsed.assignment_for_exact_call(site.start_byte, site.end_byte);
+                if assignment.is_none()
+                    && (caller_parsed.language != crate::languages::Language::Go
+                        || site.origin != crate::call_graph::CallSiteOrigin::Source)
+                {
                     continue;
-                };
+                }
 
                 let outcome = cg.resolve_call_site_binding(site);
-                let (callees, multi) = match ReturnPool::classify(
-                    caller_parsed,
-                    whole_rhs(site, &assignment).then_some(site),
-                    &outcome.resolved,
-                ) {
-                    ReturnPool::Single(target) => (vec![target], false),
-                    ReturnPool::Interface(targets) => (targets, true),
-                    ReturnPool::Skipped(reason) => {
-                        if let Some(gap) = reason.record(&mut stats) {
-                            go_sites.record_gap(
-                                site,
-                                gap,
-                                outcome.resolved.iter().map(|entry| entry.target),
-                            );
-                        }
-                        continue;
+                let interface_site = tracked_site(caller_parsed, site, &outcome.resolved);
+                let mut record_gap =
+                    |gap| go_sites.record_site_gap(interface_site, gap, &outcome.resolved);
+                let Some(assignment) = assignment else {
+                    if interface_site.is_some() {
+                        stats.return_flow_skipped_multi += 1;
+                        record_gap(GapKind::UnsupportedAssignment);
                     }
+                    continue;
                 };
+                let (callees, multi) =
+                    match ReturnPool::classify(caller_parsed, interface_site, &outcome.resolved) {
+                        ReturnPool::Single(target) => (vec![target], false),
+                        ReturnPool::Interface(targets) => (targets, true),
+                        ReturnPool::Skipped(reason) => {
+                            if let Some(gap) = reason.record(&mut stats) {
+                                record_gap(gap);
+                            }
+                            continue;
+                        }
+                    };
 
                 if assignment.lvalues.is_empty()
                     || assignment
@@ -73,6 +81,7 @@ impl CodePropertyGraph {
                         .any(|lhs| !lhs.path.fields.is_empty())
                 {
                     stats.return_flow_skipped_non_simple_lhs += 1;
+                    record_gap(GapKind::UnsupportedDestination);
                     continue;
                 }
 
@@ -128,10 +137,12 @@ impl CodePropertyGraph {
                     .collect();
                     if missing {
                         stats.return_flow_skipped_non_simple_lhs += 1;
+                        record_gap(GapKind::UnsupportedDestination);
                         break;
                     }
                     if targets.iter().all(|slot| slot.is_none()) {
                         stats.return_flow_skipped_blank_lhs += 1;
+                        record_gap(GapKind::DiscardedResults);
                         break;
                     }
 

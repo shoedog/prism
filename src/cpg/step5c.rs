@@ -1,6 +1,6 @@
 //! Return flow: owner-local read selection, with the original serial mutations.
 use super::*;
-use crate::cpg::go_returns::{Coverage, GoReturnSites, PartialReason, ReturnPool};
+use crate::cpg::go_returns::{Coverage, GapKind, GoReturnSites, PartialReason, ReturnPool};
 
 #[cfg(test)]
 #[path = "step5c_blank_tests.rs"]
@@ -58,6 +58,13 @@ impl CodePropertyGraph {
                 } = facts;
                 let caller = &files[&caller_id.file];
                 let interface_site = metadata.interface.get(&index).copied();
+                let mut record_gap =
+                    |gap| go_sites.record_site_gap(interface_site, gap, &candidates);
+                let Some(lvalues) = lvalues else {
+                    stats.return_flow_skipped_multi += 1;
+                    record_gap(GapKind::UnsupportedAssignment);
+                    continue;
+                };
                 let singleton;
                 let interface;
                 let (targets, multi) =
@@ -71,14 +78,8 @@ impl CodePropertyGraph {
                             (interface.as_slice(), true)
                         }
                         ReturnPool::Skipped(reason) => {
-                            if let (Some(gap), Some(site)) =
-                                (reason.record(&mut stats), interface_site)
-                            {
-                                go_sites.record_gap(
-                                    site,
-                                    gap,
-                                    candidates.iter().map(|entry| entry.target),
-                                );
+                            if let Some(gap) = reason.record(&mut stats) {
+                                record_gap(gap);
                             }
                             continue;
                         }
@@ -86,6 +87,7 @@ impl CodePropertyGraph {
 
                 if lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty()) {
                     stats.return_flow_skipped_non_simple_lhs += 1;
+                    record_gap(GapKind::UnsupportedDestination);
                     continue;
                 }
 
@@ -140,10 +142,12 @@ impl CodePropertyGraph {
                     .collect();
                     if missing {
                         stats.return_flow_skipped_non_simple_lhs += 1;
+                        record_gap(GapKind::UnsupportedDestination);
                         break;
                     }
                     if targets.iter().all(|slot| slot.is_none()) {
                         stats.return_flow_skipped_blank_lhs += 1;
+                        record_gap(GapKind::DiscardedResults);
                         break;
                     }
 

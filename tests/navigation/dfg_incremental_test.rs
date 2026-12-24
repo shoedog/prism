@@ -109,6 +109,88 @@ fn go_multi_return_cache_five_six_five() {
     }
 }
 
+#[test]
+fn go_multi_return_cache_parallel_call_positions() {
+    let caller = "package p\ntype I interface { M() string; N() string }\nfunc run(i I) string {\n  first, second := i.M(), i.N()\n  return first + second\n}\n";
+    let methods = "package p\ntype A struct{}\ntype B struct{}\nfunc (A) M() string {\n v := \"first\"\n return v\n}\nfunc (B) M() string {\n v := \"alternate\"\n return v\n}\nfunc (A) N() string {\n v := \"second\"\n return v\n}\nfunc (B) N() string {\n v := \"other\"\n return v\n}\n";
+    let parse = |path, src| ParsedFile::parse(path, src, Language::Go).unwrap();
+    let mut files = BTreeMap::from([
+        ("caller.go".to_owned(), parse("caller.go", caller)),
+        ("methods.go".to_owned(), parse("methods.go", methods)),
+    ]);
+    let hashes = |files: &BTreeMap<String, ParsedFile>| {
+        compute_file_hashes(
+            &files
+                .iter()
+                .map(|(p, f)| (p.clone(), f.source.clone()))
+                .collect(),
+        )
+    };
+    let cache = TempDir::new().unwrap();
+    let before = hashes(&files);
+    assert!(matches!(
+        load_cache(&before, false, cache.path()),
+        CacheResult::Miss
+    ));
+    let cold = CodePropertyGraph::build(&files);
+    save_cache(&cold, &before, false, cache.path()).unwrap();
+    let CacheResult::Hit(full) = load_cache(&before, false, cache.path()) else {
+        panic!("expected full cache hit");
+    };
+    let shifted = methods.replace("type A", "\ntype A");
+    files.insert("methods.go".to_owned(), parse("methods.go", &shifted));
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes(&files), false, cache.path())
+    else {
+        panic!("expected partial cache hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from(["methods.go".to_owned()]));
+    let partial = CodePropertyGraph::build_incremental(
+        cached_call_graph,
+        cached_dfg,
+        &changed_files,
+        &files,
+        None,
+    );
+    for (kind, graph, source) in [
+        ("cold", cold, methods),
+        ("full", full, methods),
+        ("partial", partial, shifted.as_str()),
+    ] {
+        assert_eq!(
+            graph.return_flow_stats.return_flow_edges, 4,
+            "{kind}: return edge count"
+        );
+        let mut syntax = files.clone();
+        syntax.insert("methods.go".to_owned(), parse("methods.go", source));
+        let view = prism::reasoning::order::AstOrderView::new(&graph, &syntax);
+        let results = ["first", "second"].map(|name| graph.nodes_at("caller.go", 4).into_iter().find(|&node| matches!(graph.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Def, path, .. } if path.base == name)).unwrap());
+        for (i, line) in [6, 10, 14, 18].into_iter().enumerate() {
+            let line = line + usize::from(kind == "partial");
+            let seed = graph
+                .nodes_at("methods.go", line)
+                .into_iter()
+                .find(|&node| matches!(graph.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Use, path, .. } if path.base == "v"))
+                .unwrap();
+            let trace = graph.taint_trace_nodes_with_mode(
+                &[seed],
+                Some(&view),
+                prism::cpg::ReturnFlowMode::On,
+            );
+            assert_eq!(
+                trace.parents_by_root.get(&(seed, results[i / 2])),
+                Some(&(seed, prism::cpg::Relation::ReturnFlow)),
+                "{kind}: no return from method on line {line}"
+            );
+            assert!(!trace.frontier_by_root[&seed].contains(&results[1 - i / 2]));
+            assert!(trace.warnings.is_empty(), "{kind}: {:?}", trace.warnings);
+        }
+    }
+}
+
 fn transitions(mut files: BTreeMap<String, ParsedFile>) {
     assert!(files.len() > 1);
     let paths: Vec<_> = files.keys().cloned().collect();

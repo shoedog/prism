@@ -110,15 +110,36 @@ fn generated_complete_identity() {
 
 #[test]
 fn go_multi_return_serial_reference() {
-    // A returns x directly. B adds a suffix before returning it to result.
+    // A returns x directly. B adds a suffix. A nested M has no assigned slot.
     let files = callee_cases::parsed("go", Language::Go,
-        "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x + \" suffix\" }\nfunc run(i I, x string) string {\n result := i.M(x)\n return result\n}\n");
+        "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x + \" suffix\" }\nfunc run(i I, x string) string {\n result, other := i.M(x), i.M(i.M(x))\n return result + other\n}\n");
     let graph = compare(&files);
     assert_eq!(
-        graph.return_flow_stats.return_flow_edges, 2,
+        graph.return_flow_stats.return_flow_edges, 4,
         "serial and parallel must emit both possible returns"
     );
     assert_eq!(graph.return_flow_stats.return_input_edges, 1);
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 1);
+}
+
+#[test]
+fn go_multi_return_serial_reference_keeps_the_supported_tuple() {
+    let source = "package p\ntype I interface { M(string) (string, error) }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) (string, error) { return x, nil }\nfunc (B) M(x string) (string, error) { VALUE }\nfunc pair(x string) (string, error) { return x, nil }\nfunc run(i I, x string) string {\n result, _ := i.M(x)\n return result\n}\n";
+    for (body, forwarded, arity) in [
+        ("return x, nil", 0, 0),
+        ("return pair(x)", 1, 0),
+        ("return x", 0, 1),
+    ] {
+        let files = callee_cases::parsed("go", Language::Go, &source.replace("VALUE", body));
+        let stats = compare(&files).return_flow_stats;
+        assert_eq!(stats.return_flow_edges, 2 - forwarded - arity, "{body}");
+        assert_eq!(stats.return_flow_go_partial, forwarded + arity, "{body}");
+        assert_eq!(
+            stats.return_flow_skipped_forwarded_return, forwarded,
+            "{body}"
+        );
+        assert_eq!(stats.return_flow_skipped_arity_mismatch, arity, "{body}");
+    }
 }
 
 #[test]

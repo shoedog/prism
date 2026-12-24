@@ -32,6 +32,10 @@ pub(in crate::cpg) enum GapKind {
     WalkRetried,
     ReturnUnmatched,
     CrossingLimit,
+    UnsupportedAssignment,
+    UnsupportedDestination,
+    DiscardedResults,
+    UnsupportedCall,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -50,7 +54,7 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
     use std::collections::BTreeMap;
 
     // Deduplicate physical calls per reason across roots, stages and bypass walks.
-    let mut groups: [BTreeMap<&GoCall, &GapKind>; 7] = Default::default();
+    let mut groups: [BTreeMap<&GoCall, &GapKind>; 11] = Default::default();
     for gap in gaps {
         let index = match gap.kind {
             GapKind::TargetLimit(_) => 0,
@@ -60,6 +64,10 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
             GapKind::WalkRetried => 4,
             GapKind::ReturnUnmatched => 5,
             GapKind::CrossingLimit => 6,
+            GapKind::UnsupportedAssignment => 7,
+            GapKind::UnsupportedDestination => 8,
+            GapKind::DiscardedResults => 9,
+            GapKind::UnsupportedCall => 10,
         };
         groups[index].entry(&gap.call).or_insert(&gap.kind);
     }
@@ -87,6 +95,10 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
             GapKind::WalkRetried => skipped("Prism retried with a simpler analysis after finding conflicting paths"),
             GapKind::ReturnUnmatched => skipped("Prism could not match the returned value to its call"),
             GapKind::CrossingLimit => skipped("Prism reached its limit on steps between functions"),
+            GapKind::UnsupportedAssignment => skipped("the call does not supply an entire assigned value"),
+            GapKind::UnsupportedDestination => skipped("Prism could not match the assigned value to a simple variable"),
+            GapKind::DiscardedResults => skipped("the assignment discards every result"),
+            GapKind::UnsupportedCall => skipped("Prism could not match the call to valid Go syntax"),
         })
     }).collect()
 }

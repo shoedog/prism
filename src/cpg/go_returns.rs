@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use petgraph::graph::NodeIndex;
 
 use super::{CodePropertyGraph, CpgNode, ReturnFlowStats, SameLineOrderView, VarAccess};
-use crate::ast::{AssignmentCallInfo, ParsedFile};
+use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
@@ -41,8 +41,18 @@ pub(super) fn source_call_at(
     .then_some(call)
 }
 
-pub(super) fn whole_rhs(site: &CallSite, assignment: &AssignmentCallInfo) -> bool {
-    (assignment.rhs_start_byte, assignment.rhs_end_byte) == (site.start_byte, site.end_byte)
+pub(super) fn tracked_site<'a>(
+    parsed: &ParsedFile,
+    site: &'a CallSite,
+    candidates: &[ResolvedCallee<'_>],
+) -> Option<&'a CallSite> {
+    (parsed.language == Language::Go
+        && site.origin == CallSiteOrigin::Source
+        && candidates.len() > 1
+        && candidates
+            .iter()
+            .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch))
+    .then_some(site)
 }
 
 pub(super) enum ReturnPool<'a> {
@@ -57,6 +67,7 @@ pub(super) enum Skipped {
     Multi,
     Mixed(Option<usize>),
     GoTargetLimit(usize),
+    UnsupportedCall,
 }
 
 impl Skipped {
@@ -71,6 +82,10 @@ impl Skipped {
             Self::GoTargetLimit(count) => {
                 stats.return_flow_skipped_go_target_limit += 1;
                 return Some(GapKind::TargetLimit(count));
+            }
+            Self::UnsupportedCall => {
+                stats.return_flow_skipped_multi += 1;
+                return Some(GapKind::UnsupportedCall);
             }
         }
         None
@@ -91,15 +106,10 @@ impl<'a> ReturnPool<'a> {
         }
         let has_exact = candidates.iter().any(|entry| entry.confidence == Exact);
         let mixed = has_exact && candidates.iter().any(|entry| entry.confidence == NameOnly);
-        if candidates.len() > 1
-            && parsed.language == Language::Go
-            && candidates
-                .iter()
-                .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch)
-            && interface_site
-                .and_then(|site| source_call(parsed, site))
-                .is_some()
-        {
+        if let Some(site) = interface_site.and_then(|site| tracked_site(parsed, site, candidates)) {
+            if source_call(parsed, site).is_none() {
+                return Self::Skipped(Skipped::UnsupportedCall);
+            }
             let mut seen = BTreeSet::new();
             let targets: Vec<_> = candidates
                 .iter()
@@ -108,17 +118,15 @@ impl<'a> ReturnPool<'a> {
             let dispatch_only = candidates
                 .iter()
                 .all(|entry| entry.kind == ResolutionKind::InterfaceDispatch);
-            if mixed || !dispatch_only {
+            if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed(Some(targets.len())));
             }
-            if has_exact {
-                match targets.len() {
-                    2..=MAX_GO_INTERFACE_RETURN_TARGETS => return Self::Interface(targets),
-                    count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
-                        return Self::Skipped(Skipped::GoTargetLimit(count))
-                    }
-                    _ => {}
+            match targets.len() {
+                2..=MAX_GO_INTERFACE_RETURN_TARGETS => return Self::Interface(targets),
+                count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
+                    return Self::Skipped(Skipped::GoTargetLimit(count))
                 }
+                _ => {}
             }
         }
         Self::Skipped(if mixed {
@@ -244,6 +252,17 @@ impl GoReturnSites {
             if indices.last() != Some(&index) {
                 indices.push(index);
             }
+        }
+    }
+
+    pub(super) fn record_site_gap(
+        &mut self,
+        site: Option<&CallSite>,
+        kind: GapKind,
+        candidates: &[ResolvedCallee<'_>],
+    ) {
+        if let Some(site) = site {
+            self.record_gap(site, kind, candidates.iter().map(|entry| entry.target));
         }
     }
 
