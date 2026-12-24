@@ -127,7 +127,7 @@ func Walk(n node) {{
     let typed: Vec<_> = interfaces
         .into_iter()
         .map(|clause| (clause, edges_of(clause)))
-        .filter(|(_, edges)| edges.iter().any(|edge| edge.ends_with(" exact")))
+        .filter(|(_, edges)| !edges.is_empty())
         .collect();
     assert!(typed.is_empty(), "{typed:#?}");
     assert_eq!(edges_of("*Page"), ["app/app.go:13 exact"]);
@@ -494,8 +494,145 @@ func Read(f FS, n Named) {
 var _ = Own{}
 ";
 
-/// `error` has no declaration in the repository, and `Info` implements it: a clause that lists
-/// it gives no type either.
+const KINDS_KIT: &str = "package kit
+
+type Info struct{}
+
+func (i *Info) Close() error { return nil }
+
+type Closer interface{ Close() error }
+
+type Wide struct{ Info }
+";
+
+const SIZE_LINUX: &str = "package kit
+
+func (i *Info) Size() int { return 1 }
+";
+
+const SIZE_OTHER: &str = "//go:build !linux
+
+package kit
+
+func (i *Info) Size() int { return 2 }
+";
+
+const DOT: &str = "package dot
+
+import \"example.test/r/kit\"
+
+type Dot struct{ kit.Info }
+";
+
+const PLAT_LINUX: &str = "package app
+
+import \"example.test/r/kit\"
+
+type Plat struct{ kit.Info }
+";
+
+const PLAT_OTHER: &str = "//go:build !linux
+
+package app
+
+import \"example.test/r/kit\"
+
+type Plat struct{ kit.Info }
+";
+
+/// The edges of `nn.<call>()` in a clause that lists `clause`. `kit.Info` alone declares the
+/// methods.
+fn clause_edges(clause: &str, call: &str) -> Vec<String> {
+    let app = format!(
+        "package app
+
+import (
+	\"os\"
+
+	. \"example.test/r/dot\"
+	\"example.test/r/kit\"
+)
+
+type Page struct{{ kit.Info }}
+type Box[T any] struct{{ kit.Info }}
+type Closer interface{{ Close() error }}
+type Alias = Closer
+type Defined Closer
+type Both interface{{ Closer; error }}
+type File = os.File
+type Same = kit.Info
+
+var _ Dot
+
+func Walk[P Closer](n any) {{
+	type Near struct{{ kit.Info }}
+	switch nn := n.(type) {{
+	case {clause}:
+		nn.{call}()
+	}}
+}}
+"
+    );
+    let files = [
+        GO_MOD,
+        ("kit/kit.go", KINDS_KIT),
+        ("kit/size_linux.go", SIZE_LINUX),
+        ("kit/size_other.go", SIZE_OTHER),
+        ("dot/dot.go", DOT),
+        ("app/plat_linux.go", PLAT_LINUX),
+        ("app/plat_other.go", PLAT_OTHER),
+        ("app/app.go", &app),
+    ];
+    found(&files, &format!("nn.{call}"))
+}
+
+/// One clause per kind of type that is not proved to be a concrete type of the repository, and one
+/// of a type whose method is not found. Each keeps the whole answer of a name without a type: the
+/// one method of the name, as a guess.
+#[test]
+fn a_clause_of_any_other_type_leaves_the_name_without_one() {
+    let kinds = [
+        ("an interface", "Closer"),
+        ("an alias of an interface", "Alias"),
+        ("a type defined by an interface", "Defined"),
+        ("an interface with `error` in it", "Both"),
+        ("an interface of another package", "kit.Closer"),
+        ("a written interface", "interface{ Close() error }"),
+        ("a type from outside", "*os.File"),
+        ("an alias of a type from outside", "*File"),
+        ("a generic type", "*Box[int]"),
+        ("a type in parentheses", "(*kit.Info)"),
+        ("a pointer to a type in parentheses", "*(kit.Info)"),
+        ("a dot-imported type", "*Dot"),
+        ("a type of the function", "*Near"),
+        ("a type parameter", "P"),
+        ("a type per platform", "*Plat"),
+        ("a type with a method prism does not find", "*Page"),
+    ];
+    let guess = ["kit/kit.go:5 nameonly"];
+    let misses: Vec<_> = kinds
+        .into_iter()
+        .map(|(kind, clause)| (kind, clause_edges(clause, "Close")))
+        .filter(|(_, edges)| *edges != guess)
+        .collect();
+    assert!(misses.is_empty(), "{misses:#?}");
+    for concrete in ["*kit.Info", "*Same", "*kit.Wide"] {
+        assert_eq!(clause_edges(concrete, "Close"), ["kit/kit.go:5 exact"]);
+    }
+}
+
+/// The type is declared once and its method once per build: which one runs is not known, and both
+/// stay, as guesses (`net/interface_bsd.go`).
+#[test]
+fn a_clause_of_a_type_with_a_method_per_build_keeps_every_one() {
+    let guesses = [
+        "kit/size_linux.go:3 nameonly",
+        "kit/size_other.go:5 nameonly",
+    ];
+    assert_eq!(clause_edges("*kit.Info", "Size"), guesses);
+}
+
+/// `error` has no declaration in the repository, and `Info` implements it.
 #[test]
 fn a_clause_that_lists_error_gives_no_type() {
     let app = |clause: &str| {
@@ -505,6 +642,8 @@ fn a_clause_that_lists_error_gives_no_type() {
 type Info struct{{}}
 
 func (i *Info) Error() string {{ return \"\" }}
+
+type Fault = error
 
 func Walk(n any) {{
 	switch nn := n.(type) {{
@@ -517,6 +656,7 @@ func Walk(n any) {{
     };
     let edges_of = |clause: &str| found(&[GO_MOD, ("app/app.go", &app(clause))], "nn.Error");
     assert_eq!(edges_of("error"), ["app/app.go:5 nameonly"]);
+    assert_eq!(edges_of("Fault"), ["app/app.go:5 nameonly"]);
     assert_eq!(edges_of("*Info"), ["app/app.go:5 exact"]);
 }
 

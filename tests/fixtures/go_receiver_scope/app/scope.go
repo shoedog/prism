@@ -427,8 +427,6 @@ func switchOneType(v any) {
 		x.M() // open B
 	case interface{ M() int }:
 		x.M() // open I
-	case alias:
-		x.M() // open B
 	case defined:
 		x.M() // open B
 	case *kit.A, *kit.Host:
@@ -439,6 +437,13 @@ func switchOneType(v any) {
 		}
 	}
 	x.M() // want A
+}
+
+func switchAnAlias(v any) {
+	switch x := v.(type) {
+	case alias:
+		x.M() // open B
+	}
 }
 
 func switchOfOneType(v any) {
