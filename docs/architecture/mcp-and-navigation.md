@@ -18,8 +18,8 @@ output and must never overwrite an existing file.
 
 ### MCP Adapter
 
-> **User-facing install/usage guide:** [`docs/MCP.md`](docs/MCP.md) — `claude mcp add` / Codex / Kiro
-> wiring, cache warming, the gotchas, and the bundled agent **skills** in [`skills/`](skills/)
+> **User-facing install/usage guide:** [`docs/MCP.md`](../MCP.md) — `claude mcp add` / Codex / Kiro
+> wiring, cache warming, the gotchas, and the bundled agent **skills** in [`skills/`](../../skills/)
 > (`prism-code-navigation`, `prism-code-slicing`). This section is the architecture notes.
 
 `prism-mcp` is a local stdio MCP server, the `crates/prism-mcp` workspace member (library `prism_mcp`,
@@ -40,10 +40,21 @@ a few MB); `--warm-at-startup` starts the background build at process start; `--
 before answering `initialize`. See `docs/MCP.md`. `--shared` (opt-in, Unix) serves through the
 shared per-repository daemon instead of an index of the process's own (the shim, below).
 
-The server exposes nine tools: seven read-only navigation tools (the six graph/evidence
-queries return Prism `Evidence` JSON; `nav_symbol_spans` returns a dedicated coordinate
-result), one read-only reasoning tool `taint_reaches` (also Evidence), and one
+The server exposes nine tools: seven read-only navigation tools (six graph/evidence queries over
+Prism `Evidence`, and `nav_symbol_spans`, which returns a dedicated coordinate result), one
+read-only reasoning tool `taint_reaches` (returns `Evidence` JSON), and one
 non-destructive local-state-changing tool `refresh_index` (returns a refresh summary).
+
+The six graph/evidence queries take `format`; the other three tools do not. `agent_markdown` is the
+default: `content[0].text` is a Markdown view, and `structuredContent` always carries the canonical
+`Evidence`. `agent_json` is the same view as JSON, with the same `structuredContent`. `canonical_json`
+returns the `Evidence` JSON as the text; `structuredContent` repeats it only with
+`PRISM_MCP_STRUCTURED_CONTENT=always`. Which part a client gives to its model is the client's choice:
+Claude Code 2.1.357 was seen to pass on `structuredContent` and to drop the Markdown (#1165).
+A view shows the largest number of items whose text fits `max_view_bytes` and whose wire form fits the
+result cap (`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the
+search does not assume it). A stale notice is appended to a Markdown view as its last section
+(`freshness.rs`).
 
 - `nav_nodes_at` — evidence for a repository file and 1-indexed line.
 - `nav_symbol_spans` — exact read-only callable coordinates without source text.
@@ -56,7 +67,7 @@ non-destructive local-state-changing tool `refresh_index` (returns a refresh sum
 - `refresh_index` — re-indexes the repo snapshot for this server session.
 
 Build, test, or lint MCP code with `-p prism-mcp` (or `--workspace`); a bare root
-command covers the root package only.
+command covers the default members only, `prism` and `prism-review`.
 
 `Evidence` also has an additive optional `reasoning` field. It is omitted when
 absent so existing navigation and diff-review output remains byte-compatible.

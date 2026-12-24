@@ -290,7 +290,7 @@ copies must be updated or the matrix will under-report coverage. Run
    (`--over N` lists only files above N). New files aim for 600 or fewer. Over 1,000 a
    file should be split along a real responsibility boundary, and a PR that leaves a
    file over 1,000 says why. **2,000 is a hard ceiling: no PR may take a file past it.**
-   Files already over 2,000 (7 today, e.g. `src/call_graph.rs`, `src/resolution.rs`,
+   Files already over 2,000 (e.g. `src/call_graph.rs`, `src/resolution.rs`,
    `src/type_providers/go.rs`) must not grow in a feature PR: small edits are fine, new
    code goes in new modules. Such a file is split in its own move-only PR (no behaviour
    change, reviewed as a pure move) before the work that needs it, never as a side effect
