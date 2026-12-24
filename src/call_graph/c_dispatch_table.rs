@@ -10,6 +10,7 @@ use syntax::{callee, children, declarator, field, Layout, Shape, SubscriptUse, T
 type Span = (usize, usize);
 type Table<'a> = (Node<'a>, Shape, Node<'a>);
 type Calls<'a> = Vec<(Span, Option<&'a str>)>;
+type MacroSafety<'a> = (bool, bool, Option<&'a str>);
 
 #[derive(Default)]
 pub(super) struct DispatchTables<'a> {
@@ -25,7 +26,7 @@ struct Census<'a> {
     nonfunctions: HashSet<&'a str>,
     allowed_declarators: HashSet<usize>,
     refused: HashSet<&'a str>,
-    macros: HashMap<&'a str, (bool, bool)>,
+    macros: HashMap<&'a str, MacroSafety<'a>>,
     arguments: Vec<(&'a str, &'a str, bool)>,
     pointees: HashMap<&'a str, HashSet<&'a str>>,
     types: Types<'a>,
@@ -38,10 +39,10 @@ impl<'a> DispatchTables<'a> {
         }
         let mut census = Census::default();
         census.walk(root, source);
-        for (name, callee, count) in census.arguments {
-            let (reads, counts) = census.macros.get(callee).copied().unwrap_or((true, true));
+        for &(name, callee, count) in &census.arguments {
+            let counts = census.macros.get(callee).is_none_or(|m| m.1);
             if count && (!counts || known.contains(callee) || census.declarations.contains(callee))
-                || !count && !reads
+                || !count && !census.macro_reads(callee)
             {
                 census.refused.insert(name);
             }
@@ -240,10 +241,25 @@ impl<'a> Census<'a> {
         };
         self.macros
             .entry(name)
-            .and_modify(|prior| *prior = (prior.0 && safe.0, prior.1 && safe.1))
+            .and_modify(|prior| {
+                prior.0 &= safe.0 && prior.2 == safe.2;
+                prior.1 &= safe.1;
+            })
             .or_insert(safe);
         self.nonfunctions.insert(name);
         self.refused.insert(name);
+    }
+
+    fn macro_reads(&self, mut callee: &'a str) -> bool {
+        let mut seen = HashSet::new();
+        while let Some(&(reads, _, alias)) = self.macros.get(callee) {
+            if !reads || !seen.insert(callee) {
+                return false;
+            }
+            let Some(next) = alias else { break };
+            callee = next;
+        }
+        true
     }
 
     fn check_use(

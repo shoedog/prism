@@ -754,7 +754,7 @@ fn pr1178_incomplete_initializers_refuse_certification() {
     let known = BTreeSet::from(["h1".to_owned(), "h2".to_owned()]);
     let mut wrong = Vec::new();
     for (row, body, call, certified) in [
-        ("braced nonzero callback", "struct Row { fn_t cb; }; struct Row t[] = {{h1}, {{h2}}};", "t[i].cb(1)", false),
+        ("braced unresolved callback", "void external(int); struct Row { fn_t cb; }; struct Row t[] = {{h1}, {{external}}};", "t[i].cb(1)", false),
         ("compound literal field expression", "fn_t t[] = {h1, (struct {fn_t cb;}){h2}.cb};", "t[i](1)", false),
         ("function spelled but absent from the index", "void external(int); fn_t t[] = {h1, external};", "t[i](1)", false),
         ("designated header-typed callback with an unresolved symbol", "#include \"header.h\"\nvoid external(int); struct Row { callback_t cb; }; struct Row t[] = {{.cb=h1}, {.cb=external}};", "t[i].cb(1)", false),
@@ -795,5 +795,145 @@ fn pr1178_macro_rows() {
         ("space after splice leaves an object-like macro",
          "void read_slot(fn_t);\n#define READ\\\n (read_slot)\nfn_t t[] = {h1}; void run(int i) { READ(t[0]); t[i](1); }",
          &[("t[i](1)", ONE)]),
+    ]);
+}
+
+#[test]
+fn pr1178_last_macro_operators() {
+    let mut wrong = Vec::new();
+    for (operator, want) in [
+        ("==", ONE),
+        ("!=", ONE),
+        ("<=", ONE),
+        (">=", ONE),
+        ("&&", ONE),
+        ("+=", NONE),
+        ("&=", NONE),
+        ("<<=", NONE),
+    ] {
+        let source = format!(
+            "{PREAMBLE}struct Row {{ int flag; fn_t run; }};\n\
+            #define CHECK(r) ((r).flag {operator} 1)\n\
+            struct Row t[] = {{{{1, h1}}}}; void dispatch(int i) {{ CHECK(t[i]); t[i].run(1); }}"
+        );
+        wrong.extend(
+            check(Language::C, &source, &[("t[i].run(1)", want)])
+                .into_iter()
+                .map(|msg| format!("{operator}: {msg}")),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn pr1178_last_scalar_field_types() {
+    let mut wrong = Vec::new();
+    for (ty, want) in [
+        ("size_t", ONE),
+        ("ssize_t", ONE),
+        ("ptrdiff_t", ONE),
+        ("intptr_t", ONE),
+        ("uintptr_t", ONE),
+        ("int8_t", ONE),
+        ("int16_t", ONE),
+        ("int32_t", ONE),
+        ("int64_t", ONE),
+        ("uint8_t", ONE),
+        ("uint16_t", ONE),
+        ("uint32_t", ONE),
+        ("uint64_t", ONE),
+        ("bool", ONE),
+        ("unknown_t", NONE),
+    ] {
+        let source = format!(
+            "#include \"types.h\"\n{PREAMBLE}struct Row {{ {ty} flag; fn_t run; }};\n\
+            struct Row t[] = {{{{1, h1}}}}; void dispatch(int i) {{ t[i].run(1); }}"
+        );
+        wrong.extend(
+            check(Language::C, &source, &[("t[i].run(1)", want)])
+                .into_iter()
+                .map(|msg| format!("{ty}: {msg}")),
+        );
+    }
+    for (values, want) in [("{h1, h2}", NONE), ("{{h1, h2}, h1}", ONE)] {
+        let source = format!(
+            "{PREAMBLE}typedef struct {{ fn_t a, b; }} size_t;\n\
+            struct Row {{ size_t first; fn_t run; }}; struct Row t[] = {{{values}}};\n\
+            void dispatch(int i) {{ t[i].run(1); }}"
+        );
+        wrong.extend(
+            check(Language::C, &source, &[("t[i].run(1)", want)])
+                .into_iter()
+                .map(|msg| format!("local size_t with {values}: {msg}")),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn pr1178_last_initializer_rows() {
+    check_rows(Language::C, &[
+        ("3 zero sentinel after a char array row",
+         "struct Row { char name[4]; fn_t cb; }; struct Row t[] = {{\"a\", h1}, {0}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("3 NULL sentinel after an aggregate-first row",
+         "#include <stddef.h>\nstruct Inner { fn_t f; }; struct Row { struct Inner first; fn_t cb; }; struct Row t[] = {{{h2}, h1}, {NULL}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("3 aggregate brace elision with nonzero entry",
+         "struct Inner { fn_t f; }; struct Row { struct Inner first; fn_t cb; }; struct Row t[] = {{{h2}, h1}, {h2}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", NONE)]),
+        ("4 integer null constants",
+         "fn_t t[] = {h1, 0L, 0UL, 0x0}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("4 nonzero integer",
+         "fn_t t[] = {h1, (fn_t)1UL}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("5 scalar callback in braces",
+         "struct Row { fn_t cb; }; struct Row t[] = {{h1}, {{h2}}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", BOTH)]),
+    ]);
+}
+
+#[test]
+fn pr1178_last_macro_aliases() {
+    check_rows(Language::C, &[
+        ("6 chained writer",
+         "#define WRITE_SLOT(x) ((x) = h2)\n#define W WRITE_SLOT\n#define ALIAS W\nfn_t t[] = {h1}; void run(int i) { ALIAS(t[0]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("6 chained reader",
+         "#define READ_SLOT(x) ((x) != 0)\n#define R READ_SLOT\n#define ALIAS R\nfn_t t[] = {h1}; void run(int i) { ALIAS(t[0]); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("6 cyclic aliases",
+         "void W(fn_t);\n#define W AGAIN\n#define AGAIN W\nfn_t t[] = {h1}; void run(int i) { W(t[0]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("6 conditional aliases disagree",
+         "#define READ(x) ((x) != 0)\n#define WRITE(x) ((x) = h2)\n#if MODE\n#define W READ\n#else\n#define W WRITE\n#endif\nfn_t t[] = {h1}; void run(int i) { W(t[0]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("7 field typedef hidden by a macro",
+         "typedef struct { fn_t a, b; } Two; typedef fn_t Word;\n#define Word Two\nstruct Row { Word x; fn_t f; }; struct Row t[] = {{h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("7 field typedef without the macro",
+         "typedef fn_t Word; struct Row { Word x; fn_t f; }; struct Row t[] = {{h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", TWO)]),
+    ]);
+}
+
+#[test]
+fn pr1178_last_same_line() {
+    // Level 4 matches fields by name. Narrowing its line guard could give bad.cb
+    // a target from other.cb, including on a line that main's Level 2 resolved.
+    check_rows(Language::C, &[
+        ("8 certified row and legacy call on one line",
+         "void ext(int); struct Good { fn_t invoke; }; struct Bad { fn_t cb; };\nstruct Good good[] = {{h1}};\nstruct Bad bad[] = {{.cb = ext}, {.cb = h2}};\nvoid run(int i) { good[0].invoke(1); bad[i].cb(1); }",
+         &[("good[0].invoke(1)", ONE), ("bad[i].cb(1)", NONE)]),
+        ("8 legacy call on another line",
+         "void ext(int); struct Good { fn_t invoke; }; struct Bad { fn_t cb; };\nstruct Good good[] = {{h1}};\nstruct Bad bad[] = {{.cb = ext}, {.cb = h2}};\nvoid run(int i) { good[0].invoke(1);\nbad[i].cb(1); }",
+         &[("good[0].invoke(1)", ONE), ("bad[i].cb(1)", TWO)]),
+        ("8 scalar dispatch suppresses fallback from another object",
+         "void ext(int); fn_t good[] = {h1};\nstruct Bad { fn_t cb; }; struct Bad bad[] = {{.cb = ext}};\nstruct Bad other = {.cb = h2};\nvoid run(int i) { good[0](1); bad[i].cb(1); }",
+         &[("good[0](1)", ONE), ("bad[i].cb(1)", NONE)]),
+        ("8 scalar dispatch on another line exposes legacy field matching",
+         "void ext(int); fn_t good[] = {h1};\nstruct Bad { fn_t cb; }; struct Bad bad[] = {{.cb = ext}};\nstruct Bad other = {.cb = h2};\nvoid run(int i) { good[0](1);\nbad[i].cb(1); }",
+         &[("good[0](1)", ONE), ("bad[i].cb(1)", TWO)]),
     ]);
 }

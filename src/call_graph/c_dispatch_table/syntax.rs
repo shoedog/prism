@@ -1,3 +1,4 @@
+use super::MacroSafety;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use tree_sitter::Node;
@@ -26,7 +27,7 @@ fn macro_tokens(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
     static TOKENS: LazyLock<regex::Regex> = LazyLock::new(|| {
         // Once a comment or literal opens, consume it through its close or EOF.
         regex::Regex::new(
-            r#"(?s)/\*.*?(?:\*/|\z)|//[^\r\n]*|\\\r?\n|(?:u8|[uUL])?(?:"(?:\\.|[^"\\])*(?:"|\\?\z)|'(?:\\.|[^'\\])*(?:'|\\?\z))|[\p{L}\p{N}_$]+|\+\+|--|\n|\S"#,
+            r#"(?s)/\*.*?(?:\*/|\z)|//[^\r\n]*|\\\r?\n|(?:u8|[uUL])?(?:"(?:\\.|[^"\\])*(?:"|\\?\z)|'(?:\\.|[^'\\])*(?:'|\\?\z))|[\p{L}\p{N}_$]+|\+\+|--|<<|>>|==|!=|<=|>=|&&|\n|\S"#,
         ).unwrap()
     });
     TOKENS.find_iter(text).filter(|m| {
@@ -38,7 +39,7 @@ fn macro_tokens(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
 pub(super) fn macro_definition<'a>(
     text: &'a str,
     mut used: impl FnMut(&'a str),
-) -> Option<(&'a str, (bool, bool))> {
+) -> Option<(&'a str, MacroSafety<'a>)> {
     let text = text.strip_prefix('#')?;
     let mut tokens = macro_tokens(text)
         .take_while(|m| m.as_str() != "\n")
@@ -77,7 +78,12 @@ pub(super) fn macro_definition<'a>(
         }
         prior = [prior[1], prior[2], token];
     }
-    let safe = (!function || read, function && read && count && sizeof);
+    let alias = (!function && prior[1].is_empty() && identifier(prior[2])).then_some(prior[2]);
+    let safe = (
+        !function || read,
+        function && read && count && sizeof,
+        alias,
+    );
     Some((name.as_str(), safe))
 }
 
@@ -120,7 +126,7 @@ pub(super) fn declarator(mut node: Node<'_>) -> Option<(Node<'_>, Shape, Shape)>
     let (mut shape, mut outer) = (Shape::Plain, Shape::Plain);
     loop {
         let kind = match node.kind() {
-            "identifier" | "field_identifier" | "type_identifier" => {
+            "identifier" | "field_identifier" | "type_identifier" | "primitive_type" => {
                 return Some((node, shape, outer))
             }
             "array_declarator" => Shape::Array,
@@ -255,7 +261,8 @@ impl<'a> Types<'a> {
         is_macro: impl Fn(&str) -> bool,
     ) -> Option<Typed<'a>> {
         let mut seen = HashSet::new();
-        while ty.0.kind() == "type_identifier"
+        // Tree-sitter also labels standard typedef spellings as primitive types.
+        while matches!(ty.0.kind(), "type_identifier" | "primitive_type")
             && ty.2 == Shape::Plain
             && matches!(ty.1, Shape::Plain | Shape::Array)
         {
@@ -263,8 +270,11 @@ impl<'a> Types<'a> {
             if is_macro(name) || !seen.insert(name) {
                 return None;
             }
-            let Some((base, shape, outer)) = self.aliases.get(name).copied().flatten() else {
+            let Some(&alias) = self.aliases.get(name) else {
                 break;
+            };
+            let Some((base, shape, outer)) = alias else {
+                return (ty.0.kind() == "type_identifier").then_some(ty);
             };
             ty = if ty.1 == Shape::Array {
                 (base, Shape::Array, shape)
@@ -316,7 +326,7 @@ impl<'a> Types<'a> {
             let first = decls.next()?;
             for decl in std::iter::once(first).chain(decls) {
                 let (id, shape, outer) = declarator(decl)?;
-                let (base, shape, outer) = self.unalias(source, (base, shape, outer), |_| false)?;
+                let (base, shape, outer) = self.unalias(source, (base, shape, outer), &is_macro)?;
                 let name = &source[id.byte_range()];
                 if is_macro(name) {
                     return None;
@@ -418,6 +428,14 @@ impl<'a> Targets<'a> {
             match layout {
                 None if value.kind() != "initializer_list" => add(None, value, true)?,
                 Some(layout) if value.kind() == "initializer_list" => {
+                    let mut entries = children(value);
+                    if entries
+                        .next()
+                        .is_some_and(|entry| empty_value(source, entry))
+                        && entries.next().is_none()
+                    {
+                        continue;
+                    }
                     let mut fields = HashSet::new();
                     let mut designated = None;
                     for (i, entry) in children(value).enumerate() {
@@ -435,6 +453,17 @@ impl<'a> Targets<'a> {
                             (_, Storage::CharArray, "string_literal" | "concatenated_string")
                             | (_, _, "initializer_list") => false,
                             _ => return None,
+                        };
+                        let value = if matches!(storage, Storage::Scalar | Storage::Pointer)
+                            && value.kind() == "initializer_list"
+                        {
+                            let mut entries = children(value);
+                            entries
+                                .next()
+                                .filter(|_| entries.next().is_none())
+                                .unwrap_or(value)
+                        } else {
+                            value
                         };
                         add(Some(name), value, scalar)?;
                     }
@@ -472,10 +501,14 @@ fn slot<'a, T>(
 }
 
 fn empty_value(source: &str, mut node: Node<'_>) -> bool {
+    static INTEGER_ZERO: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\A(?:0[xX])?0+(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?\z").unwrap()
+    });
     while let Some(value) = unparen(node) {
         node = match value.kind() {
-            "identifier" | "number_literal" | "null" => {
-                return matches!(&source[value.byte_range()], "0" | "NULL");
+            "identifier" | "null" => return &source[value.byte_range()] == "NULL",
+            "number_literal" => {
+                return INTEGER_ZERO.is_match(&source[value.byte_range()]);
             }
             "cast_expression" => {
                 let Some(inner) = field(value, "value") else {

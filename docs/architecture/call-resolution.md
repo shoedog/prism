@@ -372,25 +372,32 @@ calls by their byte spans.
   and no known repository function. A same-file counting macro must contain `sizeof` and be
   free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. For the check on
   counting macros, `(name)(` is treated as a call unless the name is a C type word or ends
-  in `_t`. A subscript read
-  passed to a same-file function-like macro requires a body free of `=`, `++`, `--`, `&` and
-  calls other than `sizeof`. Comments and literals are ignored when checking replacement tokens.
+  in `_t`. A subscript read passed to a same-file function-like macro requires a body free of
+  assignments, `++`, `--`, `&` and calls other than `sizeof`. Comparisons and `&&` are read tokens.
+  An object-like macro whose body is a single macro name inherits that macro's read check.
+  Cycles and conflicting alias definitions disqualify the table. Comments and literals are ignored
+  when checking replacement tokens.
 - Array slots are all positional or all distinct `[X] =` designators. A decimal integer
   spelling or a plain identifier can be used, and plain ASCII character literals can be used
   in tables that use character designators throughout. For rows, a struct defined once in
   the file must establish the field layout. Same-file typedef chains can identify row and
-  field types. A same-file macro matching the row tag, a row typedef or any field disqualifies
-  the table. Each row uses positional entries or unique `.field =` designators. A designator
-  can name a field of unknown type and supplies its value directly. Positional entries
-  require a known field type. Aggregate fields consume one braced entry, and a string
-  literal consumes one one-dimensional array of `char`, `signed char` or `unsigned char`.
+  field types. A same-file macro matching the row tag, a typedef used by the layout or any field
+  name disqualifies the table. Each row uses positional entries or unique `.field =` designators.
+  A designator can name a field of unknown type and supplies its value directly. Positional entries
+  require a known field type. Standard scalar typedef spellings such as `size_t`, `uint32_t`
+  and `bool` count as scalar when the file has no definition for them. Aggregate fields consume
+  one braced entry, and a string literal consumes one one-dimensional array of `char`, `signed char`
+  or `unsigned char`. A row containing only a positional integer zero or `NULL` contributes no targets.
 - Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
   the callee. Each selected slot across the initializer contributes a known function name
-  or its address, optionally parenthesized or cast. A nonfunction declarator of the same
-  name anywhere in the file disqualifies the table when that name initializes a selected
-  slot. Empty slots, `0` and `NULL` contribute no target. Any other selected initializer
-  that cannot be resolved to a known function disqualifies the table. A certified site uses
-  the certificate as its sole source of indirect targets.
+  or its address, optionally parenthesized or cast. A scalar row field can wrap its initializer
+  in a single pair of braces. A nonfunction declarator of the same name anywhere in the file
+  disqualifies the table when that name initializes a selected slot. Empty slots, integer zero
+  (including spellings such as `0L`, `0UL` and `0x0`), and `NULL` contribute no target. Any other
+  selected initializer that cannot be resolved to a known function disqualifies the table.
+  A certified site uses the certificate as its sole source of indirect targets. Level 4's
+  field-name fallback also skips other calls in the same caller on a line with a Level 1 or
+  Level 2 target.
 
 Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
 same slot. The certificate trusts a callee absent from the file's macro definitions for a
