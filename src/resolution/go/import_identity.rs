@@ -587,6 +587,9 @@ mod route_pool_tests;
 mod type_name_tests;
 
 #[cfg(test)]
+#[path = "asserted_operand_tests.rs"]
+mod asserted_operand_tests;
+#[cfg(test)]
 #[path = "interface_dispatch_tests.rs"]
 mod interface_dispatch_tests;
 #[cfg(test)]
