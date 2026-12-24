@@ -53,8 +53,9 @@ Markdown. `canonical_json` returns the `Evidence` JSON as the text; `structuredC
 `PRISM_MCP_STRUCTURED_CONTENT=always`. Which part a client gives to its model is the client's choice:
 Claude Code 2.1.357 was seen to pass on `structuredContent` and to drop the Markdown (#1165).
 A view shows the largest number of items whose text fits `max_view_bytes` and whose wire form fits the
-result cap (`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the
-search does not assume it). A stale notice is appended to a Markdown view as its last section
+result cap, both less the room kept for a stale notice when the index is stale
+(`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the search does
+not assume it). A stale notice is appended to a Markdown view as its last section
 (`freshness.rs`).
 
 - `nav_nodes_at` — evidence for a repository file and 1-indexed line.

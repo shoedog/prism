@@ -1565,21 +1565,20 @@ fn source_label(source: &Source) -> &'static str {
     }
 }
 
+/// The text of a view without room: the fullest of these messages that fits, never a part of one.
+/// Its bytes count against the result cap, so a long message would cost canonical items.
 fn bounded_notice(max_view_bytes: usize) -> String {
-    let notice = format!(
-        "Evidence view clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
-         inspect structuredContent for canonical Evidence."
-    );
-    if notice.len() <= max_view_bytes {
-        return notice;
-    }
-    let end = notice
-        .char_indices()
-        .map(|(idx, _)| idx)
-        .take_while(|idx| *idx <= max_view_bytes)
-        .last()
-        .unwrap_or(0);
-    notice[..end].into()
+    [
+        format!(
+            "Clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
+             see structuredContent."
+        ),
+        format!("max_view_bytes={max_view_bytes} or MCP result cap"),
+        "clipped".to_string(),
+    ]
+    .into_iter()
+    .find(|notice| notice.len() <= max_view_bytes)
+    .unwrap_or_default()
 }
 
 trait CloneMcpToolResult {

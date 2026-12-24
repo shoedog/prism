@@ -42,8 +42,10 @@ pub(super) fn emit_warnings_to_stderr(warnings: &[prism::slice::DiagramWarning])
     }
 }
 
-/// Why a review that loaded no file has nothing to look at. A review loads the supported files the
-/// diff adds lines to, or a JSON spec selects lines in, after the `--files` filter.
+/// Why a review that loaded no file has nothing to look at. After the `--files` filter a review
+/// loads the supported files a unified diff adds lines to, or every supported file a JSON spec
+/// lists, also one it selects no line in. The note speaks of the lines: a listed file without any
+/// that `--files` leaves out would have given nothing to review.
 pub(super) fn empty_review_note(
     diff_text: &str,
     inputs: &prism::api::ReviewInputs,
