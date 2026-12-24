@@ -40,6 +40,7 @@ pub use js_ts::sink_tables::{
 pub use python::sink_tables::{PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS};
 pub use run::slice;
 pub(crate) use sink_match::{line_matches_structured_sink, SinkMatchOutcome};
+pub(crate) use trace::slice_to_unite;
 pub use trace::{slice_with_trace, TaintReached, TaintRoot, TaintRootOrigin, TaintTrace};
 
 use go::sanitizers::PathSanitizerKind;

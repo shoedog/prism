@@ -6,6 +6,7 @@
 
 use super::branches::Apart;
 use super::{is_block, is_switch, is_try, line, Entry, ExitSteps, ExitWalk, Exits, Try};
+use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -225,11 +226,14 @@ impl<'t> Exits<'t> {
                 }
             };
             if found && jump.kind() == "continue_statement" && label.is_some() {
-                // Labels can be stacked: `outer: inner: for`.
-                while node.kind() == "labeled_statement" {
+                // Labels can be stacked: `outer: inner: for`. Java goes on by the inner one only.
+                let java = self.parsed.language == Language::Java;
+                loop {
                     node = node.named_child(node.named_child_count() - 1)?;
+                    if java || node.kind() != "labeled_statement" {
+                        return looping(node.kind()).then_some(node);
+                    }
                 }
-                return looping(node.kind()).then_some(node);
             }
             if found {
                 return Some(node);

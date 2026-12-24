@@ -230,15 +230,15 @@ impl CodePropertyGraph {
     ///
     /// `added` takes the paths of the walks with the steps that the graph lacks, by [`ExitWalk`]
     /// ([`Self::review_reachable_lines`]): for each source that reaches more than in the walks
-    /// before, the whole path. The paths that are returned do not depend on it, nor do those of a
-    /// walk on a later one; `evidence` covers all.
+    /// before, the whole path. A walk without a place in it is not made. The paths that are
+    /// returned do not depend on it, nor do those of a walk on a later one; `evidence` covers all.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
         files: Option<&BTreeMap<String, ParsedFile>>,
-        mut added: Option<&mut [Vec<crate::data_flow::FlowPath>; 2]>,
+        mut added: Option<&mut [Vec<crate::data_flow::FlowPath>]>,
     ) -> (
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
@@ -263,7 +263,8 @@ impl CodePropertyGraph {
         for (file, line) in taint_sources {
             let parsed = files.and_then(|files| files.get(file));
             let more_lines = ExitWalk::EACH.map(|walk| {
-                let more = |p: &&ParsedFile| added.is_some() && p.adds_exit_steps(walk, *line);
+                let taken = added.as_ref().is_some_and(|a| (walk as usize) < a.len());
+                let more = |p: &&ParsedFile| taken && p.adds_exit_steps(walk, *line);
                 let parsed = parsed.filter(more)?;
                 let lines = self.review_reachable_lines(parsed, walk, *line);
                 Some((parsed, walk, lines))

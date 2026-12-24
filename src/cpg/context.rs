@@ -84,7 +84,7 @@ impl<'a> CpgContext<'a> {
         &self,
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
-        added: &mut [Vec<FlowPath>; 2],
+        added: &mut [Vec<FlowPath>],
     ) -> (
         Vec<FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,

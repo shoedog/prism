@@ -7,6 +7,7 @@
 //! `r = get(url)` the line's own `url` reaches `r`, whoever `url` is.
 
 use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_source;
+use crate::algorithms::taint::source_scope::admission::RunScope;
 use prism::ast::ParsedFile;
 use prism::cpg::ExitWalk;
 use prism::data_flow::FlowPath;
@@ -23,6 +24,14 @@ pub(super) struct ExitPaths {
 }
 
 impl ExitPaths {
+    /// The places of the walks that a run takes. One of two runs whose findings are united leaves
+    /// out the last: the first run's finding for a sink stays, and one of that walk would stand in
+    /// front of what an earlier walk of the second run finds there across files.
+    pub(super) fn taken_in(&mut self, scope: RunScope<'_>) -> &mut [Vec<FlowPath>] {
+        let taken = if scope.is_united() { 1 } else { 2 };
+        &mut self.paths[..taken]
+    }
+
     /// Leave the sinks that read the request themselves to their source line.
     pub(super) fn leave_inline(
         &mut self,

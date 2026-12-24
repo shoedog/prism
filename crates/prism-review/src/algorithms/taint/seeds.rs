@@ -58,7 +58,7 @@ pub(super) fn synthesize_target_seed_paths(
 pub(super) fn synthesize_exit_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
-    paths: &mut [Vec<FlowPath>; 2],
+    paths: &mut [Vec<FlowPath>],
     scope: RunScope<'_>,
 ) {
     for (walk, paths) in ExitWalk::EACH.into_iter().zip(paths) {

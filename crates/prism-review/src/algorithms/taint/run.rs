@@ -53,16 +53,7 @@ pub fn slice(
     diff: &DiffInput,
     taint_config: &TaintConfig,
 ) -> Result<SliceResult> {
-    slice_impl(ctx, diff, taint_config, None)
-}
-
-pub(super) fn slice_impl(
-    ctx: &CpgContext,
-    diff: &DiffInput,
-    taint_config: &TaintConfig,
-    trace: Option<&mut super::trace::TaintTrace>,
-) -> Result<SliceResult> {
-    slice_scoped_impl(ctx, diff, taint_config, trace, RunScope::default())
+    slice_scoped_impl(ctx, diff, taint_config, None, RunScope::default())
 }
 
 /// The taint run under a source scope (#602 S3a.1s). With `RunScope::default()` every
@@ -188,7 +179,7 @@ pub(super) fn slice_attributed_impl(
     let (mut paths, flow_evidence) = if taint_config.return_flow {
         ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
     } else {
-        ctx.taint_forward_cfg_labeled_adding(&taint_sources, policy, &mut exits.paths)
+        ctx.taint_forward_cfg_labeled_adding(&taint_sources, policy, exits.taken_in(scope))
     };
     let walked = paths.len();
     let mut added = AddedHops::new();
@@ -204,7 +195,7 @@ pub(super) fn slice_attributed_impl(
     } else {
         synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, &mut added, scope);
     }
-    synthesize_exit_seed_paths(&framework_seeds, ctx, &mut exits.paths, scope);
+    synthesize_exit_seed_paths(&framework_seeds, ctx, exits.taken_in(scope), scope);
     exits.leave_inline(&taint_sources, ctx.files);
     #[cfg(test)]
     super::exit_paths::tests::without_a_walk(&mut exits);
