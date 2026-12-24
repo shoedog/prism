@@ -479,7 +479,7 @@ impl CodePropertyGraph {
                                     function_start_line: def_start_line,
                                     ..
                                 } if def_fn == function && def_start_line == function_start_line
-                            )
+                            ) && self.admits_literal_assignment(node, o)
                         })
                         .collect();
                     same.sort_by_key(|&i| self.node_sort_key(i));
@@ -511,7 +511,10 @@ impl CodePropertyGraph {
                 } else {
                     self.same_function_same_path_uses_any_line(node)
                 };
-                for u in uses {
+                for u in uses
+                    .into_iter()
+                    .filter(|&u| self.admits_literal_recovery(node, u))
+                {
                     out.push((u, Relation::RecoveredDefUse, None, false));
                 }
             }

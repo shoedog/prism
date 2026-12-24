@@ -13,7 +13,7 @@ use crate::data_flow::DataFlowGraph;
 
 use petgraph::graph::DiGraph;
 use serde::ser::{SerializeSeq, Serializer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
@@ -93,6 +93,28 @@ pub(super) struct CpgCacheRef<'a> {
     pub(super) graph: SerializedCpgRef<'a>,
 }
 
+/// Serializable representation of a `CodePropertyGraph`.
+///
+/// petgraph's `DiGraph` doesn't implement Serialize directly. We serialize it
+/// as a node list + edge list with u32 indices, then reconstruct the DiGraph
+/// on load with the same insertion order to preserve NodeIndex stability.
+#[derive(Serialize, Deserialize)]
+pub(super) struct SerializedCpg {
+    /// All graph nodes in insertion order.
+    pub(super) nodes: Vec<CpgNode>,
+    /// All graph edges as (source_index, target_index, edge_data).
+    pub(super) edges: Vec<(u32, u32, CpgEdge)>,
+    /// The call graph.
+    pub(super) call_graph: CallGraph,
+    /// The data flow graph.
+    pub(super) dfg: DataFlowGraph,
+    /// Return-flow construction counters survive cold/cache-hit parity.
+    pub(super) return_flow_stats: ReturnFlowStats,
+    /// DFG label counters survive cold/cache-hit parity.
+    pub(super) dfg_label_stats: DfgLabelStats,
+    pub(super) go_literal_writes: crate::cpg::go_literal_flow::LiteralWrites,
+}
+
 /// Borrowed mirror of `SerializedCpg`.
 #[derive(Serialize)]
 pub(super) struct SerializedCpgRef<'a> {
@@ -102,6 +124,7 @@ pub(super) struct SerializedCpgRef<'a> {
     pub(super) dfg: &'a DataFlowGraph,
     pub(super) return_flow_stats: &'a ReturnFlowStats,
     pub(super) dfg_label_stats: &'a DfgLabelStats,
+    pub(super) go_literal_writes: &'a crate::cpg::go_literal_flow::LiteralWrites,
 }
 
 /// The graph's nodes in index order, encoded as `Vec<CpgNode>` is.

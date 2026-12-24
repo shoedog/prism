@@ -820,6 +820,7 @@ impl CodePropertyGraph {
                         {
                             if def_fn == function
                                 && def_fsl == function_start_line
+                                && self.admits_literal_assignment(node, other)
                                 && !visited.contains(&other)
                             {
                                 queue.push_back((other, path_confidence, Some((node, None))));

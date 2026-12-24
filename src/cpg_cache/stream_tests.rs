@@ -1,8 +1,9 @@
 use super::super::{
     cache_bin_path, cache_meta_path, compute_file_hashes, compute_topology_key,
-    current_cache_build_identity, load_cache, save_cache, CacheResult, CpgCache, SerializedCpg,
-    CACHE_VERSION, SKIP_POLICY_VERSION,
+    current_cache_build_identity, load_cache, save_cache, CacheResult, CpgCache, CACHE_VERSION,
+    SKIP_POLICY_VERSION,
 };
+use super::SerializedCpg;
 use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode};
 use std::collections::BTreeMap;
 use std::fs;
@@ -74,6 +75,7 @@ pub(in crate::cpg_cache) fn owned_encoding(
             dfg: cpg.dfg.clone(),
             return_flow_stats: cpg.return_flow_stats.clone(),
             dfg_label_stats: cpg.dfg_label_stats.clone(),
+            go_literal_writes: cpg.go_literal_writes.clone(),
         },
     };
     bincode::serialize(&owned).unwrap()

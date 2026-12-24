@@ -40,7 +40,14 @@ pub fn fieldwise_payload(cpg: &CodePropertyGraph) -> Vec<u8> {
         .collect();
     let mut bytes = bincode::serialize(&(nodes, edges, &cpg.call_graph)).unwrap();
     bytes.extend(dfg_storage(&cpg.dfg));
-    bytes.extend(bincode::serialize(&(&cpg.return_flow_stats, &cpg.dfg_label_stats)).unwrap());
+    bytes.extend(
+        bincode::serialize(&(
+            &cpg.return_flow_stats,
+            &cpg.dfg_label_stats,
+            &cpg.go_literal_writes,
+        ))
+        .unwrap(),
+    );
     bytes
 }
 /// Ordered keys and node IDs, including empty rows, representatives and vector order.

@@ -360,6 +360,7 @@ pub struct CodePropertyGraph {
     pub(crate) ephemeral_owner: bool,
     /// The graph has `ValueFeed` edges; without them no reader looks for one.
     pub(crate) value_feeds: bool,
+    pub(crate) go_literal_writes: super::go_literal_flow::LiteralWrites,
     /// The underlying petgraph directed graph. Indexed `Variable` nodes must
     /// not be mutated after the build (see `cpg::var_index`).
     pub graph: DiGraph<CpgNode, CpgEdge>,
@@ -551,6 +552,7 @@ impl CodePropertyGraph {
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
             dfg_label_stats: DfgLabelStats::default(),
+            go_literal_writes: Default::default(),
         }
     }
 
@@ -570,6 +572,7 @@ impl CodePropertyGraph {
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
             dfg_label_stats: DfgLabelStats::default(),
+            go_literal_writes: Default::default(),
             value_feeds: false,
         }
     }
@@ -895,7 +898,7 @@ impl CodePropertyGraph {
         })
     }
 
-    fn legacy_var_key(loc: &VarLocation, access: VarAccess) -> LegacyVarKey {
+    pub(super) fn legacy_var_key(loc: &VarLocation, access: VarAccess) -> LegacyVarKey {
         (
             loc.file.clone(),
             loc.function.clone(),
@@ -906,7 +909,10 @@ impl CodePropertyGraph {
         )
     }
 
-    fn exact_occurrence_language(files: &BTreeMap<String, ParsedFile>, file: &str) -> bool {
+    pub(super) fn exact_occurrence_language(
+        files: &BTreeMap<String, ParsedFile>,
+        file: &str,
+    ) -> bool {
         files.get(file).is_some_and(|parsed| {
             matches!(
                 parsed.language,
@@ -951,59 +957,6 @@ impl CodePropertyGraph {
             }
         }
         exact
-    }
-
-    fn materialize_var_location(
-        loc: &VarLocation,
-        access: VarAccess,
-        files: &BTreeMap<String, ParsedFile>,
-        graph: &mut DiGraph<CpgNode, CpgEdge>,
-        var_index: &mut VarIndex,
-        exact_var_index: &mut ExactVarIndex,
-        location_index: &mut BTreeMap<(String, usize), Vec<NodeIndex>>,
-    ) -> NodeIndex {
-        let legacy_key = Self::legacy_var_key(loc, access);
-        let nonzero = loc.start_byte < loc.end_byte;
-        let materialize_exact = nonzero && Self::exact_occurrence_language(files, &loc.file);
-
-        if materialize_exact {
-            if let Some(existing) = exact_var_index
-                .get(&legacy_key)
-                .and_then(|spans| spans.get(&(loc.start_byte, loc.end_byte)))
-                .and_then(|nodes| nodes.first())
-                .copied()
-            {
-                var_index.insert_first_wins(graph, existing);
-                return existing;
-            }
-        } else if let Some(existing) = var_index.get(graph, &legacy_key) {
-            return existing;
-        }
-
-        let idx = graph.add_node(CpgNode::Variable {
-            path: loc.path.clone(),
-            file: loc.file.clone(),
-            function: loc.function.clone(),
-            function_start_line: loc.function_start_line,
-            line: loc.line,
-            access,
-            start_byte: loc.start_byte,
-            end_byte: loc.end_byte,
-        });
-        var_index.insert_first_wins(graph, idx);
-        if materialize_exact {
-            exact_var_index
-                .entry(legacy_key)
-                .or_default()
-                .entry((loc.start_byte, loc.end_byte))
-                .or_default()
-                .push(idx);
-        }
-        location_index
-            .entry((loc.file.clone(), loc.line))
-            .or_default()
-            .push(idx);
-        idx
     }
 
     fn validated_exact_nodes(
@@ -1060,7 +1013,12 @@ impl CodePropertyGraph {
         if loc.start_byte < loc.end_byte && Self::exact_occurrence_language(files, &loc.file) {
             Self::exact_dfg_endpoint_node(loc, access, exact_var_index, graph)
         } else {
-            var_index.get(graph, &key)
+            exact_var_index
+                .get(&key)
+                .and_then(|spans| spans.get(&(loc.start_byte, loc.end_byte)))
+                .and_then(|nodes| nodes.first())
+                .copied()
+                .or_else(|| var_index.get(graph, &key))
         }
     }
 
@@ -1393,6 +1351,7 @@ impl CodePropertyGraph {
             });
         }
 
+        let go_literal_writes = super::go_literal_flow::LiteralWrites::collect(files, &graph);
         let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
 
         // Vec doubling leaves up to ~50% slack in node/edge storage that the
@@ -1412,6 +1371,7 @@ impl CodePropertyGraph {
             return_flow_stats,
             dfg_label_stats,
             value_feeds,
+            go_literal_writes,
         }
     }
 

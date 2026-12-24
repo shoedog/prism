@@ -162,6 +162,37 @@ impl ParsedFile {
             .descendant_for_byte_range(call_start_byte, call_end_byte)?;
         let mut current = Some(leaf);
         while let Some(node) = current {
+            if self.language == Language::Go {
+                if let Some(assignment) =
+                    crate::languages::go::literal_assignment::Assignment::inside_literal(node)
+                {
+                    let slot = assignment.values.iter().position(|value| {
+                        value.start_byte() == call_start_byte && value.end_byte() == call_end_byte
+                    })?;
+                    let targets = if assignment.values.len() == 1 {
+                        assignment.targets.as_slice()
+                    } else if assignment.values.len() == assignment.targets.len() {
+                        &assignment.targets[slot..=slot]
+                    } else {
+                        return None;
+                    };
+                    let mut lvalues = Vec::new();
+                    for &target in targets {
+                        let count = lvalues.len();
+                        self.extract_lvalue_spans_from_node(target, &mut lvalues);
+                        if lvalues.len() != count + 1 {
+                            return None;
+                        }
+                    }
+                    return Some(AssignmentCallInfo {
+                        start_byte: node.start_byte(),
+                        end_byte: node.end_byte(),
+                        rhs_start_byte: assignment.values.first()?.start_byte(),
+                        rhs_end_byte: assignment.values.last()?.end_byte(),
+                        lvalues,
+                    });
+                }
+            }
             if self.language.is_assignment_node(node.kind())
                 || self.language.is_declaration_node(node.kind())
             {

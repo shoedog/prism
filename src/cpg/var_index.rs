@@ -21,14 +21,17 @@
 //! nothing needs re-inserting. Iteration order is not defined; the one ordered
 //! consumer (`all_defs_of`) sorts its matches with `sort_by_key_order`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hash, Hasher};
 
 use hashbrown::{DefaultHashBuilder, HashTable};
 use petgraph::graph::{DiGraph, NodeIndex};
 
-use super::{CpgEdge, CpgNode, VarAccess};
+use super::build::ExactVarIndex;
+use super::{CodePropertyGraph, CpgEdge, CpgNode, VarAccess};
 use crate::access_path::AccessPath;
+use crate::ast::ParsedFile;
+use crate::data_flow::VarLocation;
 
 type Graph = DiGraph<CpgNode, CpgEdge>;
 
@@ -297,5 +300,65 @@ impl VarIndex {
                     kb.access,
                 ))
         });
+    }
+}
+
+impl CodePropertyGraph {
+    pub(super) fn materialize_var_location(
+        loc: &VarLocation,
+        access: VarAccess,
+        files: &BTreeMap<String, ParsedFile>,
+        graph: &mut DiGraph<CpgNode, CpgEdge>,
+        var_index: &mut VarIndex,
+        exact_var_index: &mut ExactVarIndex,
+        location_index: &mut BTreeMap<(String, usize), Vec<NodeIndex>>,
+    ) -> NodeIndex {
+        let legacy_key = Self::legacy_var_key(loc, access);
+        let nonzero = loc.start_byte < loc.end_byte;
+        let materialize_exact = nonzero
+            && (Self::exact_occurrence_language(files, &loc.file)
+                || access == VarAccess::Use
+                    && files.get(&loc.file).is_some_and(|parsed| {
+                        super::go_literal_flow::exact_use(parsed, loc.start_byte, loc.end_byte)
+                    }));
+
+        if materialize_exact {
+            if let Some(existing) = exact_var_index
+                .get(&legacy_key)
+                .and_then(|spans| spans.get(&(loc.start_byte, loc.end_byte)))
+                .and_then(|nodes| nodes.first())
+                .copied()
+            {
+                var_index.insert_first_wins(graph, existing);
+                return existing;
+            }
+        } else if let Some(existing) = var_index.get(graph, &legacy_key) {
+            return existing;
+        }
+
+        let idx = graph.add_node(CpgNode::Variable {
+            path: loc.path.clone(),
+            file: loc.file.clone(),
+            function: loc.function.clone(),
+            function_start_line: loc.function_start_line,
+            line: loc.line,
+            access,
+            start_byte: loc.start_byte,
+            end_byte: loc.end_byte,
+        });
+        var_index.insert_first_wins(graph, idx);
+        if materialize_exact {
+            exact_var_index
+                .entry(legacy_key)
+                .or_default()
+                .entry((loc.start_byte, loc.end_byte))
+                .or_default()
+                .push(idx);
+        }
+        location_index
+            .entry((loc.file.clone(), loc.line))
+            .or_default()
+            .push(idx);
+        idx
     }
 }

@@ -205,6 +205,23 @@ impl ParsedFile {
         let Some(node) = self.compat_value_node(node) else {
             return;
         };
+        if self.language == Language::Go
+            && matches!(node.kind(), "identifier" | "selector_expression")
+            && crate::languages::go::literal_assignment::target(node).is_some()
+        {
+            if let Some(operand) = node.child_by_field_name("operand") {
+                self.collect_identifier_spans_in_value_context(operand, out);
+            }
+            return;
+        }
+        if (node
+            .parent()
+            .is_some_and(|p| p.kind() == "named_expression")
+            && self.is_python_non_read_name(node))
+            || self.language == Language::Rust && rust_closure_let_binding(node)
+        {
+            return;
+        }
         if Self::is_field_access_node(node.kind()) {
             if let Some(member) = self.bounded_member_path(node) {
                 out.push(PathSpan {
@@ -639,4 +656,33 @@ impl ParsedFile {
             self.collect_identifiers_in_value_context_scoped(child, scope, out);
         }
     }
+}
+
+// In a closure body the enclosing call's argument scan can visit both the let
+// pattern and its initializer. Match the ordinary bare/tuple binding shape.
+fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
+    if node.kind() != "identifier" {
+        return false;
+    }
+    while let Some(tuple) = node
+        .parent()
+        .filter(|parent| parent.kind() == "tuple_pattern")
+    {
+        node = tuple;
+    }
+    let Some(mut parent) = node.parent().filter(|parent| {
+        parent.kind() == "let_declaration"
+            && parent.child_by_field_name("pattern") == Some(node)
+            && parent.child_by_field_name("alternative").is_none()
+    }) else {
+        return false;
+    };
+    while let Some(ancestor) = parent.parent() {
+        match ancestor.kind() {
+            "closure_expression" => return true,
+            "function_item" => return false,
+            _ => parent = ancestor,
+        }
+    }
+    false
 }

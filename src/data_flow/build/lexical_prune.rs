@@ -451,6 +451,13 @@ impl<'a> LexicalFacts<'a> {
                 .get(&key)
                 .is_none_or(|r| r.iter().all(own_target))
                 && occurrences.iter().all(|node| {
+                    if self.parsed.language == Language::Go
+                        && path.is_simple()
+                        && node.kind() == "identifier"
+                        && crate::languages::go::literal_assignment::target(*node).is_some()
+                    {
+                        return true;
+                    }
                     self.writes.get(path).is_some_and(|writes| {
                         writes.iter().any(|w| {
                             w.plain
