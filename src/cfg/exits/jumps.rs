@@ -5,7 +5,7 @@
 //! function that holds a `try`.
 
 use super::branches::Apart;
-use super::{is_block, is_switch, is_try, line, Entry, ExitSteps, Exits, Try};
+use super::{is_block, is_switch, is_try, line, Entry, ExitSteps, ExitWalk, Exits, Try};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -103,6 +103,9 @@ impl<'t> Exits<'t> {
     }
 
     pub(super) fn switch_completions(&self, node: Node<'t>) -> Vec<usize> {
+        if self.walk == ExitWalk::Try {
+            return self.switch_completions_of_try_walk(node);
+        }
         let own = [line(node)];
         let mut ends = Vec::new();
         self.breaks(node, &mut ends);
@@ -178,6 +181,9 @@ impl<'t> Exits<'t> {
 
     /// The lines of the `break` statements that end `target`.
     pub(super) fn breaks(&self, target: Node<'t>, out: &mut Vec<usize>) {
+        if self.walk == ExitWalk::Try {
+            return self.breaks_of_try_walk(target, out);
+        }
         let jumps = self.nodes_under(target).into_iter();
         let ending = jumps
             .filter(|n| n.kind() == "break_statement")

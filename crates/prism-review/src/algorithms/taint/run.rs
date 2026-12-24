@@ -39,7 +39,7 @@ use crate::algorithms::taint::{matches_sink, TaintConfig, TaintSeed};
 use crate::algorithms::taint_sinks;
 use anyhow::Result;
 use prism::ast::tree_helpers::is_js_ts_language;
-use prism::cpg::CpgContext;
+use prism::cpg::{CpgContext, ExitWalk};
 use prism::data_flow::FlowPath;
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::EvidencePath;
@@ -183,7 +183,7 @@ pub(super) fn slice_attributed_impl(
     // Forward propagation from each source (CFG-constrained when available).
     // An optional crossing ceiling applies the context-entry policy (#602 S3b-R).
     let policy = scope.crossing();
-    // Beside it a second walk with the steps that the graph lacks (#1131).
+    // Beside it the walks with the steps that the graph lacks (#1131, #1137).
     let mut exits = ExitPaths::default();
     let (mut paths, flow_evidence) = if taint_config.return_flow {
         ctx.taint_forward_cfg_with_return_flow_labeled(&taint_sources, policy)
@@ -206,13 +206,15 @@ pub(super) fn slice_attributed_impl(
     }
     synthesize_exit_seed_paths(&framework_seeds, ctx, &mut exits.paths, scope);
     exits.leave_inline(&taint_sources, ctx.files);
+    #[cfg(test)]
+    super::exit_paths::tests::without_a_walk(&mut exits);
 
     // Sanitizer propagation hook (spec §3.6): for each path, walk the function
     // body containing its source and mark `cleansed_for` for any cleanser whose
     // call_path occurs there (with paired_check satisfied if required). This
     // happens after path construction but before sink evaluation so the
     // suppression check below can consult the cleansed-for set.
-    for path in paths.iter_mut().chain(&mut exits.paths) {
+    for path in paths.iter_mut().chain(exits.paths.iter_mut().flatten()) {
         apply_cleansers(path, ctx.files);
     }
 
@@ -224,11 +226,15 @@ pub(super) fn slice_attributed_impl(
     old_visits::replace_fixture_paths(&mut paths);
     // `paths[..added_from]` are the paths without the cross-line hops of wrapped assignments.
     let added_from = stages::split(&mut paths, walked, &flow_evidence, &added);
-    // From `exits_from` on they are those of the second walk, a third stage.
-    let exits_from = paths.len();
-    paths.append(&mut exits.paths);
-    let stage_of = |at: usize| usize::from(at >= added_from) + usize::from(at >= exits_from);
-    let mut stages = [Stage::default(), Stage::default(), Stage::default()];
+    // Behind them stand those of each walk with more steps, a stage each.
+    let mut starts = vec![0, added_from];
+    for more in &mut exits.paths {
+        starts.push(paths.len());
+        paths.append(more);
+    }
+    starts.push(paths.len());
+    let stage_of = |at: usize| starts.partition_point(|start| *start <= at) - 1;
+    let mut stages = [(); 4].map(|_| Stage::default());
     for (at, path) in paths.iter().enumerate() {
         let across = at >= added_from;
         let stage = &mut stages[stage_of(at)];
@@ -262,14 +268,18 @@ pub(super) fn slice_attributed_impl(
 
     for (at, path) in paths.iter().enumerate() {
         let stage = &mut stages[stage_of(at)];
-        let steps = at >= exits_from;
+        let steps = match stage_of(at) {
+            0 | 1 => None,
+            2 => Some(ExitWalk::Try),
+            _ => Some(ExitWalk::All),
+        };
         let walk = SinkWalk {
             cpg: &ctx.cpg,
             steps,
         };
         for edge in &path.edges {
             let to = (edge.to.file.clone(), edge.to.line);
-            if steps && !exits.may_judge(&to) {
+            if !exits.may_judge(&to, steps) {
                 continue;
             }
             all_tainted
@@ -315,8 +325,8 @@ pub(super) fn slice_attributed_impl(
                     _ => false,
                 };
                 // A match takes the tainted value, whether it is silenced below or not.
-                if !steps && matches!(outcome, SinkMatchOutcome::Match(_)) {
-                    exits.judge(&to);
+                if matches!(outcome, SinkMatchOutcome::Match(_)) {
+                    exits.judge(&to, steps);
                 }
 
                 // Suppress flat substring matches on lines that are recognized
@@ -370,9 +380,7 @@ pub(super) fn slice_attributed_impl(
                         #[cfg(test)]
                         old_visits::flat(&sink_classifier, &names, &paths, path, edge, parsed, id);
                         let sink = (edge.to.file.clone(), edge.to.line);
-                        if !steps {
-                            exits.judge(&sink);
-                        }
+                        exits.judge(&sink, steps);
                         stage.sinks.insert(sink.clone());
                         if let Some(first_edge) = path.edges.first() {
                             stage
@@ -428,7 +436,8 @@ pub(super) fn slice_attributed_impl(
         }
     }
 
-    let [mut stage, wrapped, by_exits] = stages;
+    let [mut stage, later @ ..] = stages;
+    let wrapped = &later[0];
     let mut sink_lines = stage.sinks.clone();
     for (file, parsed) in ctx.files {
         // An inline source=sink finding is not an ordinary seed: filtering seeds
@@ -592,11 +601,13 @@ pub(super) fn slice_attributed_impl(
         }
     }
 
-    // The sinks of the second stage that the first does not have.
-    let mut added_sinks = wrapped.sinks.clone();
-    added_sinks.retain(|sink| sink_lines.insert(sink.clone()));
-    let mut exit_sinks = by_exits.sinks.clone();
-    exit_sinks.retain(|sink| sink_lines.insert(sink.clone()));
+    // The sinks that the first stage does not have, each with the first of the later ones that has it.
+    let mut later_sinks: BTreeMap<(String, usize), usize> = BTreeMap::new();
+    for (at, own) in later.iter().enumerate() {
+        let new = own.sinks.iter();
+        let new = new.filter(|sink| sink_lines.insert((*sink).clone()));
+        later_sinks.extend(new.map(|sink| (sink.clone(), at)));
+    }
 
     // Also check source lines for sinks (taint at source)
     for (file, line) in &taint_sources {
@@ -610,9 +621,8 @@ pub(super) fn slice_attributed_impl(
     // seed (most diff-line seeds never reach a sink and are noise).
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
-    let mut evidence_for_added_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
-    // Apart from the added ones: a path of the second walk changes no evidence of a source that an earlier stage reports.
-    let mut evidence_for_exit_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
+    // By stage: a later one changes no evidence of a source that an earlier one reports.
+    let mut evidence_for_later_sources = [(); 3].map(|_| BTreeMap::new());
 
     // Only a run seeded from the diff asks which flows the diff has a part in (#622).
     let diff_touch = taint_config.taint_from_diff.then(|| {
@@ -627,12 +637,10 @@ pub(super) fn slice_attributed_impl(
     // Emit findings for each taint sink reached
     for (file, line) in &sink_lines {
         let sink = (file.clone(), *line);
-        let (own, own_paths) = if exit_sinks.contains(&sink) {
-            (&by_exits, &paths[exits_from..])
-        } else if added_sinks.contains(&sink) {
-            (&wrapped, &paths[added_from..exits_from])
-        } else {
-            (&stage, &paths[..added_from])
+        let of_later = later_sinks.get(&sink).copied();
+        let (own, own_paths) = match of_later {
+            Some(at) => (&later[at], &paths[starts[at + 1]..starts[at + 2]]),
+            None => (&stage, &paths[..added_from]),
         };
         // Find a source that reaches this sink.
         // Prefer a source that the actual FlowPath identified as flowing into this sink.
@@ -681,10 +689,8 @@ pub(super) fn slice_attributed_impl(
         // reaches a sink in a *different* file (e.g. a cross-file call chain)
         // is silently dropped (P1 review-fix F1). Union in the whole set.
         // A source that only a later stage connects to the sink comes after, with its evidence.
-        let later = match exit_sinks.contains(&sink) {
-            true => &by_exits,
-            false => &wrapped,
-        };
+        let at = of_later.unwrap_or(0);
+        let later = &later[at];
         let first = stage.sources.get(&sink);
         let across = later.sources.get(&sink).into_iter().flatten();
         let across = across.filter(|source| !first.is_some_and(|set| set.contains(source)));
@@ -692,8 +698,7 @@ pub(super) fn slice_attributed_impl(
         for (across, (sf, sl)) in first.chain(across.map(|source| (true, source))) {
             let (reach, evidence_for_sources) = match across {
                 false => (&stage, &mut evidence_for_sources),
-                true if exit_sinks.contains(&sink) => (later, &mut evidence_for_exit_sources),
-                true => (later, &mut evidence_for_added_sources),
+                true => (later, &mut evidence_for_later_sources[at]),
             };
             sources_with_emitted_sinks.insert((sf.clone(), *sl));
             let evidence = reach
@@ -723,8 +728,7 @@ pub(super) fn slice_attributed_impl(
                         // A sink of a later stage changes no evidence of the first.
                         let kept = match std::ptr::eq(own, &stage) {
                             true => &mut evidence_for_sources,
-                            false if exit_sinks.contains(&sink) => &mut evidence_for_exit_sources,
-                            false => &mut evidence_for_added_sources,
+                            false => &mut evidence_for_later_sources[at],
                         };
                         keep_best_evidence(kept, (sf.to_string(), sl), evidence);
                     }
@@ -949,8 +953,10 @@ pub(super) fn slice_attributed_impl(
         result.evidence.push(Some(
             evidence_for_sources
                 .get(&(file.clone(), *line))
-                .or_else(|| evidence_for_added_sources.get(&(file.clone(), *line)))
-                .or_else(|| evidence_for_exit_sources.get(&(file.clone(), *line)))
+                .or_else(|| {
+                    let mut later = evidence_for_later_sources.iter();
+                    later.find_map(|evidence| evidence.get(&(file.clone(), *line)))
+                })
                 .cloned()
                 .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
         ));

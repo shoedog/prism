@@ -20,6 +20,21 @@ mod branches;
 mod jumps;
 mod raises;
 mod rows;
+mod try_walk;
+
+/// What a walk of the diff review takes beside the stored graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ExitWalk {
+    /// The steps of `try` (#1131).
+    Try,
+    /// Those of `switch`, `match`, `if` and of jumps too, without the joins that no run takes.
+    All,
+}
+
+impl ExitWalk {
+    /// In the order they are made; what an earlier one says about a sink is final.
+    pub const EACH: [Self; 2] = [Self::Try, Self::All];
+}
 
 use branches::{arms_of_if, Apart};
 use jumps::Jumps;
@@ -55,6 +70,8 @@ pub(crate) struct ExitSteps {
     pub(crate) header: BTreeMap<usize, Vec<(RangeInclusive<usize>, Entry)>>,
     /// Joins of the graph from one arm to a later one, which no run takes.
     pub(crate) not_taken: BTreeSet<(usize, usize)>,
+    /// The lines with a step that [`ExitWalk::Try`] does not have.
+    pub(crate) fresh: BTreeSet<usize>,
     /// By the line of a check and the first line of its rejecting arm: the lines that control
     /// reaches past the check alone. Filled by the review, once for each check it asks about.
     pub(crate) checked: Arc<Mutex<BTreeMap<(usize, usize), CheckedLines>>>,
@@ -66,17 +83,39 @@ impl ExitSteps {
     pub(crate) fn is_empty(&self) -> bool {
         self.complete.is_empty() && self.raise.is_empty() && self.leave.is_empty()
     }
+
+    /// The lines with a step that `earlier` does not have.
+    fn beyond(&self, earlier: &Self) -> BTreeSet<usize> {
+        let more = |own: &BTreeMap<usize, Vec<Entry>>, known: &BTreeMap<usize, Vec<Entry>>| {
+            let known = |line| known.get(line).map_or(&[][..], Vec::as_slice);
+            let own = own.iter();
+            let own = own.filter(|(line, to)| to.iter().any(|to| !known(*line).contains(to)));
+            own.map(|(line, _)| *line).collect::<Vec<_>>()
+        };
+        let mut lines: BTreeSet<_> = self.header.keys().copied().collect();
+        lines.extend(more(&self.complete, &earlier.complete));
+        lines.extend(more(&self.raise, &earlier.raise));
+        lines
+    }
 }
 
 impl ParsedFile {
-    /// Whether a `try` of the file adds a step to the graph.
-    pub fn has_exit_steps(&self) -> bool {
-        !self.exit_steps().is_empty()
+    /// Whether `walk` has a step for a value of `line` that no earlier one has.
+    pub fn adds_exit_steps(&self, walk: ExitWalk, line: usize) -> bool {
+        let steps = self.exit_steps(walk);
+        match (walk, self.enclosing_function(line)) {
+            (ExitWalk::Try, _) => !steps.is_empty(),
+            (ExitWalk::All, None) => !steps.fresh.is_empty(),
+            (ExitWalk::All, Some(func)) => {
+                let rows = func.start_position().row + 1..=func.end_position().row + 1;
+                steps.fresh.range(rows).next().is_some()
+            }
+        }
     }
 
-    /// The steps of every `try` of the file, computed once.
-    pub(crate) fn exit_steps(&self) -> &ExitSteps {
-        self.exit_steps.get_or_init(|| {
+    /// The steps of the file that `walk` takes, computed once.
+    pub(crate) fn exit_steps(&self, walk: ExitWalk) -> &ExitSteps {
+        self.exit_steps[walk as usize].get_or_init(|| {
             let mut steps = ExitSteps::default();
             let read = matches!(
                 self.language,
@@ -85,10 +124,14 @@ impl ParsedFile {
             if read || self.language.is_js_family() {
                 let exits = Exits {
                     parsed: self,
+                    walk,
                     left: rows::rows_after_a_leave(self),
                     graph: OnceCell::new(),
                 };
                 collect(&exits, self.tree.root_node(), &mut steps);
+            }
+            if walk == ExitWalk::All {
+                steps.fresh = steps.beyond(self.exit_steps(ExitWalk::Try));
             }
             steps
         })
@@ -108,6 +151,7 @@ fn collect<'t>(exits: &Exits<'t>, root: Node<'t>, steps: &mut ExitSteps) {
                 exits.try_statement(node, steps);
                 tries.push(node);
             }
+            _ if exits.walk == ExitWalk::Try => {}
             "if_statement" => branches.push(node),
             kind if in_graph => branches.extend(is_switch(kind).then_some(node)),
             kind if is_switch(kind) => {
@@ -118,6 +162,9 @@ fn collect<'t>(exits: &Exits<'t>, root: Node<'t>, steps: &mut ExitSteps) {
         }
         let mut cursor = node.walk();
         open.extend(node.named_children(&mut cursor));
+    }
+    if exits.walk == ExitWalk::Try {
+        return;
     }
     exits.jumps(jumps, steps);
     exits.branches(&branches, steps);
@@ -237,6 +284,7 @@ fn is_constant(node: Node<'_>) -> bool {
 
 pub(crate) struct Exits<'p> {
     parsed: &'p ParsedFile,
+    walk: ExitWalk,
     /// Rows whose last statement stands behind a leave: no step starts there.
     left: BTreeSet<usize>,
     /// The joins of the stored graph.
@@ -256,7 +304,7 @@ impl<'t> Exits<'t> {
             Some(otherwise) => self.entry(otherwise, end),
             None => end.clone(),
         };
-        if parts.is_group {
+        if parts.is_group && self.walk == ExitWalk::All {
             self.handlers_of_group(&parts.handlers, end, steps);
         }
         let mut step = |from: Vec<usize>, to: &Entry| self.step(steps, from, to);
@@ -465,7 +513,8 @@ impl<'t> Exits<'t> {
                     otherwise |= arm.kind() != "elif_clause";
                     // The `else if` of Java is an `if` itself, with arms of its own.
                     let block = arm.child_by_field_name("consequence");
-                    let block = block.filter(|_| arm.kind() == "elif_clause");
+                    let block =
+                        block.filter(|_| self.walk == ExitWalk::Try || arm.kind() == "elif_clause");
                     ends.extend(self.arm_completions(block.unwrap_or(arm), &own));
                 }
                 if !otherwise {

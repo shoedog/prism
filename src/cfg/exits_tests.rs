@@ -8,7 +8,7 @@ use super::*;
 fn steps(language: Language, source: &str) -> Vec<String> {
     let parsed = ParsedFile::parse("a", source, language).unwrap();
     assert_eq!(parsed.parse_error_count, 0, "{source}");
-    let steps = parsed.exit_steps();
+    let steps = parsed.exit_steps(ExitWalk::All);
     let mut out = Vec::new();
     for (map, arrow) in [(&steps.complete, "->"), (&steps.raise, "=>")] {
         for (from, entries) in map {
@@ -289,7 +289,7 @@ fn a_header_without_a_statement_of_its_own_is_part_of_the_entry() {
     let source =
         "def f():\n    try: a()\n    except E: return\n    with b(\n        c):\n        d()\n";
     let parsed = ParsedFile::parse("a.py", source, Language::Python).unwrap();
-    let after = &parsed.exit_steps().complete[&2][0];
+    let after = &parsed.exit_steps(ExitWalk::All).complete[&2][0];
     assert_eq!(after.first, Some(6));
     assert_eq!(after.rows, BTreeSet::from([4, 5]));
 }
@@ -298,13 +298,13 @@ fn a_header_without_a_statement_of_its_own_is_part_of_the_entry() {
 fn a_language_without_try_has_no_steps() {
     let source = "package a\nfunc f() { g() }\n";
     let parsed = ParsedFile::parse("a.go", source, Language::Go).unwrap();
-    assert!(parsed.exit_steps().is_empty());
+    assert!(parsed.exit_steps(ExitWalk::All).is_empty());
 }
 
 /// The joins of the graph the walk does not take, as `from -/ to`.
 fn not_taken(language: Language, source: &str) -> Vec<String> {
     let parsed = ParsedFile::parse("a", source, language).unwrap();
-    let joins = parsed.exit_steps().not_taken.iter();
+    let joins = parsed.exit_steps(ExitWalk::All).not_taken.iter();
     joins.map(|(from, to)| format!("{from} -/ {to}")).collect()
 }
 
@@ -364,7 +364,7 @@ void f() {
 fn an_ordinary_if_adds_no_step() {
     let py = "def f():\n    if a:\n        b()\n    else:\n        c()\n    g()\n";
     let parsed = ParsedFile::parse("a", py, Language::Python).unwrap();
-    assert!(parsed.exit_steps().is_empty());
+    assert!(parsed.exit_steps(ExitWalk::All).is_empty());
 }
 
 #[test]
@@ -503,4 +503,33 @@ class A { void f() {
 ";
     let all = ends(Language::Java, source);
     assert!(all.contains(&"8 -> 13".to_string()), "{all:?}");
+}
+
+/// The walk of #1131 keeps its own steps; those of `match`, `if` and jumps are the other's, which
+/// is asked only for a function that has one.
+#[test]
+fn each_walk_has_its_steps() {
+    let source = "\
+def one():
+    try:
+        a()
+    except E:
+        b()
+    c()
+def two():
+    match x:
+        case 1:
+            d()
+        case 2:
+            e()
+    f()
+";
+    let parsed = ParsedFile::parse("a.py", source, Language::Python).unwrap();
+    let from = |walk| parsed.exit_steps(walk).complete.keys().copied();
+    assert_eq!(from(ExitWalk::Try).collect::<Vec<_>>(), [3, 5]);
+    assert_eq!(from(ExitWalk::All).collect::<Vec<_>>(), [3, 5, 8, 10, 12]);
+    for (line, all) in [(3, false), (6, false), (8, true), (13, true)] {
+        assert!(parsed.adds_exit_steps(ExitWalk::Try, line));
+        assert_eq!(parsed.adds_exit_steps(ExitWalk::All, line), all, "{line}");
+    }
 }

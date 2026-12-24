@@ -22,7 +22,7 @@ use crate::algorithms::taint::sink_match::{
 };
 use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line, is_js_ts_language};
 use prism::ast::ParsedFile;
-use prism::cpg::CodePropertyGraph;
+use prism::cpg::{CodePropertyGraph, ExitWalk};
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
 use prism::languages::Language;
@@ -40,8 +40,8 @@ pub(super) enum GuardControl {
 #[derive(Clone, Copy)]
 pub(super) struct SinkWalk<'a> {
     pub(super) cpg: &'a CodePropertyGraph,
-    /// It took the steps that the graph lacks (#1131).
-    pub(super) steps: bool,
+    /// The steps it took beside the stored graph (#1131, #1137).
+    pub(super) steps: Option<ExitWalk>,
 }
 
 pub(super) fn flow_path_cleansed_for_sink(
@@ -313,20 +313,25 @@ pub(super) fn guard_controls_sink(
     };
     match control {
         GuardControl::RejectBranch if !block_ends_with_return(parsed, consequence) => false,
-        GuardControl::RejectBranch if steps => {
-            let guard_line = guard.start_position().row + 1;
-            cpg.review_guard_protects(parsed, guard_line, entry, sink_line)
-        }
         GuardControl::RejectBranch => {
+            if let Some(steps) = steps {
+                let guard_line = guard.start_position().row + 1;
+                return cpg.review_guard_protects(parsed, steps, guard_line, entry, sink_line);
+            }
             safe_successor_line(cpg, parsed, guard, entry).is_some_and(graph_reaches)
                 && !graph_reaches(entry)
         }
         GuardControl::AllowBranch if !node_contains_line(consequence, sink_line) => false,
-        GuardControl::AllowBranch if steps => {
-            parsed.row_of_one(sink_line)
-                && (entry == sink_line || cpg.review_reachable_from(parsed, entry).contains(&sink))
-        }
-        GuardControl::AllowBranch => graph_reaches(entry),
+        GuardControl::AllowBranch => match steps {
+            Some(steps) => {
+                let reached = || {
+                    cpg.review_reachable_from(parsed, steps, entry)
+                        .contains(&sink)
+                };
+                parsed.row_of_one(sink_line) && (entry == sink_line || reached())
+            }
+            None => graph_reaches(entry),
+        },
     }
 }
 

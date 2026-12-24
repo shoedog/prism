@@ -3,13 +3,14 @@
 //! The stored CFG has no edge from the normal end of a `try` body to what follows the statement,
 //! none from a later statement of the body to a handler, and none from a leave to the `finally`
 //! it passes. It lacks steps of `switch`, of `match`, of an `if` with an `if` in it and of jumps
-//! too. The review walks that graph first, and then a second time with these steps, taken
-//! from the syntax ([`crate::cfg::exits::ExitSteps`]), for the lines on which the first walk judges
-//! no sink. The graph, its labels and every other reader stay as they are. In a file without such
-//! a step the reach here is [`CodePropertyGraph::cfg_reachable_lines`].
+//! too. The review walks that graph first, a second time with the steps of `try`, and a third time
+//! with all of them ([`ExitWalk`]), taken from the syntax ([`crate::cfg::exits::ExitSteps`]). Each
+//! walk judges only the lines on which no earlier one judged a sink. The graph, its labels and
+//! every other reader stay as they are. In a file without such a step the reach here is
+//! [`CodePropertyGraph::cfg_reachable_lines`].
 
 use crate::ast::ParsedFile;
-use crate::cfg::exits::{Entry, ExitSteps};
+use crate::cfg::exits::{Entry, ExitSteps, ExitWalk};
 use petgraph::graph::NodeIndex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -50,19 +51,26 @@ struct Walk<'a> {
 impl CodePropertyGraph {
     /// The lines control can reach once the statement at `line` has completed: the scope of a
     /// value it defines. Empty when no statement starts there.
-    pub fn review_reachable_lines(&self, parsed: &ParsedFile, line: usize) -> Lines {
-        if parsed.exit_steps().is_empty() {
+    pub fn review_reachable_lines(
+        &self,
+        parsed: &ParsedFile,
+        walk: ExitWalk,
+        line: usize,
+    ) -> Lines {
+        let steps = parsed.exit_steps(walk);
+        if steps.is_empty() {
             return self.cfg_reachable_lines(&parsed.path, line);
         }
-        self.walk(parsed, line, true, None)
+        self.walk(parsed, steps, line, true, None)
     }
 
     /// The same from the entry of the statement at `line`, whose own raise counts.
-    pub fn review_reachable_from(&self, parsed: &ParsedFile, line: usize) -> Lines {
-        if parsed.exit_steps().is_empty() {
+    pub fn review_reachable_from(&self, parsed: &ParsedFile, walk: ExitWalk, line: usize) -> Lines {
+        let steps = parsed.exit_steps(walk);
+        if steps.is_empty() {
             return self.cfg_reachable_lines(&parsed.path, line);
         }
-        self.walk(parsed, line, false, None)
+        self.walk(parsed, steps, line, false, None)
     }
 
     /// Whether control comes to `sink`, a line that only the steps the graph lacks bring into reach,
@@ -72,6 +80,7 @@ impl CodePropertyGraph {
     pub fn review_guard_protects(
         &self,
         parsed: &ParsedFile,
+        walk: ExitWalk,
         guard: usize,
         reject: usize,
         sink: usize,
@@ -81,40 +90,54 @@ impl CodePropertyGraph {
             return false;
         }
         let key = (guard, reject);
-        let checked = &parsed.exit_steps().checked;
+        let steps = parsed.exit_steps(walk);
+        let checked = &steps.checked;
         let known = checked.lock().unwrap().get(&key).cloned();
         let lines = known.unwrap_or_else(|| {
-            let lines = Arc::new(self.lines_past_check(parsed, guard, reject));
+            let lines = Arc::new(self.lines_past_check(parsed, steps, guard, reject));
             checked.lock().unwrap().insert(key, lines.clone());
             lines
         });
         lines.contains(&(parsed.path.clone(), sink))
     }
 
-    fn lines_past_check(&self, parsed: &ParsedFile, guard: usize, reject: usize) -> Lines {
+    fn lines_past_check(
+        &self,
+        parsed: &ParsedFile,
+        steps: &ExitSteps,
+        guard: usize,
+        reject: usize,
+    ) -> Lines {
         let entry = parsed
             .enclosing_function(guard)
             .and_then(|func| parsed.callable_entry(&func).first);
         let Some(entry) = entry else {
             return Lines::new();
         };
-        let mut lines = self.walk(parsed, entry, false, None);
-        for line in self.walk(parsed, reject, false, None) {
+        let mut lines = self.walk(parsed, steps, entry, false, None);
+        for line in self.walk(parsed, steps, reject, false, None) {
             lines.remove(&line);
         }
         // The walk around a check on the first line has nowhere to go.
-        for line in self.walk(parsed, entry, false, Some(guard)) {
+        for line in self.walk(parsed, steps, entry, false, Some(guard)) {
             lines.remove(&line);
         }
         lines.remove(&(parsed.path.clone(), entry));
         lines
     }
 
-    fn walk(&self, parsed: &ParsedFile, line: usize, seed: bool, avoid: Option<usize>) -> Lines {
+    fn walk(
+        &self,
+        parsed: &ParsedFile,
+        steps: &ExitSteps,
+        line: usize,
+        seed: bool,
+        avoid: Option<usize>,
+    ) -> Lines {
         let mut walk = Walk {
             cpg: self,
             file: &parsed.path,
-            steps: parsed.exit_steps(),
+            steps,
             out: Lines::new(),
             passed: BTreeSet::new(),
             escaped: Vec::new(),
