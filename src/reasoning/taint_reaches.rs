@@ -94,13 +94,15 @@ fn frontier_mode(
     ));
 
     let mut marked_lines = BTreeSet::new();
+    let mut notes = BTreeSet::new();
     let mut items = Vec::new();
     for node in trace.frontier() {
         let graph_node = node_to_graph_node(&session.index.cpg, node);
         let Some((source, depth, go_return)) = nearest_source(trace, sources, node) else {
             continue;
         };
-        if go_return {
+        if let Some(hop) = go_return {
+            notes.insert(&trace.go_return_hops[&hop]);
             marked_lines.insert((
                 graph_node.location.file.clone(),
                 graph_node.location.start_line,
@@ -130,6 +132,11 @@ fn frontier_mode(
     });
 
     let frontier_count = items.len();
+    warnings.extend(
+        notes
+            .into_iter()
+            .map(|note| go_return_warning(note.clone())),
+    );
     warnings.extend(go_return_lines(&marked_lines));
     Evidence {
         query: "taint_reaches".into(),
@@ -306,13 +313,7 @@ fn witness_mode(
                             if relation == Relation::ReturnFlow {
                                 if let Some(note) = display_trace.go_return_hops.get(&(from, to)) {
                                     through_return = true;
-                                    warnings.push(Warning {
-                                        kind: WarningKind::Reasoning(
-                                            ReasoningWarning::GoInterfaceReturn,
-                                        ),
-                                        message: note.clone(),
-                                        location: None,
-                                    });
+                                    warnings.push(go_return_warning(note.clone()));
                                 }
                             }
                             if through_return && idx_of.contains_key(&to) {
@@ -404,8 +405,14 @@ fn concrete_seeds(seeds: &[ResolvedSeed]) -> Vec<ConcreteSeed> {
     out
 }
 
-/// The source that explains `node`: the nearest one, a source that reaches it by a cross-line hop
-/// of a wrapped assignment only after every other.
+fn go_return_warning(message: String) -> Warning {
+    Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
+        message,
+        location: None,
+    }
+}
+
 fn go_return_lines(lines: &BTreeSet<(String, usize)>) -> Option<Warning> {
     if lines.is_empty() {
         return None;
@@ -430,7 +437,7 @@ fn nearest_source<'a>(
     trace: &Trace,
     sources: &'a [ConcreteSeed],
     node: NodeIndex,
-) -> Option<(&'a ConcreteSeed, usize, bool)> {
+) -> Option<(&'a ConcreteSeed, usize, Option<(NodeIndex, NodeIndex)>)> {
     sources
         .iter()
         .filter(|source| {
@@ -444,16 +451,11 @@ fn nearest_source<'a>(
             if source.node != node && !hops.last().is_some_and(|hop| hop.0 == source.node) {
                 return None;
             }
-            let go_return = !trace.go_return_hops.is_empty()
-                && hops.iter().any(|&(from, to, relation)| {
-                    relation == Relation::ReturnFlow
-                        && trace.go_return_hops.contains_key(&(from, to))
-                });
-            Some((source, hops.len(), go_return))
+            Some((source, hops.len(), trace.added.go_return(source.node, node)))
         })
-        .min_by_key(|(source, depth, _)| {
+        .min_by_key(|(source, depth, go_return)| {
             let added = trace.added.contains(source.node, node);
-            (added, *depth)
+            (go_return.is_some(), added, *depth)
         })
 }
 

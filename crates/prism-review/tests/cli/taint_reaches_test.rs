@@ -44,6 +44,30 @@ func run(i I) {
 }
 "#;
 
+const GO_WRAPPED_COMPETITION: &str = r#"package p
+import "os/exec"
+type I interface { M() string }
+type A struct{}
+type B struct{}
+func (A) M() string {
+    a := "iface"
+    return a
+}
+func (B) M() string { return "" }
+func Run(i I, cond bool) {
+    old := "command"
+    d1 := old
+    d2 := d1
+    y := i.M()
+    if cond {
+        y = string(
+            d2,
+        )
+    }
+    exec.Command(y)
+}
+"#;
+
 #[test]
 fn go_multi_return_nav_witness_in_text_and_json() {
     // When i holds A, input reaches cmd and is passed as the executable name.
@@ -98,7 +122,9 @@ fn go_multi_return_frontier_marks_distinct_lines() {
             1,
             "missing Go return frontier note in {format}: {out}"
         );
+        assert_eq!(out.matches("one of 2 possible targets").count(), 1, "{out}");
         let control = go_return_frontier(dir.path(), "app.go:12", format);
+        assert!(!control.contains("one of 2 possible targets"), "{control}");
         assert!(
             !control.contains("Go interface return on the recorded paths"),
             "{control}"
@@ -200,9 +226,9 @@ fn go_multi_return_review_witness() {
     );
 }
 
-fn over_limit_go_source() -> String {
+fn with_over_limit_targets(source: &str) -> String {
     use std::fmt::Write;
-    let mut source = GO_MULTI_RETURN.to_owned();
+    let mut source = source.to_owned();
     for i in 0..4 {
         writeln!(
             source,
@@ -217,7 +243,11 @@ fn over_limit_go_source() -> String {
 fn go_multi_return_site_with_six_targets_is_counted() {
     // With i holding A, the body-local input would reach cmd but the whole set is omitted.
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), over_limit_go_source()).unwrap();
+    std::fs::write(
+        dir.path().join("app.go"),
+        with_over_limit_targets(GO_MULTI_RETURN),
+    )
+    .unwrap();
     let out = crate::prism_bin()
         .unwrap()
         .args(["nav", "--no-cache", "taint-reaches", "--repo"])
@@ -405,4 +435,253 @@ fn taint_reaches_parses_repeated_source_and_sink_flags() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["reasoning"]["source_count"], 2);
     assert_eq!(v["reasoning"]["per_sink"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn go_multi_return_review_keeps_existing_findings() {
+    use serde_json::Value;
+    let source = r#"package main
+
+import "os/exec"
+
+func origin(i I, raw string) {
+	cmd := raw
+	handler(i, cmd)
+}
+
+type I interface{ M() string }
+type A struct{}
+type B struct{}
+
+func (A) M() string {
+	s := "from_iface"
+	return s
+}
+func (B) M() string { return "" }
+
+func handler(i I, cmd string) {
+	x := i.M()
+	exec.Command(cmd, x)
+}
+"#;
+    let preexisting = r#"package p
+import ("os/exec"; "net/http")
+type I interface { M() string }
+type A struct{}
+type B struct{}
+func entry(i I, r *http.Request) {
+    old := r.FormValue("q")
+    run(i, old)
+}
+func (A) M() string {
+    s := "new"
+    return s
+}
+func (B) M() string { return "" }
+func run(i I, old string) {
+    y := i.M()
+    cmd := old + y
+    exec.Command("sh", "-c", cmd)
+}
+"#;
+    let fingerprint = preexisting
+        .replace(r#"import ("os/exec"; "net/http")"#, r#"import "os/exec""#)
+        .replace(
+            r#"func entry(i I, r *http.Request) {
+    old := r.FormValue("q")
+    run(i, old)
+}"#,
+            "\n\n\n",
+        );
+    let entry = r#"package p
+func entry(i I) {
+    old := "old"
+    run(i, old)
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let diff = dir.path().join("review.json");
+    let file = dir.path().join("app.go");
+    let run = |source: &str, format: &str, context: &str, floor: &str| {
+        std::fs::write(&file, source).unwrap();
+        let out = crate::prism_bin()
+            .unwrap()
+            .arg("--repo")
+            .arg(dir.path())
+            .arg("--diff")
+            .arg(&diff)
+            .args([
+                "--algorithm",
+                "taint",
+                "--taint-return-flow",
+                "--format",
+                format,
+                "--taint-context",
+                context,
+                "--min-confidence",
+                floor,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+        match format {
+            "sarif" => document["runs"][0]["results"].as_array().unwrap().clone(),
+            _ => document["findings"].as_array().unwrap().clone(),
+        }
+    };
+    for (source, side_file, lines, expected) in [
+        (
+            source,
+            None,
+            &[6, 15][..],
+            "from line 6 reaches sink at line 22",
+        ),
+        (
+            preexisting,
+            None,
+            &[11][..],
+            "sink at line 18 (pre-existing",
+        ),
+        (
+            fingerprint.as_str(),
+            Some(entry),
+            &[11][..],
+            "from entry.go:3 reaches sink at line 18",
+        ),
+        (
+            GO_WRAPPED_COMPETITION,
+            None,
+            &[7, 12][..],
+            "from line 12 reaches sink at line 21",
+        ),
+        (GO_MULTI_RETURN, None, &[7][..], ""),
+    ] {
+        let mut files = vec![serde_json::json!({
+            "file_path": "app.go", "modify_type": "Modified", "diff_lines": lines,
+        })];
+        if let Some(entry) = side_file {
+            std::fs::write(dir.path().join("entry.go"), entry).unwrap();
+            files.push(serde_json::json!({
+                "file_path": "entry.go", "modify_type": "Modified", "diff_lines": [3],
+            }));
+        }
+        std::fs::write(&diff, serde_json::json!({"files": files}).to_string()).unwrap();
+        // Keep ordinary return flow active in both runs.
+        let off = with_over_limit_targets(source);
+        for (format, context, floor) in [
+            ("json", "off", "nameonly"),
+            ("sarif", "off", "nameonly"),
+            ("sarif", "imports", "nameonly"),
+            ("sarif", "imports", "exact"),
+        ] {
+            let base = run(&off, format, context, floor);
+            let more = run(source, format, context, floor);
+            if floor == "nameonly" {
+                if expected.is_empty() {
+                    assert!(base.is_empty(), "{base:?}");
+                    assert!(
+                        more.iter().any(|f| f.to_string().contains("reaches sink")
+                            && f.to_string().contains("one of 2 possible targets")),
+                        "{more:?}"
+                    );
+                } else {
+                    assert!(
+                        base.iter().any(|f| f.to_string().contains(expected)),
+                        "{base:?}"
+                    );
+                }
+            }
+            for finding in &base {
+                assert!(
+                    more.contains(finding),
+                    "{format}/{context}/{floor}: lost {finding}, got {more:?}"
+                );
+            }
+        }
+        if side_file.is_some() {
+            std::fs::remove_file(dir.path().join("entry.go")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn go_multi_return_frontier_keeps_the_existing_wrapped_witness() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.go");
+    let items = |source: &str| {
+        std::fs::write(&app, source).unwrap();
+        let output = crate::prism_bin()
+            .unwrap()
+            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+            .arg(dir.path())
+            .args([
+                "--source",
+                "app.go:7",
+                "--source",
+                "app.go:12",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        doc["items"].as_array().unwrap().clone()
+    };
+    let main = items(&with_over_limit_targets(GO_WRAPPED_COMPETITION));
+    let both = items(GO_WRAPPED_COMPETITION);
+    assert!(main.iter().any(|item| item["location"]["start_line"] == 21));
+    assert!(both.len() > main.len());
+    for item in main {
+        assert!(both.contains(&item), "source or score changed: {item}");
+    }
+}
+
+#[test]
+fn go_multi_return_multi_review_uses_the_same_note_in_both_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), GO_MULTI_RETURN).unwrap();
+    let diff = dir.path().join("diff.json");
+    std::fs::write(
+        &diff,
+        r#"{"files":[{"file_path":"app.go","modify_type":"Modified","diff_lines":[7]}]}"#,
+    )
+    .unwrap();
+    for format in ["json", "review"] {
+        let output = crate::prism_bin()
+            .unwrap()
+            .arg("--repo")
+            .arg(dir.path())
+            .arg("--diff")
+            .arg(&diff)
+            .args([
+                "--algorithm",
+                "taint,leftflow",
+                "--taint-return-flow",
+                "--format",
+                format,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let sink = |findings: &serde_json::Value| {
+            findings
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|finding| finding["category"] == "taint_sink")
+                .and_then(|finding| finding["description"].as_str())
+                .unwrap()
+                .to_owned()
+        };
+        let result = sink(&doc["results"][0]["findings"]);
+        assert!(result.contains("one of 2 possible targets"), "{result}");
+        assert_eq!(sink(&doc["all_findings"]), result);
+    }
 }

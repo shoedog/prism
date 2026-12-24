@@ -280,8 +280,8 @@ pub struct EvidencePath {
     pub hops: Vec<EvidenceHop>,
     pub go_return_notes: Vec<String>,
     pub crossed_unlabeled: bool,
-    /// Only a cross-line hop of a wrapped assignment reaches the target; without those hops the
-    /// walk has no path to it. Says how the target was reached, never how good the evidence is.
+    /// The target was added by a wrapped assignment or a Go interface return.
+    /// Says how it was reached, never how good the evidence is.
     pub added: bool,
 }
 
@@ -364,8 +364,6 @@ impl EvidencePath {
         evidence.crossed_unlabeled |= current != root;
         evidence.hops.reverse();
         evidence.go_return_notes.reverse();
-        // This flag controls the review stage for wrapped assignments.
-        evidence.added &= evidence.go_return_notes.is_empty();
         evidence
     }
 }

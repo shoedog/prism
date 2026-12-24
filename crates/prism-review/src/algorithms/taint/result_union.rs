@@ -59,44 +59,81 @@ fn is_preexisting(finding: &SliceFinding) -> bool {
 pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, UnionError> {
     let mut result = input.baseline.clone();
     let mut stats = UnionStats::default();
-    let mut baseline_keys: BTreeSet<_> = input.baseline.findings.iter().map(key).collect();
-    let upgradable: BTreeSet<_> = input
-        .baseline
-        .findings
-        .iter()
-        .filter(|f| is_preexisting(f))
-        .map(key)
-        .collect();
+    let go_return = |result: &SliceResult, index| {
+        result
+            .evidence
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(|path: &EvidencePath| !path.go_return_notes.is_empty())
+    };
+    let mut go_baseline = BTreeSet::new();
+    let mut baseline_keys = BTreeSet::new();
+    let mut upgradable = BTreeSet::new();
+    for (index, finding) in input.baseline.findings.iter().enumerate() {
+        if go_return(input.baseline, index) {
+            go_baseline.insert(key(finding));
+        } else {
+            baseline_keys.insert(key(finding));
+            if is_preexisting(finding) {
+                upgradable.insert(key(finding));
+            }
+        }
+    }
     let mut included = BTreeSet::new();
     let mut superseded = BTreeSet::new();
-    for (index, finding) in input.expanded.findings.iter().enumerate() {
-        let key = key(finding);
-        let upgrade = upgradable.contains(&key) && !is_preexisting(finding);
-        if baseline_keys.contains(&key) && !upgrade {
-            continue;
+    let mut occupied = baseline_keys.clone();
+    // Finish the ordinary context union before a Go-only finding can take a key.
+    for added in [false, true] {
+        if added {
+            occupied.extend(go_baseline.iter().cloned());
         }
-        if !matches!(
-            finding.category.as_deref(),
-            Some("taint_sink" | diff_dependence::CATEGORY | "unquoted_expansion")
-        ) {
-            continue;
-        }
-        let evidence = input.expanded.evidence[index].as_ref();
-        if upgrade {
-            // The recorded witness may be another route than the one through context.
-            if (input.admits)(finding, evidence) {
-                superseded.insert(key);
-                included.insert(index);
+        for (index, finding) in input.expanded.findings.iter().enumerate() {
+            if added != go_return(input.expanded, index) {
+                continue;
             }
-            continue;
+            let key = key(finding);
+            let upgrade = !added && upgradable.contains(&key) && !is_preexisting(finding);
+            if occupied.contains(&key) && !upgrade {
+                continue;
+            }
+            if !matches!(
+                finding.category.as_deref(),
+                Some("taint_sink" | diff_dependence::CATEGORY | "unquoted_expansion")
+            ) {
+                continue;
+            }
+            let evidence = input.expanded.evidence[index].as_ref();
+            if upgrade {
+                // The recorded witness may be another route than the one through context.
+                if !(input.admits)(finding, evidence) {
+                    continue;
+                }
+                superseded.insert(key.clone());
+            } else if !describe::touches_context(finding, evidence, input.context_files) {
+                stats.dropped_sinks += 1;
+                continue;
+            }
+            if !added && go_baseline.remove(&key) {
+                superseded.insert(key.clone());
+            }
+            occupied.insert(key);
+            included.insert(index);
         }
-        if !describe::touches_context(finding, evidence, input.context_files) {
-            stats.dropped_sinks += 1;
-            continue;
+    }
+    let [legacy_sources, go_sources] = sources::relations(
+        input.attribution,
+        &included,
+        input.original_files,
+        input.context_files,
+    );
+    for (file, line) in legacy_sources.evidence.keys() {
+        let key = (Some("taint_source".into()), file.clone(), *line);
+        if go_baseline.remove(&key) {
+            superseded.insert(key);
         }
-        included.insert(index);
     }
     baseline_keys.retain(|key| !superseded.contains(key));
+    baseline_keys.extend(go_baseline);
     if !superseded.is_empty() {
         let baseline = &input.baseline.findings;
         let kept: Vec<bool> = baseline
@@ -111,12 +148,6 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
             .retain(|_| keep.next().copied().unwrap_or(true));
     }
     let (first_finding, first_evidence) = (result.findings.len(), result.evidence.len());
-    let relations = sources::relations(
-        input.attribution,
-        &included,
-        input.original_files,
-        input.context_files,
-    );
     for (index, finding) in input.expanded.findings.iter().enumerate() {
         if baseline_keys.contains(&key(finding)) {
             continue;
@@ -146,13 +177,18 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
                 .find(|s| s.finding_index == index)
                 .expect("matching producer source attribution");
             let at = (source.file.clone(), source.line);
-            if !relations.evidence.contains_key(&at) {
+            let relations = if legacy_sources.evidence.contains_key(&at) {
+                &legacy_sources
+            } else {
+                &go_sources
+            };
+            let Some(evidence) = relations.evidence.get(&at) else {
                 stats.dropped_sources += 1;
                 continue;
-            }
+            };
             added.related_files = relations.backlinks.get(&at).cloned().unwrap_or_default();
             stats.additional_sources += 1;
-            Some(relations.evidence[&at].clone())
+            Some(evidence.clone())
         } else {
             continue;
         };

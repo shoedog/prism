@@ -171,7 +171,8 @@ pub(crate) fn taint_line_annotations(
     (source_lines, sink_lines)
 }
 
-pub(super) fn append_go_return_notes(
+#[doc(hidden)]
+pub fn append_go_return_notes(
     description: &mut String,
     evidence: &prism::finding_confidence::EvidencePath,
 ) {

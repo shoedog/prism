@@ -7,6 +7,7 @@ use petgraph::visit::EdgeRef;
 use super::{GoCall, GoVariant, Owner};
 use crate::call_graph::FunctionId;
 use crate::cpg::trace::{walk_root, ReturnFlowMode, SameLineOrderView, Trace};
+use crate::cpg::trace_descent::{DescentGateKey, LossReason};
 use crate::cpg::trace_frames::FramedState;
 use crate::cpg::trace_vetoes::{ReplayState, ReturnVetoes};
 use crate::cpg::trace_walk::{ExcludedHops, NodeState};
@@ -24,8 +25,9 @@ const _: () = assert!(crate::cpg::trace::MAX_TAINT_DESCENT_DEPTH == 2);
 #[derive(Debug, Default)]
 pub(in crate::cpg) struct ReturnIndex {
     by_target: BTreeMap<Owner, Calls>,
-    by_caller: BTreeMap<Owner, BTreeSet<(Owner, GoCall)>>,
+    callers: BTreeSet<Owner>,
     pools: BTreeMap<Owner, BTreeSet<Vec<FunctionId>>>,
+    dispatch: BTreeMap<Owner, Vec<GoCall>>,
     wrapped_owners: BTreeSet<Owner>,
 }
 
@@ -40,11 +42,7 @@ impl ReturnIndex {
                     if let (Some(target), Some(caller)) =
                         (cpg.node_file_fn(from), cpg.node_file_fn(to))
                     {
-                        index
-                            .by_caller
-                            .entry(caller)
-                            .or_default()
-                            .insert((target.clone(), call.clone()));
+                        index.callers.insert(caller);
                         index
                             .by_target
                             .entry(target)
@@ -63,6 +61,14 @@ impl ReturnIndex {
                     index.wrapped_owners.extend(cpg.node_file_fn(edge.source()));
                 } else {
                     break;
+                }
+            }
+        }
+        for (call, targets) in &cpg.go_return_sites.bindings {
+            for target in targets {
+                let owner = (target.file.clone(), target.name.clone(), target.start_line);
+                if index.by_target.contains_key(&owner) {
+                    index.dispatch.entry(owner).or_default().push(call.clone());
                 }
             }
         }
@@ -112,6 +118,8 @@ impl CodePropertyGraph {
         mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         base: &ReturnVetoes,
+        descent_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        proofs: &mut ProofCache,
     ) {
         let (Some(view), Some(reached), Some(root_owner)) = (
             view,
@@ -121,14 +129,45 @@ impl CodePropertyGraph {
             return;
         };
         let index = self.go_return_index.get_or_init(|| ReturnIndex::new(self));
-        let root_key = (root_owner.0.as_str(), root_owner.1.as_str(), root_owner.2);
+        let root_start = BTreeSet::from([root]);
         let mut entered: BTreeMap<&Owner, Entries<'_>> = BTreeMap::new();
+        let mut prefixes = BTreeMap::new();
         if let Some((owner, calls)) = index.by_target.get_key_value(&root_owner) {
-            let starts = calls.keys().map(|call| (call, BTreeSet::from([root])));
+            let starts = calls.keys().map(|call| (call, root_start.clone()));
             entered.insert(owner, starts.collect());
         }
+        // A fallback can hide a depth-zero feed start in the base frontier. Experimental
+        // parent-sensitive proofs can also choose a different arrival in the projection.
+        // In either case enumerate potential entries from the root's local upper bound.
+        let conservative = index.callers.contains(&root_owner)
+            && ((base.fell_back_to_replay() && index.wrapped_owners.contains(&root_owner))
+                || self.go_entry_needs_conservative_search());
+        let mut possible = BTreeSet::new();
+        if conservative {
+            let local = prefixes
+                .entry(&root_start)
+                .or_insert_with(|| self.go_local_prefix(&root_start, mode, excluded));
+            for &actual in local.iter() {
+                for (formal, relation, label, shortcut) in
+                    self.wrapped_neighbors(actual, mode, false)
+                {
+                    if !shortcut
+                        && relation != Relation::ReturnFlow
+                        && !excluded(actual, formal, relation)
+                        && self.crossing_kind(actual, formal, relation, label)
+                            == Some(crate::cpg::BoundaryKind::CrossFunction)
+                    {
+                        possible.insert((actual, formal));
+                    }
+                }
+            }
+        }
+        let cache = proofs
+            .go_projection
+            .get_or_insert_with(Default::default)
+            .clone();
         let mut targets = BTreeMap::new();
-        for &(actual, formal) in &base.go_entries {
+        for &(actual, formal) in base.go_entries.iter().chain(&possible) {
             let Some(owner) = self.node_owner(formal) else {
                 continue;
             };
@@ -138,76 +177,46 @@ impl CodePropertyGraph {
                     .get_key_value(&(owner.0.to_owned(), owner.1.to_owned(), owner.2))
             });
             if let Some((owner, calls)) = *target {
-                let Ok(site) = self.binding_site(actual, formal) else {
-                    continue;
-                };
-                if let Some((call, _)) = calls.get_key_value(&GoCall::from(site)) {
-                    entered
-                        .entry(owner)
-                        .or_default()
-                        .entry(call)
-                        .or_default()
-                        .insert(formal);
-                }
-            }
-        }
-        // A fallback can hide a depth-zero feed start in the base frontier. The singleton
-        // can also change the predecessor seen by a parent-sensitive experimental proof.
-        // In those cases accept potential entries from the root's owner for replay.
-        let conservative = (base.fell_back_to_replay()
-            && index.wrapped_owners.contains(&root_owner))
-            || self.go_entry_needs_conservative_search();
-        if conservative {
-            for (target, call) in index.by_caller.get(&root_owner).into_iter().flatten() {
-                // Empty starts mean the base did not certify an exhaustive set of entries.
-                entered
-                    .entry(target)
-                    .or_default()
-                    .entry(call)
-                    .or_default()
-                    .clear();
+                cache.with_binding(self, actual, formal, |call| {
+                    if let Some((call, _)) = call.and_then(|call| calls.get_key_value(call)) {
+                        entered
+                            .entry(owner)
+                            .or_default()
+                            .entry(call)
+                            .or_default()
+                            .insert(formal);
+                    }
+                });
             }
         }
         if entered.is_empty() {
             return;
         }
-        let owners: BTreeSet<_> = reached
-            .iter()
-            .filter_map(|&node| self.node_owner(node))
-            .collect();
-        let mut covered = BTreeSet::new();
+        let mut covered = [BTreeSet::new(), BTreeSet::new()];
         let mut candidate_pools = BTreeMap::new();
+        let cfg = std::rc::Rc::new(std::cell::RefCell::new(BTreeMap::new()));
         for (&owner, calls) in &entered {
-            if !owners.contains(&(owner.0.as_str(), owner.1.as_str(), owner.2)) {
-                continue;
-            }
             let candidates: BTreeSet<_> = calls
                 .iter()
                 .filter_map(|(&call, starts)| {
-                    let mut prefix = None;
                     index.by_target[owner][call]
                         .iter()
                         .any(|&(from, to)| {
                             !excluded(from, to, Relation::ReturnFlow)
                                 && self.node_owner(from) != self.node_owner(to)
-                                && (owner == &root_owner
-                                    || !self.go_suffix_covered(
-                                        to,
-                                        reached,
-                                        &mut covered,
-                                        mode,
-                                        excluded,
-                                    ))
-                                && super::super::walk_proofs::return_flow_certificate(
-                                    self, view, from, to,
+                                && prefixes
+                                    .entry(starts)
+                                    .or_insert_with(|| self.go_local_prefix(starts, mode, excluded))
+                                    .contains(&from)
+                                && !self.go_suffix_covered(
+                                    to,
+                                    reached,
+                                    &mut covered[usize::from(owner == &root_owner)],
+                                    mode,
+                                    excluded,
+                                    owner == &root_owner,
                                 )
-                                .is_ok()
-                                && (starts.is_empty()
-                                    || prefix
-                                        .get_or_insert_with(|| {
-                                            self.go_local_prefix(starts, mode, excluded)
-                                        })
-                                        .contains(&from))
+                                && proofs.go_return_certificate(self, view, from, to).is_ok()
                         })
                         .then_some(self.go_return_sites.bindings[call].as_slice())
                 })
@@ -216,12 +225,15 @@ impl CodePropertyGraph {
                 candidate_pools.insert(owner, candidates);
             }
         }
-        let projections = candidate_pools
-            .keys()
-            .copied()
-            .flat_map(|owner| index.pools[owner].iter().map(move |pool| (owner, pool)));
-        for (owner, pool) in projections {
-            for kept in pool.iter().filter(|kept| super::matches_owner(kept, owner)) {
+        for (owner, candidates) in candidate_pools {
+            let mut pools: Vec<_> = index.pools[owner].iter().collect();
+            pools.sort_by_key(|pool| std::cmp::Reverse(pool.len()));
+            let mut walked = BTreeSet::new();
+            for (pool, kept) in pools.into_iter().flat_map(|pool| {
+                pool.iter()
+                    .filter(move |kept| super::matches_owner(kept, owner))
+                    .map(move |kept| (pool, kept))
+            }) {
                 let variant = GoVariant {
                     kept: kept.clone(),
                     removed: pool
@@ -229,12 +241,19 @@ impl CodePropertyGraph {
                         .filter(|target| *target != kept)
                         .cloned()
                         .collect(),
+                    cache: cache.clone(),
+                    cfg: cfg.clone(),
                 };
-                if variant.removes_owner(root_key)
-                    || !candidate_pools[owner]
-                        .iter()
-                        .any(|targets| variant.only_target(targets))
-                {
+                if !candidates.iter().any(|targets| variant.restricts(targets)) {
+                    continue;
+                }
+                // A larger removed set can suppress a shortcut at another call. Two
+                // projections are interchangeable only when they restrict the same sites.
+                let restricted: Vec<_> = index.dispatch[owner]
+                    .iter()
+                    .filter(|call| variant.restricts(&self.go_return_sites.bindings[*call]))
+                    .collect();
+                if !walked.insert((kept, restricted)) {
                     continue;
                 }
                 #[cfg(test)]
@@ -245,7 +264,7 @@ impl CodePropertyGraph {
                 walk_root!(
                     self, true, &mut vetoes;
                     &mut stage, root, file, line, cfg_scope, has_cfg, order,
-                    (Some(view), &mut ProofCache::default()), &mut BTreeMap::new(),
+                    (Some(view), proofs), descent_cache,
                     excluded, mode, policy, None,
                 );
                 let mut prefixes = BTreeMap::new();
@@ -258,10 +277,12 @@ impl CodePropertyGraph {
                         continue;
                     }
                     path.reverse();
-                    let note = self.go_return_note(root, &path, view);
+                    let note = self.go_return_note(root, &path, view, proofs);
                     if let Some((hop, note)) = note {
                         trace.go_return_hops.insert(hop, note);
-                        trace.added.keep_path((root, node), &path, &mut prefixes);
+                        trace
+                            .added
+                            .keep_path((root, node), &path, hop, &mut prefixes);
                         trace.frontier_by_root.get_mut(&root).unwrap().insert(node);
                     }
                 }
@@ -269,29 +290,48 @@ impl CodePropertyGraph {
         }
     }
 
-    /// After a descent and a return, every publishable suffix is local. Both ordinary
-    /// and wrapped neighbors give an upper bound on that suffix, including local hops the
-    /// primary walk might cut at depth zero. Only the kept target gains extra return inputs,
-    /// so none is available in the caller after a cross-function return.
-    /// Successful checks share their closed sets among result slots and targets of this root.
+    /// Bound the suffix after the added return. A return from the root's own method
+    /// leaves room for one further descent, and the note requires that call to be concrete.
+    /// After an entered method returns, the remaining suffix is entirely local.
+    #[allow(clippy::too_many_arguments)]
     fn go_suffix_covered(
         &self,
         result: NodeIndex,
         reached: &BTreeSet<NodeIndex>,
-        covered: &mut BTreeSet<NodeIndex>,
+        covered: &mut BTreeSet<(NodeIndex, bool)>,
         mode: ReturnFlowMode,
         excluded: ExcludedHops<'_>,
+        can_descend: bool,
     ) -> bool {
-        let mut pending = vec![result];
+        let allow_extra_inputs = can_descend;
+        let mut pending = vec![(result, can_descend)];
         let mut seen = BTreeSet::new();
-        while let Some(node) = pending.pop() {
-            if covered.contains(&node) || !seen.insert(node) {
+        while let Some((node, can_descend)) = pending.pop() {
+            if covered.contains(&(node, can_descend)) || !seen.insert((node, can_descend)) {
                 continue;
             }
             if !reached.contains(&node) {
                 return false;
             }
-            pending.extend(self.go_local_neighbors(node, mode, excluded, false));
+            pending.extend(
+                self.go_local_neighbors(node, mode, excluded, allow_extra_inputs)
+                    .map(|to| (to, can_descend)),
+            );
+            if can_descend {
+                pending.extend(
+                    self.wrapped_neighbors(node, mode, false)
+                        .into_iter()
+                        .filter_map(|(to, relation, label, shortcut)| {
+                            (!shortcut
+                                && relation != Relation::ReturnFlow
+                                && !excluded(node, to, relation)
+                                && self.crossing_kind(node, to, relation, label)
+                                    == Some(crate::cpg::BoundaryKind::CrossFunction)
+                                && self.go_allows_descent_after_return(node, to))
+                            .then_some((to, false))
+                        }),
+                );
+            }
         }
         covered.append(&mut seen);
         true
@@ -343,6 +383,7 @@ impl CodePropertyGraph {
         root: NodeIndex,
         path: &[crate::cpg::trace_feeds::WitnessHop],
         view: &dyn SameLineOrderView,
+        proofs: &mut ProofCache,
     ) -> Option<((NodeIndex, NodeIndex), String)> {
         let mut crossing = None;
         let mut note = None;
@@ -363,24 +404,13 @@ impl CodePropertyGraph {
                     if !entered {
                         return None;
                     }
-                    let (_, text) =
-                        crate::cpg::walk_proofs::return_flow_certificate(self, view, from, to)
-                            .ok()?;
-                    note = Some(((from, to), text?));
+                    let (_, text) = proofs.go_return_certificate(self, view, from, to).ok()?;
+                    note = Some(((from, to), text.as_ref()?.clone()));
                 }
                 Relation::CallDescent
-                    if note.is_some() && self.node(from).file().ends_with(".go") =>
+                    if note.is_some() && !self.go_allows_descent_after_return(from, to) =>
                 {
-                    // Removing an implementer's method can also invalidate a different
-                    // interface it satisfies. A retained argument edge does not prove that
-                    // dispatch in the singleton. Only carry the new value into a proved
-                    // non-interface call after the return.
-                    let site = self.binding_site(from, to).ok()?;
-                    let outcome = self.call_graph.resolve_call_site_binding(site);
-                    let target = crate::cpg::build::singleton_exact(&outcome)?;
-                    if target.kind == crate::resolution::ResolutionKind::InterfaceDispatch {
-                        return None;
-                    }
+                    return None
                 }
                 _ => {}
             }
@@ -389,5 +419,17 @@ impl CodePropertyGraph {
             }
         }
         note
+    }
+
+    fn go_allows_descent_after_return(&self, from: NodeIndex, to: NodeIndex) -> bool {
+        if !self.node(from).file().ends_with(".go") {
+            return true;
+        }
+        self.binding_site(from, to).is_ok_and(|site| {
+            let outcome = self.call_graph.resolve_call_site_binding(site);
+            crate::cpg::build::singleton_exact(&outcome).is_some_and(|target| {
+                target.kind != crate::resolution::ResolutionKind::InterfaceDispatch
+            })
+        })
     }
 }

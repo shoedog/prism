@@ -230,24 +230,63 @@ impl GoReturnSites {
 pub(super) struct GoVariant {
     pub(super) kept: FunctionId,
     pub(super) removed: Vec<FunctionId>,
+    pub(super) cache: std::rc::Rc<ProjectionCache>,
+    pub(super) cfg: std::rc::Rc<std::cell::RefCell<BTreeMap<(usize, NodeIndex), bool>>>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ProjectionCache {
+    bindings: std::cell::RefCell<BTreeMap<(NodeIndex, NodeIndex), Option<GoCall>>>,
+    pub(super) frames: std::cell::RefCell<
+        BTreeMap<(NodeIndex, NodeIndex, bool), Option<super::trace_frames::Frame>>,
+    >,
+}
+
+impl ProjectionCache {
+    fn with_binding<T>(
+        &self,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
+        read: impl FnOnce(Option<&GoCall>) -> T,
+    ) -> T {
+        let mut cache = self.bindings.borrow_mut();
+        let call = cache.entry((from, to)).or_insert_with(|| {
+            let call = GoCall::from(cpg.binding_site(from, to).ok()?);
+            cpg.go_return_sites
+                .bindings
+                .contains_key(&call)
+                .then_some(call)
+        });
+        read(call.as_ref())
+    }
 }
 
 impl GoVariant {
-    pub(super) fn removes(&self, target: &FunctionId) -> bool {
-        self.removed.contains(target)
+    fn restricts(&self, targets: &[FunctionId]) -> bool {
+        targets.contains(&self.kept) && targets.iter().any(|target| self.removed.contains(target))
     }
 
-    pub(super) fn removes_owner(&self, owner: (&str, &str, usize)) -> bool {
-        self.removed
-            .iter()
-            .any(|target| borrow_owner(target) == owner)
+    pub(super) fn restricts_descent(
+        &self,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> bool {
+        self.cache.with_binding(cpg, from, to, |call| {
+            call.is_some_and(|call| self.restricts(&cpg.go_return_sites.bindings[call]))
+        })
     }
 
-    fn only_target(&self, targets: &[FunctionId]) -> bool {
-        targets.contains(&self.kept)
-            && targets
-                .iter()
-                .all(|target| target == &self.kept || self.removes(target))
+    pub(super) fn blocks_descent(
+        &self,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> bool {
+        cpg.node_owner(to)
+            .is_some_and(|owner| owner.1 == self.kept.name && owner != borrow_owner(&self.kept))
+            && self.restricts_descent(cpg, from, to)
     }
 
     pub(super) fn admits(
@@ -258,7 +297,7 @@ impl GoVariant {
         to: NodeIndex,
     ) -> bool {
         sites.result_binding(to).is_some_and(|(_, targets)| {
-            self.only_target(targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
+            self.restricts(targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
         })
     }
 
@@ -278,7 +317,7 @@ impl GoVariant {
     ) -> bool {
         sites.result_binding(to).is_some_and(|(call, targets)| {
             let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
-            self.only_target(targets)
+            self.restricts(targets)
                 && call.span.0 <= start
                 && end <= call.span.1
                 && sites.certified(call, &self.kept)

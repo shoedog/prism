@@ -152,6 +152,40 @@ fn go_multi_return_serial_reference_keeps_the_supported_tuple() {
 }
 
 #[test]
+fn go_multi_return_serial_reference_counts_rejected_pools_before_destinations() {
+    let mut source = String::from(
+        "package p
+type I interface { M() int }
+",
+    );
+    for n in 0..6 {
+        source.push_str(&format!(
+            "type T{n} struct{{}}
+func (T{n}) M() int {{ return 0 }}
+"
+        ));
+    }
+    source.push_str(
+        "type Box struct{ field int }
+func Run(i I, b *Box) {
+ _ = i.M()
+ b.field = i.M()
+}
+",
+    );
+    let graph = compare(&callee_cases::parsed("go", Language::Go, &source));
+    assert_eq!(
+        graph.return_flow_stats.return_flow_skipped_go_target_limit,
+        2
+    );
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_blank_lhs, 0);
+    assert_eq!(
+        graph.return_flow_stats.return_flow_skipped_non_simple_lhs,
+        0
+    );
+}
+
+#[test]
 fn anonymous_and_refusal_identity() {
     crate::build_pool::install(|| {
         let files = BTreeMap::from([

@@ -48,6 +48,8 @@ pub(super) trait WalkRun: Default {
         _cpg: &CodePropertyGraph,
         _view: Option<&dyn SameLineOrderView>,
         _hop: (NodeIndex, NodeIndex),
+        _proofs: &mut ProofCache,
+        _projecting_go: bool,
     ) -> Option<ReturnStep> {
         None
     }
@@ -287,7 +289,20 @@ impl CodePropertyGraph {
         } = walk;
         let mut logged_crossings = BTreeSet::new();
         let site_for = |from, to, relation| self.ledger_site(from, to, relation, ledger?.site_view);
-        let zero_gate = |n| self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
+        let go_cfg = vetoes
+            .go_variant
+            .as_ref()
+            .map(|variant| variant.cfg.clone());
+        let zero_gate = |n| {
+            let check = || self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, n, proof_view);
+            match &go_cfg {
+                Some(cache) => *cache
+                    .borrow_mut()
+                    .entry((src_line, n))
+                    .or_insert_with(check),
+                None => check(),
+            }
+        };
         while let Some(state) = queue.pop_front() {
             let resumed = feeds.as_mut().is_some_and(FeedStage::resumes);
             if state.stale(&run) {
@@ -299,9 +314,18 @@ impl CodePropertyGraph {
             let mut scratch = Trace::default();
             let out = if S::FRAMED { &mut scratch } else { &mut *trace };
             let (node, depth) = (state.node(), state.depth());
-            let hops = match feeds {
+            let neighbors = || match feeds {
                 None => self.taint_neighbors(node, return_flow_mode),
                 Some(_) => self.wrapped_neighbors(node, return_flow_mode, resumed),
+            };
+            let hops = if go_cfg.is_some() {
+                proof_cache
+                    .go_neighbors
+                    .entry((node, feeds.as_ref().map(|_| resumed)))
+                    .or_insert_with(neighbors)
+                    .clone()
+            } else {
+                neighbors()
             };
             for (next, rel, label, mut shortcut) in hops {
                 let interface_return =
@@ -309,9 +333,9 @@ impl CodePropertyGraph {
                 let interface_input = rel == Relation::ReturnInput
                     && self.go_return_sites.extra_inputs.contains(&next.index());
                 if let Some(variant) = vetoes.go_variant.as_deref() {
-                    if self
-                        .node_owner(next)
-                        .is_some_and(|owner| variant.removes_owner(owner))
+                    if rel != Relation::ReturnFlow
+                        && self.node_owner(node) != self.node_owner(next)
+                        && variant.blocks_descent(self, node, next)
                     {
                         continue;
                     }
@@ -372,11 +396,8 @@ impl CodePropertyGraph {
                     // OFF (no real rule): None, so the walk is main's. At depth zero only a hop
                     // that survives the CFG test is fenced: a CFG-impossible one keeps main's
                     // `CfgPruned` cut, so no sink boundary lands on an earlier read.
-                    self.walk_proof_self_binding(node, next, rel).filter(|_| {
-                        depth > 0
-                            || self
-                                .cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
-                    })
+                    self.walk_proof_self_binding(node, next, rel)
+                        .filter(|_| depth > 0 || zero_gate(next))
                 });
                 let mut ret = None;
                 if let Some(kind) = kind {
@@ -388,7 +409,14 @@ impl CodePropertyGraph {
                         // `self_return` (another kind) keeps its priority. The node-keyed replay
                         // of a fallback root has no rule; at the same point it cuts a return every
                         // framed arrival refused, published once the replay is over.
-                        match run.return_step(&state.key(), self, proof_view, (node, next)) {
+                        match run.return_step(
+                            &state.key(),
+                            self,
+                            proof_view,
+                            (node, next),
+                            proof_cache,
+                            go_cfg.is_some(),
+                        ) {
                             Some(ReturnStep::Mismatch) => {
                                 record_cut(out, &mut run, LossReason::ReturnNotEnteredSite);
                                 continue;
@@ -415,10 +443,20 @@ impl CodePropertyGraph {
                         && kind == BoundaryKind::CrossFunction
                         && depth < super::trace::MAX_TAINT_DESCENT_DEPTH
                         && proof_view.is_some_and(|view| {
-                            super::walk_proofs::return_flow_certificate(self, view, node, next)
+                            proof_cache
+                                .go_return_certificate(self, view, node, next)
                                 .is_ok()
                         }) {
                         Ok(())
+                    } else if go_cfg.is_some()
+                        && rel == Relation::ReturnFlow
+                        && kind == BoundaryKind::CrossFunction
+                        && depth < super::trace::MAX_TAINT_DESCENT_DEPTH
+                    {
+                        *proof_cache
+                            .go_ascent
+                            .entry((node, next))
+                            .or_insert_with(|| self.return_flow_ascent(node, next))
                     } else {
                         self.crossing_gate(
                             kind,
@@ -486,9 +524,7 @@ impl CodePropertyGraph {
                         );
                     }
                     crossed = true;
-                } else if depth == 0
-                    && !self.cfg_valid(src_file, src_line, cfg_scope, has_cfg, next, proof_view)
-                {
+                } else if depth == 0 && !zero_gate(next) {
                     record_cut(out, &mut run, LossReason::CfgPruned);
                     continue;
                 } else if let Some(reason) = (rel == Relation::ReturnInput)

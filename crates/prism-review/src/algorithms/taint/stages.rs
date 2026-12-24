@@ -33,6 +33,30 @@ pub(super) type FlowEvidence = BTreeMap<(VarLocation, VarLocation), EvidencePath
 pub(super) type AddedHops = BTreeSet<(VarLocation, VarLocation)>;
 type Line = (String, usize);
 
+/// Remove the Go return paths before running the existing wrapped and exit stages.
+pub(super) fn take_go_returns(
+    paths: &mut Vec<FlowPath>,
+    walked: usize,
+    evidence: &FlowEvidence,
+) -> Vec<FlowPath> {
+    let mut returns = Vec::new();
+    let mut at = 0;
+    paths.retain(|path| {
+        let go_return = at < walked
+            && path.edges.first().is_some_and(|edge| {
+                evidence
+                    .get(&(edge.from.clone(), edge.to.clone()))
+                    .is_some_and(|path| !path.go_return_notes.is_empty())
+            });
+        at += 1;
+        if go_return {
+            returns.push(path.clone());
+        }
+        !go_return
+    });
+    returns
+}
+
 /// Takes the added targets out of `paths` and appends every path that held one, whole. Returns
 /// where the appended ones start.
 ///
@@ -70,9 +94,15 @@ pub(super) fn split(
 /// The walk's evidence for a hop of a path in the first stage, or in the second (`across`). A hop
 /// of the first that the walk has in the second only is a target seed's: the walk shows nothing
 /// for it.
-pub(super) fn evidence_of(evidence: &FlowEvidence, edge: &FlowEdge, across: bool) -> EvidencePath {
+pub(super) fn evidence_of(
+    evidence: &FlowEvidence,
+    edge: &FlowEdge,
+    across: bool,
+    go_return: bool,
+) -> EvidencePath {
     let walked = evidence.get(&(edge.from.clone(), edge.to.clone()));
-    let walked = walked.filter(|path| across || !path.added);
+    let walked = walked
+        .filter(|path| go_return != path.go_return_notes.is_empty() && (across || !path.added));
     walked
         .cloned()
         .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"))

@@ -52,7 +52,7 @@ macro_rules! walk_and_add_go_returns {
         if vetoes.track_go_entries {
             $cpg.add_go_returns(
                 $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
-                &vetoes,
+                &vetoes, $descent, $proof,
             );
         }
     };
@@ -149,7 +149,7 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
-    /// What the second stage added, with the routes of its nodes. Of the maps above only
+    /// What wrapped assignments and Go interface returns added, with their routes. Of the maps above only
     /// `frontier_by_root`, `data_flow_hops`, and the Go return evidence include the added routes.
     pub added: super::trace_feeds::AddedReach,
 }
@@ -688,6 +688,7 @@ impl CodePropertyGraph {
         let trace = self.taint_trace_lines(sources, ReturnFlowMode::On, policy, site_view);
         let mut paths = Vec::new();
         let mut evidence = BTreeMap::new();
+        let mut go_returns = BTreeMap::<_, Vec<_>>::new();
         for (root, frontier) in &trace.frontier_by_root {
             let Some(source) = self.to_var_location(*root) else {
                 continue;
@@ -695,7 +696,15 @@ impl CodePropertyGraph {
             let mut targets: Vec<_> = frontier
                 .iter()
                 .filter(|&&node| node != *root)
-                .filter_map(|&node| self.to_var_location(node).map(|location| (location, node)))
+                .filter_map(|&node| {
+                    let location = self.to_var_location(node)?;
+                    if trace.added.go_return(*root, node).is_some() {
+                        go_returns.entry(*root).or_default().push((location, node));
+                        None
+                    } else {
+                        Some((location, node))
+                    }
+                })
                 .collect();
             // Of two nodes at one location, the one the walk reached in its first stage stands.
             targets.sort_by_key(|(at, node)| (at.clone(), trace.added.contains(*root, *node)));
@@ -719,6 +728,33 @@ impl CodePropertyGraph {
                     .collect(),
                 cleansed_for: BTreeSet::new(),
             });
+        }
+        // A Go return can share a legacy location key with an ordinary or wrapped witness.
+        // Finish collecting main's paths first so the new witness cannot overwrite that key.
+        for (root, mut targets) in go_returns {
+            let source = self.to_var_location(root).expect("walk root location");
+            targets.sort_by(|left, right| left.0.cmp(&right.0));
+            let edges: Vec<_> = targets
+                .into_iter()
+                .filter_map(|(to, node)| {
+                    let entry = evidence.entry((source.clone(), to.clone()));
+                    if let std::collections::btree_map::Entry::Vacant(entry) = entry {
+                        entry.insert(EvidencePath::from_trace(&trace, root, node));
+                        Some(crate::data_flow::FlowEdge {
+                            from: source.clone(),
+                            to,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !edges.is_empty() {
+                paths.push(crate::data_flow::FlowPath {
+                    edges,
+                    cleansed_for: BTreeSet::new(),
+                });
+            }
         }
         (paths, evidence)
     }

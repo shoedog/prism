@@ -323,15 +323,15 @@ fn go_multi_return_counts_only_assigned_calls_above_the_target_limit() {
         case.cpg
             .return_flow_stats
             .return_flow_skipped_go_target_limit,
-        2
+        4
     );
     assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_multi, 0);
-    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_blank_lhs, 1);
+    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_blank_lhs, 0);
     assert_eq!(
         case.cpg
             .return_flow_stats
             .return_flow_skipped_non_simple_lhs,
-        1
+        0
     );
     assert!(trace.go_return_hops.is_empty());
 }
@@ -499,3 +499,158 @@ fn go_multi_return_keeps_explicit_branch_with_naked_alternative() {
 
 #[path = "trace_go_return_bounds_tests.rs"]
 mod bounds;
+
+#[test]
+fn go_multi_return_keeps_concrete_sibling_calls_and_wrapper_callers() {
+    let concrete = r#"package p
+type I interface { M(int) int }
+type A struct{}
+type B struct{}
+func (A) Tag() {}
+func (A) M(int) int {
+    x := 7
+    return x
+}
+func (B) M(b int) int {
+    println(b)
+    return b
+}
+func Run(i I) {
+    y := i.M(0)
+    b := B{}
+    b.M(y)
+}
+"#;
+    let wrapper = r#"package p
+type Store interface{ Get(Store) string }
+type A struct{}
+type Logged struct{}
+func (A) Tag() {}
+func (A) Get(Store) string {
+    x := "value"
+    return x
+}
+func (l Logged) Get(s Store) string {
+    y := s.Get(nil)
+    println(y)
+    return y
+}
+"#;
+    let field = r#"package p
+type I interface{ M() int }
+type A struct{}
+type W struct{ inner I }
+func (A) M() int {
+    x := 7
+    return x
+}
+func (w W) M() int {
+    y := w.inner.M()
+    println(y)
+    return y
+}
+"#;
+    let reached = |source: &str, read: &str| {
+        let case = go(source);
+        let root = case.def(source, "x :=", 0);
+        let sink = case.use_(source, read, 8);
+        let trace = case.walk(true, true, &[root]);
+        (
+            trace.frontier_by_root[&root].contains(&sink),
+            trace.added.go_return(root, sink).is_some(),
+        )
+    };
+    for (source, narrow, read) in [
+        (
+            concrete,
+            concrete.replace("M(int) int }", "M(int) int; Tag() }"),
+            "println(b)",
+        ),
+        (
+            wrapper,
+            wrapper.replace("Get(Store) string }", "Get(Store) string; Tag() }"),
+            "println(y)",
+        ),
+    ] {
+        assert_eq!(reached(&narrow, read), (true, false));
+        assert_eq!(reached(source, read), (true, true), "{source}");
+    }
+    // #1180 opens the field row by supplying its targets through ordinary call resolution.
+    assert_eq!(reached(field, "println(y)"), (false, false));
+}
+
+#[test]
+fn go_multi_return_conservative_entries_survive_an_unpublished_owner() {
+    use crate::cpg::trace_vetoes::ReturnVetoes;
+
+    // Model the result of a replay that published the seed but lost the wrapped start.
+    // The candidate must still enter the target by the certified call in the projection.
+    let source = PAIRED.replace(
+        "first := i.M(user)",
+        "value := string(\n        user,\n    )\n    first := i.M(value)",
+    );
+    let case = go(&source);
+    let root = case.def(&source, "user :=", 0);
+    let actual = case.use_(&source, "M(value)", 2);
+    let result = case.def(&source, "first :=", 0);
+    let order = AstOrderView::new(&case.cpg, &case.files);
+    let mut base = ReturnVetoes::default();
+    base.fell_back(BTreeSet::from([root]));
+    let mut trace = Trace::default();
+    trace.frontier_by_root.insert(root, BTreeSet::from([root]));
+    with_walk_proofs(Some(framed_proofs()), || {
+        case.cpg.add_go_returns(
+            &mut trace,
+            root,
+            "a.go",
+            case.cpg.node(root).line(),
+            None,
+            false,
+            Some(&order),
+            Some(&order),
+            &|from, to, _| (from, to) == (actual, result),
+            ReturnFlowMode::On,
+            None,
+            &base,
+            &mut std::collections::BTreeMap::new(),
+            &mut crate::cpg::walk_proofs::ProofCache::default(),
+        );
+    });
+    assert!(trace.added.go_return(root, result).is_some());
+}
+
+#[test]
+fn go_multi_return_walks_equivalent_pool_restrictions_once() {
+    let source = r#"package p
+type I interface { M() int; Tag() }
+type J interface { M() int }
+type A struct{}
+type B struct{}
+type C struct{}
+func (A) Tag() {}
+func (B) Tag() {}
+func (A) M() int {
+    x := 7
+    return x
+}
+func (B) M() int { return 2 }
+func (C) M() int { return 3 }
+func Run(i I, j J) {
+    a := i.M()
+    b := j.M()
+    println(a, b)
+}
+"#;
+    let case = go(source);
+    let root = case.def(source, "x :=", 0);
+    let projections = crate::cpg::go_returns::go_return_projections;
+    projections();
+    let trace = case.walk(true, true, &[root]);
+    for lhs in ["a :=", "b :="] {
+        assert!(trace
+            .added
+            .go_return(root, case.def(source, lhs, 0))
+            .is_some());
+    }
+    assert_eq!(projections(), 1);
+}

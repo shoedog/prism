@@ -21,11 +21,23 @@
   singleton projections for methods the root reached. A projected return can leave a method
   where the source started or go back to the exact call the value entered. The step keeps
   complete paths to additional nodes while preserving the ordinary walk's reachability,
-  boundaries and diagnostics. A later return on an added path must also have an entered call.
-  To descend into another Go call, the added path requires a proved concrete or free-function
-  binding. A sanitizer bypass must pass the same exclusions. Parsed
-  files are required to certify the extra paths. Witness notes identify the selected method
-  and result slot and list up to five affected lines, with a count of any remaining lines.
+  boundaries and diagnostics. A projection narrows dispatch at recorded interface calls whose
+  pool contains the kept method and an alternate from the selected pool. Concrete and free
+  calls retain their bindings, including calls to an alternate method. The caller or root
+  can be an alternate target. Calls through interface-typed receiver fields await ordinary
+  call resolution in #1180.
+  An added path takes no second return. Propagation up through a helper, out of a helper
+  called by the target, and across two interface layers remains open. The limits for
+  assignment into a variable written by a function literal and an earlier read on the
+  assignment's line also remain open. A boundary warning can accompany a reached sink
+  when the ordinary route hits its crossing cap.
+  To descend into another Go call after the return, the added path requires a proved concrete
+  or free-function binding. A sanitizer bypass must pass the same exclusions. Parsed files
+  are required to certify the extra paths. Frontier and sink queries show each recorded return
+  note once. The notes identify the method, call, return and result slot. The location summary
+  lists up to five affected lines with a count of any remaining lines. Review uses the extra
+  paths after the existing wrapped-assignment and exit stages. JSON, review and SARIF include
+  the notes. The target projection reports the finding description without the witness note.
 
   Set `PRISM_TAINT_CROSSING_TRACE=1` to write accepted crossings, return-value inputs and refusals to stderr. The walk records snake_case loss reasons and local cuts. Navigation and sanitizer-bypass re-walks print `site=`, `slot=` and `grades=`. The grades describe resolver candidates of any grade and are the binding grades the walk decides by: a cross-file JS `free_single` call prints `Exact` there although navigation reports it NameOnly (#891). The empty form `site=- slot=- grades=[]` means “not established”. Review mode (`--format review`, either return-flow setting) prints the reason and `edge_grade` and omits site fields.
 
