@@ -137,7 +137,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v95: Python property reads and writes by the receiver's class, the kind `property_write` (#1133, CPG v226).
 // v96: Go receivers typed by their own declaration and by import identity (#1088 PR 1d, #1157, CPG v227).
 // v97: Go field chains on the receiver and concrete type-switch clauses are typed (#1088 PR 4b-1, CPG v229).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 97;
+// v98: a Go interface call keeps implementers that no code is seen to construct (#1155, CPG v230).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 98;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -775,7 +776,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 97);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 98);
     }
 
     #[test]
