@@ -146,7 +146,8 @@ enum HunkEvent<'a> {
 /// Strips POSIX `diff -u` tab-separated timestamps (`b/foo.py\t2026-...`) and decodes C-quoted
 /// Git paths (`"b/dir with spaces/foo.py"`, including standard backslash and 3-digit octal UTF-8
 /// byte escapes). Returns `None` for `/dev/null` (deleted file) and for malformed or non-UTF-8
-/// quoted headers so neither `parse_unified_diff` nor `deletion_anchors` binds to a wrong file.
+/// quoted headers, so that no line is given to a wrong file: `parse_unified_diff` drops the lines
+/// below such a header, [`deletion_anchors`] keeps the deleted ones under [`NO_FILE`].
 fn parse_plus_header_path(raw: &str) -> Option<Cow<'_, str>> {
     if let Some(rest) = raw.strip_prefix('"') {
         let mut bytes = Vec::with_capacity(rest.len());
@@ -291,6 +292,10 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
     owed != (0, 0) && (starts(0, "diff --git ") || header && owed != (1, 1))
 }
 
+/// The key of [`DeletionAnchors`] for lines deleted under a header that names no file of the new
+/// tree: a deleted file, or a header that cannot be read as a path.
+const NO_FILE: &str = "/dev/null";
+
 /// Where a unified diff deleted text, as lines of the new file.
 ///
 /// Each maximal run of `-` lines without a `+` line gives the line before the deleted text, and
@@ -298,8 +303,9 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
 /// function belongs to that function, a whole function deleted with its trailing blank line does
 /// not. A run that deletes a line starting with `@` or `#[` also names the definition that follows,
 /// whether or not the run adds lines and whoever the decorator belonged to. The deleted text is
-/// kept too. A [`DiffInput`] holds added lines only, so callers that need deletions read them from
-/// the diff text; a JSON diff spec has none.
+/// kept too, also that of a deleted file, under the key `/dev/null`: the taint review looks for the
+/// name of a function in every deleted line. A [`DiffInput`] holds added lines only, so callers that
+/// need deletions read them from the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
     let mut file: Option<Cow<'_, str>> = None;
@@ -309,10 +315,8 @@ pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
         HunkEvent::Added { .. } => run.added = true,
         HunkEvent::Deleted(text) => run.deleted.push(text),
         HunkEvent::Unchanged { next } => {
-            let finished = std::mem::take(&mut run);
-            if let Some(file) = file.as_deref() {
-                finished.finish(file, next, &mut anchors);
-            }
+            let file = file.as_deref().unwrap_or(NO_FILE);
+            std::mem::take(&mut run).finish(file, next, &mut anchors);
         }
     });
     anchors

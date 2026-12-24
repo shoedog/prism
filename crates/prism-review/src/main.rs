@@ -4,7 +4,7 @@ mod cli_targets;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
-use cli_output::{determine_exit_code, emit_warnings_to_stderr};
+use cli_output::{determine_exit_code, emit_warnings_to_stderr, empty_review_note};
 use prism::slice::{MultiSliceResult, SliceConfig};
 use prism_review::cli::{Cli, Command, ReviewArgs};
 use prism_review::output;
@@ -205,7 +205,7 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
 
     let inputs = prism::api::load_review_inputs(&review_options, &diff_text)?;
     if cli.format == "text" && inputs.files.is_empty() {
-        eprintln!("Note: diff contains no changed lines in supported files.");
+        eprintln!("Note: {}", empty_review_note(&diff_text, &inputs)?);
     }
     let built = prism::api::build_context(&inputs, &review_options)?;
 

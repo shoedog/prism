@@ -42,6 +42,31 @@ pub(super) fn emit_warnings_to_stderr(warnings: &[prism::slice::DiagramWarning])
     }
 }
 
+/// Why a review that loaded no file has nothing to look at. A review loads the supported files the
+/// diff adds lines to, after the `--files` filter.
+pub(super) fn empty_review_note(
+    diff_text: &str,
+    inputs: &prism::api::ReviewInputs,
+) -> anyhow::Result<&'static str> {
+    use prism::diff::DiffInput;
+    let unfiltered = if diff_text.trim_start().starts_with('{') {
+        DiffInput::from_json(diff_text)?
+    } else {
+        DiffInput::parse_unified_diff(diff_text)
+    };
+    let left_out = unfiltered.files.iter().any(|info| {
+        !info.diff_lines.is_empty()
+            && prism::languages::Language::from_path(&info.file_path).is_some()
+    });
+    Ok(if left_out {
+        "--files selects no supported file that the diff adds lines to."
+    } else if inputs.deletion_anchors.is_empty() {
+        "the diff adds no lines in supported files."
+    } else {
+        "the diff adds no lines in supported files; deleted lines alone are not reviewed."
+    })
+}
+
 pub(super) fn determine_exit_code(strict: bool, warnings: &[prism::slice::DiagramWarning]) -> i32 {
     if !strict {
         return 0;
