@@ -4,7 +4,8 @@
 //! call; an unknown receiver keeps firing for the high-severity names; only a
 //! proven non-sink suppresses (a logger or channel receiver, a receiver bound to
 //! a collection or file object, a `def` of the same name in this file, a call
-//! with no argument such as `model.eval()` / `platform.system()`).
+//! with no argument such as `model.eval()` / `platform.system()`). `remove` is the
+//! exception: it also needs a reason to be a file removal (`py_remove`).
 
 use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
 use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
@@ -100,6 +101,8 @@ pub(super) struct Facts {
     pub(super) sites: Sites,
     /// Modules named by a `from M import *` (their names are not in the census).
     pub(super) wildcards: Vec<String>,
+    /// The file imports a file system (`py_remove`).
+    pub(super) file_system: bool,
 }
 
 impl Facts {
@@ -120,6 +123,7 @@ impl Facts {
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             let (module, local) = module_and_local(p, child);
+            self.file_system |= super::py_remove::is_file_system_module(module);
             let local = if module == local {
                 local.split('.').next().unwrap_or(local)
             } else {
@@ -134,6 +138,7 @@ impl Facts {
             .child_by_field_name("module_name")
             .map(|m| p.node_text(&m))
             .unwrap_or("");
+        self.file_system |= super::py_remove::is_file_system_module(module);
         let mut cursor = node.walk();
         if node
             .named_children(&mut cursor)
@@ -144,13 +149,14 @@ impl Facts {
         let mut cursor = node.walk();
         for name in node.children_by_field_name("name", &mut cursor) {
             let (orig, local) = module_and_local(p, name);
+            self.file_system |= super::py_remove::names_file_system(orig);
             self.names
                 .insert(local.to_string(), (module.to_string(), orig.to_string()));
         }
     }
 
     /// Module a single-identifier receiver stands for (`o` -> `os`, else its own name).
-    fn module_of<'a>(&'a self, name: &'a str) -> &'a str {
+    pub(super) fn module_of<'a>(&'a self, name: &'a str) -> &'a str {
         self.modules.get(name).map(String::as_str).unwrap_or(name)
     }
 }
@@ -256,7 +262,7 @@ fn any_name(names: &[&str], set: &[&str]) -> bool {
 }
 
 /// Last segment of a callee's text (`io.StringIO` -> `StringIO`).
-fn last_segment(text: &str) -> &str {
+pub(super) fn last_segment(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
 
@@ -477,7 +483,9 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
             ((nargs > 0 || c.receiver.is_some_and(|r| r.kind() == "call")) && !pil)
                 .then(|| SinkHit::new("py-file-open", "CWE-22"))
         }
-        "remove" => remove_hit(p, &c, nargs, logger, local_def),
+        "remove" => (remove_is_open(p, &c, nargs, logger, local_def)
+            && super::py_remove::may_remove_a_file(p, facts, &c, from_module))
+        .then(|| SinkHit::new("py-file-remove", "CWE-22")),
         "unlink" | "rmdir" | "removedirs" | "rmtree" => hit("py-file-remove", "CWE-22"),
         "send" | "write" => {
             let channel = any_name(&names, CHANNELS);
@@ -491,14 +499,8 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
     }
 }
 
-fn remove_hit(
-    p: Src<'_>,
-    c: &Callee<'_>,
-    nargs: usize,
-    logger: bool,
-    local_def: bool,
-) -> Option<SinkHit> {
+/// No guard speaks against a file removal: an argument, no logger, no proved collection, no `def`.
+fn remove_is_open(p: Src<'_>, c: &Callee<'_>, nargs: usize, logger: bool, local_def: bool) -> bool {
     let collection = c.receiver.is_some_and(|r| is_collection(p, r));
-    (nargs > 0 && !logger && !collection && !local_def)
-        .then(|| SinkHit::new("py-file-remove", "CWE-22"))
+    nargs > 0 && !logger && !collection && !local_def
 }

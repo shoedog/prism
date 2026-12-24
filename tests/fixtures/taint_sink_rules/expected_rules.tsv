@@ -303,7 +303,7 @@ taint_sink_rules_hybrid_py_test	tornado self.write	taint-write-data	py-output@CW
 taint_sink_rules_hybrid_py_test	unknown receiver send	taint-write-data	py-output@CWE-79	flat	The operand is a message. The untyped receiver supplies no evidence of HTML output.
 taint_sink_rules_hybrid_py_test	untyped file param write	taint-write-data	py-output@CWE-79	flat	The fixture describes a file writer. Taint reaches the contents and no HTML interpretation or path control is shown.
 taint_sink_rules_hybrid_py_test	jinja2 Template(x)	py-template@CWE-1336	=	flat	
-taint_sink_rules_hybrid_py_test	list.remove on an untyped param	taint-remove-name	py-file-remove@CWE-22	flat	For the list operation named by the fixture, the operand selects an element to delete. The receiver is untyped and the fixture shows no filesystem path.
+taint_sink_rules_hybrid_py_test	list.remove on an untyped param	-	=	negative	
 taint_sink_rules_hybrid_py_test	obj.eval(x)	taint-eval-name	py-eval@CWE-95	flat	The untyped receiver leaves the method semantics unknown. CWE-95 needs the operand to be evaluated as code.
 taint_sink_rules_hybrid_py_test	builtins.exec	py-eval@CWE-95	=	flat	
 taint_sink_rules_hybrid_py_test	owner decision: orm .filter(expression) stays a weak TP	taint-query-value	py-sql-clause@CWE-89!suggestion	flat	The tainted operand is a value in a column comparison.
