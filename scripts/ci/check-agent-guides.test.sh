@@ -39,15 +39,15 @@ EOF
 printf '@AGENTS.md\n' > "$tmpdir/valid/CLAUDE.md"
 expect_pass "valid AGENTS.md + @AGENTS.md pointer" "$tmpdir/valid"
 
-# 2. AGENTS.md exactly 32,768 bytes passes; 32,769 bytes fails.
-mkdir -p "$tmpdir/exact" "$tmpdir/over"
+# 2. The rule is "under 32,768 bytes": 32,767 bytes pass, 32,768 fail.
+mkdir -p "$tmpdir/under" "$tmpdir/exact"
+head -c 32767 /dev/zero | tr '\0' 'a' > "$tmpdir/under/AGENTS.md"
+printf '@AGENTS.md\n' > "$tmpdir/under/CLAUDE.md"
+expect_pass "AGENTS.md of 32,767 bytes" "$tmpdir/under"
+
 head -c 32768 /dev/zero | tr '\0' 'a' > "$tmpdir/exact/AGENTS.md"
 printf '@AGENTS.md\n' > "$tmpdir/exact/CLAUDE.md"
-expect_pass "AGENTS.md at exact 32,768-byte ceiling" "$tmpdir/exact"
-
-head -c 32769 /dev/zero | tr '\0' 'a' > "$tmpdir/over/AGENTS.md"
-printf '@AGENTS.md\n' > "$tmpdir/over/CLAUDE.md"
-expect_fail "AGENTS.md over 32,768 bytes" "$tmpdir/over" "exceeding the 32768-byte"
+expect_fail "AGENTS.md of 32,768 bytes" "$tmpdir/exact" "must stay under 32768 bytes"
 
 # 3. Bare @docs/... import in AGENTS.md fails.
 mkdir -p "$tmpdir/bare-import"
@@ -58,30 +58,33 @@ EOF
 printf '@AGENTS.md\n' > "$tmpdir/bare-import/CLAUDE.md"
 expect_fail "bare @docs/... import in AGENTS.md" "$tmpdir/bare-import" "bare @file imports"
 
-# 4. CLAUDE.md with prose sentence instead of @AGENTS.md fails.
-mkdir -p "$tmpdir/no-import"
-printf '# AGENTS\n' > "$tmpdir/no-import/AGENTS.md"
-printf 'Please see AGENTS.md for instructions.\n' > "$tmpdir/no-import/CLAUDE.md"
-expect_fail "CLAUDE.md without @AGENTS.md import" "$tmpdir/no-import" "bare '@AGENTS.md' import"
+# 4. CLAUDE.md is the one line `@AGENTS.md` and nothing else.
+mkdir -p "$tmpdir/claude"
+printf '# AGENTS\n' > "$tmpdir/claude/AGENTS.md"
+claude_fails() {
+  printf "$2" > "$tmpdir/claude/CLAUDE.md"
+  expect_fail "CLAUDE.md: $1" "$tmpdir/claude" "must hold exactly the line '@AGENTS.md'"
+}
+claude_fails "empty" ''
+claude_fails "prose instead of the import" 'Please see AGENTS.md for instructions.\n'
+claude_fails "prose after the import" '@AGENTS.md\nKeep files small.\n'
+claude_fails "prose before the import" '# CLAUDE\n\n@AGENTS.md\n'
+claude_fails "prose on the import line" '@AGENTS.md is the guide.\n'
+claude_fails "a second import" '@AGENTS.md\n@docs/architecture/cpg-and-dfg.md\n'
+claude_fails "a second import on the same line" '@AGENTS.md @OTHER.md\n'
+claude_fails "the import in a code span" '`@AGENTS.md`\n'
+claude_fails "an extra empty line" '@AGENTS.md\n\n'
+claude_fails "no final newline" '@AGENTS.md'
 
-# 5. Oversized CLAUDE.md (> 2,048 bytes) fails.
-mkdir -p "$tmpdir/fat-claude"
-printf '# AGENTS\n' > "$tmpdir/fat-claude/AGENTS.md"
-{
-  printf '@AGENTS.md\n'
-  head -c 2100 /dev/zero | tr '\0' 'x'
-} > "$tmpdir/fat-claude/CLAUDE.md"
-expect_fail "oversized CLAUDE.md" "$tmpdir/fat-claude" "limit 2048 bytes"
-
-# 6. CLAUDE.md with a second @file import alongside @AGENTS.md (next line or same line) fails.
-mkdir -p "$tmpdir/two-imports" "$tmpdir/same-line-import"
-printf '# AGENTS\n' > "$tmpdir/two-imports/AGENTS.md"
-printf '@AGENTS.md\n@docs/architecture/cpg-and-dfg.md\n' > "$tmpdir/two-imports/CLAUDE.md"
-expect_fail "CLAUDE.md with extra @file import" "$tmpdir/two-imports" "additional @file imports"
-
-printf '# AGENTS\n' > "$tmpdir/same-line-import/AGENTS.md"
-printf '@AGENTS.md @OTHER.md\n' > "$tmpdir/same-line-import/CLAUDE.md"
-expect_fail "CLAUDE.md with same-line extra @file import" "$tmpdir/same-line-import" "additional @file imports"
+# 5. A missing or empty guide fails.
+rm "$tmpdir/claude/CLAUDE.md"
+expect_fail "no CLAUDE.md" "$tmpdir/claude" "missing .*CLAUDE.md"
+printf '@AGENTS.md\n' > "$tmpdir/claude/CLAUDE.md"
+expect_pass "the pointer alone" "$tmpdir/claude"
+: > "$tmpdir/claude/AGENTS.md"
+expect_fail "empty AGENTS.md" "$tmpdir/claude" "AGENTS.md is empty"
+rm "$tmpdir/claude/AGENTS.md"
+expect_fail "no AGENTS.md" "$tmpdir/claude" "missing .*AGENTS.md"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"

@@ -373,6 +373,9 @@ pub fn render(ev: &Evidence, format: &str) -> String {
 }
 
 #[cfg(test)]
+mod reason_text_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::navigation::types::{

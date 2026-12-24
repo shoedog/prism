@@ -1789,3 +1789,7 @@ mod tests {
 #[cfg(test)]
 #[path = "evidence_view_cap_tests.rs"]
 mod cap_tests;
+
+#[cfg(test)]
+#[path = "evidence_view_fit_tests.rs"]
+mod fit_tests;

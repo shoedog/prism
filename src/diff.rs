@@ -415,6 +415,9 @@ impl DiffBlock {
 }
 
 #[cfg(test)]
+mod plus_header_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -706,7 +709,12 @@ mod tests {
             assert_eq!(
                 anchors(&patch),
                 [("next.py".to_string(), vec![1])],
-                "deletion_anchors must ignore {bad_plus}"
+                "no line of a file of the new tree comes from {bad_plus}"
+            );
+            assert_eq!(
+                deletion_anchors(&patch)["/dev/null"].deleted,
+                "gone = 1\n",
+                "deletion_anchors must keep the lines deleted under {bad_plus}"
             );
         }
     }

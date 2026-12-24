@@ -735,5 +735,9 @@ mod tests {
 #[path = "freshness_capture_tests.rs"]
 pub(crate) mod capture_tests;
 
+#[cfg(test)]
+#[path = "freshness_notice_tests.rs"]
+mod notice_tests;
+
 #[path = "freshness_capture.rs"]
 mod capture;
