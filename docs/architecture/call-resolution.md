@@ -293,12 +293,15 @@ does not tell builds or an external test package apart); a local `NewT` gives no
 takes the spelling without the check. A local without a type is no import and no type: the method of a type
 of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
 the file imports (`src/resolution/go/local_name.rs`, #1157); so is the answer of the method's receiver for a
-local that hides it. The name of a type switch has the clause's type in a clause that lists one concrete type.
-In a clause that lists one interface it has none here: its implementers can include types that the operand
-never holds. In `default`, `case nil` and a clause of several types it has the type that the operand's
-declaration gives, if the operand is a plain name of a local (`src/call_graph/go/type_switch.rs`). A type that
-prism cannot follow further (generic, external, or a promoted method it does not find) closes the lookup by the method's
-name, for a named result as for a parameter. An assignment, or a later `:=` that reuses the local, does not
+local that hides it. The name of a type switch has the clause's type in a clause that lists one concrete type
+declared in the repository (`T`, `q.T` or a pointer to one), when prism finds one declaration of the method.
+In every other clause of one type it has none here: an interface has implementers that the operand can never
+hold, and a type from outside the repository, a generic, parenthesised, dot-imported or function-local one, or
+one declared per platform is not proved concrete. In `default`, `case nil` and a clause of several types it
+has the type that the operand's declaration gives, if the operand is a plain name of a local
+(`src/call_graph/go/type_switch.rs`). A type that prism cannot follow further (generic, external, or a
+promoted method it does not find) closes the lookup by the method's name, for a named result as for a
+parameter. An assignment, or a later `:=` that reuses the local, does not
 change its type. A name that is no local has the type of the package-level `var`. The base `b` of `b.f.M()`
 is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
 function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
@@ -319,7 +322,8 @@ file of its directory was read (a review does not load all siblings). A site wit
 answer it had and is counted by that step in `go_receiver_prereq_drops` (`receiver_base_*`): a promoted field,
 an alias or defined type or a generic type as the receiver, three or more hops, and a field of an interface
 type (`receiver_base_interface`): interface satisfaction can miss an implementer, and an `Exact` set would
-hide it.
+hide it. Known limit: a review marks a directory as read only when a loaded file has a plain or dot import or
+another package imports it, so in a package with no import a chain can be withheld that a full load proves.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 

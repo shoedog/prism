@@ -207,7 +207,12 @@ impl CallGraph {
 
     /// Whether the caller sees one declaration of `method` on `owner`, that one exactly, and no
     /// file that was not read can hold another.
-    fn one_visible_method(&self, owner: &GoOwnerIdentity, method: &str, caller_file: &str) -> bool {
+    pub(crate) fn one_visible_method(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+    ) -> bool {
         let mode = self.go_owner_reference_mode(owner, caller_file);
         let declarations = self.go_method_declarations.get(owner).into_iter().flatten();
         let mut visible = declarations

@@ -23,9 +23,18 @@ pub(crate) struct GoDeclaredLocal {
     pub(crate) clause: bool,
 }
 
+/// `T`, `q.T`, or a pointer to one.
+fn names_a_type(ty: Node<'_>) -> bool {
+    let named = match ty.kind() {
+        "pointer_type" => ty.named_child(0),
+        _ => Some(ty),
+    };
+    named.is_some_and(|ty| matches!(ty.kind(), "type_identifier" | "qualified_type"))
+}
+
 impl ParsedFile {
     /// Reads the declaration whose name starts at byte `at` (`binding_at`), or the one type of a
-    /// type-switch clause that starts there (`call_graph/go/type_switch.rs`).
+    /// type-switch clause that starts there (`call_graph/go/type_switch.rs`), when it is a name.
     pub(crate) fn go_declared_local(&self, at: usize) -> GoDeclaredLocal {
         let mut node = self.tree.root_node().descendant_for_byte_range(at, at);
         while let Some(declaration) = node {
@@ -45,7 +54,7 @@ impl ParsedFile {
                 "identifier" | "expression_list" => node = declaration.parent(),
                 "type_case" => {
                     let ty = declaration.child_by_field_name("type");
-                    let ty = ty.filter(|ty| ty.start_byte() == at && ty.kind() != "interface_type");
+                    let ty = ty.filter(|ty| ty.start_byte() == at && names_a_type(*ty));
                     return GoDeclaredLocal {
                         written: ty.map(|ty| {
                             let text = self.node_text(&ty).to_string();

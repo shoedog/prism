@@ -5,7 +5,9 @@
 //! the same name is never asked.
 
 use super::import_sites::GoSiteBinding;
-use super::receiver_index::{GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin};
+use super::receiver_index::{
+    screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
+};
 use super::receiver_index_visibility::{
     resolve_go_return_type_call, unique_visible_package_var_type,
 };
@@ -123,8 +125,8 @@ fn classify_local(
     let Some((ty, how)) = written else {
         return open(evidence);
     };
-    if declared.clause && names_interface(&ty, ctx, facts) {
-        return open(evidence);
+    if declared.clause {
+        return classify_clause(ctx, facts, typed(ty, None, how)).unwrap_or(open(evidence));
     }
     // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
     // owner: `CarriedOwner` without an owner is dropped and counted as such.
@@ -138,17 +140,24 @@ fn classify_local(
     (typed(ty, None, how), evidence, origin)
 }
 
-/// Whether `ty`, listed by a type-switch clause, is an interface as far as the repository shows. The
-/// set of its implementers is no answer there: the operand bounds it too, and its type is not read.
-fn names_interface(ty: &str, ctx: &GoReceiverCtx<'_>, facts: &GoReceiverFacts<'_>) -> bool {
-    let owner = resolve_go_receiver_owner_identity(ty, ctx.caller_file, facts.names);
-    match owner.and_then(|owner| facts.declaration_kinds.get(&owner)) {
-        Some(entry) => matches!(
-            entry.kind,
-            GoDeclarationKind::Interface { .. } | GoDeclarationKind::AliasToInterface { .. }
-        ),
-        None => ty == "error",
-    }
+/// The type that a type-switch clause lists, when it is proved to be a concrete type declared in
+/// the repository. `None` for every other one: an interface has implementers that the operand can
+/// never hold, and of a type that is not read nobody knows that it is none.
+fn classify_clause(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    listed: ReceiverClassification,
+) -> Option<GoClassified> {
+    let origin = GoReceiverPrereqOrigin::Clause;
+    let (listed, evidence, drop) = screen_go_receiver_prerequisites(ctx, listed, origin, facts);
+    let owner = listed.recovered.as_ref()?.owner_identity.as_ref()?;
+    let concrete = matches!(
+        facts.declaration_kinds.get(owner)?.kind,
+        GoDeclarationKind::Struct { .. }
+            | GoDeclarationKind::DefinedNonInterface { .. }
+            | GoDeclarationKind::AliasToConcrete { .. }
+    );
+    (concrete && drop.is_none()).then_some((listed, evidence, origin))
 }
 
 /// The package-level `var` of the name; `None` when the package declares none.

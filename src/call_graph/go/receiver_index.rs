@@ -279,6 +279,8 @@ pub(crate) enum GoReceiverPrereqOrigin {
     CallerFile,
     CarriedOwner,
     CrossFileUncarried,
+    /// The caller's file, in a type-switch clause (`receiver_declaration.rs`).
+    Clause,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
