@@ -69,3 +69,44 @@ fn test_no_js_framework_without_import() {
     );
     assert_eq!(frameworks::detect_for(&parsed).map(|s| s.name), None);
 }
+
+#[test]
+fn comment_round1_require_module() {
+    let parsed = parse_js("const express = require(/* c */ 'express');");
+    let mut calls = Vec::new();
+    prism::ast::tree_helpers::collect_calls_on_line(&parsed, 1, &mut calls);
+    assert_eq!(
+        frameworks::js_ts::call_classify::js_ts_require_call_module(&parsed, &calls[0]).as_deref(),
+        Some("express")
+    );
+}
+
+#[test]
+fn comment_round1_express_path_slot() {
+    use prism::framework_entries::express::{express_route_candidates, ExpressHandlerArg};
+    let parsed = parse_js(
+        "import express from 'express';\nconst app = express();\napp.get(/* c */ PATH, handler);",
+    );
+    let candidates = express_route_candidates(&parsed);
+    assert!(
+        matches!(&candidates[0].args[..], [ExpressHandlerArg::Identifier(name)] if name == "handler"),
+        "expected only the handler, got {:?}",
+        candidates[0].args
+    );
+}
+
+#[test]
+fn comment_round1_react_dependency_slot() {
+    let parsed = parse_js("function Component(x) { useEffect(() => render(x), /* c */ [x]); }");
+    let hooks =
+        frameworks::js_ts::react_hooks::detect_hooks(&std::collections::BTreeMap::from([(
+            "app.js".to_string(),
+            parsed,
+        )]));
+    let deps = hooks["app.js"][0].deps.as_ref().unwrap();
+    assert!(
+        !deps.is_missing,
+        "comment swallowed the dependency array: {deps:?}"
+    );
+    assert_eq!(deps.identifiers, [("x".to_string(), 1)]);
+}

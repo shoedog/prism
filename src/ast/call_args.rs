@@ -57,15 +57,9 @@ impl ParsedFile {
         args
     }
 
-    /// JS/TS grammars expose comment trivia as named argument-list children.
-    /// Preserve expression slots (including spread), but never give trivia an
-    /// argument index. Other languages retain their existing extraction contract.
+    /// Preserve expression slots (including spread) and skip comment trivia.
     pub(super) fn is_positional_argument_node(&self, node: Node<'_>) -> bool {
-        node.is_named()
-            && !(matches!(
-                self.language,
-                Language::JavaScript | Language::TypeScript | Language::Tsx
-            ) && node.kind() == "comment")
+        Language::is_positional_list_child(&node)
     }
 
     /// Derive an argument's text from its span, byte-identically to the legacy
@@ -112,7 +106,7 @@ impl ParsedFile {
                 let name = self.node_text(&name_node);
                 if name == callee_name {
                     if let Some(args_node) = self.language.call_arguments(&node) {
-                        // Count expression children, excluding JS/TS comment trivia.
+                        // Count expression children, excluding comment trivia.
                         let mut arg_idx = 0;
                         let mut cursor = args_node.walk();
                         for child in args_node.children(&mut cursor) {

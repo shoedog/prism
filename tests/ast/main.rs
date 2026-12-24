@@ -3,6 +3,7 @@ mod binding_test;
 mod c_jumps_fold1_test;
 mod c_jumps_fold2_test;
 mod c_jumps_test;
+mod comment_positions_test;
 mod comment_string_test;
 #[allow(dead_code)]
 mod common;

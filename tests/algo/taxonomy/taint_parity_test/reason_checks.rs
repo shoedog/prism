@@ -233,24 +233,20 @@ fn reason_audit_self_return_and_missing_review_return_flow() {
 
 #[test]
 fn reason_audit_long_continuation_separates_cfg_and_matcher_admission() {
-    let commented = row("s1-js-long-continuation");
-    let whitespace = row("d-js-long-continuation-space");
-    for (row, kind, bytes, trace_grade) in [
-        (&commented, "comment", [99, 123], Finding::None),
-        (&whitespace, "identifier", [708, 709], Finding::Exact),
-    ] {
+    for id in ["s1-js-long-continuation", "d-js-long-continuation-space"] {
+        let row = &row(id);
         let fixture = Fixture::load(row);
         let call = syntax_node(
             &fixture.repo.files[&row.sink.file],
             row.site.as_ref().unwrap().bytes,
         );
         let selected = prism::ast::tree_helpers::call_arg_node(&call, 0).unwrap();
-        assert_eq!(selected.kind(), kind);
-        assert_eq!([selected.start_byte(), selected.end_byte()], bytes);
+        assert_eq!(selected.kind(), "identifier");
+        assert_eq!([selected.start_byte(), selected.end_byte()], [708, 709]);
         assert!(!fan_reaches(row, &fixture, false));
         assert!(fan_reaches(row, &fixture, true));
         assert_eq!(review(row, &fixture, false), Finding::None);
-        assert_eq!(review(row, &fixture, true), trace_grade);
+        assert_eq!(review(row, &fixture, true), Finding::Exact);
     }
 }
 
