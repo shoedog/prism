@@ -178,6 +178,12 @@ name-only or multiple-target entry sites, recursion across a frame, and uncertif
 the ordinary gates. There are no dedicated counters for these cases or for stacks above two
 frames, which the crossing cap prevents.
 
+Go interface calls with two to five possible methods can carry a returned value to the variable
+that receives it. With `--sink`, the witness names the method and reports the number of possible
+targets. Without a sink, the answer counts the listed lines whose recorded paths include one of
+these returns. If a returned operand reaches a limit of the model, the answer reports the number
+of affected calls once per reason.
+
 `onboard` packages one cached navigation build into a bounded project-orientation report: inventory,
 language counts, module connectivity, call-resolution totals, warnings, and suggested follow-up queries.
 Markdown is the default and JSON is available with `--format json`. It writes to stdout unless `--out`
@@ -570,7 +576,7 @@ git show abc123 --format="" > changes.patch
 | `--chop-source file:line` | chop | Source location |
 | `--chop-sink file:line` | chop | Sink location |
 | `--taint-source file:line` | taint | Explicit taint source (repeatable) |
-| `--taint-return-flow` | taint | Follow singleton-Exact callee return values to caller LHSs using the same framed default and REAL opt-out as `nav taint-reaches` |
+| `--taint-return-flow` | taint | Follow singleton-Exact callee returns and bounded Go interface returns to caller assignments using the same framed default and REAL opt-out as `nav taint-reaches` |
 | `--taint-context MODE` | taint | `off` (default) or `imports` |
 | `--taint-context-edges LEVEL` | taint | Weakest edge allowed when crossing into a context file. `exact` requires an Exact edge. `nameonly` (default) also accepts NameOnly. |
 | `--taint-context-depth N` | taint | Maximum import depth, 1 through 4 inclusive (default 2) |

@@ -85,7 +85,8 @@ fn go_multi_return_cache_five_six_five() {
                     trace
                         .warnings
                         .iter()
-                        .any(|note| note.contains("6 possible targets")),
+                        .any(|note| note.contains("more than 5 possible methods")
+                            && note.contains(", 6 methods)")),
                     expected == 0
                 );
             }

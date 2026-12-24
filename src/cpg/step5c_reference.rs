@@ -1,6 +1,6 @@
 //! Serial return-flow reference, retaining both full-graph scans.
 use super::*;
-use crate::cpg::go_returns::{whole_rhs, GapKind, GoReturnSites, ReturnPool};
+use crate::cpg::go_returns::{whole_rhs, Coverage, GoReturnSites, PartialReason, ReturnPool};
 use std::cell::Cell;
 
 thread_local! { static REFERENCE: Cell<bool> = const { Cell::new(false) }; }
@@ -47,7 +47,6 @@ impl CodePropertyGraph {
                 };
 
                 let outcome = cg.resolve_call_site_binding(site);
-                let span = (assignment.start_byte, assignment.end_byte);
                 let (callees, multi) = match ReturnPool::classify(
                     caller_parsed,
                     whole_rhs(site, &assignment).then_some(site),
@@ -57,7 +56,11 @@ impl CodePropertyGraph {
                     ReturnPool::Interface(targets) => (targets, true),
                     ReturnPool::Skipped(reason) => {
                         if let Some(gap) = reason.record(&mut stats) {
-                            go_sites.record(site, span, gap);
+                            go_sites.record_gap(
+                                site,
+                                gap,
+                                outcome.resolved.iter().map(|entry| entry.target),
+                            );
                         }
                         continue;
                     }
@@ -73,17 +76,16 @@ impl CodePropertyGraph {
                     continue;
                 }
 
-                let mut partial = false;
-                let count = callees.len();
-                for resolved in callees {
+                let mut coverage = Coverage::default();
+                for &resolved in &callees {
                     let Some(callee_parsed) = files.get(&resolved.target.file) else {
-                        partial = true;
+                        coverage.miss(resolved.target, PartialReason::MissingBody);
                         continue;
                     };
                     let cell = shared_returns.get(resolved.target);
                     let Some(returns) = cell.get().expect("initialized return facts").as_ref()
                     else {
-                        partial = true;
+                        coverage.miss(resolved.target, PartialReason::MissingBody);
                         continue;
                     };
 
@@ -134,11 +136,11 @@ impl CodePropertyGraph {
                     }
 
                     let mut modeled: Vec<(NodeIndex, NodeIndex)> = Vec::new();
-                    let mut complete_returns = !returns.is_empty();
+                    let mut incomplete = returns.is_empty().then_some(PartialReason::NoReturn);
                     for ret in returns {
                         if ret.values.is_empty() {
                             stats.return_flow_skipped_named_return += 1;
-                            complete_returns = false;
+                            incomplete.get_or_insert(PartialReason::NamedResult);
                             continue;
                         }
                         if targets.len() > 1
@@ -148,12 +150,12 @@ impl CodePropertyGraph {
                                 .is_call_node(ret.values[0].kind.as_str())
                         {
                             stats.return_flow_skipped_forwarded_return += 1;
-                            complete_returns = false;
+                            incomplete.get_or_insert(PartialReason::Forwarded);
                             continue;
                         }
                         if ret.values.len() != targets.len() {
                             stats.return_flow_skipped_arity_mismatch += 1;
-                            complete_returns = false;
+                            incomplete.get_or_insert(PartialReason::Arity);
                             continue;
                         }
 
@@ -316,9 +318,12 @@ impl CodePropertyGraph {
                                 )
                         })
                     });
+                    let complete_returns = incomplete.is_none();
                     let certified =
                         !multi && complete_returns && all_rhs_uses_bound && !modeled.is_empty();
-                    partial |= !complete_returns;
+                    if let Some(reason) = incomplete {
+                        coverage.miss(resolved.target, reason);
+                    }
                     if certified {
                         stats.return_flow_suppression_certified += 1;
                     } else if !multi {
@@ -331,7 +336,7 @@ impl CodePropertyGraph {
                     }
                     for (from, to) in modeled {
                         if multi {
-                            go_sites.record_result(to);
+                            coverage.results.insert(to);
                         }
                         graph.add_edge(
                             from,
@@ -343,9 +348,8 @@ impl CodePropertyGraph {
                         stats.return_flow_edges += 1;
                     }
                 }
-                if multi && partial {
-                    stats.return_flow_go_partial += 1;
-                    go_sites.record(site, span, GapKind::Partial(count));
+                if multi {
+                    coverage.record(&mut go_sites, site, callees.iter().copied(), cg, &mut stats);
                 }
             }
         }

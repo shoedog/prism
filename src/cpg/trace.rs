@@ -121,7 +121,7 @@ pub struct Trace {
     /// Target-specific Go interface return notes, keyed by the graph hop.
     pub go_return_hops: BTreeMap<(NodeIndex, NodeIndex), String>,
     /// Incomplete Go interface return coverage observed by each root's walk.
-    pub go_return_gaps: BTreeMap<NodeIndex, BTreeSet<String>>,
+    pub go_return_gaps: BTreeMap<NodeIndex, BTreeSet<super::go_returns::GoReturnGap>>,
     /// Distinct refused-hop records per root. Parallel hops may retain different reasons
     /// or diagnostics. Warning emission deduplicates separately.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -159,11 +159,6 @@ impl std::fmt::Debug for Trace {
 }
 
 impl Trace {
-    fn publish_go_return_limits(&mut self) {
-        let notes: BTreeSet<_> = self.go_return_gaps.values().flatten().cloned().collect();
-        self.warnings.extend(notes);
-    }
-
     /// Is `node` reached from any seed? (the frontier is the union of `frontier_by_root`).
     pub fn in_frontier(&self, node: NodeIndex) -> bool {
         self.frontier_by_root.values().any(|f| f.contains(&node))

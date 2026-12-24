@@ -181,8 +181,6 @@ impl ProofKey {
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
     verdicts: BTreeMap<ProofKey, Verdict>,
-    pub(super) go_callee_gaps:
-        BTreeMap<super::go_returns::Owner, std::collections::BTreeSet<String>>,
     /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
     versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
 }

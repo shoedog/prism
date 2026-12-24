@@ -47,6 +47,25 @@ fn go_multi_return_bare_and_compound_keep_tuple_slot() {
     assert_eq!(case.cpg.return_flow_stats.return_flow_edges, 2);
 }
 
+#[test]
+fn go_multi_return_walk_does_not_resolve_a_site_again() {
+    use crate::resolution::js_ts::anonymous::BINDING_CALLS;
+
+    let case = go(TUPLE);
+    let roots = [case.def(TUPLE, "a :=", 0), case.def(TUPLE, "b :=", 0)];
+    let sink = case.def(TUPLE, "result :=", 0);
+    BINDING_CALLS.with(|calls| calls.replace(Some(Default::default())));
+    let trace = case.walk(true, true, &roots);
+    let calls = BINDING_CALLS.with(|calls| calls.take().unwrap());
+    for root in roots {
+        assert!(trace.frontier_by_root[&root].contains(&sink));
+    }
+    assert!(
+        calls.is_empty(),
+        "re-resolved retained return sites: {calls:?}"
+    );
+}
+
 const PAIRED: &str = r#"package p
 type I interface { M(string) string }
 type A struct{}
@@ -145,7 +164,7 @@ fn go_multi_return_replay_does_not_cross_into_clean_invocation() {
     assert!(trace
         .warnings
         .iter()
-        .any(|warning| warning.contains("omitted during node-keyed replay")));
+        .any(|warning| warning == "Go: the returns of 2 calls were left out"));
 }
 
 #[test]
@@ -208,10 +227,9 @@ fn go_multi_return_keeps_explicit_branch_with_naked_alternative() {
         }
     )));
     assert!(
-        trace
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("partial")),
+        trace.warnings.iter().any(
+            |warning| warning.contains("B.M: returns a named result without an explicit value")
+        ),
         "missing partial Go return coverage warning"
     );
 }

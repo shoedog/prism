@@ -3,11 +3,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
-use super::{CodePropertyGraph, ReturnFlowStats};
+use super::{CodePropertyGraph, CpgNode, ReturnFlowStats, SameLineOrderView, VarAccess};
 use crate::ast::{AssignmentCallInfo, ParsedFile};
-use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
+use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
+
+mod omissions;
+
+pub(crate) use omissions::omission_notes;
+pub use omissions::GoReturnGap;
+pub(super) use omissions::{GapKind, PartialReason};
 
 pub(super) const MAX_GO_INTERFACE_RETURN_TARGETS: usize = 5;
 
@@ -15,15 +21,24 @@ pub(super) fn source_call<'a>(
     parsed: &'a ParsedFile,
     site: &CallSite,
 ) -> Option<tree_sitter::Node<'a>> {
+    if site.origin != CallSiteOrigin::Source {
+        return None;
+    }
+    source_call_at(parsed, (site.start_byte, site.end_byte))
+}
+
+pub(super) fn source_call_at(
+    parsed: &ParsedFile,
+    (start, end): (usize, usize),
+) -> Option<tree_sitter::Node<'_>> {
     let call = parsed
         .tree
         .root_node()
-        .descendant_for_byte_range(site.start_byte, site.end_byte)?;
-    (call.byte_range() == (site.start_byte..site.end_byte)
+        .descendant_for_byte_range(start, end)?;
+    (call.byte_range() == (start..end)
         && parsed.language.is_call_node(call.kind())
-        && !call.has_error()
-        && site.origin == CallSiteOrigin::Source)
-        .then_some(call)
+        && !call.has_error())
+    .then_some(call)
 }
 
 pub(super) fn whole_rhs(site: &CallSite, assignment: &AssignmentCallInfo) -> bool {
@@ -122,106 +137,175 @@ pub(super) fn matches_owner(target: &FunctionId, owner: &Owner) -> bool {
     (&target.file, &target.name, target.start_line) == (&owner.0, &owner.1, owner.2)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum GapKind {
-    TargetLimit(usize),
-    Mixed(usize),
-    Partial(usize),
+/// A physical source call. The byte range distinguishes calls on the same line.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub(super) struct GoCall {
+    pub(super) file: String,
+    pub(super) line: usize,
+    pub(super) span: (usize, usize),
+    pub(super) name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Gap {
-    assignment: (usize, usize),
-    line: usize,
-    kind: GapKind,
+impl From<&CallSite> for GoCall {
+    fn from(site: &CallSite) -> Self {
+        Self {
+            file: site.caller.file.clone(),
+            line: site.line,
+            span: (site.start_byte, site.end_byte),
+            name: site.callee_name.clone(),
+        }
+    }
 }
 
-impl Gap {
-    fn note(&self, file: &str) -> String {
-        let site = format!("{file}:{}", self.line);
-        match self.kind {
-            GapKind::TargetLimit(count) => format!("Go interface return at {site} omitted ({count} possible targets, limit {MAX_GO_INTERFACE_RETURN_TARGETS})"),
-            GapKind::Mixed(count) => format!("Go interface return at {site} omitted ({count} possible targets, mixed grades or dispatch kinds)"),
-            GapKind::Partial(count) => format!("Go interface return at {site} has partial coverage ({count} possible targets)"),
+pub(super) fn method_name(cg: &CallGraph, target: &FunctionId) -> String {
+    cg.method_owners.get(target).map_or_else(
+        || target.name.clone(),
+        |owner| format!("{owner}.{}", target.name),
+    )
+}
+
+/// Working facts for one admitted call. Both assemblers file these after emitting the edges.
+#[derive(Default)]
+pub(super) struct Coverage<'a> {
+    pub(super) results: BTreeSet<NodeIndex>,
+    missing: Option<(&'a FunctionId, PartialReason)>,
+}
+
+impl<'a> Coverage<'a> {
+    pub(super) fn miss(&mut self, target: &'a FunctionId, reason: PartialReason) {
+        self.missing.get_or_insert((target, reason));
+    }
+
+    pub(super) fn record(
+        self,
+        ledger: &mut GoReturnSites,
+        site: &CallSite,
+        targets: impl IntoIterator<Item = &'a ResolvedCallee<'a>>,
+        graph: &CallGraph,
+        stats: &mut ReturnFlowStats,
+    ) {
+        let targets: Vec<_> = targets.into_iter().map(|entry| entry.target).collect();
+        let call = GoCall::from(site);
+        if let Some((target, reason)) = self.missing {
+            stats.return_flow_go_partial += 1;
+            ledger.record_gap(
+                site,
+                GapKind::Partial(method_name(graph, target), reason),
+                targets.iter().copied(),
+            );
+        }
+        if !self.results.is_empty() {
+            for result in self.results {
+                ledger.results.insert(result.index(), call.clone());
+            }
+            ledger
+                .bindings
+                .insert(call, targets.into_iter().cloned().collect());
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GoReturnSites {
-    /// Result Defs belonging to this feature. A graph-only or node-keyed walk needs to
-    /// distinguish these from legacy edges even when it cannot certify the assignment.
-    results: BTreeSet<usize>,
-    /// An omitted return has no edge to inspect. Retain only affected assignments; the
-    /// walk re-resolves them when it needs to prove membership of a visited callee.
-    gaps: BTreeMap<Owner, BTreeMap<(usize, usize), Gap>>,
+    results: BTreeMap<usize, GoCall>,
+    bindings: BTreeMap<GoCall, Vec<FunctionId>>,
+    gaps: Vec<GoReturnGap>,
+    /// Reverse index from the build's candidate set, including for calls with no return edges.
+    by_callee: BTreeMap<Owner, Vec<usize>>,
 }
 
 impl GoReturnSites {
-    pub(super) fn record_result(&mut self, node: NodeIndex) {
-        self.results.insert(node.index());
+    pub(crate) fn is_result(&self, node: NodeIndex) -> bool {
+        self.results.contains_key(&node.index())
     }
 
-    pub(super) fn is_result(&self, node: NodeIndex) -> bool {
-        self.results.contains(&node.index())
+    pub(super) fn result_call(&self, node: NodeIndex) -> Option<&GoCall> {
+        self.results.get(&node.index())
     }
 
-    pub(super) fn record(&mut self, site: &CallSite, assignment: (usize, usize), kind: GapKind) {
-        let owner = (&site.caller.file, &site.caller.name, site.caller.start_line);
-        self.gaps
-            .entry((owner.0.clone(), owner.1.clone(), owner.2))
-            .or_default()
-            .insert(
-                (site.start_byte, site.end_byte),
-                Gap {
-                    assignment,
-                    line: site.line,
-                    kind,
-                },
-            );
+    pub(super) fn result_binding(&self, node: NodeIndex) -> Option<(&GoCall, &[FunctionId])> {
+        let call = self.result_call(node)?;
+        Some((call, &self.bindings.get(call)?[..]))
     }
 
-    pub(super) fn has_gaps(&self) -> bool {
-        !self.gaps.is_empty()
+    pub(super) fn record_gap<'a>(
+        &mut self,
+        site: &CallSite,
+        kind: GapKind,
+        targets: impl IntoIterator<Item = &'a FunctionId>,
+    ) {
+        let index = self.gaps.len();
+        self.gaps.push(GoReturnGap::new(site.into(), kind));
+        for target in targets {
+            let indices = self
+                .by_callee
+                .entry((target.file.clone(), target.name.clone(), target.start_line))
+                .or_default();
+            if indices.last() != Some(&index) {
+                indices.push(index);
+            }
+        }
     }
 
-    pub(super) fn at_node(
-        &self,
-        owner: &Owner,
-        (start, end): (usize, usize),
-    ) -> impl Iterator<Item = String> + '_ {
-        let file = owner.0.clone();
-        self.gaps
-            .get(owner)
-            .into_iter()
-            .flat_map(|sites| sites.values())
-            .filter(move |gap| start < end && gap.assignment.0 <= start && end <= gap.assignment.1)
-            .map(move |gap| gap.note(&file))
-    }
-
-    pub(super) fn gaps_for_callee(
+    pub(super) fn observe_gaps(
         &self,
         cpg: &CodePropertyGraph,
-        owner: &Owner,
-    ) -> BTreeSet<String> {
-        cpg.call_graph
-            .callers
-            .get(&owner.1)
-            .into_iter()
-            .flatten()
-            .filter_map(|site| {
-                let caller = (&site.caller.file, &site.caller.name, site.caller.start_line);
-                let gap = self
-                    .gaps
-                    .get(&(caller.0.clone(), caller.1.clone(), caller.2))?
-                    .get(&(site.start_byte, site.end_byte))?;
-                let outcome = cpg.call_graph.resolve_call_site_binding(site);
-                outcome
-                    .resolved
-                    .iter()
-                    .any(|entry| matches_owner(entry.target, owner))
-                    .then(|| gap.note(caller.0))
-            })
-            .collect()
+        view: Option<&dyn SameLineOrderView>,
+        node: NodeIndex,
+        observed: &mut BTreeSet<Owner>,
+        gaps: &mut BTreeSet<GoReturnGap>,
+    ) {
+        if self.by_callee.is_empty() || !cpg.node(node).file().ends_with(".go") {
+            return;
+        }
+        let Some(owner) = cpg.node_file_fn(node) else {
+            return;
+        };
+        let Some(indices) = self.by_callee.get(&owner) else {
+            return;
+        };
+        if !observed.contains(&owner) && visits_operand(cpg.node(node), view, &owner) {
+            observed.insert(owner);
+            gaps.extend(indices.iter().map(|&index| self.gaps[index].clone()));
+        }
     }
+}
+
+fn visits_operand(node: &CpgNode, view: Option<&dyn SameLineOrderView>, owner: &Owner) -> bool {
+    let (start, end) = match node {
+        CpgNode::ReturnValue { .. } => return true,
+        CpgNode::Variable {
+            access: VarAccess::Use,
+            start_byte,
+            end_byte,
+            ..
+        } => (*start_byte, *end_byte),
+        _ => return false,
+    };
+    let Some(parsed) = view.and_then(|view| view.ledger_file(&owner.0)) else {
+        return false;
+    };
+    if parsed.language != Language::Go || start >= end || !parsed.is_semantic_value_use(start, end)
+    {
+        return false;
+    }
+    let mut syntax = parsed
+        .tree
+        .root_node()
+        .descendant_for_byte_range(start, end);
+    let mut is_return = false;
+    while let Some(node) = syntax {
+        match node.kind() {
+            "return_statement" => is_return = true,
+            "func_literal" => return false,
+            "method_declaration" | "function_declaration" => {
+                return is_return
+                    && super::build::callee_returns::function_key(parsed, &node)
+                        .is_some_and(|(line, name)| line == owner.2 && name == owner.1);
+            }
+            _ => {}
+        }
+        syntax = node.parent();
+    }
+    false
 }

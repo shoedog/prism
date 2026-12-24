@@ -42,7 +42,7 @@ use std::io::Write;
 
 use petgraph::graph::NodeIndex;
 
-use super::go_returns::{matches_owner, source_call, ReturnPool};
+use super::go_returns::{matches_owner, source_call, GapKind, GoReturnGap, ReturnPool};
 use super::trace_cuts::TraceCut;
 use super::trace_cuts::{byte_span, BoundaryEdge, CrossingLedger, CrossingSite, SiteEvidence};
 use super::trace_vetoes::ReturnVetoes;
@@ -508,18 +508,17 @@ impl WalkState for FramedState {
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping
             // the return vetoes every arrival of this walk agreed on.
-            if run.visits.iter().any(|visit| {
-                visit.relation == Relation::ReturnFlow && cpg.go_return_sites.is_result(visit.node)
-            }) {
+            for call in run
+                .visits
+                .iter()
+                .filter(|visit| visit.relation == Relation::ReturnFlow)
+                .filter_map(|visit| cpg.go_return_sites.result_call(visit.node))
+            {
                 trace
                     .go_return_gaps
                     .entry(root)
                     .or_default()
-                    .insert(format!(
-                        "Go interface returns from seed {}:{} omitted during node-keyed replay",
-                        cpg.node(root).file(),
-                        cpg.node(root).line(),
-                    ));
+                    .insert(GoReturnGap::new(call.clone(), GapKind::Walk));
             }
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());

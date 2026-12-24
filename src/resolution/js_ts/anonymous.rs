@@ -22,6 +22,12 @@ mod tests;
 
 type Span = (usize, usize);
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BINDING_CALLS: std::cell::RefCell<Option<BTreeMap<(String, Span), usize>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Environment {
     pub escaped: bool,
@@ -317,6 +323,14 @@ impl CallGraph {
     /// The binding outcome the data-flow builder decides by (Step 5b and 5c, argument-follow,
     /// the walk's return gates). Future candidate returns also pass this tail.
     pub(crate) fn resolve_call_site_binding(&self, site: &CallSite) -> ResolutionOutcome<'_> {
+        #[cfg(test)]
+        BINDING_CALLS.with(|calls| {
+            if let Some(counts) = calls.borrow_mut().as_mut() {
+                *counts
+                    .entry((site.caller.file.clone(), (site.start_byte, site.end_byte)))
+                    .or_default() += 1;
+            }
+        });
         let outcome = self.resolve_call_site_candidates(site);
         self.admit_and_filter_family(site, outcome)
     }

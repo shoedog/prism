@@ -85,6 +85,94 @@ fn go_multi_return_nav_witness_in_text_and_json() {
 }
 
 #[test]
+fn go_multi_return_frontier_marks_distinct_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    // Line 13 has three reached items that should count as one line.
+    let source = GO_MULTI_RETURN.replace("exec.Command(cmd)", "alias := cmd; exec.Command(alias)");
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    for format in ["text", "json"] {
+        let out = go_return_frontier(dir.path(), "app.go:7", format);
+        assert_eq!(
+            out.matches("Go: recorded paths to 2 frontier lines include a return from one of several possible methods").count(),
+            1,
+            "missing Go return frontier note in {format}: {out}"
+        );
+        let control = go_return_frontier(dir.path(), "app.go:12", format);
+        assert!(!control.contains("frontier lines include"), "{control}");
+    }
+}
+
+fn go_return_frontier(repo: &std::path::Path, seed: &str, format: &str) -> String {
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+        .arg(repo)
+        .args(["--source", seed, "--format", format])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn go_multi_return_skips_warnings_for_values_that_do_not_return() {
+    let source = over_limit_go_source().replace(
+        "return input",
+        "unused := input\n    _ = unused\n    return \"safe\"",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let out = go_return_frontier(dir.path(), "app.go:7", "text");
+    assert!(
+        !out.contains("! "),
+        "unrelated body value got an omission: {out}"
+    );
+}
+
+#[test]
+fn go_multi_return_counts_calls_once_with_first_example() {
+    let source = over_limit_go_source().replace(
+        "exec.Command(cmd)",
+        "exec.Command(cmd)\n    other := i.M()\n    exec.Command(other)",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let out = go_return_frontier(dir.path(), "app.go:7", "text");
+    assert_eq!(
+        out.matches("! ").count(),
+        1,
+        "expected one Go omission: {out}"
+    );
+    assert!(out.contains("Go: 2 calls take a result from one of more than 5 possible methods and were not followed, first at app.go:12 (M, 6 methods)"), "{out}");
+}
+
+#[test]
+fn go_multi_return_partial_names_the_method_and_reason() {
+    let source = GO_MULTI_RETURN
+        .replace("M() string", "M() (string, error)")
+        .replace("return input", "return input, nil")
+        .replace("return \"true\"", "return other()")
+        .replace("cmd :=", "cmd, _ :=")
+        + "func other() (string, error) { return \"true\", nil }\n";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let out = go_return_frontier(dir.path(), "app.go:7", "text");
+    assert!(
+        out.contains("first at app.go:12 (B.M: result of another call)"),
+        "missing the method and skipped return form: {out}"
+    );
+    let caller_only = go_return_frontier(dir.path(), "app.go:12", "text");
+    assert!(
+        !caller_only.contains("! "),
+        "visiting the assignment alone reported an omission: {caller_only}"
+    );
+}
+
+#[test]
 fn go_multi_return_review_witness() {
     // When i holds A, the changed value in its body reaches exec.Command in run.
     let dir = tempfile::tempdir().unwrap();
@@ -133,9 +221,7 @@ fn go_multi_return_review_witness() {
     );
 }
 
-#[test]
-fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
-    // With i holding A, the body-local input would reach cmd but the whole set is omitted.
+fn over_limit_go_source() -> String {
     use std::fmt::Write;
     let mut source = GO_MULTI_RETURN.to_owned();
     for i in 0..4 {
@@ -145,8 +231,14 @@ fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
         )
         .unwrap();
     }
+    source
+}
+
+#[test]
+fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
+    // With i holding A, the body-local input would reach cmd but the whole set is omitted.
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    std::fs::write(dir.path().join("app.go"), over_limit_go_source()).unwrap();
     let out = crate::prism_bin()
         .unwrap()
         .args(["nav", "--no-cache", "taint-reaches", "--repo"])
@@ -171,7 +263,7 @@ fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
     assert!(
         doc["warnings"].as_array().unwrap().iter().any(|warning| {
             warning["message"].as_str().is_some_and(|message| {
-                message.contains("6 possible targets") && message.contains("limit 5")
+                message.contains("more than 5 possible methods") && message.contains("M, 6 methods")
             })
         }),
         "missing over-cap warning: {doc}"

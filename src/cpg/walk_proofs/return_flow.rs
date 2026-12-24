@@ -17,7 +17,9 @@ use super::syntax::{function_at, returned_operand};
 use super::SiteCert;
 #[cfg(test)]
 use super::Verdict;
-use crate::cpg::go_returns::{matches_owner, source_call, whole_rhs, ReturnPool};
+use crate::ast::AssignmentCallInfo;
+use crate::call_graph::FunctionId;
+use crate::cpg::go_returns::{matches_owner, method_name, source_call, source_call_at};
 use crate::cpg::trace_cuts::byte_span;
 use crate::cpg::{CodePropertyGraph, SameLineOrderView};
 use crate::data_flow::VarAccessKind;
@@ -59,46 +61,62 @@ pub(in crate::cpg) fn return_flow_certificate(
     ) else {
         return Err("no_view");
     };
-    let mut certified = cpg.return_sites(to).filter_map(|site| {
-        source_call(caller, site)?;
-        let assignment = caller.assignment_for_exact_call(site.start_byte, site.end_byte)?;
-        let slot = assignment.lvalues.iter().position(|lhs| {
+    let operand = cpg.node(from);
+    let receiver_slot = |assignment: &AssignmentCallInfo| {
+        assignment.lvalues.iter().position(|lhs| {
             (lhs.start_byte, lhs.end_byte, &lhs.path)
                 == (receiver.start_byte, receiver.end_byte, &receiver.path)
-        })?;
-        let resolved = cpg.call_graph.resolve_call_site_binding(site);
-        let (target, count) = match ReturnPool::classify(caller, whole_rhs(site, &assignment).then_some(site), &resolved.resolved) {
-            ReturnPool::Single(entry) if matches_owner(entry.target, &callee_owner) => (entry.target, None),
-            ReturnPool::Interface(entries) if cpg.go_return_sites.is_result(to) => {
-                (entries.iter().find(|entry| matches_owner(entry.target, &callee_owner))?.target, Some(entries.len()))
-            }
-            _ => return None,
-        };
+        })
+    };
+    let certify = |site, target: &FunctionId, slot, arity| {
         let owner = function_at(callee, target)?;
-        returned_operand(
-            callee,
-            owner,
-            cpg.node(from),
-            slot,
-            assignment.lvalues.len(),
-        )
-        .then(|| (SiteCert {
-            file: cpg.node(to).file().to_owned(),
+        returned_operand(callee, owner, operand, slot, arity).then(|| SiteCert {
+            file: receiver.file.clone(),
             caller: caller_owner.clone(),
-            site: (site.start_byte, site.end_byte),
-            actual: byte_span(cpg.node(from)),
+            site,
+            actual: byte_span(operand),
             slot,
             target: callee_owner.clone(),
             family: FAMILY,
-        }, count.map(|count| {
-            let method = cpg.call_graph.method_owners.get(target)
-                .map_or_else(|| target.name.clone(), |owner| format!("{owner}.{}", target.name));
-            format!("Go interface return via `{method}` (one of {count} possible targets) from {}:{} into {}:{}, result slot {}",
-                target.file, cpg.node(from).line(), site.caller.file, site.line, slot + 1)
-        })))
+        })
+    };
+    if let Some((call, targets)) = cpg.go_return_sites.result_binding(to) {
+        // A whole RHS has only one assigned call for this exact receiver Def. The build
+        // already checked the source origin, whole RHS and binding of that call.
+        let target = targets
+            .iter()
+            .find(|target| matches_owner(target, &callee_owner))
+            .ok_or("no_site")?;
+        source_call_at(caller, call.span).ok_or("no_site")?;
+        let assignment = caller
+            .assignment_for_exact_call(call.span.0, call.span.1)
+            .filter(|assignment| call.span == (assignment.rhs_start_byte, assignment.rhs_end_byte))
+            .ok_or("no_site")?;
+        let slot = receiver_slot(&assignment).ok_or("no_site")?;
+        let cert = certify(call.span, target, slot, assignment.lvalues.len()).ok_or("no_site")?;
+        let method = method_name(&cpg.call_graph, target);
+        let note = format!(
+            "Go interface return via `{method}` (one of {} possible targets) from {}:{} into {}:{}, result slot {}",
+            targets.len(), target.file, operand.line(), call.file, call.line, cert.slot + 1
+        );
+        return Ok((cert, Some(note)));
+    }
+
+    let mut certified = cpg.return_sites(to).filter_map(|site| {
+        source_call(caller, site)?;
+        let span = (site.start_byte, site.end_byte);
+        // Keep the legacy syntax gate ahead of resolution for unrelated calls in this owner.
+        let assignment = caller.assignment_for_exact_call(span.0, span.1)?;
+        let slot = receiver_slot(&assignment)?;
+        let resolved = cpg.call_graph.resolve_call_site_binding(site);
+        let entry = crate::cpg::build::singleton_exact(&resolved)?;
+        if !matches_owner(entry.target, &callee_owner) {
+            return None;
+        }
+        certify(span, entry.target, slot, assignment.lvalues.len())
     });
     match (certified.next(), certified.next()) {
-        (Some(cert), None) => Ok(cert),
+        (Some(cert), None) => Ok((cert, None)),
         (None, _) => Err("no_site"),
         _ => Err("ambiguous_site"),
     }
