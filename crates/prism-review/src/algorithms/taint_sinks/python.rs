@@ -5,9 +5,9 @@
 //! proven non-sink suppresses (a logger or channel receiver, a receiver bound to
 //! a collection or file object, a `def` of the same name in this file, a call
 //! with no argument such as `model.eval()` / `platform.system()`). `remove` is the
-//! exception: it needs a file system (`py_remove`).
+//! exception: it also needs a reason to be a file removal (`py_remove`).
 
-use super::callee::{args, callee_of, chain_names, literal_string, walk, Src};
+use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
 use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
 use super::sqla;
 use super::SinkHit;
@@ -101,6 +101,8 @@ pub(super) struct Facts {
     pub(super) sites: Sites,
     /// Modules named by a `from M import *` (their names are not in the census).
     pub(super) wildcards: Vec<String>,
+    /// The file imports a file system (`py_remove`).
+    pub(super) file_system: bool,
 }
 
 impl Facts {
@@ -121,6 +123,7 @@ impl Facts {
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             let (module, local) = module_and_local(p, child);
+            self.file_system |= super::py_remove::is_file_system_module(module);
             let local = if module == local {
                 local.split('.').next().unwrap_or(local)
             } else {
@@ -135,6 +138,7 @@ impl Facts {
             .child_by_field_name("module_name")
             .map(|m| p.node_text(&m))
             .unwrap_or("");
+        self.file_system |= super::py_remove::is_file_system_module(module);
         let mut cursor = node.walk();
         if node
             .named_children(&mut cursor)
@@ -145,6 +149,7 @@ impl Facts {
         let mut cursor = node.walk();
         for name in node.children_by_field_name("name", &mut cursor) {
             let (orig, local) = module_and_local(p, name);
+            self.file_system |= super::py_remove::names_file_system(orig);
             self.names
                 .insert(local.to_string(), (module.to_string(), orig.to_string()));
         }
@@ -303,7 +308,7 @@ fn is_with_target(p: Src<'_>, v: Node<'_>, name: &str) -> bool {
 
 /// A receiver bound to a list/set/dict (literal, comprehension, constructor) or
 /// annotated as a collection: `items.remove(x)` is not a file removal.
-pub(super) fn is_collection(p: Src<'_>, r: Node<'_>) -> bool {
+fn is_collection(p: Src<'_>, r: Node<'_>) -> bool {
     if r.kind() != "identifier" {
         return false;
     }
@@ -478,7 +483,9 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
             ((nargs > 0 || c.receiver.is_some_and(|r| r.kind() == "call")) && !pil)
                 .then(|| SinkHit::new("py-file-open", "CWE-22"))
         }
-        "remove" => super::py_remove::classify(p, facts, &c, from_module),
+        "remove" => (remove_is_open(p, &c, nargs, logger, local_def)
+            && super::py_remove::may_remove_a_file(p, facts, &c, from_module))
+        .then(|| SinkHit::new("py-file-remove", "CWE-22")),
         "unlink" | "rmdir" | "removedirs" | "rmtree" => hit("py-file-remove", "CWE-22"),
         "send" | "write" => {
             let channel = any_name(&names, CHANNELS);
@@ -490,4 +497,10 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
         }
         _ => None,
     }
+}
+
+/// No guard speaks against a file removal: an argument, no logger, no proved collection, no `def`.
+fn remove_is_open(p: Src<'_>, c: &Callee<'_>, nargs: usize, logger: bool, local_def: bool) -> bool {
+    let collection = c.receiver.is_some_and(|r| is_collection(p, r));
+    nargs > 0 && !logger && !collection && !local_def
 }
