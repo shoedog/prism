@@ -586,9 +586,9 @@ func Walk[P Closer](n any) {{
     found(&files, &format!("nn.{call}"))
 }
 
-/// One clause per kind of type that is not proved to be a concrete type of the repository, and one
-/// of a type whose method is not found. Each keeps the whole answer of a name without a type: the
-/// one method of the name, as a guess.
+/// One clause per kind of type that is no struct or defined type of the repository by its own name,
+/// and of types that have the method by promotion. Each keeps the whole answer of a name without a
+/// type: the one method of the name, as a guess.
 #[test]
 fn a_clause_of_any_other_type_leaves_the_name_without_one() {
     let kinds = [
@@ -607,7 +607,9 @@ fn a_clause_of_any_other_type_leaves_the_name_without_one() {
         ("a type of the function", "*Near"),
         ("a type parameter", "P"),
         ("a type per platform", "*Plat"),
-        ("a type with a method prism does not find", "*Page"),
+        ("an alias of a type of the repository", "*Same"),
+        ("a type with a promoted method", "*kit.Wide"),
+        ("one with a method promoted from another package", "*Page"),
     ];
     let guess = ["kit/kit.go:5 nameonly"];
     let misses: Vec<_> = kinds
@@ -616,9 +618,139 @@ fn a_clause_of_any_other_type_leaves_the_name_without_one() {
         .filter(|(_, edges)| *edges != guess)
         .collect();
     assert!(misses.is_empty(), "{misses:#?}");
-    for concrete in ["*kit.Info", "*Same", "*kit.Wide"] {
-        assert_eq!(clause_edges(concrete, "Close"), ["kit/kit.go:5 exact"]);
+    assert_eq!(clause_edges("*kit.Info", "Close"), ["kit/kit.go:5 exact"]);
+}
+
+/// The edges of `call` in a clause that lists `clause`, beside `decls` and other files.
+fn switch_edges(
+    import: &str,
+    decls: &str,
+    clause: &str,
+    call: &str,
+    others: &[(&str, &str)],
+) -> Vec<String> {
+    let app = format!(
+        "package app
+
+import \"{import}\"
+
+{decls}
+
+func Walk(n any) {{
+	switch x := n.(type) {{
+	case {clause}:
+		{call}()
+	}}
+}}
+"
+    );
+    let files = [&[GO_MOD, ("app/app.go", &app)], others].concat();
+    found(&files, call)
+}
+
+/// `File` is `os.File`. The repository has a directory `os` with a `File` of its own.
+#[test]
+fn a_clause_of_an_alias_of_an_outside_type_takes_no_namesake() {
+    let local = "package os\n\ntype File struct{}\n\nfunc (f *File) Close() error { return nil }\n";
+    let decls = "type File = os.File\ntype Twice = File";
+    for clause in ["*File", "*Twice"] {
+        assert_eq!(
+            switch_edges(
+                "os",
+                decls,
+                clause,
+                "x.Close",
+                &[("local/os/file.go", local)]
+            ),
+            ["local/os/file.go:5 nameonly"]
+        );
     }
+}
+
+/// `W` has `M` from `dep.Base`, one step away. `Base.M` of its own package is two steps away.
+#[test]
+fn a_clause_of_a_type_that_embeds_one_of_another_package_keeps_both_guesses() {
+    let dep = "package dep\n\ntype Base struct{}\n\nfunc (Base) M() {}\n";
+    let base =
+        "package app\n\ntype Base struct{}\n\nfunc (Base) M() {}\n\ntype Mid struct{ Base }\n";
+    let decls = "type W struct {
+	dep.Base
+	Mid
+}";
+    assert_eq!(
+        switch_edges(
+            "example.test/r/dep",
+            decls,
+            "W",
+            "x.M",
+            &[("dep/dep.go", dep), ("app/base.go", base)]
+        ),
+        ["app/base.go:5 nameonly", "dep/dep.go:5 nameonly"]
+    );
+}
+
+/// A call through a field of the name keeps its guesses. The steps that prism does not follow: `M`
+/// is promoted, the field is promoted (hugo's `content_map_page_assembler.go`), `Size` is
+/// declared once per build, the field's type is generic.
+#[test]
+fn a_chain_that_starts_at_a_switch_name_keeps_its_guess() {
+    let kit = "package kit
+
+type Base struct{}
+
+func (Base) M() {}
+
+type Info struct{}
+
+type Gen[E any] struct{}
+
+func (Gen[E]) Gn() {}
+";
+    let decls = "type Wrap struct{ kit.Base }
+
+type T struct {
+	F    Wrap
+	path kit.Base
+	info kit.Info
+	g    kit.Gen[int]
+}
+
+type U struct{ G T }
+
+type P struct{ *T }";
+    let others = [
+        ("kit/kit.go", kit),
+        (
+            "kit/size_linux.go",
+            "package kit\n\nfunc (Info) Size() {}\n",
+        ),
+        (
+            "kit/size_other.go",
+            "//go:build !linux\n\npackage kit\n\nfunc (Info) Size() {}\n",
+        ),
+    ];
+    let m = ["kit/kit.go:5 nameonly"];
+    let sizes = [
+        "kit/size_linux.go:3 nameonly",
+        "kit/size_other.go:5 nameonly",
+    ];
+    let rows: [(&str, &str, &[&str]); 6] = [
+        ("*T", "x.F.M", &m),
+        ("*U", "x.G.F.M", &m),
+        ("*P", "x.path.M", &m),
+        ("*T", "x.path.M", &m),
+        ("*T", "x.info.Size", &sizes),
+        ("*T", "x.g.Gn", &["kit/kit.go:11 nameonly"]),
+    ];
+    let misses: Vec<_> = rows
+        .into_iter()
+        .map(|(clause, call, want)| {
+            let got = switch_edges("example.test/r/kit", decls, clause, call, &others);
+            (clause, call, want, got)
+        })
+        .filter(|(_, _, want, got)| got != want)
+        .collect();
+    assert!(misses.is_empty(), "{misses:#?}");
 }
 
 /// The type is declared once and its method once per build: which one runs is not known, and both

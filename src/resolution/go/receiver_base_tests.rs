@@ -71,18 +71,11 @@ fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
 }
 
 /// Shadowed receivers, promoted fields, aliases, generic receivers, three hops, types declared
-/// per platform and everything that is no field chain on the receiver.
+/// per platform, chains on the name of a type switch and everything else that is no field chain on
+/// the receiver.
 #[test]
 fn control_every_other_call_keeps_its_outcome() {
     let (expected, actual) = table("STAY");
-    assert_eq!(actual, expected);
-}
-
-/// The base is the name of a type switch: it has the type its clause lists.
-#[test]
-fn a_field_chain_on_a_type_switch_name_has_the_type_of_the_clause() {
-    let (expected, actual) = table("SWITCH");
-    assert_eq!(expected.len(), 2);
     assert_eq!(actual, expected);
 }
 
