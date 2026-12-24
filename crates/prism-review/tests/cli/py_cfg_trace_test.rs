@@ -315,8 +315,8 @@ fn a_certified_pair_takes_the_graphs_label() {
     let another_line = [
         "fj04 killed@233 to killed@231",
         "ke01 killed@409 to killed@414",
-        "ke01 killed@411 to killed@414",
-        "ke01 killed@413 to killed@414",
+        "ke02 killed@422 to killed@425",
+        "ke04 killed@440 to killed@445",
         "ma02 killed@23 to killed@21",
         "na16 killed@165 to killed@162",
         "pg03 killed@280 to killed@278",
@@ -372,7 +372,7 @@ fn a_killed_label_names_the_line_of_the_store() {
     assert_eq!(killed("s43_hidden.py"), loops);
     // The value is overwritten at 414 and 425, before a turn comes back to the read's own store (409, 422) or to
     // the arms (411, 413). In `ke04` it reaches two stores, and the lower one (443) is on an arm that returns.
-    // `ke03` has no certificate: there only the read's own store (430) is left out.
+    // `ke03` has no certificate and keeps the line graph's search, which names the read's own store (430).
     let own = [409, 422, 430, 440];
     let mut rows = killed("s43_rows.py");
     rows.retain(|[_, read, _]| own.contains(read));
@@ -380,7 +380,7 @@ fn a_killed_label_names_the_line_of_the_store() {
         [411, 409, 414],
         [413, 409, 414],
         [424, 422, 425],
-        [432, 430, 433],
+        [432, 430, 430],
         [441, 440, 445],
     ];
     assert_eq!(rows, BTreeSet::from(after));

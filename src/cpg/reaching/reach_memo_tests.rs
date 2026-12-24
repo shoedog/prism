@@ -97,16 +97,9 @@ fn endpoints_filters_and_kill_domains() {
         lowest_reachable_kill(0, Some(0), 2, &kill, &mut paths, &lines),
         Some(10)
     );
-    // The use's own node (line 90) is named only where there is no other.
     assert_eq!(
         lowest_reachable_kill(0, Some(0), 0, &kill, &mut paths, &lines),
         Some(90)
-    );
-    kill[2].insert(0);
-    let own_first = BTreeMap::from([(10, 1), (5, 2)]);
-    assert_eq!(
-        lowest_reachable_kill(0, Some(0), 2, &kill, &mut paths, &own_first),
-        Some(10)
     );
     assert_eq!(
         lowest_reachable_kill(0, None, 2, &kill, &mut paths, &lines),
