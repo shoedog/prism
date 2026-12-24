@@ -339,18 +339,56 @@ fn naming_the_limits_costs_no_item() {
     assert!(roomy.contains("clipped: by max_view_bytes=620"), "{roomy}");
 }
 
+/// A view without room for its header gives a notice: the fullest one that fits, never cut.
 #[test]
-fn the_notice_names_both_limits() {
+fn the_notice_is_whole_and_names_both_limits() {
     let case = repo_map_case(
         "notice",
         &[("a.py", PLAIN), ("z.py", PLAIN)],
         ViewOptions::default_markdown(EvidenceProfile::Orientation),
     );
-    let result = case.shape(200, WIDE_CAP);
-    assert_eq!(result.meta["prism/view_notice_only"], json!(true));
-    assert_eq!(
-        result.content_text,
-        "Evidence view clipped by max_view_bytes=200 or the MCP result cap; \
-         inspect structuredContent for canonical Evidence."
+    for (max_view_bytes, notice) in [
+        (
+            200,
+            "Clipped by max_view_bytes=200 or the MCP result cap; see structuredContent.",
+        ),
+        (
+            74,
+            "Clipped by max_view_bytes=74 or the MCP result cap; see structuredContent.",
+        ),
+        (73, "max_view_bytes=73 or MCP result cap"),
+        (40, "max_view_bytes=40 or MCP result cap"),
+        (35, "max_view_bytes=35 or MCP result cap"),
+        (34, "clipped"),
+        (7, "clipped"),
+        (6, ""),
+        (1, ""),
+    ] {
+        let result = case.shape(max_view_bytes, WIDE_CAP);
+        assert_eq!(result.meta["prism/view_notice_only"], json!(true));
+        assert_eq!(result.content_text, notice, "{max_view_bytes}");
+    }
+}
+
+/// Review round 2 of #1166: a notice longer than the 98 bytes it had before took a node from
+/// `structuredContent` when the result cap was just large enough.
+#[test]
+fn the_notice_costs_no_carried_item() {
+    let files: Vec<String> = (0..7).map(|i| format!("module_{i}.py")).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|f| (f.as_str(), PLAIN)).collect();
+    let case = repo_map_case(
+        "notice at the cap",
+        &files,
+        ViewOptions::default_markdown(EvidenceProfile::Orientation),
     );
+    let envelope = WIDE_CAP - crate::transport::payload_budget(WIDE_CAP);
+    // The cap stands in the payload: take the size at a cap of as many digits.
+    let carrier = case
+        .carrier(7, 9_999)
+        .wire_len(StructuredContentMode::Always);
+    let cap = carrier + 98 + envelope;
+    assert!((1_000..10_000).contains(&cap), "{cap}");
+    let result = case.shape(200, cap);
+    assert_eq!(result.meta["prism/view_notice_only"], json!(true));
+    assert_eq!(structured_count(&result), 7);
 }
