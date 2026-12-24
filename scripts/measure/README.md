@@ -41,6 +41,7 @@ fetch publishes a verified depth-one, detached checkout at `DIR/<first local pat
 and accepts a concurrently published copy if it verifies against the pin. The
 first local path must be a single folder name. Replace `KEY...` with `--all` to
 select eligible Git entries with fetchable HTTPS addresses.
+Fetch refuses to create a checkout when the resolved `DIR` contains a `.git` entry.
 Fetch exits 0 on success, 2 for usage or manifest errors, 3 if any entry is
 refused, and 130 on keyboard interrupt. A hard kill or termination can leave a
 `.measure-fetch-*` staging directory, which may be deleted after fetch has stopped.

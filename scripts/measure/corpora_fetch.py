@@ -109,6 +109,8 @@ def fetch_one(key, entry, base):
     if address is None:
         raise PinError("fetch requires a registered HTTPS address")
 
+    if os.path.lexists(destination.parent / ".git"):
+        raise PinError(f"corpora root is a Git checkout: {destination.parent}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".measure-fetch-", dir=destination.parent) as temporary:
         checkout = Path(temporary).resolve() / "checkout"

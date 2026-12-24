@@ -94,6 +94,30 @@ class FetchTests(Workbench):
         with self.subTest(selection="all"):
             self.assertEqual(fetchable_keys({self.key: self.entry}), [])
 
+    def test_fetch_refuses_a_checkout_as_corpora_root(self):
+        self.bare_with_new_tip()
+        checkout_commit = self.commit_files({".gitignore": "/copies/\n"})
+        linked = self.work / "linked"
+        self.git("worktree", "add", "--quiet", "--detach", str(linked), checkout_commit)
+        alias = self.work / "alias"
+        alias.symlink_to(linked)
+        existing = dict(self.entry, commit=checkout_commit, local=["preferred", "."])
+
+        for base in (self.source, alias):
+            with self.subTest(base=base.name):
+                before = sorted(base.iterdir())
+                self.assertEqual(fetch_one("Existing", existing, base), "existing git-clean")
+                output = StringIO()
+                with redirect_stdout(output):
+                    code = main(["--manifest", str(self.manifest), "corpora", "fetch",
+                                 "--corpora-root", str(base), self.key])
+                self.assertIn("Z\trefused\tcorpora root is a Git checkout", output.getvalue())
+                self.assertEqual(code, 3)
+                self.assertEqual(sorted(base.iterdir()), before)
+                self.assertEqual(verify("Existing", existing, [base]).pin_check, "git-clean")
+
+        self.assertEqual(fetch_one(self.key, self.entry, self.source / "copies"), "fetched git-clean")
+
     def test_fetch_requires_git_2_32_and_checks_once_per_invocation(self):
         self.base = self.work
         self.entry["local"] = [self.source.name]
