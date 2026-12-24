@@ -176,6 +176,37 @@ fn go_multi_return_walk_warning_in_text_and_json() {
 }
 
 #[test]
+fn go_multi_return_frontier_ignores_bare_condition_and_return_calls() {
+    let source = r#"package m
+
+type W interface{ Write(b string) int }
+type A struct{}
+type B struct{}
+
+func (A) Write(b string) int {
+    n := len(b)
+    return n
+}
+func (B) Write(b string) int { return 0 }
+func use(w W, s string) int {
+    w.Write(s)
+    if w.Write(s) > 0 {
+        return w.Write(s)
+    }
+    k := w.Write(s)
+    return k
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("m.go"), source).unwrap();
+    for format in ["text", "json"] {
+        let out = go_return_frontier(dir.path(), "m.go:8", format);
+        assert!(out.contains("recorded paths to"), "{out}");
+        assert!(!out.contains("left out"), "{out}");
+    }
+}
+
+#[test]
 fn go_multi_return_skips_warnings_for_values_that_do_not_return() {
     let source = over_limit_go_source().replace(
         "return input",

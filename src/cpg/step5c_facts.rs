@@ -6,7 +6,7 @@ use crate::resolution::ResolvedCallee;
 use rayon::prelude::*;
 
 pub(super) struct SiteFacts<'a> {
-    pub(super) lvalues: Option<Vec<PathSpan>>,
+    pub(super) lvalues: Vec<PathSpan>,
     pub(super) resolved: Vec<ResolvedCallee<'a>>,
     pub(super) rhs_uses: Vec<NodeIndex>,
 }
@@ -57,19 +57,14 @@ pub(super) fn collect<'a>(
                         };
                         for site in sites {
                             let Some(parsed) = parsed else { break };
-                            let assignment =
-                                parsed.assignment_for_exact_call(site.start_byte, site.end_byte);
-                            if assignment.is_none()
-                                && (parsed.language != crate::languages::Language::Go
-                                    || site.origin != crate::call_graph::CallSiteOrigin::Source)
-                            {
+                            let Some(assignment) =
+                                parsed.assignment_for_exact_call(site.start_byte, site.end_byte)
+                            else {
                                 continue;
-                            }
+                            };
                             let outcome = resolver.resolve_call_site_full(site);
                             if let Some(site) = tracked_site(parsed, site, &outcome.resolved) {
                                 metadata.interface.insert(facts.len(), site);
-                            } else if assignment.is_none() {
-                                continue;
                             }
                             if let Some(traced) = metadata.traced.as_mut() {
                                 traced.push(site);
@@ -78,13 +73,12 @@ pub(super) fn collect<'a>(
                             // singleton exact callee and simple LHS. Keep that gate so
                             // unresolved calls never trigger semantic-use walks.
                             let rhs_uses = if singleton_exact(&outcome).is_some()
-                                && assignment.as_ref().is_some_and(|assignment| {
-                                    !assignment.lvalues.is_empty()
-                                        && assignment
-                                            .lvalues
-                                            .iter()
-                                            .all(|lhs| lhs.path.fields.is_empty())
-                                }) {
+                                && !assignment.lvalues.is_empty()
+                                && assignment
+                                    .lvalues
+                                    .iter()
+                                    .all(|lhs| lhs.path.fields.is_empty())
+                            {
                                 uses.within_certificate(
                                     caller,
                                     site.start_byte,
@@ -95,7 +89,7 @@ pub(super) fn collect<'a>(
                                 Vec::new()
                             };
                             facts.push(SiteFacts {
-                                lvalues: assignment.map(|assignment| assignment.lvalues),
+                                lvalues: assignment.lvalues,
                                 resolved: outcome.resolved,
                                 rhs_uses,
                             });

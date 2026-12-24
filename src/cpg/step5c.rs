@@ -1,6 +1,6 @@
 //! Return flow: owner-local read selection, with the original serial mutations.
 use super::*;
-use crate::cpg::go_returns::{Coverage, GapKind, GoReturnSites, PartialReason, ReturnPool};
+use crate::cpg::go_returns::{Coverage, GoReturnSites, PartialReason, ReturnPool};
 
 #[cfg(test)]
 #[path = "step5c_blank_tests.rs"]
@@ -58,38 +58,52 @@ impl CodePropertyGraph {
                 } = facts;
                 let caller = &files[&caller_id.file];
                 let interface_site = metadata.interface.get(&index).copied();
-                let mut record_gap =
-                    |gap| go_sites.record_site_gap(interface_site, gap, &candidates);
-                let Some(lvalues) = lvalues else {
-                    stats.return_flow_skipped_multi += 1;
-                    record_gap(GapKind::UnsupportedAssignment);
-                    continue;
-                };
-                let singleton;
-                let interface;
-                let (targets, multi) =
-                    match ReturnPool::classify(caller, interface_site, &candidates) {
-                        ReturnPool::Single(target) => {
-                            singleton = [target];
-                            (singleton.as_slice(), false)
-                        }
-                        ReturnPool::Interface(targets) => {
-                            interface = targets;
-                            (interface.as_slice(), true)
-                        }
-                        ReturnPool::Skipped(reason) => {
-                            if let Some(gap) = reason.record(&mut stats) {
-                                record_gap(gap);
-                            }
-                            continue;
-                        }
-                    };
 
-                if lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty()) {
+                let pool = ReturnPool::classify(caller, interface_site, &candidates);
+                let invalid_lhs =
+                    lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty());
+                if invalid_lhs
+                    && (interface_site.is_some() || matches!(pool, ReturnPool::Single(_)))
+                {
                     stats.return_flow_skipped_non_simple_lhs += 1;
-                    record_gap(GapKind::UnsupportedDestination);
                     continue;
                 }
+
+                // Resolve the destination before filing any omission for a Go interface call.
+                // The singleton keeps its existing body check before looking up definition nodes.
+                let mut destinations = None;
+                if interface_site.is_some() {
+                    destinations = destination_slots(
+                        graph,
+                        var_index,
+                        caller_id,
+                        caller.language,
+                        &lvalues,
+                        &mut stats,
+                    );
+                    if destinations.is_none() {
+                        continue;
+                    }
+                }
+
+                let singleton;
+                let interface;
+                let (targets, multi) = match pool {
+                    ReturnPool::Single(target) => {
+                        singleton = [target];
+                        (singleton.as_slice(), false)
+                    }
+                    ReturnPool::Interface(targets) => {
+                        interface = targets;
+                        (interface.as_slice(), true)
+                    }
+                    ReturnPool::Skipped(reason) => {
+                        if let Some(gap) = reason.record(&mut stats) {
+                            go_sites.record_site_gap(interface_site, gap, &candidates);
+                        }
+                        continue;
+                    }
+                };
 
                 let mut coverage = Coverage::default();
                 for &resolved in targets {
@@ -104,52 +118,19 @@ impl CodePropertyGraph {
                         continue;
                     };
 
-                    let go_blank = |lhs: &crate::ast::PathSpan| {
-                        files
-                            .get(&caller_id.file)
-                            .is_some_and(|f| f.language == crate::languages::Language::Go)
-                            && lhs.path.base == "_"
+                    if destinations.is_none() {
+                        destinations = destination_slots(
+                            graph,
+                            var_index,
+                            caller_id,
+                            caller.language,
+                            &lvalues,
+                            &mut stats,
+                        );
+                    }
+                    let Some(targets) = &destinations else {
+                        break;
                     };
-                    let mut missing = false;
-                    let targets: Vec<Option<NodeIndex>> = lvalues
-                    .iter()
-                    .map(|lhs| {
-                        if go_blank(lhs) {
-                            return None;
-                        }
-                        let found = var_index
-                            .get_ref(
-                                graph,
-                                VarKeyRef {
-                                    file: &caller_id.file,
-                                    function: &caller_id.name,
-                                    function_start_line: caller_id.start_line,
-                                    line: lhs.line,
-                                    path: &lhs.path,
-                                    access: VarAccess::Def,
-                                },
-                            )
-                            .filter(|&idx| {
-                                matches!(
-                                    &graph[idx],
-                                    CpgNode::Variable { start_byte, end_byte, .. }
-                                        if *start_byte == lhs.start_byte && *end_byte == lhs.end_byte
-                                )
-                            });
-                        missing |= found.is_none();
-                        found
-                    })
-                    .collect();
-                    if missing {
-                        stats.return_flow_skipped_non_simple_lhs += 1;
-                        record_gap(GapKind::UnsupportedDestination);
-                        break;
-                    }
-                    if targets.iter().all(|slot| slot.is_none()) {
-                        stats.return_flow_skipped_blank_lhs += 1;
-                        record_gap(GapKind::DiscardedResults);
-                        break;
-                    }
 
                     let mut modeled: Vec<(NodeIndex, NodeIndex)> = Vec::new();
                     let mut incomplete = returns.is_empty().then_some(PartialReason::NoReturn);
@@ -175,7 +156,7 @@ impl CodePropertyGraph {
                             continue;
                         }
 
-                        for (value, target) in ret.values.iter().zip(&targets) {
+                        for (value, target) in ret.values.iter().zip(targets) {
                             let Some(target) = *target else {
                                 continue;
                             };
@@ -350,4 +331,50 @@ impl CodePropertyGraph {
         }
         (stats, go_sites)
     }
+}
+
+pub(super) fn destination_slots(
+    graph: &DiGraph<CpgNode, CpgEdge>,
+    var_index: &VarIndex,
+    caller: &FunctionId,
+    language: crate::languages::Language,
+    lvalues: &[crate::ast::PathSpan],
+    stats: &mut ReturnFlowStats,
+) -> Option<Vec<Option<NodeIndex>>> {
+    let mut slots = Vec::with_capacity(lvalues.len());
+    for lhs in lvalues {
+        if language == crate::languages::Language::Go && lhs.path.base == "_" {
+            slots.push(None);
+            continue;
+        }
+        let found = var_index
+            .get_ref(
+                graph,
+                VarKeyRef {
+                    file: &caller.file,
+                    function: &caller.name,
+                    function_start_line: caller.start_line,
+                    line: lhs.line,
+                    path: &lhs.path,
+                    access: VarAccess::Def,
+                },
+            )
+            .filter(|&idx| {
+                matches!(
+                    &graph[idx],
+                    CpgNode::Variable { start_byte, end_byte, .. }
+                        if (*start_byte, *end_byte) == (lhs.start_byte, lhs.end_byte)
+                )
+            });
+        let Some(node) = found else {
+            stats.return_flow_skipped_non_simple_lhs += 1;
+            return None;
+        };
+        slots.push(Some(node));
+    }
+    if slots.iter().all(Option::is_none) {
+        stats.return_flow_skipped_blank_lhs += 1;
+        return None;
+    }
+    Some(slots)
 }

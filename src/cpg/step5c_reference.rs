@@ -1,8 +1,7 @@
 //! Serial return-flow reference, retaining both full-graph scans.
+use super::step5c::destination_slots;
 use super::*;
-use crate::cpg::go_returns::{
-    tracked_site, Coverage, GapKind, GoReturnSites, PartialReason, ReturnPool,
-};
+use crate::cpg::go_returns::{tracked_site, Coverage, GoReturnSites, PartialReason, ReturnPool};
 use std::cell::Cell;
 
 thread_local! { static REFERENCE: Cell<bool> = const { Cell::new(false) }; }
@@ -42,48 +41,54 @@ impl CodePropertyGraph {
                 continue;
             };
             for site in sites {
-                let assignment =
-                    caller_parsed.assignment_for_exact_call(site.start_byte, site.end_byte);
-                if assignment.is_none()
-                    && (caller_parsed.language != crate::languages::Language::Go
-                        || site.origin != crate::call_graph::CallSiteOrigin::Source)
-                {
-                    continue;
-                }
-
-                let outcome = cg.resolve_call_site_binding(site);
-                let interface_site = tracked_site(caller_parsed, site, &outcome.resolved);
-                let mut record_gap =
-                    |gap| go_sites.record_site_gap(interface_site, gap, &outcome.resolved);
-                let Some(assignment) = assignment else {
-                    if interface_site.is_some() {
-                        stats.return_flow_skipped_multi += 1;
-                        record_gap(GapKind::UnsupportedAssignment);
-                    }
+                let Some(assignment) =
+                    caller_parsed.assignment_for_exact_call(site.start_byte, site.end_byte)
+                else {
                     continue;
                 };
-                let (callees, multi) =
-                    match ReturnPool::classify(caller_parsed, interface_site, &outcome.resolved) {
-                        ReturnPool::Single(target) => (vec![target], false),
-                        ReturnPool::Interface(targets) => (targets, true),
-                        ReturnPool::Skipped(reason) => {
-                            if let Some(gap) = reason.record(&mut stats) {
-                                record_gap(gap);
-                            }
-                            continue;
-                        }
-                    };
+                let lvalues = assignment.lvalues;
+                let outcome = cg.resolve_call_site_binding(site);
+                let candidates = outcome.resolved;
+                let caller = caller_parsed;
+                let interface_site = tracked_site(caller, site, &candidates);
 
-                if assignment.lvalues.is_empty()
-                    || assignment
-                        .lvalues
-                        .iter()
-                        .any(|lhs| !lhs.path.fields.is_empty())
+                let pool = ReturnPool::classify(caller, interface_site, &candidates);
+                let invalid_lhs =
+                    lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty());
+                if invalid_lhs
+                    && (interface_site.is_some() || matches!(pool, ReturnPool::Single(_)))
                 {
                     stats.return_flow_skipped_non_simple_lhs += 1;
-                    record_gap(GapKind::UnsupportedDestination);
                     continue;
                 }
+
+                // Resolve the destination before filing any omission for a Go interface call.
+                // The singleton keeps its existing body check before looking up definition nodes.
+                let mut destinations = None;
+                if interface_site.is_some() {
+                    destinations = destination_slots(
+                        graph,
+                        var_index,
+                        caller_id,
+                        caller.language,
+                        &lvalues,
+                        &mut stats,
+                    );
+                    if destinations.is_none() {
+                        continue;
+                    }
+                }
+
+                let (callees, multi) = match pool {
+                    ReturnPool::Single(target) => (vec![target], false),
+                    ReturnPool::Interface(targets) => (targets, true),
+                    ReturnPool::Skipped(reason) => {
+                        if let Some(gap) = reason.record(&mut stats) {
+                            go_sites.record_site_gap(interface_site, gap, &candidates);
+                        }
+                        continue;
+                    }
+                };
 
                 let mut coverage = Coverage::default();
                 for &resolved in &callees {
@@ -98,53 +103,19 @@ impl CodePropertyGraph {
                         continue;
                     };
 
-                    let go_blank = |lhs: &crate::ast::PathSpan| {
-                        files
-                            .get(&caller_id.file)
-                            .is_some_and(|f| f.language == crate::languages::Language::Go)
-                            && lhs.path.base == "_"
+                    if destinations.is_none() {
+                        destinations = destination_slots(
+                            graph,
+                            var_index,
+                            caller_id,
+                            caller.language,
+                            &lvalues,
+                            &mut stats,
+                        );
+                    }
+                    let Some(targets) = &destinations else {
+                        break;
                     };
-                    let mut missing = false;
-                    let targets: Vec<Option<NodeIndex>> = assignment
-                    .lvalues
-                    .iter()
-                    .map(|lhs| {
-                        if go_blank(lhs) {
-                            return None;
-                        }
-                        let found = var_index
-                            .get_ref(
-                                graph,
-                                VarKeyRef {
-                                    file: &caller_id.file,
-                                    function: &caller_id.name,
-                                    function_start_line: caller_id.start_line,
-                                    line: lhs.line,
-                                    path: &lhs.path,
-                                    access: VarAccess::Def,
-                                },
-                            )
-                            .filter(|&idx| {
-                                matches!(
-                                    &graph[idx],
-                                    CpgNode::Variable { start_byte, end_byte, .. }
-                                        if *start_byte == lhs.start_byte && *end_byte == lhs.end_byte
-                                )
-                            });
-                        missing |= found.is_none();
-                        found
-                    })
-                    .collect();
-                    if missing {
-                        stats.return_flow_skipped_non_simple_lhs += 1;
-                        record_gap(GapKind::UnsupportedDestination);
-                        break;
-                    }
-                    if targets.iter().all(|slot| slot.is_none()) {
-                        stats.return_flow_skipped_blank_lhs += 1;
-                        record_gap(GapKind::DiscardedResults);
-                        break;
-                    }
 
                     let mut modeled: Vec<(NodeIndex, NodeIndex)> = Vec::new();
                     let mut incomplete = returns.is_empty().then_some(PartialReason::NoReturn);
@@ -170,7 +141,7 @@ impl CodePropertyGraph {
                             continue;
                         }
 
-                        for (value, target) in ret.values.iter().zip(&targets) {
+                        for (value, target) in ret.values.iter().zip(targets) {
                             let Some(target) = *target else {
                                 continue;
                             };

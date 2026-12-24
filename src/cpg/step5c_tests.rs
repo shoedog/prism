@@ -119,7 +119,16 @@ fn go_multi_return_serial_reference() {
         "serial and parallel must emit both possible returns"
     );
     assert_eq!(graph.return_flow_stats.return_input_edges, 1);
-    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 1);
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 0);
+}
+
+#[test]
+fn go_multi_return_serial_reference_ignores_calls_without_assignment() {
+    let source = "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x }\nfunc run(i I, x string) string {\n i.M(x)\n if i.M(x) != \"\" { return i.M(x) }\n return x\n}\n";
+    let files = callee_cases::parsed("go", Language::Go, source);
+    let graph = compare(&files);
+    assert_eq!(graph.return_flow_stats, ReturnFlowStats::default());
+    assert_eq!(graph.go_return_sites, Default::default());
 }
 
 #[test]

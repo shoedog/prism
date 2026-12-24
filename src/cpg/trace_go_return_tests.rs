@@ -221,7 +221,7 @@ fn go_multi_return_parallel_mixes_single_and_interface_calls() {
 }
 
 #[test]
-fn go_multi_return_reports_nested_assignment_call() {
+fn go_multi_return_ignores_nested_assignment_call() {
     let source = PAIRED
         .replace("{ return v }", "{\n    return v\n}")
         .replace(
@@ -239,25 +239,28 @@ fn go_multi_return_reports_nested_assignment_call() {
         .iter()
         .any(|hop| hop.2 == RF));
     assert!(!trace.frontier_by_root[&root].contains(&clean));
-    assert_eq!(trace.warnings, ["Go: returns from 1 call were left out because the call does not supply an entire assigned value, first at a.go:13 (M)"]);
+    assert!(trace.warnings.is_empty(), "{:?}", trace.warnings);
+    assert!(trace.go_return_gaps.is_empty());
+    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_multi, 0);
     let debug = format!("{trace:?}");
     assert!(debug.contains("go_return_hops"));
-    assert!(debug.contains("go_return_gaps"));
+    assert!(!debug.contains("go_return_gaps"));
     let debug_control = format!("{:?}", Trace::default());
     assert!(!debug_control.contains("go_return_hops"));
     assert!(!debug_control.contains("go_return_gaps"));
 
     let no_source = case.walk(true, false, &[root]);
     assert_eq!(no_source.warnings, ["Go: returns from 1 call were left out because Prism could not match the returned value to its call, first at a.go:12 (M)"]);
+    assert!(format!("{no_source:?}").contains("go_return_gaps"));
 }
 
 #[test]
-fn go_multi_return_reports_nested_calls_above_the_target_limit() {
+fn go_multi_return_counts_only_assigned_calls_above_the_target_limit() {
     let source = PAIRED
         .replace("{ return v }", "{\n    return v\n}")
         .replace(
             "clean := i.M(\"clean\")",
-            "clean := i.M(i.M(i.M(\"clean\")))",
+            "clean := i.M(i.M(i.M(\"clean\")))\n    _ = i.M(user)\n    var record struct{ value string }\n    record.value = i.M(user)",
         );
     let mut source = source;
     for name in ["C", "D", "E", "F"] {
@@ -274,15 +277,21 @@ fn go_multi_return_reports_nested_calls_above_the_target_limit() {
             .return_flow_skipped_go_target_limit,
         2
     );
-    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_multi, 2);
+    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_multi, 0);
+    assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_blank_lhs, 1);
+    assert_eq!(
+        case.cpg
+            .return_flow_stats
+            .return_flow_skipped_non_simple_lhs,
+        1
+    );
     assert_eq!(trace.warnings, [
         "Go: 2 calls take a result from one of more than 5 possible methods and were not followed, first at a.go:11 (M, 6 methods)",
-        "Go: returns from 2 calls were left out because the call does not supply an entire assigned value, first at a.go:12 (M)",
     ]);
 }
 
 #[test]
-fn go_multi_return_reports_unsupported_and_discarded_destinations() {
+fn go_multi_return_ignores_unsupported_and_discarded_destinations() {
     let source = PAIRED
         .replace("{ return v }", "{\n    return v\n}")
         .replace("    return first + clean", "    var record struct{ value string }\n    record.value = i.M(user)\n    _ = i.M(user)\n    return first + clean + record.value");
@@ -302,10 +311,8 @@ fn go_multi_return_reports_unsupported_and_discarded_destinations() {
         1
     );
     assert_eq!(case.cpg.return_flow_stats.return_flow_skipped_blank_lhs, 1);
-    assert_eq!(trace.warnings, [
-        "Go: returns from 1 call were left out because Prism could not match the assigned value to a simple variable, first at a.go:14 (M)",
-        "Go: returns from 1 call were left out because the assignment discards every result, first at a.go:15 (M)",
-    ]);
+    assert!(trace.warnings.is_empty(), "{:?}", trace.warnings);
+    assert!(trace.go_return_gaps.is_empty());
 }
 
 #[test]
