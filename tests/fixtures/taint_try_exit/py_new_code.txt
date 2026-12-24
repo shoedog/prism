@@ -172,3 +172,52 @@ def run(cfg):
         return None
     resp = requests.get(url) # @silent
     return resp.text
+=== KEEP Y13 a line judged for a checked value, an unchecked one only the steps carry
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(cfg):
+    b = request.args.get("b")
+    try:
+        cfg.load()
+    except OSError:
+        return None
+    a = request.args.get("a")
+    p = urlparse(a)
+    if p.hostname not in ALLOWED:
+        return None
+    requests.get(a + b) # @missed
+=== KEEP Y14 the same with two sinks on one row
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(cfg):
+    b = request.args.get("b")
+    try:
+        cfg.load()
+    except OSError:
+        return None
+    a = request.args.get("a")
+    p = urlparse(a)
+    if p.hostname not in ALLOWED:
+        return None
+    requests.get(a); requests.get(b) # @missed
+=== RED Y15 the two sinks on rows of their own
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(cfg):
+    b = request.args.get("b")
+    try:
+        cfg.load()
+    except OSError:
+        return None
+    a = request.args.get("a")
+    p = urlparse(a)
+    if p.hostname not in ALLOWED:
+        return None
+    requests.get(a) # @silent
+    requests.get(b) # @found

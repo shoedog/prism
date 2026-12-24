@@ -9,7 +9,7 @@ use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::trace_cuts::CrossingLedger;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy};
+use super::{CodePropertyGraph, CpgEdge, CpgNode, ExitWalk, TaintCrossingPolicy};
 
 /// Policy for [`CodePropertyGraph::cfg_reachable_including_continuation`]'s look-back over the
 /// continuation lines of a multi-line statement. Named (not a bare `usize`) so a new caller can't
@@ -228,16 +228,17 @@ impl CodePropertyGraph {
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
     /// without them a source on a signature line reaches nothing in its own function.
     ///
-    /// `added` takes the paths of a second walk with the steps of a `try` that the graph lacks
-    /// ([`Self::review_reachable_lines`]): for each source that reaches more with them, the whole
-    /// path. The paths that are returned do not depend on it; `evidence` covers both.
+    /// `added` takes the paths of the walks with the steps that the graph lacks, by [`ExitWalk`]
+    /// ([`Self::review_reachable_lines`]): for each source that reaches more than in the walks
+    /// before, the whole path. A walk without a place in it is not made. The paths that are
+    /// returned do not depend on it, nor do those of a walk on a later one; `evidence` covers all.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
         files: Option<&BTreeMap<String, ParsedFile>>,
-        mut added: Option<&mut Vec<crate::data_flow::FlowPath>>,
+        mut added: Option<&mut [Vec<crate::data_flow::FlowPath>]>,
     ) -> (
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
@@ -261,8 +262,13 @@ impl CodePropertyGraph {
 
         for (file, line) in taint_sources {
             let parsed = files.and_then(|files| files.get(file));
-            let with_steps = parsed.filter(|p| added.is_some() && p.has_try_steps());
-            let more_lines = with_steps.map(|p| self.review_reachable_lines(p, *line));
+            let more_lines = ExitWalk::EACH.map(|walk| {
+                let taken = added.as_ref().is_some_and(|a| (walk as usize) < a.len());
+                let more = |p: &&ParsedFile| taken && p.adds_exit_steps(walk, *line);
+                let parsed = parsed.filter(more)?;
+                let lines = self.review_reachable_lines(parsed, walk, *line);
+                Some((parsed, walk, lines))
+            });
             let source_nodes = self.nodes_at(file, *line);
             let cfg_set = cfg_reachable
                 .get(&(file.clone(), *line))
@@ -278,9 +284,7 @@ impl CodePropertyGraph {
                     None => continue,
                 };
                 let entry_scope =
-                    parsed.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, false));
-                let entry_more =
-                    with_steps.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, true));
+                    parsed.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, None));
                 let cfg_set = entry_scope.as_ref().unwrap_or(&cfg_set);
                 let (reachable, _, evidence_by_node) =
                     self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
@@ -307,13 +311,17 @@ impl CodePropertyGraph {
                                 ContinuationScan::Production,
                             )
                 };
-                let more = entry_more
-                    .as_ref()
-                    .or(more_lines.as_ref())
-                    .filter(|more| *more != cfg_set);
-                let with_more: BTreeSet<VarLocation> = more.map_or_else(BTreeSet::new, |more| {
-                    let targets = reachable.iter().filter(|target| admitted(target, more));
-                    targets.cloned().collect()
+                let with_more = more_lines.each_ref().map(|more| {
+                    let mut targets: BTreeSet<VarLocation> = BTreeSet::new();
+                    if let Some((parsed, walk, lines)) = more {
+                        let entry = self.entry_def_scope(parsed, &src_loc, Some(*walk));
+                        let more = entry.as_ref().unwrap_or(lines);
+                        if more != cfg_set {
+                            let more = reachable.iter().filter(|target| admitted(target, more));
+                            targets.extend(more.cloned());
+                        }
+                    }
+                    targets
                 });
                 let mut filtered = reachable;
                 filtered.retain(|target| admitted(target, cfg_set));
@@ -338,8 +346,15 @@ impl CodePropertyGraph {
                     paths.push(path);
                 };
                 if let Some(added) = added.as_deref_mut() {
-                    if !with_more.is_subset(&filtered) {
-                        record(with_more, added);
+                    let [by_try, by_all] = with_more;
+                    let new = |target: &VarLocation| {
+                        !filtered.contains(target) && !by_try.contains(target)
+                    };
+                    if by_all.iter().any(new) {
+                        record(by_all, &mut added[ExitWalk::All as usize]);
+                    }
+                    if !by_try.is_subset(&filtered) {
+                        record(by_try, &mut added[ExitWalk::Try as usize]);
                     }
                 }
                 if !filtered.is_empty() {

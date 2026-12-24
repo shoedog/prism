@@ -1,0 +1,167 @@
+=== KEEP C01 a plain membership allows
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname in ALLOWED:
+        try:
+            risk()
+        except ValueError:
+            return 2
+        requests.get(url) # @found-dead
+=== RED C02 a plain membership rejects
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname not in ALLOWED:
+        return 2
+    requests.get(url) # @found-dead
+=== RED C03 in parentheses
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif (parsed.hostname not in ALLOWED):
+        return 2
+    requests.get(url) # @found-dead
+=== KEEP C04 or allows more
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname in ALLOWED or not enforce:
+        try:
+            risk()
+        except ValueError:
+            return 2
+        requests.get(url) # @found
+=== RED C05 and rejects less
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname not in ALLOWED and enforce:
+        return 2
+    requests.get(url) # @found
+=== KEEP C06 a negated membership
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif not (parsed.hostname in ALLOWED):
+        try:
+            risk()
+        except ValueError:
+            return 2
+        requests.get(url) # @found
+=== RED C07 a negated membership rejects the allowed ones
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif not (parsed.hostname not in ALLOWED):
+        return 2
+    requests.get(url) # @found
+=== KEEP C08 the host is only tested
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname and k in ALLOWED:
+        try:
+            risk()
+        except ValueError:
+            return 2
+        requests.get(url) # @found
+=== KEEP C09 the host is what is looked in
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif k in parsed.hostname:
+        try:
+            risk()
+        except ValueError:
+            return 2
+        requests.get(url) # @found
+=== RED C10 an or that rejects more rejects more
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    if k == 1:
+        return 1
+    elif parsed.hostname not in ALLOWED or enforce:
+        return 2
+    requests.get(url) # @found-dead
+=== KEEP C11 the value is replaced after the check
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = k
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        return 1
+    elif parsed.hostname not in ALLOWED:
+        return 2
+    try:
+        url = a # @seed
+        risk()
+    except ValueError:
+        return 3
+    requests.get(url) # @found
+=== RED C12 the value is kept in the arm that allows
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k, enforce):
+    url = a # @seed
+    parsed = urlparse(url)
+    target = ""
+    if k == 1:
+        return 1
+    elif parsed.hostname in ALLOWED:
+        target = url
+    else:
+        return 2
+    requests.get(target) # @found-dead

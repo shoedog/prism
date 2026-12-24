@@ -1,0 +1,865 @@
+=== RED N01 switch, all arms leave but one
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw new E1();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N02 switch, one falls through to default
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+        default:
+            log();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N03 switch, all leave, no default
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N05 loop, body always continues
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        risk();
+        continue;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N06 loop, break last
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        if (cond()) {
+            continue;
+        }
+        break;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N11 endless loop with break in if
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (true) {
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N12 switch, every arm breaks
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N13 switch, last arm falls out
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N14 switch, no default, arms break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N15 switch, sinks in 1st and 2nd arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            cp.exec(cmd); // @found
+            break;
+        case 2:
+            cp.exec(cmd); // @found
+            break;
+        default:
+            cp.exec(cmd); // @found
+            break;
+    }
+}
+=== RED N16 seed in 1st arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N20 loop: seed then break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N21 loop: seed then break in if
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        risk();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP N22 loop: seed then continue, sink on top
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cp.exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        risk();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N23 forever: try, seed, break; handler continues
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (true) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (e) {
+            continue;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED N24 try in loop: seed, break; handler leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S01 a later arm falls into the last
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = a; // @seed
+        case 3:
+            cp.exec(cmd); // @found
+            break;
+        default:
+            log();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S02 an empty arm falls into the next
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+        case 2:
+            cp.exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S03 switch in a loop, arms break and continue
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                continue;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP S04 a break of the loop is no break of the switch
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            default:
+                log();
+        }
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S05 nested switch, inner arms break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    log();
+                    break;
+                default:
+                    return 1;
+            }
+            break;
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP S06 nested switch, inner arms leave (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    throw new E1();
+                default:
+                    return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP S07 every arm leaves (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            throw new E1();
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP S08 seed in one arm, sink in another (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            cp.exec(cmd); // @silent
+            break;
+        default:
+            cp.exec(cmd); // @silent
+            break;
+    }
+}
+=== KEEP S09 seed in the loop that starts the first arm (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    switch (pick()) {
+        case 1:
+            while (cond()) {
+                cmd = a; // @seed
+            }
+            break;
+        case 2:
+            cp.exec(cmd); // @silent
+            break;
+        default:
+            cp.exec(cmd); // @silent
+            break;
+    }
+}
+=== RED S10 seed in an arm, the switch in a loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            case 2:
+                cp.exec(cmd); // @found
+                break;
+            default:
+                log();
+                break;
+        }
+    }
+}
+=== KEEP S11 try last in an arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (e) {
+                return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED S12 switch last in a try body
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S13 break passes a finally
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break;
+        } finally {
+            log();
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP S14 a finally that leaves stops the break (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break;
+        } finally {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP S15 seed, break, then a sink in the loop (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        log();
+        cp.exec(cmd); // @silent
+    }
+}
+=== KEEP S16 seed, continue, then a sink in the loop, reached in the next round
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cp.exec(cmd); // @found
+    }
+}
+=== RED S17 break in an if in an arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            if (cond()) {
+                break;
+            }
+            return 1;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED S18 first arm is a switch
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    cp.exec(cmd); // @found
+                    break;
+                default:
+                    log();
+            }
+            break;
+        case 2:
+            cp.exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+}
+=== KEEP S19 switch in the arm of an if, the other leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J01 the default stands first
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        default:
+            return 1;
+        case 1:
+            cp.exec(cmd); // @found
+            break;
+        case 2:
+            break;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J02 arms on one row
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: return 1;
+        case 2: cp.exec(cmd); break; // @found
+        default: return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J03 arms in blocks
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: {
+            return 1;
+        }
+        case 2: {
+            cp.exec(cmd); // @found
+            break;
+        }
+        default: {
+            throw new E1();
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J04 the value is replaced in the arm that goes on
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        default:
+            cmd = "x";
+            break;
+    }
+    cp.exec(cmd); // @found-dead
+}
+=== RED J05 the value is replaced in one arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = "x";
+            break;
+        default:
+            log();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP J06 labels that share an arm, default among them
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED J07 a loop as the last statement of an arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            while (cond()) {
+                if (cond()) {
+                    break;
+                }
+                log();
+            }
+            break;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP J08 an endless loop left by a return only
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            while (true) {
+                if (cond()) {
+                    return 1;
+                }
+            }
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== RED J09 a continue in an arm goes on with the loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cp.exec(cmd); // @found
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                continue;
+            default:
+                log();
+        }
+        cp.exec(cmd); // @found
+        cmd = "x";
+    }
+}
+=== KEEP J10 the switch in a handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (e) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            default:
+                log();
+                break;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED T01 a call as the label of an arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    switch (1) {
+        case pick():
+            return 1;
+        case pick():
+            cp.exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED T02 a switch in a callback
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    const go = () => {
+        cmd = a; // @seed
+        switch (pick()) {
+            case 1:
+                return 1;
+            default:
+                log();
+                break;
+        }
+        cp.exec(cmd); // @found
+    };
+    go();
+}
+=== KEEP G01 a check in front of the switch
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    if (!allowedHosts.includes(parsed.hostname)) {
+        return 1;
+    }
+    switch (k) {
+        case 1:
+            return 1;
+        case 2:
+            fetch(url); // @silent
+            break;
+    }
+    fetch(url); // @silent
+}
+=== RED G02 a check in an arm does not protect the next arm
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    switch (k) {
+        case 1:
+            if (!allowedHosts.includes(parsed.hostname)) {
+                return 1;
+            }
+            fetch(url); // @silent
+            break;
+        case 2:
+            fetch(url); // @found
+            break;
+    }
+    fetch(url); // @found
+}
+=== KEEP G03 the only arm that goes on checks
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    switch (k) {
+        case 1:
+            if (!allowedHosts.includes(parsed.hostname)) {
+                return 1;
+            }
+            break;
+        default:
+            return 1;
+    }
+    fetch(url); // @silent
+}
+=== RED G04 the rejecting arm breaks out of the switch
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    switch (k) {
+        case 1:
+            if (!allowedHosts.includes(parsed.hostname)) {
+                break;
+            }
+            fetch(url); // @found-dead
+            break;
+        default:
+            return 1;
+    }
+    fetch(url); // @found
+}
+=== KEEP G05 a checked arm falls into the next
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    switch (k) {
+        case 1:
+            if (!allowedHosts.includes(parsed.hostname)) {
+                return 1;
+            }
+        case 2:
+            fetch(url); // @missed
+            break;
+        default:
+            return 1;
+    }
+}
+=== KEEP G06 an allowing check in an arm
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    switch (k) {
+        case 1:
+            return 1;
+        case 2:
+            if (allowedHosts.includes(parsed.hostname)) {
+                fetch(url); // @silent
+            }
+            break;
+    }
+}

@@ -1,0 +1,168 @@
+=== KEEP L01 a labelled break leaves both loops
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    outer:
+    while (cond()) {
+        while (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+                break outer;
+            }
+        }
+        cp.exec(cmd); // @silent
+        cmd = "x";
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP L02 a labelled continue goes on with the outer loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    outer:
+    while (cond()) {
+        cp.exec(cmd); // @found
+        while (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+                continue outer;
+            }
+        }
+        cp.exec(cmd); // @found
+        cmd = "x";
+    }
+}
+=== KEEP L03 a labelled break in an arm leaves the loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    outer:
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break outer;
+            default:
+                log();
+        }
+        cp.exec(cmd); // @silent
+        cmd = "x";
+    }
+    cp.exec(cmd); // @found
+}
+=== RED L04 a labelled break out of a try
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    outer:
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break outer;
+        } catch (e) {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED L05 a labelled block
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    done: {
+        if (cond()) {
+            cmd = a; // @seed
+            break done;
+        }
+        log();
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP L06 a break in a finally
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            return 1;
+        } finally {
+            break;
+        }
+    }
+    cp.exec(cmd); // @missed
+}
+=== KEEP L07 the inner finally of two leaves, the outer one is not reached by the break
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        try {
+            try {
+                cmd = a; // @seed
+                break;
+            } finally {
+                return 1;
+            }
+        } finally {
+            cp.exec(cmd); // @found
+        }
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP L08 a continue in a do loop comes to its condition
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    do {
+        cp.exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "x";
+    } while (cond());
+    cp.exec(cmd); // @found
+}
+=== KEEP L09 a counted loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    for (let i = 0; i < 2; i++) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        log();
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP L10 continue in a loop that runs once does not start again
+const cp = require("child_process");
+function run(a) {
+    let cmd = "x";
+    do {
+        cp.exec(cmd); // @found-dead
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "y";
+    } while (false);
+    cp.exec(cmd); // @found
+}
+=== RED L11 continue to the outer of two stacked labels
+const cp = require("child_process");
+function run(a) {
+    let cmd = "x";
+    outer: inner: for (const x of items()) {
+        cp.exec(cmd); // @found
+        for (const y of items()) {
+            cmd = a; // @seed
+            continue outer;
+        }
+        cmd = "y";
+    }
+}

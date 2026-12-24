@@ -1,0 +1,190 @@
+=== RED L01 a labelled break leaves both loops
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    outer:
+    while (cond()) {
+        while (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+                break outer;
+            }
+        }
+        Runtime.getRuntime().exec(cmd); // @silent
+        cmd = "x";
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L02 a labelled continue goes on with the outer loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    outer:
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        while (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+                continue outer;
+            }
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+        cmd = "x";
+    }
+    return 0;
+    }
+}
+=== RED L03 a labelled break in an arm leaves the loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    outer:
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break outer;
+            default:
+                log();
+        }
+        Runtime.getRuntime().exec(cmd); // @silent
+        cmd = "x";
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L04 a labelled break out of a try
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    outer:
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break outer;
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L05 a labelled block
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    done: {
+        if (cond()) {
+            cmd = a; // @seed
+            break done;
+        }
+        log();
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP L06 a break in a finally
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            return 1;
+        } finally {
+            break;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== KEEP L07 the inner finally of two leaves, the outer one is not reached by the break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            try {
+                cmd = a; // @seed
+                break;
+            } finally {
+                return 1;
+            }
+        } finally {
+            Runtime.getRuntime().exec(cmd); // @found
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED L08 a continue in a do loop comes to its condition
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    do {
+        Runtime.getRuntime().exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "x";
+    } while (cond());
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L09 a counted loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    for (int i = 0; i < 2; i++) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        log();
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L10 continue in a loop that runs once does not start again
+class A {
+    static int run(String a) throws Exception {
+    String cmd = "x";
+    do {
+        Runtime.getRuntime().exec(cmd); // @silent
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        cmd = "y";
+    } while (false);
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED L11 continue to the inner of two stacked labels, the one that Java allows
+class A {
+    static int run(String a) throws Exception {
+    String cmd = "x";
+    outer: inner: for (String x : items()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        for (String y : items()) {
+            cmd = a; // @seed
+            continue inner;
+        }
+        cmd = "y";
+    }
+    return 0;
+    }
+}

@@ -1,0 +1,747 @@
+=== KEEP N01 switch, all arms leave but one
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw E1();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N02 switch, one falls through to default
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N03 switch, all leave, no default
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N05 loop, body always continues
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        risk();
+        continue;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N06 loop, break last
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        if (cond()) {
+            continue;
+        }
+        break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N11 endless loop with break in if
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (true) {
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N12 switch, every arm breaks
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N13 switch, last arm falls out
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N14 switch, no default, arms break
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N15 switch, sinks in 1st and 2nd arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            system(cmd); // @found
+            break;
+        case 2:
+            system(cmd); // @found
+            break;
+        default:
+            system(cmd); // @found
+            break;
+    }
+    return 0;
+}
+=== KEEP N16 seed in 1st arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N20 loop: seed then break
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N21 loop: seed then break in if
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        risk();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N22 loop: seed then continue, sink on top
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        system(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        risk();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N23 forever: try, seed, break; handler continues
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (true) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1& e) {
+            continue;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP N24 try in loop: seed, break; handler leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1& e) {
+            return 1;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S01 a later arm falls into the last
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = a; // @seed
+        case 3:
+            system(cmd); // @found
+            break;
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S02 an empty arm falls into the next
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+        case 2:
+            system(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S03 switch in a loop, arms break and continue
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                continue;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+        system(cmd); // @found
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S04 a break of the loop is no break of the switch
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            default:
+                log();
+        }
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S05 nested switch, inner arms break
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    log();
+                    break;
+                default:
+                    return 1;
+            }
+            break;
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S06 nested switch, inner arms leave (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    throw E1();
+                default:
+                    return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP S07 every arm leaves (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            throw E1();
+        default:
+            return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP S08 seed in one arm, sink in another (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            system(cmd); // @silent
+            break;
+        default:
+            system(cmd); // @silent
+            break;
+    }
+    return 0;
+}
+=== KEEP S09 seed in the loop that starts the first arm (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    switch (pick()) {
+        case 1:
+            while (cond()) {
+                cmd = a; // @seed
+            }
+            break;
+        case 2:
+            system(cmd); // @silent
+            break;
+        default:
+            system(cmd); // @silent
+            break;
+    }
+    return 0;
+}
+=== KEEP S10 seed in an arm, the switch in a loop
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            case 2:
+                system(cmd); // @found
+                break;
+            default:
+                log();
+                break;
+        }
+    }
+    return 0;
+}
+=== KEEP S11 try last in an arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (E1& e) {
+                return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP S12 switch last in a try body
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (E1& e) {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S15 seed, break, then a sink in the loop (dead)
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        log();
+        system(cmd); // @silent
+    }
+    return 0;
+}
+=== KEEP S16 seed, continue, then a sink in the loop, reached in the next round
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        system(cmd); // @found
+    }
+    return 0;
+}
+=== KEEP S17 break in an if in an arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            if (cond()) {
+                break;
+            }
+            return 1;
+        default:
+            return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP S18 first arm is a switch
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    system(cmd); // @found
+                    break;
+                default:
+                    log();
+            }
+            break;
+        case 2:
+            system(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    return 0;
+}
+=== KEEP S19 switch in the arm of an if, the other leaves
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    if (cond()) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } else {
+        return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J01 the default stands first
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        default:
+            return 1;
+        case 1:
+            system(cmd); // @found
+            break;
+        case 2:
+            break;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J02 arms on one row
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: return 1;
+        case 2: system(cmd); break; // @found
+        default: return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J03 arms in blocks
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: {
+            return 1;
+        }
+        case 2: {
+            system(cmd); // @found
+            break;
+        }
+        default: {
+            throw E1();
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J04 the value is replaced in the arm that goes on
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        default:
+            cmd = 0;
+            break;
+    }
+    system(cmd); // @found-dead
+    return 0;
+}
+=== KEEP J05 the value is replaced in one arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = 0;
+            break;
+        default:
+            log();
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J06 labels that share an arm, default among them
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+        default:
+            return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP J07 a loop as the last statement of an arm
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            while (cond()) {
+                if (cond()) {
+                    break;
+                }
+                log();
+            }
+            break;
+        default:
+            return 1;
+    }
+    system(cmd); // @found
+    return 0;
+}
+=== KEEP J08 an endless loop left by a return only
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            while (true) {
+                if (cond()) {
+                    return 1;
+                }
+            }
+        default:
+            return 1;
+    }
+    system(cmd); // @silent
+    return 0;
+}
+=== KEEP J09 a continue in an arm goes on with the loop
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    while (cond()) {
+        system(cmd); // @found
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                continue;
+            default:
+                log();
+        }
+        system(cmd); // @found
+        cmd = 0;
+    }
+    return 0;
+}
+=== KEEP J10 the switch in a handler
+#include "h.h"
+int run(char *a) {
+    char *cmd = 0;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1& e) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            default:
+                log();
+                break;
+        }
+    }
+    system(cmd); // @found
+    return 0;
+}

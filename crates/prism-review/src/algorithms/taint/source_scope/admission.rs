@@ -15,10 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Per-run scope, passed as ONE parameter so a later slice adds a field, not an
 /// argument. `source: None` is the legacy run: every loaded file may start roots.
 /// `crossing: None` is the legacy walk: no edge into a context file is refused.
+/// `united`: the run takes no walk with the steps of `switch`, `match`, `if` and jumps.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct RunScope<'a> {
     source: Option<&'a BTreeSet<String>>,
     crossing: Option<&'a TaintCrossingPolicy<'a>>,
+    united: bool,
 }
 
 impl<'a> RunScope<'a> {
@@ -26,10 +28,20 @@ impl<'a> RunScope<'a> {
         Self {
             source: Some(original_files),
             crossing: None,
+            united: false,
         }
     }
 
-    /// Source admission plus a crossing ceiling for every route that walks the graph (#602 S3b-R).
+    /// The legacy run as the first of two whose findings are united (`result_union`).
+    pub(crate) fn first_of_two() -> Self {
+        Self {
+            united: true,
+            ..Self::default()
+        }
+    }
+
+    /// Source admission plus a crossing ceiling for every route that walks the graph (#602 S3b-R):
+    /// the second of two united runs.
     pub(crate) fn in_context(
         original_files: &'a BTreeSet<String>,
         crossing: &'a TaintCrossingPolicy<'a>,
@@ -37,7 +49,13 @@ impl<'a> RunScope<'a> {
         Self {
             source: Some(original_files),
             crossing: Some(crossing),
+            united: true,
         }
+    }
+
+    /// Whether the findings of this run are united with those of another one.
+    pub(crate) fn is_united(&self) -> bool {
+        self.united
     }
 
     /// The crossing policy of the ordinary, return-flow and target-seed routes, if any.

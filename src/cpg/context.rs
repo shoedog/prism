@@ -78,13 +78,13 @@ impl<'a> CpgContext<'a> {
         )
     }
 
-    /// The same, and to `added` the paths that only the steps of a `try` complete (#1131): the
-    /// result is that of [`Self::taint_forward_cfg_labeled`] whatever they are.
+    /// The same, and to `added` the paths that only the steps of each [`ExitWalk`] complete
+    /// (#1131, #1137): the result is that of [`Self::taint_forward_cfg_labeled`] whatever they are.
     pub fn taint_forward_cfg_labeled_adding(
         &self,
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
-        added: &mut Vec<FlowPath>,
+        added: &mut [Vec<FlowPath>],
     ) -> (
         Vec<FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
