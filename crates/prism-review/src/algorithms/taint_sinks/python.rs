@@ -4,7 +4,8 @@
 //! call; an unknown receiver keeps firing for the high-severity names; only a
 //! proven non-sink suppresses (a logger or channel receiver, a receiver bound to
 //! a collection or file object, a `def` of the same name in this file, a call
-//! with no argument such as `model.eval()` / `platform.system()`).
+//! with no argument such as `model.eval()` / `platform.system()`). `write` and `send`
+//! keep firing too, but strongly only with a reason to be a web response (`py_output`).
 
 use super::callee::{args, callee_of, chain_names, literal_string, walk, Callee, Src};
 use super::py_scope::{is_rebound, resolve, scope_bindings, Bound, PyBind, Scoped, Sites};
@@ -100,6 +101,8 @@ pub(super) struct Facts {
     pub(super) sites: Sites,
     /// Modules named by a `from M import *` (their names are not in the census).
     pub(super) wildcards: Vec<String>,
+    /// The file imports a web framework or a web server (`py_output`).
+    web: bool,
 }
 
 impl Facts {
@@ -120,6 +123,7 @@ impl Facts {
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             let (module, local) = module_and_local(p, child);
+            self.web |= super::py_output::is_web_module(module);
             let local = if module == local {
                 local.split('.').next().unwrap_or(local)
             } else {
@@ -134,6 +138,7 @@ impl Facts {
             .child_by_field_name("module_name")
             .map(|m| p.node_text(&m))
             .unwrap_or("");
+        self.web |= super::py_output::is_web_module(module);
         let mut cursor = node.walk();
         if node
             .named_children(&mut cursor)
@@ -144,6 +149,7 @@ impl Facts {
         let mut cursor = node.walk();
         for name in node.children_by_field_name("name", &mut cursor) {
             let (orig, local) = module_and_local(p, name);
+            self.web |= super::py_output::is_web_module(&format!("{module}.{orig}"));
             self.names
                 .insert(local.to_string(), (module.to_string(), orig.to_string()));
         }
@@ -484,8 +490,10 @@ pub(super) fn classify(p: Src<'_>, facts: &Facts, id: Node<'_>, text: &str) -> O
             let file = c
                 .receiver
                 .is_some_and(|r| is_file_like(p, facts, r, text == "write"));
-            (nargs > 0 && !logger && !channel && !file && !local_def)
-                .then(|| SinkHit::new("py-output", "CWE-79"))
+            (nargs > 0 && !logger && !channel && !file && !local_def).then(|| {
+                let web = super::py_output::may_answer_a_request(p, facts.web, &c);
+                SinkHit::new("py-output", "CWE-79").weak_if(!web)
+            })
         }
         _ => None,
     }
