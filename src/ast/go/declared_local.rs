@@ -19,6 +19,8 @@ pub(crate) struct GoCallRhs {
 pub(crate) struct GoDeclaredLocal {
     pub(crate) written: Option<(String, ReceiverRecovery)>,
     pub(crate) call: Option<GoCallRhs>,
+    /// The type is the one a type-switch clause lists.
+    pub(crate) clause: bool,
 }
 
 impl ParsedFile {
@@ -35,7 +37,7 @@ impl ParsedFile {
                             let text = self.node_text(&ty).to_string();
                             (text, ReceiverRecovery::TypedParam)
                         }),
-                        call: None,
+                        ..Default::default()
                     };
                 }
                 "var_spec" => return self.go_declared_var(declaration),
@@ -43,13 +45,14 @@ impl ParsedFile {
                 "identifier" | "expression_list" => node = declaration.parent(),
                 "type_case" => {
                     let ty = declaration.child_by_field_name("type");
-                    let ty = ty.filter(|ty| ty.start_byte() == at);
+                    let ty = ty.filter(|ty| ty.start_byte() == at && ty.kind() != "interface_type");
                     return GoDeclaredLocal {
                         written: ty.map(|ty| {
                             let text = self.node_text(&ty).to_string();
                             (text, ReceiverRecovery::TypedParam)
                         }),
                         call: None,
+                        clause: true,
                     };
                 }
                 // Inside the type of a clause.
@@ -72,7 +75,7 @@ impl ParsedFile {
         };
         GoDeclaredLocal {
             written: written.map(|ty| (ty, ReceiverRecovery::VarDecl)),
-            call: None,
+            ..Default::default()
         }
     }
 
@@ -91,6 +94,7 @@ impl ParsedFile {
         GoDeclaredLocal {
             written: written.map(|ty| (ty, ReceiverRecovery::ConstructorLocal)),
             call: self.go_call_rhs(right),
+            clause: false,
         }
     }
 

@@ -9,6 +9,7 @@ use super::receiver_index::{GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrig
 use super::receiver_index_visibility::{
     resolve_go_return_type_call, unique_visible_package_var_type,
 };
+use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::{
     dir_of, owner_key, peel_type, resolve_go_receiver_owner_identity, ReceiverClassification,
@@ -122,6 +123,9 @@ fn classify_local(
     let Some((ty, how)) = written else {
         return open(evidence);
     };
+    if declared.clause && names_interface(&ty, ctx, facts) {
+        return open(evidence);
+    }
     // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
     // owner: `CarriedOwner` without an owner is dropped and counted as such.
     let call = declared.call.as_ref();
@@ -132,6 +136,19 @@ fn classify_local(
         _ => GoReceiverPrereqOrigin::CallerFile,
     };
     (typed(ty, None, how), evidence, origin)
+}
+
+/// Whether `ty`, listed by a type-switch clause, is an interface as far as the repository shows. The
+/// set of its implementers is no answer there: the operand bounds it too, and its type is not read.
+fn names_interface(ty: &str, ctx: &GoReceiverCtx<'_>, facts: &GoReceiverFacts<'_>) -> bool {
+    let owner = resolve_go_receiver_owner_identity(ty, ctx.caller_file, facts.names);
+    match owner.and_then(|owner| facts.declaration_kinds.get(&owner)) {
+        Some(entry) => matches!(
+            entry.kind,
+            GoDeclarationKind::Interface { .. } | GoDeclarationKind::AliasToInterface { .. }
+        ),
+        None => ty == "error",
+    }
 }
 
 /// The package-level `var` of the name; `None` when the package declares none.
