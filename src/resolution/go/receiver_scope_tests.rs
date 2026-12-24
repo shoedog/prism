@@ -494,6 +494,66 @@ func Read(f FS, n Named) {
 var _ = Own{}
 ";
 
+/// `error` has no declaration in the repository, and `Info` implements it: a clause that lists
+/// it gives no type either.
+#[test]
+fn a_clause_that_lists_error_gives_no_type() {
+    let app = |clause: &str| {
+        format!(
+            "package app
+
+type Info struct{{}}
+
+func (i *Info) Error() string {{ return \"\" }}
+
+func Walk(n any) {{
+	switch nn := n.(type) {{
+	case {clause}:
+		_ = nn.Error()
+	}}
+}}
+"
+        )
+    };
+    let edges_of = |clause: &str| found(&[GO_MOD, ("app/app.go", &app(clause))], "nn.Error");
+    assert_eq!(edges_of("error"), ["app/app.go:5 nameonly"]);
+    assert_eq!(edges_of("*Info"), ["app/app.go:5 exact"]);
+}
+
+/// No scope of a file with a syntax error is read, so a `:=` of the same block that assigns the
+/// receiver again may restore the edge of a concrete type's own method, and nothing else: `W`
+/// has `M` from `A`, and `I` is an interface.
+#[test]
+fn a_receiver_assigned_again_beside_a_syntax_error_keeps_its_own_method_only() {
+    let edges_of = |ty: &str| {
+        let app = format!(
+            "package app
+
+type A struct{{}}
+
+func (a *A) M() {{}}
+
+type W struct{{ A }}
+
+type I interface{{ M() }}
+
+func reset(x {ty}) ({ty}, error) {{ return x, nil }}
+
+func Run() {{
+	x, _ := reset(nil)
+	x, err := reset(x)
+	x.M()
+	_ = err
+}}
+{BROKEN}"
+        );
+        found(&[GO_MOD, ("app/app.go", &app)], "x.M")
+    };
+    assert_eq!(edges_of("*A"), ["app/app.go:5 exact"]);
+    assert_eq!(edges_of("*W"), ["app/app.go:5 nameonly"]);
+    assert_eq!(edges_of("I"), ["app/app.go:5 nameonly"]);
+}
+
 /// `web.Dir.Open` returns `web.File`: it is no `fs.FS`. A generator of another package clause in
 /// the directory leaves the names of a signature without their import path.
 #[test]

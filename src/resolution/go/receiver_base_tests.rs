@@ -238,6 +238,30 @@ fn control_a_field_of_an_alias_type_has_no_wrong_exact_edge() {
 }
 
 /// A method value is no call of `M`; the call of the value has no receiver.
+/// The field's type is the package's `A`. A type of that name in the function around the call is
+/// told apart by no key here: the step is not proved, and the call keeps the answer it had.
+#[test]
+fn a_type_of_the_name_in_the_function_withholds_the_field() {
+    let app = "package app
+
+type A struct{}
+
+func (a *A) M() {}
+
+type S struct{ a *A }
+
+func (s *S) Run() {
+	type A struct{}
+	s.a.M()
+	_ = A{}
+}
+";
+    let cg = graph(&[GO_MOD, ("app/app.go", app)]);
+    let drops = &cg.go_receiver_prereq_drops;
+    assert_eq!(drops.get("receiver_base_local_type"), Some(&1), "{drops:?}");
+    assert_eq!(edges(&cg, "app/app.go", "s.a.M"), ["app/app.go:5 nameonly"]);
+}
+
 #[test]
 fn control_a_method_value_is_no_call() {
     let cg = graph(&[
