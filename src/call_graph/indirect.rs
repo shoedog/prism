@@ -5,6 +5,7 @@ use super::{
     go, level4, CallGraph, CallKind, CallSite, CallSiteOrigin, FunctionId, JsLocalBinding,
 };
 use crate::ast::ParsedFile;
+use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl CallGraph {
@@ -45,6 +46,8 @@ impl CallGraph {
         // then 3 parameter-passed function pointers.
         let known_fn_names: BTreeSet<String> = self.functions.keys().cloned().collect();
         let mut extra_sites: Vec<(FunctionId, CallSite)> = Vec::new();
+        // Level 2 reads each caller file once, without its comments and literals.
+        let mut code_only: BTreeMap<&str, String> = BTreeMap::new();
 
         for (caller_id, sites) in self
             .calls
@@ -61,25 +64,27 @@ impl CallGraph {
                     None => continue,
                 };
 
-                // Level 2: array dispatch table — callee_name like "handlers[0]".
+                // Level 2: a C or C++ dispatch table — callee_name like "handlers[0]".
                 if site.callee_name.contains('[') {
-                    let array_name = site.callee_name.split('[').next().unwrap_or("");
-                    if array_name.is_empty() {
+                    if !matches!(parsed.language, Language::C | Language::Cpp) {
                         continue;
                     }
+                    let Some(array_name) = crate::ast::dispatch_table_name(&site.callee_name)
+                    else {
+                        continue;
+                    };
+                    let code = code_only
+                        .entry(caller_id.file.as_str())
+                        .or_insert_with(|| parsed.source_without_comments_and_literals());
 
-                    let func_source = Self::extract_func_source(parsed, caller_id);
+                    let func_source = Self::extract_func_source(code, caller_id);
                     let targets = crate::ast::resolve_array_dispatch(
                         &func_source,
                         array_name,
                         &known_fn_names,
                     );
                     let file_targets = if targets.is_empty() {
-                        crate::ast::resolve_array_dispatch(
-                            &parsed.source,
-                            array_name,
-                            &known_fn_names,
-                        )
+                        crate::ast::resolve_array_dispatch(code, array_name, &known_fn_names)
                     } else {
                         Vec::new()
                     };
@@ -217,7 +222,7 @@ impl CallGraph {
                         drop_reason: None,
                     };
                     let result: Result<_, go::callback::GoLevel3DropReason> = (|| {
-                        if parsed.language != crate::languages::Language::Go {
+                        if parsed.language != Language::Go {
                             return Err(go::callback::GoLevel3DropReason::NonGoOrTest);
                         }
                         if site.arg_spread {
@@ -382,9 +387,9 @@ impl CallGraph {
         }
     }
 
-    /// Extract the source text for a function from its parsed file.
-    fn extract_func_source(parsed: &ParsedFile, func_id: &FunctionId) -> String {
-        let lines: Vec<&str> = parsed.source.lines().collect();
+    /// Extract the lines of a function from its file's text.
+    fn extract_func_source(source: &str, func_id: &FunctionId) -> String {
+        let lines: Vec<&str> = source.lines().collect();
         let start = func_id.start_line.saturating_sub(1); // 1-indexed to 0-indexed
         let end = func_id.end_line.min(lines.len());
         lines[start..end].join("\n")
@@ -394,3 +399,7 @@ impl CallGraph {
 #[cfg(test)]
 #[path = "indirect_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "indirect_dispatch_tests.rs"]
+mod dispatch_tests;

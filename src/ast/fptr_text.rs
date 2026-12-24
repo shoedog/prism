@@ -57,70 +57,169 @@ pub fn resolve_fptr_assignment(
     resolved
 }
 
-/// Scan a function (or file-scope) source for an array initializer of the form:
-///   `type array_name[] = { func_a, func_b, func_c };`
-/// Returns all known function names that appear in the initializer list.
+/// The table a subscripted callee reads: the text before its first `[`, without the `(` and
+/// `*` around it, when that is a name or a member path (`t`, `p->ops`, `s.ops`, `C::t`).
+pub(crate) fn dispatch_table_name(callee: &str) -> Option<&str> {
+    let (before, _) = callee.split_once('[')?;
+    let name = before
+        .trim_start_matches(|c: char| c == '(' || c == '*' || c.is_whitespace())
+        .trim_end();
+    let path = name.replace("->", ".").replace("::", ".");
+    path.split('.')
+        .all(|part| !part.is_empty() && part.chars().all(ident_char))
+        .then_some(name)
+}
+
+fn ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The known functions named in the braced initializers given to `array_name`, in order:
+///   `type array_name[] = { func_a, func_b };`
+///   `type (*array_name[])(args) = { .. };`
+///   `array_name = (type[]){ .. };`
+/// The name is compared as a whole name, and each search ends at the initializer's closing
+/// brace. `source` is C or C++ with its comments and literals blanked
+/// ([`ParsedFile::source_without_comments_and_literals`]).
 ///
-/// Used by call graph Phase 3 to resolve dispatch table calls.
+/// Used by call graph Level 2 to resolve dispatch table calls.
 pub fn resolve_array_dispatch(
     source: &str,
     array_name: &str,
     known_fns: &BTreeSet<String>,
 ) -> Vec<String> {
     let mut targets = Vec::new();
-
-    // Find the array initializer: look for `array_name` followed by `[` ... `]` ... `=` ... `{`
-    // This is a text heuristic — we look for lines containing the array name and an initializer
-    let lines: Vec<&str> = source.lines().collect();
-    let mut in_initializer = false;
-    let mut brace_depth = 0;
-
-    for line in &lines {
-        let trimmed = line.trim();
-
-        if !in_initializer {
-            // Look for: array_name ... [] = { or array_name ... [N] = {
-            if trimmed.contains(array_name) && trimmed.contains('[') && trimmed.contains('=') {
-                in_initializer = true;
-                // Count braces on this line
-                for ch in trimmed.chars() {
-                    match ch {
-                        '{' => brace_depth += 1,
-                        '}' => {
-                            brace_depth -= 1;
-                            if brace_depth <= 0 {
-                                in_initializer = false;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                // Extract identifiers from this line's initializer portion
-                if let Some(brace_start) = trimmed.find('{') {
-                    extract_fn_names_from_init(&trimmed[brace_start..], known_fns, &mut targets);
-                }
-                continue;
+    let mut from = 0;
+    while let Some(found) = source[from..].find(array_name) {
+        let at = from + found;
+        from = at + array_name.len();
+        if let Some(init) = initializer_of(source, at, array_name.len()) {
+            from = init.end;
+            for line in source[init].lines() {
+                extract_fn_names_from_init(line.trim(), known_fns, &mut targets);
             }
-        }
-
-        if in_initializer {
-            for ch in trimmed.chars() {
-                match ch {
-                    '{' => brace_depth += 1,
-                    '}' => {
-                        brace_depth -= 1;
-                        if brace_depth <= 0 {
-                            in_initializer = false;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            extract_fn_names_from_init(trimmed, known_fns, &mut targets);
         }
     }
-
     targets
+}
+
+/// The byte span of the braced initializer given to the name at `at`, or `None` when the text
+/// there is not that name alone, declared or assigned with an initializer. The name, a `[`
+/// and the `=` share a line; the `{` may follow on a later one.
+fn initializer_of(source: &str, at: usize, len: usize) -> Option<std::ops::Range<usize>> {
+    let line_start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+    let after = at + len;
+    let line_end = source[after..]
+        .find('\n')
+        .map_or(source.len(), |i| after + i);
+    let before = &source[line_start..at];
+    let rest = &source[after..line_end];
+    // Whole name: no part of a longer identifier, and not a member of something else.
+    if before.ends_with(ident_char)
+        || before.trim_end().ends_with('.')
+        || before.trim_end().ends_with("->")
+        || !rest.trim_start().starts_with(['[', '='])
+        || !source[line_start..line_end].contains('[')
+    {
+        return None;
+    }
+
+    // The `=` that follows the declarator: brackets, a parameter list, attributes.
+    let mut depth = 0usize;
+    let mut equals = None;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' if depth > 0 => depth -= 1,
+            // The close of the declarator's own parentheses, as in `(*t[])(int)`.
+            ')' if before.contains("(*") => {}
+            '=' if depth == 0 => {
+                equals = Some(i);
+                break;
+            }
+            ')' | ']' | ';' | ',' | '{' | '}' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    let equals = after + equals?;
+    let compound = source[..equals].ends_with(|c| "!<>+-*/%&|^".contains(c));
+    if compound || source[equals + 1..].starts_with('=') {
+        return None;
+    }
+
+    // Only a cast, `new T[n]` or preprocessor lines stand between the `=` and the `{`.
+    let open = equals + 1 + source[equals + 1..].find(['{', ';'])?;
+    let prefix: String = source[equals + 1..open]
+        .lines()
+        .map(|line| line.trim().trim_end_matches('\\'))
+        .filter(|line| !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let prefix = prefix.trim();
+    if !source[open..].starts_with('{')
+        || !(prefix.is_empty() || prefix.starts_with("new ") || is_one_group(prefix))
+    {
+        return None;
+    }
+
+    let mut braces = 0usize;
+    for (i, c) in source[open..].char_indices() {
+        match c {
+            '{' => braces += 1,
+            '}' => {
+                braces -= 1;
+                if braces == 0 {
+                    return Some(open..open + i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `text` is one parenthesized group, the shape of a cast.
+fn is_one_group(text: &str) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth <= 0 {
+            return c == ')' && i + 1 == text.len();
+        }
+    }
+    false
+}
+
+impl crate::ast::ParsedFile {
+    /// The source with every comment and string or character literal replaced by spaces,
+    /// line breaks kept, so that a text scan reads code only at unchanged offsets.
+    pub(crate) fn source_without_comments_and_literals(&self) -> String {
+        let mut code = self.source.clone().into_bytes();
+        let mut cursor = self.tree.walk();
+        loop {
+            let node = cursor.node();
+            let blank = self.language.is_comment_or_string_node(node.kind());
+            if blank {
+                for byte in &mut code[node.byte_range()] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
+                    }
+                }
+            }
+            if !blank && cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return String::from_utf8_lossy(&code).into_owned();
+                }
+            }
+        }
+    }
 }
 
 /// Extract known function names from an initializer fragment like `{func_a, func_b, .field = func_c}`.
