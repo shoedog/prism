@@ -3,21 +3,18 @@ use super::registry::{
     ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry, ToolRuntimeBehavior,
 };
 use super::session::RefreshSummary;
-use serde_json::{json, Map, Value};
+use super::tool_schemas::refresh_index_schema;
+use serde_json::{Map, Value};
 
 pub const REFRESH_INDEX_TOOL: &str = "refresh_index";
 
-const DESCRIPTION: &str = "Rebuilds the prism-mcp repository snapshot, navigation index, and freshness baseline for this server session. Use after stale-index metadata or warnings report changed tracked files; do NOT use for ordinary navigation when no files changed. Takes no arguments and returns a refresh summary with the new generation and whether the previous snapshot was stale. Example: {}.";
+const DESCRIPTION: &str = "Rebuilds the index and freshness baseline. Use after a stale-index warning. Do NOT use for routine navigation. Returns the new generation and prior freshness. Example: {}.";
 
 pub fn register_all(r: &mut ToolRegistry) {
     r.register(ToolDescriptor {
         name: REFRESH_INDEX_TOOL,
         description: DESCRIPTION.into(),
-        input_schema: json!({
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false
-        }),
+        input_schema: refresh_index_schema(),
         annotations: ToolAnnotations::local_state_change("Refresh Index"),
         runtime_behavior: Some(ToolRuntimeBehavior::RefreshIndex),
         handler: Box::new(refresh_unavailable),

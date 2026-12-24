@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn empty_exact_hint(kind: &NavigationViewKind) -> Option<&'static str> {
+    match kind {
+        NavigationViewKind::Callers { depth: 1.., confidence: CallConfidence::Exact } =>
+            Some("No statically resolved callers found. You can retry with confidence=\"all\" to include name-only matches."),
+        NavigationViewKind::Callees { depth: 1.., confidence: CallConfidence::Exact, .. } =>
+            Some("No statically resolved callees found. You can retry with confidence=\"all\" to include name-only matches."),
+        _ => None,
+    }
+}
+
 pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
     let mut out = String::new();
     out.push_str("# Prism Evidence\n");
@@ -35,6 +45,10 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
         view.summary.production,
         view.summary.test
     ));
+    if let Some(hint) = view.empty_exact_hint {
+        out.push_str(hint);
+        out.push('\n');
+    }
     if !view.warnings.is_empty() {
         out.push_str("\n## Warnings\n");
         for warning in &view.warnings {

@@ -24,11 +24,17 @@ pub mod settings;
 pub mod shared;
 #[cfg(unix)]
 mod shim;
+mod tool_schemas;
 pub mod tools;
 pub mod tools_reasoning;
 pub mod tools_refresh;
 pub mod transport;
 mod view_fit;
+
+#[cfg(test)]
+mod call_confidence_tests;
+#[cfg(test)]
+mod schema_contract_tests;
 
 #[cfg(unix)]
 pub use daemon::{run_daemon, DaemonOptions, DEFAULT_IDLE_TTL_SECS, DEFAULT_MAX_CLIENTS};

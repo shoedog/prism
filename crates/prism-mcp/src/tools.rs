@@ -2,13 +2,16 @@ use super::error::query_error_result;
 use super::evidence_view::{shape_navigation_result_with_reserve, NavigationViewKind};
 use super::input::{
     parse_callees, parse_callers, parse_ego, parse_module_deps, parse_nodes_at, parse_repo_map,
-    parse_symbol_spans, SeedInput, Verbosity as InputVerbosity,
+    parse_symbol_spans, CallConfidence, SeedInput, Verbosity as InputVerbosity,
 };
 use super::output::{shape_structured_value, McpToolResult, Verbosity};
 use super::registry::{ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry};
+use super::tool_schemas::{
+    callees_schema, callers_schema, ego_graph_schema, module_deps_schema, nodes_at_schema,
+    repo_map_schema, symbol_spans_schema,
+};
 use prism::navigation::types::Evidence;
 use prism::navigation::{module_graph, queries};
-use serde_json::json;
 
 // S1: these two notices are stated ONCE, in `initialize`'s `instructions` field
 // (`transport::initialize_response`) — the protocol-legal home for state-once server text —
@@ -19,56 +22,56 @@ use serde_json::json;
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "Navigation tools default to Markdown. Use format=canonical_json for Evidence JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
+pub(crate) const VIEW_NOTICE: &str = "The six navigation evidence tools default to Markdown. Use format=canonical_json for Evidence JSON. nav_symbol_spans, taint_reaches, and refresh_index return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "nav_nodes_at",
         "Nodes At",
-        "Finds first-class CPG evidence at one repository file and 1-indexed line. Use when you need the symbol or enclosing function for a precise source location; do NOT use for name-based caller/callee expansion. Inputs are file string, line integer >= 1, and optional verbosity concise or detailed. Returns Evidence items with warnings for skipped or unknown files. Example: {\"file\":\"src/main.rs\",\"line\":42,\"verbosity\":\"detailed\"}.",
+        "Finds symbols and enclosing functions at a source line. Do NOT use for call chains. Example: {\"file\":\"src/main.rs\",\"line\":42}.",
         nodes_at_schema(),
         Box::new(nav_nodes_at),
     ));
     r.register(tool_with_handler(
         "nav_symbol_spans",
         "Symbol Spans",
-        "Returns exact read-only source coordinates for one uniquely resolved callable. Use when an editor needs outer, name, body, insertion-anchor, or indentation coordinates; do NOT use to mutate source or locate classes, fields, variables, or arbitrary statements. Seed grammar is {\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"} or {\"kind\":\"loc\",\"file\":\"src/main.rs\",\"line\":42}. Returns a coordinate-only SymbolSpans result and never echoes the callable body. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"}}.",
+        "Gives exact callable, name, body, insertion and indentation coordinates, without source text. Do NOT use for classes, fields or arbitrary statements. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"}}.",
         symbol_spans_schema(),
         Box::new(nav_symbol_spans),
     ));
     r.register(tool_with_handler(
         "nav_callers",
         "Callers",
-        "Finds functions that call a seed function, expanding backward through call edges. Use when you need incoming call evidence; do NOT use when you want outgoing callees or a module-level dependency map. Seed grammar is {\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"} or {\"kind\":\"loc\",\"file\":\"src/main.rs\",\"line\":42}; depth is 0..5, max_results is 1..1000, verbosity is concise or detailed. Returns Evidence items for caller functions. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"},\"depth\":2,\"max_results\":25,\"verbosity\":\"concise\"}.",
+        "Follows incoming calls to a function. Do NOT use for outgoing calls or module dependencies. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"},\"depth\":2}.",
         callers_schema(),
         Box::new(nav_callers),
     ));
     r.register(tool_with_handler(
         "nav_callees",
         "Callees",
-        "Finds functions called by a seed function, expanding forward through call edges. Use when you need outgoing call evidence; do NOT use for incoming callers or whole-repo module edges. Seed grammar is {\"kind\":\"symbol\",\"name\":\"handler\",\"file\":\"src/server.rs\"} or {\"kind\":\"loc\",\"file\":\"src/server.rs\",\"line\":18}; depth is 0..5, max_results is 1..1000, verbosity is concise or detailed. Returns Evidence items for callee functions and unresolved call sites. Example: {\"seed\":{\"kind\":\"loc\",\"file\":\"src/server.rs\",\"line\":18},\"depth\":1,\"max_results\":50,\"verbosity\":\"detailed\"}.",
+        "Follows outgoing calls from a function and lists unresolved sites. Do NOT use for incoming calls. Example: {\"seed\":{\"kind\":\"loc\",\"file\":\"src/server.rs\",\"line\":18}}.",
         callees_schema(),
         Box::new(nav_callees),
     ));
     r.register(tool_with_handler(
         "nav_ego_graph",
         "Ego Graph",
-        "Builds a local CPG graph around a seed symbol or location. Use when you need nearby structural, call, return, data-flow, control-flow, contains, or field ownership edges; do NOT use for a flat caller/callee list. Seed grammar is {\"kind\":\"symbol\",\"name\":\"parse\",\"file\":\"src/parser.rs\"} or {\"kind\":\"loc\",\"file\":\"src/parser.rs\",\"line\":77}; hops is 0..5, max_results is 1..1000 nodes, edges contains Call, Return, DataFlow, Contains, ControlFlow, or FieldOf. Returns Evidence with graph nodes and edges. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"parse\",\"file\":\"src/parser.rs\"},\"hops\":2,\"edges\":[\"Call\",\"DataFlow\"],\"max_results\":100}.",
+        "Shows CPG nodes and edges near a seed. Do NOT use for a flat caller or callee list. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"parse\",\"file\":\"src/parser.rs\"},\"edges\":[\"Call\",\"DataFlow\"]}.",
         ego_graph_schema(),
         Box::new(nav_ego_graph),
     ));
     r.register(tool_with_handler(
         "nav_module_deps",
         "Module Dependencies",
-        "Lists outbound module dependencies for one repository file. Use when you need target files reached by resolved cross-file calls or unresolved import labels; do NOT use for symbol-level caller/callee exploration. Inputs are file string, optional max_results 1..1000, and optional verbosity concise or detailed. Returns Evidence items whose locations identify dependency target files plus warnings for unresolved modules or skipped paths. Example: {\"file\":\"src/main.rs\",\"max_results\":20,\"verbosity\":\"concise\"}.",
+        "Lists target files of cross-file calls and unresolved import labels for one file. Do NOT use for symbol-level calls. Example: {\"file\":\"src/main.rs\"}.",
         module_deps_schema(),
         Box::new(nav_module_deps),
     ));
     r.register(tool_with_handler(
         "nav_repo_map",
         "Repo Map",
-        "Builds the whole-repository module graph from indexed files and resolved cross-file call dependencies. Use when you need a file-level overview; do NOT use when you need exact symbols at a line or caller/callee chains for one function. Input is optional max_results 1..1000 bounding graph nodes. Returns Evidence with graph nodes for files and ModuleDep edges. Example: {\"max_results\":200}.",
+        "Maps indexed files and their resolved cross-file call dependencies. Do NOT use for exact symbols or call chains. Example: {\"max_results\":200}.",
         repo_map_schema(),
         Box::new(nav_repo_map),
     ));
@@ -139,11 +142,17 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         Err(error) => return error.into_result(),
     };
     let (symbol, file, location) = input.seed.to_triple();
-    let evidence =
-        match queries::callers(ctx.session, symbol, file, location.as_deref(), input.depth) {
-            Ok(evidence) => evidence,
-            Err(error) => return query_error_result(error),
-        };
+    let evidence = match queries::callers_with_confidence(
+        ctx.session,
+        symbol,
+        file,
+        location.as_deref(),
+        input.depth,
+        input.confidence == CallConfidence::Exact,
+    ) {
+        Ok(evidence) => evidence,
+        Err(error) => return query_error_result(error),
+    };
     let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
@@ -155,7 +164,10 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         output_verbosity(input.verbosity),
         ctx.cap,
         input.view,
-        NavigationViewKind::Callers,
+        NavigationViewKind::Callers {
+            depth: input.depth,
+            confidence: input.confidence,
+        },
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
         ctx.view_text_reserve,
@@ -170,13 +182,20 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
     let view_kind = NavigationViewKind::Callees {
         depth: input.depth,
         seed_file: seed_file(&input.seed),
+        confidence: input.confidence,
     };
     let (symbol, file, location) = input.seed.to_triple();
-    let evidence =
-        match queries::callees(ctx.session, symbol, file, location.as_deref(), input.depth) {
-            Ok(evidence) => evidence,
-            Err(error) => return query_error_result(error),
-        };
+    let evidence = match queries::callees_with_confidence(
+        ctx.session,
+        symbol,
+        file,
+        location.as_deref(),
+        input.depth,
+        input.confidence == CallConfidence::Exact,
+    ) {
+        Ok(evidence) => evidence,
+        Err(error) => return query_error_result(error),
+    };
     let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
@@ -319,197 +338,6 @@ fn output_verbosity(verbosity: InputVerbosity) -> Verbosity {
         InputVerbosity::Concise => Verbosity::Concise,
         InputVerbosity::Detailed => Verbosity::Detailed,
     }
-}
-
-fn seed_schema() -> serde_json::Value {
-    json!({
-        "oneOf": [
-            {
-                "type": "object",
-            "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "symbol" },
-                    "name": { "type": "string" },
-                    "file": { "type": "string" }
-                },
-                "required": ["kind", "name"]
-            },
-            {
-                "type": "object",
-            "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "loc" },
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 }
-                },
-                "required": ["kind", "file", "line"]
-            }
-        ]
-    })
-}
-
-fn verbosity_schema() -> serde_json::Value {
-    json!({ "enum": ["concise", "detailed"] })
-}
-
-fn format_schema() -> serde_json::Value {
-    json!({ "enum": ["canonical_json", "agent_markdown", "agent_json"] })
-}
-
-fn profile_schema(values: &[&str]) -> serde_json::Value {
-    json!({ "enum": values })
-}
-
-fn snippets_schema() -> serde_json::Value {
-    json!({ "enum": ["none", "line", "symbol_header"] })
-}
-
-fn group_by_schema() -> serde_json::Value {
-    json!({ "enum": ["none", "file", "symbol"] })
-}
-
-fn max_view_bytes_schema() -> serde_json::Value {
-    json!({ "type": "integer", "minimum": 1, "maximum": 80000 })
-}
-
-fn max_results_schema() -> serde_json::Value {
-    json!({ "type": "integer", "minimum": 1, "maximum": 1000 })
-}
-
-fn depth_schema() -> serde_json::Value {
-    json!({ "type": "integer", "minimum": 0, "maximum": 5 })
-}
-
-fn hops_schema() -> serde_json::Value {
-    json!({ "type": "integer", "minimum": 0, "maximum": 5 })
-}
-
-fn edges_schema() -> serde_json::Value {
-    json!({
-        "type": "array",
-        "items": {
-            "enum": ["Call", "Return", "DataFlow", "Contains", "ControlFlow", "FieldOf"]
-        }
-    })
-}
-
-fn nodes_at_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "file": { "type": "string" },
-            "line": { "type": "integer", "minimum": 1 },
-            "verbosity": verbosity_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["seed", "edit_context", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        },
-        "required": ["file", "line"]
-    })
-}
-
-fn symbol_spans_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-            "seed": seed_schema()
-        },
-        "required": ["seed"]
-    })
-}
-
-fn callers_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "seed": seed_schema(),
-            "depth": depth_schema(),
-            "max_results": max_results_schema(),
-            "verbosity": verbosity_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["impact", "edit_context", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        },
-        "required": ["seed"]
-    })
-}
-
-fn callees_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "seed": seed_schema(),
-            "depth": depth_schema(),
-            "max_results": max_results_schema(),
-            "verbosity": verbosity_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["dependencies", "edit_context", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        },
-        "required": ["seed"]
-    })
-}
-
-fn ego_graph_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "seed": seed_schema(),
-            "hops": hops_schema(),
-            "edges": edges_schema(),
-            "max_results": max_results_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["graph", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        },
-        "required": ["seed"]
-    })
-}
-
-fn module_deps_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "file": { "type": "string" },
-            "max_results": max_results_schema(),
-            "verbosity": verbosity_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["dependencies", "orientation", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        },
-        "required": ["file"]
-    })
-}
-
-fn repo_map_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-            "additionalProperties": false,
-        "properties": {
-            "max_results": max_results_schema(),
-            "format": format_schema(),
-            "profile": profile_schema(&["orientation", "graph", "audit"]),
-            "snippets": snippets_schema(),
-            "group_by": group_by_schema(),
-            "max_view_bytes": max_view_bytes_schema()
-        }
-    })
 }
 
 #[cfg(test)]
@@ -817,6 +645,10 @@ mod tests {
             }),
         );
         let view: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
+        assert!(
+            !out.content_text.contains('\n'),
+            "agent_json must be single-line"
+        );
         assert_eq!(view["profile"], "impact");
         assert_eq!(out.meta["prism/content_text_format"], json!("agent_json"));
         assert_eq!(out.meta["prism/view_schema_version"], json!("0.4"));
@@ -1411,6 +1243,7 @@ mod tests {
         );
         assert!(out.is_error);
         assert!(out.content_text.contains("agent_markdown"));
+        assert!(!out.content_text.contains("agent_json"));
     }
 
     #[test]
@@ -1419,15 +1252,12 @@ mod tests {
         let schema = &registry.get("nav_callers").unwrap().input_schema;
         assert_eq!(
             schema["properties"]["format"]["enum"],
-            json!(["canonical_json", "agent_markdown", "agent_json"])
+            json!(["canonical_json", "agent_markdown"])
         );
         assert_eq!(
             schema["properties"]["profile"]["enum"],
             json!(["impact", "edit_context", "audit"])
         );
-        // S1: the agent_json shape detail (mentioning symbol_ref) moved from the per-tool
-        // description into `initialize`'s `instructions` (see `VIEW_NOTICE`); the description
-        // itself now only hedges to it.
         assert!(VIEW_NOTICE.contains("symbol_ref"));
         assert!(registry
             .get("nav_callers")

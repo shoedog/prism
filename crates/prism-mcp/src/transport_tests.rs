@@ -907,6 +907,25 @@ fn call_tool_at_cap_with_modes(
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
 const INITED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 
+#[test]
+fn tools_list_leaves_room_for_onboarding() {
+    let (_repo, mut provider) = provider(&[("a.py", "def f():\n    return 1\n")]);
+    let responses = run_provider(
+        &mut provider,
+        &ToolRegistry::all_v1(),
+        vec![
+            INIT,
+            INITED,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        ],
+    );
+    let response = &responses[1];
+    let bytes = serde_json::to_vec(response).unwrap().len();
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
+    eprintln!("tools/list: {bytes} bytes");
+    assert!(bytes <= 16_140, "tools/list response uses {bytes} bytes");
+}
+
 fn eager_initialize_wire_fixture() -> String {
     let instructions = serde_json::to_string(&format!(
         "{} {}",
@@ -968,6 +987,32 @@ fn initialize_instructions_are_exact_for_eager_and_lazy_startup() {
             crate::tools::VIEW_NOTICE
         )
     );
+    let idle_instructions = server_instructions(crate::StartupMode::Background, true);
+    for (mode, instructions) in [
+        ("eager", eager_instructions),
+        (
+            "lazy",
+            lazy_response[0]["result"]["instructions"].as_str().unwrap(),
+        ),
+        (
+            "background",
+            background_response[0]["result"]["instructions"]
+                .as_str()
+                .unwrap(),
+        ),
+        ("background with idle unload", idle_instructions.as_str()),
+    ] {
+        eprintln!(
+            "{mode} initialize instructions: {} bytes",
+            instructions.len()
+        );
+        assert!(instructions.len() <= 850);
+        for tool in ["nav_symbol_spans", "taint_reaches", "refresh_index"] {
+            assert!(instructions.contains(tool), "{instructions}");
+        }
+        assert!(!instructions.contains("agent_json"));
+        assert!(!instructions.contains("nav_onboard"));
+    }
 }
 
 #[test]

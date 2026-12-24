@@ -337,7 +337,7 @@ fn apply_agent_json_text(result: &mut McpToolResult, warning: &Value) {
             Value::Number(serde_json::Number::from(count)),
         );
     }
-    if let Ok(text) = serde_json::to_string_pretty(&value) {
+    if let Ok(text) = serde_json::to_string(&value) {
         result.content_text = text;
     }
 }
@@ -626,6 +626,7 @@ mod tests {
         let text: Value = serde_json::from_str(&result.content_text).unwrap();
         assert_eq!(text["warnings"][0]["kind"], "StaleIndex");
         assert_eq!(text["summary"]["warnings"], 1);
+        assert_eq!(result.content_text, serde_json::to_string(&text).unwrap());
     }
 
     #[test]

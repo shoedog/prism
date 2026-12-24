@@ -45,13 +45,10 @@ Prism `Evidence`, and `nav_symbol_spans`, which returns a dedicated coordinate r
 read-only reasoning tool `taint_reaches` (returns `Evidence` JSON), and one
 non-destructive local-state-changing tool `refresh_index` (returns a refresh summary).
 
-The six graph/evidence queries take `format`; the other three tools do not. `agent_markdown` is the
-default: `content[0].text` is a Markdown view, and `structuredContent` always carries canonical
-`Evidence`. `agent_json` gives the view as JSON, also with `structuredContent`. Each format fits its own
-view and its own carrier, so under a tight limit `agent_json` can show and carry fewer items than
-Markdown. `canonical_json` returns the `Evidence` JSON as the text; `structuredContent` repeats it only with
-`PRISM_MCP_STRUCTURED_CONTENT=always`. Which part a client gives to its model is the client's choice:
-Claude Code 2.1.357 was seen to pass on `structuredContent` and to drop the Markdown (#1165).
+The six graph/evidence queries return Markdown in `content[0].text` by default.
+`format: "canonical_json"` returns the `Evidence` JSON as text. The tool responses include a
+structured copy only with `PRISM_MCP_STRUCTURED_CONTENT=always`. Claude Code 2.1.357
+gave the model the structured copy when one was present (#1165).
 A view shows the largest number of items whose text fits `max_view_bytes` and whose wire form fits the
 result cap, both less the room kept for a stale notice when the index is stale
 (`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the search does

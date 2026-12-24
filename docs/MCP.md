@@ -154,14 +154,11 @@ The earlier spelling was `<cb@LINE:COL>`.
 
 The seven navigation tools plus `taint_reaches` are read-only. By default, the six graph/evidence
 navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`,
-`nav_repo_map`) render compact `agent_markdown` in `content[0].text` while carrying canonical Prism
-`Evidence` in `structuredContent` (pass `"format": "canonical_json"` for raw `Evidence` JSON or
-`"format": "agent_json"` for structured view JSON; `concise` verbosity preserves `why` reasons).
-`max_view_bytes` limits the text of a view, on default calls too: 12,000 bytes when it is not given, so a
-call can show fewer items than `max_results` asks for. A Markdown view says `items: N of M`, and one that
-was cut to fit adds `clipped: by max_view_bytes=.. or the MCP result cap` when there is room for that
-line. Under a very small limit the text is only a short notice. Pass a larger `max_view_bytes` (at most
-80,000) to see more, up to the result cap (`PRISM_MCP_MAX_RESULT_CHARS`).
+`nav_repo_map`) render compact `agent_markdown` in `content[0].text`. Pass
+`"format": "canonical_json"` for raw `Evidence` JSON. The default `concise` verbosity preserves
+`why` reasons in that JSON. Set `PRISM_MCP_STRUCTURED_CONTENT=always` to also receive a structured copy.
+`max_view_bytes` defaults to 32,000. A clipped Markdown answer reports how many items it shows and
+which query change can recover more. Very small limits leave room for only a short notice.
 `taint_reaches` returns a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
 coordinate-only `SymbolSpans` v1 result. `refresh_index` is the exception — it changes local server
 state (not the repo) and returns a refresh summary.
@@ -258,8 +255,8 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
 | `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |
-| `PRISM_MCP_STRUCTURED_CONTENT` | `omit-default-path` | `omit-default-path` (the default) drops `structuredContent` from the wire on the `canonical_json` path (`format: "canonical_json"`, plus non-view JSON tools such as `taint_reaches`, `nav_symbol_spans`, and `refresh_index`) — `content[0].text` already carries the identical JSON, so nothing is lost, only a redundant second copy (~31% of the result). Agent views (`format: "agent_markdown"` — the default on the six view-enabled `nav_*` tools — and `format: "agent_json"`) always keep `structuredContent`; it is their only canonical-Evidence carrier once `content[0].text` has been rewritten into compact prose or view JSON. `always` opts back into repeating canonical Evidence in both `content[0].text` and `structuredContent` on `canonical_json` calls too (the pre-2026-07-03 shape) for clients that read only `structuredContent`. |
-| `PRISM_MCP_CONCISE_SHAPE` | `slim` | Shape of items in `Verbosity::Concise` `canonical_json` results (`concise` is the MCP default when a tool call omits `verbosity`, and retains `why` reasons). `slim` (the default) drops each item's `symbol` byte-offset/`ordinal` fields, drops the separate `location` field when it duplicates the symbol's file/line span, and omits `snippet` when null (instead of serializing `"snippet": null`). `Verbosity::Detailed` and agent views (`agent_markdown` / `agent_json`) are never affected. `legacy` opts back into the pre-2026-07-03 `Concise` field shape (`symbol` offsets, duplicate `location`, `"snippet": null`). |
+| `PRISM_MCP_STRUCTURED_CONTENT` | `omit-default-path` | The default omits `structuredContent` from every tool result. `always` includes the structured result alongside the text. |
+| `PRISM_MCP_CONCISE_SHAPE` | `slim` | Shape of items in `Verbosity::Concise` `canonical_json` results (`concise` is the MCP default when a tool call omits `verbosity`, and retains `why` reasons). `slim` drops each item's `symbol` byte-offset and `ordinal` fields and omits duplicate `location` fields and null snippets. `legacy` retains those fields. |
 | `PRISM_MCP_RUNTIME_DIR` | the user runtime or temporary directory | Base of the shared daemon's runtime directory (`<base>/prism-mcpd`). Every launcher that should share a daemon must resolve the same one. |
 | `PRISM_MCP_SHARED` | unset | Read by the plugin's launcher (`scripts/prism-mcp-launch.sh`), not by `prism-mcp`: `1` adds `--shared`; unset, empty or `0` adds nothing; any other value stops the launcher. |
 

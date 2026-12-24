@@ -1,6 +1,7 @@
 use super::input::{
-    parse_callees, parse_callers, parse_module_deps, parse_nodes_at, EvidenceProfile, GroupPolicy,
-    SnippetPolicy, ViewFormat, ViewOptions, MAX_RESULTS_CAP, MAX_VIEW_BYTES_CAP,
+    parse_callees, parse_callers, parse_module_deps, parse_nodes_at, CallConfidence,
+    EvidenceProfile, GroupPolicy, SnippetPolicy, ViewFormat, ViewOptions, MAX_RESULTS_CAP,
+    MAX_VIEW_BYTES_CAP,
 };
 use super::output::{
     build_agent_carrier_with_count, shape_agent_carrier, shape_result, terminal_over_cap_result,
@@ -31,10 +32,14 @@ use markdown::render_markdown;
 #[derive(Debug, Clone)]
 pub enum NavigationViewKind {
     NodesAt,
-    Callers,
+    Callers {
+        depth: usize,
+        confidence: CallConfidence,
+    },
     Callees {
         depth: usize,
         seed_file: Option<String>,
+        confidence: CallConfidence,
     },
     EgoGraph,
     ModuleDeps {
@@ -65,6 +70,8 @@ struct EvidenceView {
     next_queries: Vec<NextQuery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cut_advice: Option<String>,
+    #[serde(skip)]
+    empty_exact_hint: Option<&'static str>,
     meta: ViewMeta,
 }
 
@@ -292,7 +299,7 @@ pub(crate) fn shape_navigation_result_with_reserve(
 /// The text of an agent view. `CanonicalJson` is no agent view and never gets here.
 fn render_view(view: &EvidenceView, format: ViewFormat) -> String {
     match format {
-        ViewFormat::AgentJson => serde_json::to_string_pretty(view).unwrap_or_else(|_| "{}".into()),
+        ViewFormat::AgentJson => serde_json::to_string(view).unwrap_or_else(|_| "{}".into()),
         ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view, false),
     }
 }
@@ -361,6 +368,11 @@ fn build_view(
         warnings: full.warnings.clone(),
         next_queries: next_queries(full, item_limit, view, kind, truncated),
         cut_advice: None,
+        empty_exact_hint: if total == 0 && !truncated {
+            markdown::empty_exact_hint(kind)
+        } else {
+            None
+        },
         meta: ViewMeta {
             schema_version: VIEW_SCHEMA_VERSION,
             content_text_format: view.format.as_str(),
@@ -602,13 +614,17 @@ fn line_snippet(
     kind: &NavigationViewKind,
 ) -> Option<String> {
     match kind {
-        NavigationViewKind::Callers => item.why.iter().find_map(|reason| match reason {
+        NavigationViewKind::Callers { .. } => item.why.iter().find_map(|reason| match reason {
             Reason::CalledBy { call_site_line, .. } => {
                 source_line(session, &item.location.file, *call_site_line)
             }
             _ => None,
         }),
-        NavigationViewKind::Callees { depth, seed_file } if *depth == 1 => {
+        NavigationViewKind::Callees {
+            depth: 1,
+            seed_file,
+            ..
+        } => {
             let file = seed_file.as_deref()?;
             item.why.iter().find_map(|reason| match reason {
                 Reason::Calls { call_site_line, .. } => source_line(session, file, *call_site_line),
@@ -636,12 +652,28 @@ fn next_queries(
     let mut queries = Vec::new();
     let mut seen = BTreeSet::new();
     match view.profile {
-        EvidenceProfile::Impact if matches!(kind, NavigationViewKind::Callers) => {
-            add_callers_hints(full, item_limit, &mut queries, &mut seen);
+        EvidenceProfile::Impact => {
+            if let NavigationViewKind::Callers { confidence, .. } = kind {
+                add_callers_hints(full, item_limit, *confidence, &mut queries, &mut seen);
+            } else {
+                add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
+            }
         }
         EvidenceProfile::Dependencies => match kind {
-            NavigationViewKind::Callees { .. } => {
-                add_callees_hints(full, item_limit, kind, &mut queries, &mut seen);
+            NavigationViewKind::Callees {
+                depth,
+                seed_file,
+                confidence,
+            } => {
+                let call_site_file = seed_file.as_deref().filter(|_| *depth == 1);
+                add_callees_hints(
+                    full,
+                    item_limit,
+                    call_site_file,
+                    *confidence,
+                    &mut queries,
+                    &mut seen,
+                );
             }
             NavigationViewKind::ModuleDeps { .. } => {
                 add_module_deps_hints(full, item_limit, kind, &mut queries, &mut seen);
@@ -657,16 +689,12 @@ fn next_queries(
             }
             _ => add_graph_locator_hints(full, item_limit, &mut queries, &mut seen),
         },
-        EvidenceProfile::Seed | EvidenceProfile::EditContext => {
+        EvidenceProfile::Seed | EvidenceProfile::EditContext | EvidenceProfile::Audit => {
             add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
         }
         EvidenceProfile::Graph => {
             add_graph_locator_hints(full, item_limit, &mut queries, &mut seen)
         }
-        EvidenceProfile::Audit => {
-            add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen);
-        }
-        _ => add_item_locator_hints(full, item_limit, "edit_locator", &mut queries, &mut seen),
     }
 
     if truncated {
@@ -678,6 +706,7 @@ fn next_queries(
 fn add_callers_hints(
     full: &Evidence,
     item_limit: usize,
+    confidence: CallConfidence,
     queries: &mut Vec<NextQuery>,
     seen: &mut BTreeSet<String>,
 ) {
@@ -702,6 +731,7 @@ fn add_callers_hints(
             seen,
             "nav_callers",
             "caller_symbol",
+            confidence,
             &item.symbol,
             Some(item_source_location(item)),
         );
@@ -711,16 +741,13 @@ fn add_callers_hints(
 fn add_callees_hints(
     full: &Evidence,
     item_limit: usize,
-    kind: &NavigationViewKind,
+    call_site_file: Option<&str>,
+    confidence: CallConfidence,
     queries: &mut Vec<NextQuery>,
     seen: &mut BTreeSet<String>,
 ) {
     for item in full.items.iter().take(item_limit) {
-        if let NavigationViewKind::Callees {
-            depth: 1,
-            seed_file: Some(seed_file),
-        } = kind
-        {
+        if let Some(seed_file) = call_site_file {
             for reason in &item.why {
                 if let Reason::Calls { call_site_line, .. } = reason {
                     push_nodes_at_query(
@@ -745,6 +772,7 @@ fn add_callees_hints(
             seen,
             "nav_callees",
             "callee_symbol",
+            confidence,
             &item.symbol,
             Some(item_source_location(item)),
         );
@@ -905,6 +933,7 @@ fn push_symbol_query(
     seen: &mut BTreeSet<String>,
     tool: &'static str,
     reason: &'static str,
+    confidence: CallConfidence,
     symbol: &Option<SymbolRef>,
     source_location: Option<ViewSourceLocation>,
 ) {
@@ -916,13 +945,16 @@ fn push_symbol_query(
     if prism::anon_owner::is_anonymous_owner_name(name) {
         return;
     }
-    let arguments = json!({
+    let mut arguments = json!({
         "seed": {
             "kind": "symbol",
             "name": name,
             "file": file,
         }
     });
+    if confidence == CallConfidence::Exact {
+        arguments["confidence"] = json!(confidence.as_str());
+    }
     push_query(queries, seen, tool, reason, arguments, source_location);
 }
 
@@ -1340,121 +1372,9 @@ fn source_label(source: &Source) -> &'static str {
     }
 }
 
-/// The text of a view without room: the fullest of these messages that fits, never a part of one.
-/// Its bytes count against the result cap, so a long message would cost canonical items.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn function_symbol(name: &str, file: &str, start_line: usize) -> SymbolRef {
-        SymbolRef::Function {
-            file: file.into(),
-            name: name.into(),
-            start_line,
-            end_line: start_line + 1,
-            start_byte: 10,
-            end_byte: 20,
-            ordinal: 0,
-        }
-    }
-
-    fn statement_symbol(kind: &str, file: &str, line: usize) -> SymbolRef {
-        SymbolRef::Statement {
-            file: file.into(),
-            line,
-            kind: kind.into(),
-            start_byte: 30,
-            end_byte: 40,
-            ordinal: 0,
-        }
-    }
-
-    #[test]
-    fn view_reason_maps_reasoning_without_debug_output() {
-        let reason = Reason::Reasoning(ReasoningReason::TaintedBy {
-            source: function_symbol("source", "a.py", 3),
-            sanitizers_present_in_source_fn: vec!["clean".into(), "escape".into()],
-            path_proven: true,
-        });
-
-        let mapped = view_reason(&reason);
-        assert_eq!(mapped.kind, "reasoning");
-        assert!(mapped.label.contains("tainted by function source @ a.py:3"));
-        assert!(!mapped.label.contains("TaintedBy"));
-        assert_eq!(mapped.file.as_deref(), Some("a.py"));
-        assert_eq!(mapped.line, Some(3));
-        assert_eq!(
-            mapped.detail.as_deref(),
-            Some("path_proven=true sanitizers=2")
-        );
-    }
-
-    #[test]
-    fn view_reason_extracts_symbol_location_fields() {
-        let enclosing = view_reason(&Reason::EnclosingFunction {
-            function: function_symbol("outer", "a.py", 11),
-        });
-        assert_eq!(enclosing.kind, "enclosing_function");
-        assert_eq!(
-            enclosing.label,
-            "enclosing function function outer @ a.py:11"
-        );
-        assert_eq!(enclosing.file.as_deref(), Some("a.py"));
-        assert_eq!(enclosing.line, Some(11));
-
-        let containment = view_reason(&Reason::Containment {
-            parent: statement_symbol("if_statement", "b.py", 7),
-        });
-        assert_eq!(containment.kind, "containment");
-        assert_eq!(
-            containment.label,
-            "contained by statement if_statement @ b.py:7"
-        );
-        assert_eq!(containment.file.as_deref(), Some("b.py"));
-        assert_eq!(containment.line, Some(7));
-    }
-
-    #[test]
-    fn call_site_source_location_is_line_only() {
-        let location = call_site_source_location("main.py", 4);
-        assert_eq!(location.kind, "call_site");
-        assert_eq!(location.display, "main.py:4");
-        assert_eq!(location.start_byte, None);
-        assert_eq!(location.end_byte, None);
-    }
-
-    #[test]
-    fn symbol_next_queries_are_never_suggested_for_anonymous_owners() {
-        for name in ["<anon@2:21>", "<anon@2:21>"] {
-            let mut queries = Vec::new();
-            let mut seen = BTreeSet::new();
-            push_symbol_query(
-                &mut queries,
-                &mut seen,
-                "nav_callers",
-                "caller_symbol",
-                &Some(function_symbol(name, "a.js", 2)),
-                None,
-            );
-            assert!(queries.is_empty(), "{name}: {queries:?}");
-        }
-    }
-
-    #[test]
-    fn symbol_next_queries_are_still_suggested_for_named_functions() {
-        let mut queries = Vec::new();
-        let mut seen = BTreeSet::new();
-        push_symbol_query(
-            &mut queries,
-            &mut seen,
-            "nav_callers",
-            "caller_symbol",
-            &Some(function_symbol("outer", "a.js", 1)),
-            None,
-        );
-        assert_eq!(queries.len(), 1);
-    }
-}
+#[path = "evidence_view_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "evidence_view_cap_tests.rs"]

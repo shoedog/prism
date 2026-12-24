@@ -2,9 +2,9 @@ use super::error::query_error_result;
 use super::input::{parse_taint_reaches, SeedInput, Verbosity as InputVerbosity};
 use super::output::{shape_result, McpToolResult, Verbosity};
 use super::registry::{ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry};
+use super::tool_schemas::taint_reaches_schema;
 use prism::navigation::types::{Evidence, Warning, WarningKind};
 use prism::reasoning::seeds::SeedSpec;
-use serde_json::json;
 
 // S1: see `crate::tools`'s notice consts — the full snapshot notice now lives once in
 // `initialize`'s `instructions`; `taint_reaches` (no `format` argument, so the view notice never
@@ -15,7 +15,7 @@ pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "taint_reaches",
         "Taint Reaches",
-        "Traces tainted variable flow from source seeds. Use without sinks to inspect the frontier; use with sinks to get per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts and witness graphs. Sanitized means the witness chain proves a recognized sanitizer call sits ON this specific path (see the sanitized_by site); a sanitizer merely present elsewhere in the source function only produces an advisory Cleansed warning and leaves the verdict Reached. Sink seed resolution is all-or-nothing; unresolved source seeds warn and continue when at least one source resolves. Do NOT use this for call hierarchy or module dependency questions. Seed grammar is {\"kind\":\"symbol\",\"name\":\"handler\",\"file\":\"src/app.py\"} for function parameters or {\"kind\":\"loc\",\"file\":\"src/app.py\",\"line\":42} for variable nodes at a line. Inputs are sources array, optional sinks array, optional max_results 1..1000, and optional verbosity concise or detailed. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}],\"verbosity\":\"detailed\"}.",
+        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. A sanitizer elsewhere in the function yields a Cleansed warning. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
         taint_reaches_schema(),
         Box::new(taint_reaches),
     ));
@@ -136,55 +136,6 @@ fn output_verbosity(verbosity: InputVerbosity) -> Verbosity {
         InputVerbosity::Concise => Verbosity::Concise,
         InputVerbosity::Detailed => Verbosity::Detailed,
     }
-}
-
-fn seed_schema() -> serde_json::Value {
-    json!({
-        "oneOf": [
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "symbol" },
-                    "name": { "type": "string" },
-                    "file": { "type": "string" }
-                },
-                "required": ["kind", "name"]
-            },
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "kind": { "const": "loc" },
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 }
-                },
-                "required": ["kind", "file", "line"]
-            }
-        ]
-    })
-}
-
-fn taint_reaches_schema() -> serde_json::Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-            "sources": {
-                "type": "array",
-                "minItems": 1,
-                "items": seed_schema()
-            },
-            "sinks": {
-                "type": "array",
-                "minItems": 1,
-                "items": seed_schema()
-            },
-            "max_results": { "type": "integer", "minimum": 1, "maximum": 1000 },
-            "verbosity": { "enum": ["concise", "detailed"] }
-        },
-        "required": ["sources"]
-    })
 }
 
 #[cfg(test)]

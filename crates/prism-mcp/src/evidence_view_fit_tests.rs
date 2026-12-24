@@ -190,7 +190,10 @@ fn callers_case(name: &'static str, view: ViewOptions, max_results: Option<usize
         total_edges: 0,
         view,
         full,
-        kind: NavigationViewKind::Callers,
+        kind: NavigationViewKind::Callers {
+            depth: 1,
+            confidence: CallConfidence::All,
+        },
     }
 }
 
