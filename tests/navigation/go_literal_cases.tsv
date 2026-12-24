@@ -1,0 +1,106 @@
+# row | source type | body statements separated by ~ | sink operands separated by ~ | required reached lines
+# Numbers address sink lines, bN addresses a body line (the combined body line in the inline layout).
+twoslot|int|a, b := x, x|a~b|1,2,b1
+varslot|int|var a, b = x, x|a~b|1,2,b1
+mapkey|int|m := map[int]int{}~m[x] = 1|m|b2
+fieldarg|*T|x.f = id(x)|x.f|1,b1
+mapstore|int|m := map[int]any{}~m[x] = id(x)|m|b2
+elem|[]*T|x[0].f = 1|x[0]|1,b1
+own|int|a, b := get(x)|a~b|2,b1
+selfasg|any|x = id(x)|x|1,b1
+nested|int|t := &T{}~t.f = id(id(x))|t.f|1,b2
+seqdef|int|a := any(0)~a = x|a|1,b2
+swap|int|a, b := x, 0~a, b = b, a|a~b|1,2,b1,b2
+fields|T|a, b := x.f, x.g|a~b|1,2,b1
+prior|int|use(x)~y := x|y|1,b1,b2
+noread|any|_ = x~y, x := any(1), any(2)|y~x|b1
+original-error-result|int|resp, err := get(x)|resp~err|2,b1
+slice-pair|string|i := 1~name, arg := x[:i], x[i+1:]|name~arg|1,2,b2
+indices-pair|[]string|src, dst := x[0], x[1]|src~dst|1,2,b1
+calls-pair|int|a, b := id(x), other(x)|a~b|1,2,b1
+call-copy-pair|int|a, b := id(x), x|a~b|1,2,b1
+copy-call-pair|int|a, b := x, id(x)|a~b|1,2,b1
+var-calls-pair|int|var a, b = id(x), other(x)|a~b|1,2,b1
+for-pair|string|for lo, hi := x, x; lo != ""; lo = "" { use(hi) }||b1
+earlier-callback-argument|int|wrapArg(x, func() { y := x; use(y) })||b1
+earlier-condition-call|string|if len(x) > 0 { y := x; use(y) }||b1
+earlier-if-initializer|int|if v := id(x); v != nil { w := x; use(w) }||b1
+earlier-if-comparison|string|y := ""~if x != "" { y = x }|y|1,b2
+earlier-other-statement|int|y := 0~use(x)~y = x|y|1,b2,b3
+earlier-assignment|int|y, z := 0, 0~y = x~z = x|y~z|1,2,b2,b3
+field-map-key|int|s := struct{ m map[int]int }{}~s.m[x] = 1|s.m|b2
+map-key-multi-result|int|m := map[int]any{}~var err any~m[x], err = pair(x)|m~err|2,b3
+index-element-read|*T|xs := []*T{nil}~xs[0] = x~xs[0].f = 1|xs[0]|b2,b3
+indexed-field-chain|*T|xs := []*T{nil}~i := 0~xs[i] = x~xs[i].p.f = 1|xs[0]|b3,b4
+map-element-read|*T|m := map[int]*T{}~k := 0~m[k] = x~m[k].f = 1|m[k]|b3,b4
+parenthesized-selector|*T|(x.f) = id(x)|x.f|1,b1
+parenthesized-name|int|a := 0~(a) = x|a|1,b2
+pointer-store|int|a := 0~p := &a~*p = x|a~p|2,b3
+pointer-arg|*T|*x.n = tInt(x)|x|1,b1
+selector-call|int|t := &T{}~t.pick(x).f = x|t|b2
+compound-name|int|a := 0~a += x~x += 1|a~x|1,2,b2,b3
+compound-field|*T|x.i += tInt(x)|x.i|1,b1
+compound-index|int|m := map[int]int{}~m[x] += x|m[x]|1,b2
+increment-name|int|x++|x|1
+decrement-name|int|x--|x|1
+increment-field|*T|x.i++|x.i|1
+increment-index|int|m := map[int]int{}~m[x]++|m[x]|b2
+var-empty|int|var a int~a = x|a|1,b2
+var-single|int|var a = x|a|1,b1
+var-group|int|var (a = x; b = x; c int;)~c = x|a~b~c|1,2,3,b1,b2
+var-group-calls|int|var (a = id(x); b = id(x);)|a~b|1,2,b1
+var-multiple-nested|int|var a, b = id(id(x)), 0|a~b|1,2,b1
+var-multiple-comments|int|var a, b = /* lhs */ id(x), /* rhs */ id(0)|a~b|1,2,b1
+range-short|[]int|for a, b := range x { use(a); use(b) }||b1
+range-assignment|[]int|var a, b int~for a, b = range x { use(a); use(b) }|a~b|b2
+range-shadow|int|for x := range []int{0} { use(x) }|x|1
+receive-short|chan int|select { case a, ok := <-x: use(a); use(ok) }||b1
+receive-assignment|chan int|var a int~ok := false~select { case a, ok = <-x: use(a); use(ok) }|a~ok|b3
+type-switch|any|switch a := x.(type) { default: use(a) }||b1
+switch-header|int|switch a := id(x); a { default: use(a) }||b1
+switch-assignment|int|var a any~switch a = id(x); a { default: use(a) }|a|1,b2
+if-header|int|if a := id(x); a != nil { use(a) }||b1
+if-assignment|int|var a, b any~if a, b = pair(x); b != nil { use(a) }|a|1,b2
+for-header|int|for a := x; a > 0; a-- { use(a) }||b1
+for-condition|int|for a := 0; a < x; a++ { use(a) }||b1
+loop-carried|int|a := 0~for i := 0; i < 2; i++ { use(a); a = x }|a|1,b2
+go-call|int|go use(x)~a := x|a|1,b1,b2
+defer-call|int|defer use(x)~a := x|a|1,b1,b2
+go-literal|int|go func() { a := x; use(a) }()||b1
+defer-literal|int|defer func() { a := x; use(a) }()||b1
+shadow-block|int|m := map[int]int{}~m[x] = 0; { x := 0; use(x) }|m|b2
+shadow-formal|int|m := map[int]int{}~m[x] = 0; func(x int) { use(x) }(0)|m|b2
+shadow-prior-rhs|int|{ x := x; use(x) }|x|1
+shadow-package|float64|{ math := x; m := map[float64]int{}; m[math] = 0 }; use(math.Pi)||b1
+nested-iife|int|func() { a := x; use(a) }()||b1
+nested-callback|int|wrap(func() { use(x) }); a := x|a|1,b1
+nested-assignment|int|a := apply(func() int { use(x); return 0 })|a|1,b1
+ignored-callback|int|a := discard(func() int { return x })|a|1,b1
+bound-literal|int|f := func() { a := x; use(a) }~f()||b1,b2
+composite-literal|int|f := []func(){func() { a := x; use(a) }}~f[0]()||b1,b2
+sequential-field|*T|x.f = 0; x.f = x|x.f|1,b1
+sequential-index|int|m := map[int]int{}~m[0] = 0; m[0] = x|m[0]|b2
+sequential-overwrite|int|a := x; a = 0|a|1,b1
+parallel-repeated-target|int|a := 0~a, a = 0, x|a|1,b2
+parallel-overwrite|int|a := 0~a, a = x, 0|a|1,b2
+parenthesized-result|int|a, b := (pair(x))|a~b|1,2,b1
+commented-result|int|a, b := /* call */ pair(x)|a~b|1,b1
+nested-map-result|int|m := map[int]any{}~m[0] = id(id(x))|m[0]|b2
+nested-parallel-result|int|a, b := id(id(x)), 0|a~b|2,b1
+selector-result|int|t := &T{}~var a any~t.f, a = pair(x)|t.f~a|1,2,b3
+map-result|int|m := map[int]any{}~var err any~m[0], err = pair(x)|m[0]~err|2,b3
+two-calls-on-line|int|a := id(x); b := id(0)|a~b|b1
+distinct-calls-on-line|int|a := id(x); b := other(0)|a~b|1,2,b1
+same-line-old-use|int|a := 0~use(a); a = x|a|1,b2
+same-line-new-use|int|a := 0~a = x; use(a)|a|1,b2
+same-line-unrelated-write|int|a := 0~a += 0; b := x|a~b|1,2,b2
+prior-map-key|int|m := map[int]int{}~use(x); m[x] = x|m[x]|1,b2
+prior-pointer|int|a := 0~p := &a~use(x); *p = x|a|b3
+prior-nested-selector|*T|use(x); x.p.f = x|x.p.f|1,b1
+blank-target|int|_, a := pair(x)|a|b1
+address-taken|int|a := 0~touch(&a)~a = x|a|1,b3
+same-line-var-field|T|c := cell(x); var y = c.i|y|1,b1
+asserted-element|*T|m := map[int]any{}~m[0] = x~m[0].(*T).i = 1|m[0]|b2,b3
+called-element|func() *T|fs := []func() *T{nil}~fs[0] = x~fs[0]().i = 1|fs[0]|b2,b3
+parenthesized-element|*T|s := struct{ m [2]*T }{}~s.m[0] = x~(s.m[1]).i = 1|s.m[0]|b2
+field-overwrite|int|c := &T{}~c.i = x~c.i = 0|c.i|1,b2

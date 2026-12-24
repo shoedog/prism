@@ -405,7 +405,8 @@ mod stream;
 ///   and their argument and return flow change. Same layout.
 /// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
-const CACHE_VERSION: u32 = 237;
+/// - v238: Remove write-only Uses from Go function literals, Python lambdas and Rust closures.
+const CACHE_VERSION: u32 = 238;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -939,7 +940,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 237);
+        assert_eq!(super::CACHE_VERSION, 238);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
