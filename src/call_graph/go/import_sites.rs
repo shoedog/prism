@@ -8,7 +8,7 @@ mod defaults;
 pub(crate) use defaults::GoFileDefaults;
 
 use super::import_index::GoImportIndex;
-use super::type_switch::operand_declaration;
+use super::type_switch::declaring_byte;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
 use crate::ast::go::qualifier_scope::{
     Descent, GoBinding, GoBindingKind, GoFileBindings, GoUnknownReason,
@@ -49,7 +49,7 @@ impl GoStoredSpec {
 pub(crate) enum GoSiteBinding {
     /// A declaration nearer than the file block (named by kind): no import at this site. The
     /// byte is the first one of the declaring name; the name of a type switch has the byte of
-    /// its operand's declaration, or none (`type_switch.rs`).
+    /// its clause's type or its operand's declaration, or none (`type_switch.rs`).
     Local(String, Option<usize>),
     /// The explicit alias of spec `n`.
     Alias(usize),
@@ -240,7 +240,7 @@ pub(crate) fn compute_file_imports(
             let mut binding = bindings.binding(q, byte, nodes);
             if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
                 let (alias, clause) = (alias.start, nodes);
-                let at = operand_declaration(parsed, &mut bindings, &mut operands, clause, alias);
+                let at = declaring_byte(parsed, &mut bindings, &mut operands, clause, alias);
                 binding.decl = at.map(|at| at..at);
             }
             let binding = stored_binding(binding, &file.specs, q);

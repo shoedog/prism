@@ -22,7 +22,8 @@ pub(crate) struct GoDeclaredLocal {
 }
 
 impl ParsedFile {
-    /// Reads the declaration whose name starts at byte `at` (`binding_at`).
+    /// Reads the declaration whose name starts at byte `at` (`binding_at`), or the one type of a
+    /// type-switch clause that starts there (`call_graph/go/type_switch.rs`).
     pub(crate) fn go_declared_local(&self, at: usize) -> GoDeclaredLocal {
         let mut node = self.tree.root_node().descendant_for_byte_range(at, at);
         while let Some(declaration) = node {
@@ -40,6 +41,19 @@ impl ParsedFile {
                 "var_spec" => return self.go_declared_var(declaration),
                 "short_var_declaration" => return self.go_declared_short_var(declaration, at),
                 "identifier" | "expression_list" => node = declaration.parent(),
+                "type_case" => {
+                    let ty = declaration.child_by_field_name("type");
+                    let ty = ty.filter(|ty| ty.start_byte() == at);
+                    return GoDeclaredLocal {
+                        written: ty.map(|ty| {
+                            let text = self.node_text(&ty).to_string();
+                            (text, ReceiverRecovery::TypedParam)
+                        }),
+                        call: None,
+                    };
+                }
+                // Inside the type of a clause.
+                _ if declaration.start_byte() == at => node = declaration.parent(),
                 _ => break,
             }
         }
