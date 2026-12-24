@@ -31,7 +31,7 @@ fn c_sites(
 }
 
 #[test]
-fn level2_function_local_table_resolves_each_entry_once() {
+fn level2_function_local_table_is_refused() {
     let files = parse(
         &[(
             "a.c",
@@ -40,11 +40,9 @@ fn level2_function_local_table_resolves_each_entry_once() {
         Language::C,
     );
     let cg = CallGraph::build(&files);
-    assert_eq!(indirect(&cg, "run"), ["h1", "h2"]);
-    // A table found in the function body is not scanned again at file scope, so the
-    // raw producer output holds each entry once rather than twice.
+    assert!(indirect(&cg, "run").is_empty());
     let (names, telemetry) = c_sites(&cg, &files);
-    assert_eq!(names, ["h1", "h2"]);
+    assert!(names.is_empty());
     assert_eq!(telemetry.candidates, 0);
 }
 

@@ -268,7 +268,7 @@ void setup_timer(timer_t *timer) {
 }
 
 #[test]
-fn test_call_graph_level2_dispatch_table() {
+fn test_call_graph_level2_refuses_local_dispatch_table() {
     let source = r#"
 #include <stdlib.h>
 
@@ -294,26 +294,9 @@ void dispatch(int cmd, int req) {
 
     let dispatch_id = &call_graph.functions.get("dispatch").unwrap()[0];
     let dispatch_calls = call_graph.calls.get(dispatch_id).unwrap();
-    let callee_names: BTreeSet<&str> = dispatch_calls
-        .iter()
-        .map(|s| s.callee_name.as_str())
-        .collect();
-
-    assert!(
-        callee_names.contains("handle_get"),
-        "Level 2: dispatch table should resolve to handle_get, got: {:?}",
-        callee_names
-    );
-    assert!(
-        callee_names.contains("handle_set"),
-        "Level 2: dispatch table should resolve to handle_set, got: {:?}",
-        callee_names
-    );
-    assert!(
-        callee_names.contains("handle_delete"),
-        "Level 2: dispatch table should resolve to handle_delete, got: {:?}",
-        callee_names
-    );
+    assert_eq!(dispatch_calls.len(), 1);
+    let source = dispatch_calls.iter().next().unwrap();
+    assert_eq!(source.origin, prism::call_graph::CallSiteOrigin::Source);
 }
 
 #[test]
