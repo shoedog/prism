@@ -51,8 +51,7 @@ fn shims_started_together_with_an_orphan_daemon_share_one_daemon() {
 }
 
 /// Spec §9 test 9 through real shims: two shims whose environments ask for different output
-/// settings are served by one daemon, each in its own shape (the default path omits
-/// `structuredContent`; `always` keeps it).
+/// settings are served by one daemon, each in its own mode.
 #[test]
 fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon() {
     let setup = setup();
@@ -69,7 +68,6 @@ fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon
         without["result"].get("structuredContent").is_none(),
         "{without}"
     );
-    // Default bare requests render `agent_markdown` and keep `structuredContent` as carrier.
     let bare = default.request(CALLEES);
     assert!(
         bare["result"]["content"][0]["text"]
@@ -77,7 +75,13 @@ fn two_shims_with_different_output_settings_get_their_own_shapes_from_one_daemon
             .is_some_and(|text| text.starts_with("# Prism Evidence")),
         "{bare}"
     );
-    assert!(bare["result"]["structuredContent"].is_object(), "{bare}");
+    assert!(bare["result"].get("structuredContent").is_none(), "{bare}");
+    let bare_with = always.request(CALLEES);
+    assert!(
+        bare_with["result"]["structuredContent"].is_object(),
+        "{bare_with}"
+    );
+    assert_eq!(bare["result"]["content"], bare_with["result"]["content"]);
 }
 
 /// Spec §5 ("preserved, for the same indexed snapshot, the same connection settings and the same

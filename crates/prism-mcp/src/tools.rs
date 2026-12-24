@@ -19,7 +19,7 @@ use serde_json::json;
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.";
+pub(crate) const VIEW_NOTICE: &str = "Navigation tools default to Markdown. Use format=canonical_json for Evidence JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
@@ -144,11 +144,10 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
-    let view_basis = canonical.clone();
+    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
-        &view_basis,
+        &evidence,
         canonical,
         total,
         0,
@@ -178,11 +177,10 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
-    let view_basis = canonical.clone();
+    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
-        &view_basis,
+        &evidence,
         canonical,
         total,
         0,
@@ -216,11 +214,10 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         Err(error) => return query_error_result(error),
     };
     let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
-    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
-    let view_basis = canonical.clone();
+    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
-        &view_basis,
+        &evidence,
         canonical,
         total,
         total_edges,
@@ -241,11 +238,10 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         Err(error) => return error.into_result(),
     };
     let evidence = module_graph::module_deps(ctx.session, &input.file);
-    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
-    let view_basis = canonical.clone();
+    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
-        &view_basis,
+        &evidence,
         canonical,
         total,
         0,
@@ -269,11 +265,10 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
     };
     let evidence = module_graph::repo_map(ctx.session);
     let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
-    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
-    let view_basis = canonical.clone();
+    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
     shape_navigation_result_with_reserve(
         ctx.session,
-        &view_basis,
+        &evidence,
         canonical,
         total,
         total_edges,
@@ -298,14 +293,14 @@ fn seed_file(seed: &SeedInput) -> Option<String> {
     }
 }
 
-fn clip_flat(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
+pub(crate) fn clip_flat(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
     let total = evidence.items.len();
     let n = max_results.min(total);
     evidence.items.truncate(n);
     (evidence, total, n < total)
 }
 
-fn clip_graph(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
+pub(crate) fn clip_graph(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
     let total = evidence
         .graph
         .as_ref()
@@ -801,8 +796,7 @@ mod tests {
             json!("code_role_v1")
         );
         assert_eq!(agent.meta["prism/schema_version"], json!("0.2"));
-        assert!(agent.content_text.contains("## a.py (items="));
-        assert!(agent.content_text.contains(" files=1 exact="));
+        assert!(!agent.content_text.contains("## a.py (items="));
         assert!(agent.content_text.contains("code: production="));
         assert!(agent.content_text.contains("production="));
         assert!(agent.content_text.contains("code=production"));
@@ -1369,12 +1363,7 @@ mod tests {
 
     #[test]
     fn agent_view_structured_content_is_unaffected_by_slim_mode() {
-        // Regression guard for the leakage risk identified during design: `nav_callers`'s default
-        // verbosity is Concise, and agent-view composition (`clone_like`) reuses the pre-transform
-        // canonical result's `structured` field. If the slim transform were ever applied BEFORE the
-        // agent-view branch (instead of only on the early non-agent-view return), the agent view's
-        // structuredContent would leak the slim shape — which must never happen (codex-adjudicated:
-        // agent views stay unchanged regardless of PRISM_MCP_CONCISE_SHAPE).
+        // The internal Evidence used by the agent view keeps the full item shape.
         let s = test_support::session(&[(
             "a.py",
             "def target():\n    return 1\n\ndef caller():\n    return target()\n",
@@ -1495,7 +1484,9 @@ mod tests {
             "{}",
             clipped_map.content_text
         );
-        assert!(clipped_map.content_text.contains("truncated: true"));
+        assert!(clipped_map
+            .content_text
+            .contains("1 of 2 shown. Set max_results=2."));
     }
 
     #[test]
@@ -1538,12 +1529,13 @@ mod tests {
         );
         assert!(!out.is_error);
         assert!(
-            out.content_text.contains("items: 1 of 2\n"),
+            out.content_text.contains("items: 1 of 2 shown."),
             "{}",
             out.content_text
         );
         assert!(
-            out.content_text.contains("truncated: true\n"),
+            out.content_text
+                .contains("1 of 2 shown. Set max_results=2."),
             "{}",
             out.content_text
         );

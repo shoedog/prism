@@ -68,7 +68,7 @@ fn a_second_notice_replaces_the_first() {
 /// The example of the issue: `app.py` calls into `Freshness.py`, is edited after the index was
 /// built, and the default `nav_callees` call is made twice.
 #[test]
-fn stale_callees_keep_the_group_of_a_file_named_freshness() {
+fn stale_callees_keep_the_item_for_a_file_named_freshness() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
     write("Freshness.py", "def load():\n    return 1\n");
@@ -107,7 +107,6 @@ fn stale_callees_keep_the_group_of_a_file_named_freshness() {
     };
     let text = call();
     assert!(text.contains("items: 1 of 1"), "{text}");
-    assert!(text.contains("\n## Freshness.py (items=1"), "{text}");
     assert!(
         text.contains("- `Freshness.py:1-2` function load"),
         "{text}"

@@ -28,6 +28,7 @@ pub mod tools;
 pub mod tools_reasoning;
 pub mod tools_refresh;
 pub mod transport;
+mod view_fit;
 
 #[cfg(unix)]
 pub use daemon::{run_daemon, DaemonOptions, DEFAULT_IDLE_TTL_SECS, DEFAULT_MAX_CLIENTS};

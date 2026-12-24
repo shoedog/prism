@@ -13,7 +13,7 @@ use std::time::Duration;
 pub struct ConnectionSettings {
     /// Wire byte cap per tool result (`PRISM_MCP_MAX_RESULT_CHARS`).
     pub result_cap: usize,
-    /// Whether the default path carries `structuredContent` (`PRISM_MCP_STRUCTURED_CONTENT`).
+    /// Whether tool answers carry `structuredContent` (`PRISM_MCP_STRUCTURED_CONTENT`).
     pub structured_content: StructuredContentMode,
     /// Item shape of concise results (`PRISM_MCP_CONCISE_SHAPE`).
     pub concise_shape: ConciseShapeMode,

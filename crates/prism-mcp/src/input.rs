@@ -9,7 +9,7 @@ pub const HOPS_DEFAULT: usize = 1;
 pub const HOPS_MAX: usize = 5;
 pub const MAX_RESULTS_DEFAULT: usize = 50;
 pub const MAX_RESULTS_CAP: usize = 1000;
-pub const MAX_VIEW_BYTES_DEFAULT: usize = 12_000;
+pub const MAX_VIEW_BYTES_DEFAULT: usize = 32_000;
 pub const MAX_VIEW_BYTES_CAP: usize = 80_000;
 
 const DEFAULT_EDGES: [&str; 4] = ["Call", "Return", "DataFlow", "Contains"];

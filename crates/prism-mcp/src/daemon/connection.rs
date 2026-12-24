@@ -139,6 +139,7 @@ fn serve_client(
 /// Run one validated tool call: wait for the index within this connection's budget, then
 /// query it under the read lock, or refresh it under the write lock. The value returned is
 /// owned, so every lock taken here is released before the response is written.
+/// The admitted connection supplies the same output mode for fitting and serialization.
 fn run_tool_call(
     state: &Arc<DaemonState>,
     budget: &mut ConnectionBudget,

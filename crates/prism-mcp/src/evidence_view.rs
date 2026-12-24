@@ -1,10 +1,10 @@
 use super::input::{
     parse_callees, parse_callers, parse_module_deps, parse_nodes_at, EvidenceProfile, GroupPolicy,
-    SnippetPolicy, ViewFormat, ViewOptions,
+    SnippetPolicy, ViewFormat, ViewOptions, MAX_RESULTS_CAP, MAX_VIEW_BYTES_CAP,
 };
 use super::output::{
-    build_agent_carrier_with_count, shape_agent_carrier, shape_result, McpToolResult,
-    StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
+    build_agent_carrier_with_count, shape_agent_carrier, shape_result, terminal_over_cap_result,
+    McpToolResult, StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
 };
 use prism::navigation::code_context::{classify_file, CodeRole};
 use prism::navigation::render::clean_variable_path;
@@ -24,6 +24,9 @@ const MAX_NEXT_QUERIES: usize = 5;
 
 #[path = "evidence_view_fit.rs"]
 mod fit;
+#[path = "evidence_view_markdown.rs"]
+mod markdown;
+use markdown::render_markdown;
 
 #[derive(Debug, Clone)]
 pub enum NavigationViewKind {
@@ -60,6 +63,8 @@ struct EvidenceView {
     warnings: Vec<Warning>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     next_queries: Vec<NextQuery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_advice: Option<String>,
     meta: ViewMeta,
 }
 
@@ -67,7 +72,8 @@ struct EvidenceView {
 struct ViewSummary {
     visible_items: usize,
     total_items: usize,
-    canonical_items: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canonical_items: Option<usize>,
     truncated: bool,
     warnings: usize,
     visible_files: usize,
@@ -199,9 +205,6 @@ struct ViewMeta {
     snippets: &'static str,
     group_by: &'static str,
     clipped_to_fit: bool,
-    /// `max_view_bytes`, when the Markdown of a cut view is to name its limits.
-    #[serde(skip)]
-    limit_named: Option<usize>,
     indexing_policy: &'static str,
 }
 
@@ -269,15 +272,7 @@ pub(crate) fn shape_navigation_result_with_reserve(
         );
     }
 
-    let mut canonical_result =
-        shape_agent_carrier(&canonical, total, max_results_clipped, verbosity, cap, 0);
-    if canonical_result.is_error {
-        return canonical_result;
-    }
-
-    let budget = super::transport::payload_budget(cap);
-    let effective_max_view_bytes = view.max_view_bytes.saturating_sub(view_text_reserve);
-    let request = fit::ViewRequest {
+    fit::ViewRequest {
         session,
         full,
         canonical: &canonical,
@@ -288,75 +283,17 @@ pub(crate) fn shape_navigation_result_with_reserve(
         cap,
         view,
         kind: &kind,
-    };
-    let fit = fit::ViewFit::new(request, &canonical_result, effective_max_view_bytes, budget);
-    if let Some(result) = fit.best() {
-        return result;
+        mode: structured_content_mode,
+        view_text_reserve,
     }
-
-    let notice = bounded_notice(view.max_view_bytes);
-    if canonical_result.wire_len(StructuredContentMode::Always) + notice.len() > budget {
-        canonical_result = shape_agent_carrier(
-            &canonical,
-            total,
-            max_results_clipped,
-            verbosity,
-            cap,
-            notice.len(),
-        );
-        if canonical_result.is_error {
-            return canonical_result;
-        }
-    }
-    let mut fallback = canonical_result;
-    fallback.content_text = notice;
-    insert_view_meta(&mut fallback.meta, view, true);
-    fallback
-        .meta
-        .insert("prism/view_notice_only".into(), Value::Bool(true));
-    fallback
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compose_view_result(
-    session: &NavigationSession,
-    full: &Evidence,
-    mut canonical_result: McpToolResult,
-    view: ViewOptions,
-    kind: &NavigationViewKind,
-    item_limit: usize,
-    total: usize,
-    total_edges: usize,
-    max_results_clipped: bool,
-    canonical_items: usize,
-    clipped_to_fit: bool,
-) -> McpToolResult {
-    let evidence_view = build_view(
-        session,
-        full,
-        view,
-        kind,
-        item_limit,
-        total,
-        total_edges,
-        max_results_clipped,
-        canonical_items,
-        clipped_to_fit,
-    );
-    canonical_result.content_text = render_view(&evidence_view, view.format);
-    insert_view_meta(
-        &mut canonical_result.meta,
-        view,
-        clipped_to_fit || item_limit < view_count(full),
-    );
-    canonical_result
+    .shape()
 }
 
 /// The text of an agent view. `CanonicalJson` is no agent view and never gets here.
 fn render_view(view: &EvidenceView, format: ViewFormat) -> String {
     match format {
         ViewFormat::AgentJson => serde_json::to_string_pretty(view).unwrap_or_else(|_| "{}".into()),
-        ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view),
+        ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view, false),
     }
 }
 
@@ -379,7 +316,7 @@ fn build_view(
     total: usize,
     total_edges: usize,
     max_results_clipped: bool,
-    canonical_items: usize,
+    canonical_items: Option<usize>,
     clipped_to_fit: bool,
 ) -> EvidenceView {
     let policy = profile_policy(view.profile);
@@ -399,7 +336,7 @@ fn build_view(
         .as_ref()
         .map(|graph| code_counts_for_nodes(&graph.nodes))
         .unwrap_or_else(|| code_counts(&loose_items, &groups));
-    let truncated = full.truncated || max_results_clipped || item_limit < view_count(full);
+    let truncated = full.truncated || max_results_clipped || item_limit < total;
     EvidenceView {
         query: full.query.clone(),
         profile: view.profile.as_str().into(),
@@ -423,13 +360,13 @@ fn build_view(
         graph,
         warnings: full.warnings.clone(),
         next_queries: next_queries(full, item_limit, view, kind, truncated),
+        cut_advice: None,
         meta: ViewMeta {
             schema_version: VIEW_SCHEMA_VERSION,
             content_text_format: view.format.as_str(),
             snippets: view.snippets.as_str(),
             group_by: group_by.as_str(),
             clipped_to_fit,
-            limit_named: None,
             indexing_policy: VIEW_INDEXING_POLICY,
         },
     }
@@ -642,168 +579,6 @@ fn file_count_for_items(items: &[ViewItem]) -> usize {
         .map(|item| item.location.file.as_str())
         .collect::<BTreeSet<_>>()
         .len()
-}
-
-fn render_markdown(view: &EvidenceView) -> String {
-    let mut out = String::new();
-    out.push_str("# Prism Evidence\n");
-    out.push_str(&format!(
-        "query: `{}`\nprofile: `{}`\nitems: {} of {}\nfiles: {}\ntrust: exact={} name_only={} fallback={} unresolved={} heuristic={}\ncode: production={} test={}\n",
-        view.query,
-        view.profile,
-        view.summary.visible_items,
-        view.summary.total_items,
-        view.summary.visible_files,
-        view.summary.exact,
-        view.summary.name_only,
-        view.summary.fallback,
-        view.summary.unresolved,
-        view.summary.heuristic,
-        view.summary.production,
-        view.summary.test
-    ));
-    if view.summary.truncated {
-        out.push_str("truncated: true\n");
-    }
-    if let Some(max_view_bytes) = view.meta.limit_named {
-        out.push_str(&format!(
-            "clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n"
-        ));
-    }
-    if !view.warnings.is_empty() {
-        out.push_str("\n## Warnings\n");
-        for warning in &view.warnings {
-            out.push_str(&format!("- {}\n", warning.message));
-        }
-    }
-    if let Some(graph) = &view.graph {
-        out.push_str("\n## Graph\n");
-        out.push_str(&format!(
-            "nodes: {} of {}, edges: {} of {}\n",
-            graph.visible_nodes,
-            graph.total_nodes,
-            graph.edges_shown.len(),
-            graph.edges
-        ));
-        for node in &graph.nodes {
-            out.push_str(&format!(
-                "- `{}` {} code={}\n",
-                node.loc,
-                node.symbol.as_deref().unwrap_or(""),
-                node.code.role
-            ));
-        }
-        if !graph.edges_shown.is_empty() {
-            out.push_str("\n### Edges\n");
-            for edge in &graph.edges_shown {
-                let from_sym = edge
-                    .from_symbol
-                    .as_deref()
-                    .map(|sym| format!(" {sym}"))
-                    .unwrap_or_default();
-                let to_sym = edge
-                    .to_symbol
-                    .as_deref()
-                    .map(|sym| format!(" {sym}"))
-                    .unwrap_or_default();
-                out.push_str(&format!(
-                    "- `{}`{} -> `{}`{} ({})\n",
-                    edge.from_loc, from_sym, edge.to_loc, to_sym, edge.kind
-                ));
-            }
-        }
-    }
-    for group in &view.groups {
-        let trust = markdown_trust_counts(&group.trust);
-        let code = markdown_code_counts(&group.code);
-        let counts = join_non_empty([trust.as_str(), code.as_str()]);
-        if counts.is_empty() {
-            out.push_str(&format!(
-                "\n## {} (items={} files={})\n",
-                group.key, group.item_count, group.file_count
-            ));
-        } else {
-            out.push_str(&format!(
-                "\n## {} (items={} files={} {})\n",
-                group.key, group.item_count, group.file_count, counts
-            ));
-        }
-        for item in &group.items {
-            render_markdown_item(&mut out, item);
-        }
-    }
-    if !view.items.is_empty() {
-        out.push_str("\n## Items\n");
-        for item in &view.items {
-            render_markdown_item(&mut out, item);
-        }
-    }
-    if !view.next_queries.is_empty() {
-        out.push_str("\n## Next Queries\n");
-        for query in &view.next_queries {
-            out.push_str(&format!(
-                "- {} reason={} {}\n",
-                query.tool, query.reason, query.arguments
-            ));
-        }
-    }
-    out
-}
-
-fn markdown_trust_counts(counts: &TrustCounts) -> String {
-    let mut parts = Vec::new();
-    if counts.exact > 0 {
-        parts.push(format!("exact={}", counts.exact));
-    }
-    if counts.name_only > 0 {
-        parts.push(format!("name_only={}", counts.name_only));
-    }
-    if counts.fallback > 0 {
-        parts.push(format!("fallback={}", counts.fallback));
-    }
-    if counts.unresolved > 0 {
-        parts.push(format!("unresolved={}", counts.unresolved));
-    }
-    if counts.heuristic > 0 {
-        parts.push(format!("heuristic={}", counts.heuristic));
-    }
-    parts.join(" ")
-}
-
-fn markdown_code_counts(counts: &CodeCounts) -> String {
-    let mut parts = Vec::new();
-    if counts.production > 0 {
-        parts.push(format!("production={}", counts.production));
-    }
-    if counts.test > 0 {
-        parts.push(format!("test={}", counts.test));
-    }
-    parts.join(" ")
-}
-
-fn join_non_empty<const N: usize>(parts: [&str; N]) -> String {
-    parts
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn render_markdown_item(out: &mut String, item: &ViewItem) {
-    out.push_str(&format!(
-        "- `{}` {} score={:.2}; trust={}; code={}; {}\n",
-        item.loc,
-        item.symbol.as_deref().unwrap_or(""),
-        item.score,
-        item.trust,
-        item.code.role,
-        item.reason
-    ));
-    if let Some(snippet) = &item.snippet {
-        out.push_str("  ");
-        out.push_str(snippet);
-        out.push('\n');
-    }
 }
 
 fn snippet_for_item(
@@ -1567,35 +1342,6 @@ fn source_label(source: &Source) -> &'static str {
 
 /// The text of a view without room: the fullest of these messages that fits, never a part of one.
 /// Its bytes count against the result cap, so a long message would cost canonical items.
-fn bounded_notice(max_view_bytes: usize) -> String {
-    [
-        format!(
-            "Clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
-             see structuredContent."
-        ),
-        format!("max_view_bytes={max_view_bytes} or MCP result cap"),
-        "clipped".to_string(),
-    ]
-    .into_iter()
-    .find(|notice| notice.len() <= max_view_bytes)
-    .unwrap_or_default()
-}
-
-trait CloneMcpToolResult {
-    fn clone_like(&self) -> McpToolResult;
-}
-
-impl CloneMcpToolResult for McpToolResult {
-    fn clone_like(&self) -> McpToolResult {
-        McpToolResult {
-            content_text: self.content_text.clone(),
-            structured: self.structured.clone(),
-            is_error: self.is_error,
-            meta: self.meta.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

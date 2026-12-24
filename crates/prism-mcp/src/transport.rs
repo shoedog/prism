@@ -531,10 +531,7 @@ fn list_tools(registry: &ToolRegistry) -> Value {
     )
 }
 
-/// Test-only entry point that fixes the cap but not the S2/S3 env-gated modes (always
-/// `StructuredContentMode::Always` and `ConciseShapeMode::Legacy`, i.e. today's unconditional
-/// behavior) — existing `transport_tests.rs` callers inject a deterministic `cap` this way without
-/// touching either gate.
+/// Test-only entry point with an injected cap and explicit Always and Legacy modes.
 #[cfg(test)]
 fn call_tool_response_with_cap(
     obj: &Map<String, Value>,

@@ -12,14 +12,7 @@ pub struct ToolContext<'a> {
     /// legacy canonical shapes (the live env default is `slim` since 2026-07-03; the wire
     /// default is decided only by `ConnectionSettings::from_env` in `settings.rs`).
     pub concise_shape_mode: ConciseShapeMode,
-    /// F1 (controller-adjudicated): resolved ONCE per connection (`ConnectionSettings::from_env`
-    /// in `settings.rs`, beside `result_cap` and `concise_shape`) and threaded down so cap-fitting
-    /// sizing (`output::shape_result`, `evidence_view::shape_navigation_result`) can size against the mode that will ACTUALLY reach
-    /// the wire, instead of the frozen `StructuredContentMode::Always` that made the
-    /// `omit-default-path` item-retention win never materialize. Defaults to `Always` (via
-    /// `StructuredContentMode::default()`) in `for_test`, pinning the always-shape for the
-    /// existing call sites (the live env default is `omit-default-path` since 2026-07-03; the
-    /// wire default is decided only by `ConnectionSettings::from_env` in `settings.rs`).
+    /// The connection's mode for both result sizing and wire serialization.
     pub structured_content_mode: StructuredContentMode,
     /// Bytes reserved against `view.max_view_bytes` for post-handler stale freshness prose.
     pub(crate) view_text_reserve: usize,

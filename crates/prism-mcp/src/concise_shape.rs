@@ -53,12 +53,8 @@ pub fn resolve_concise_shape_mode_from(value: Option<&str>) -> ConciseShapeMode 
 /// Applies the S3 item-slimming transform to a FINAL (non-agent-view) canonical `McpToolResult`.
 /// No-op unless BOTH: `verbosity` is `Concise` AND `mode` is `Slim`.
 ///
-/// Call this ONLY at a true terminal default-path return point
-/// (`tools_reasoning::taint_reaches`'s return, `evidence_view::shape_navigation_result`'s early
-/// non-agent-view return) — NEVER on an intermediate `McpToolResult` that might still be cloned
-/// into an agent-view response (`evidence_view::clone_like`), or the slim shape would leak into
-/// agent views' only canonical-Evidence carrier (`structuredContent`), which must stay UNCHANGED
-/// always (codex-adjudicated).
+/// Apply only to the final canonical JSON result. Agent views retain full Evidence
+/// internally and include it on the wire when the connection requests a copy.
 pub fn apply_concise_shape(
     mut result: McpToolResult,
     verbosity: Verbosity,

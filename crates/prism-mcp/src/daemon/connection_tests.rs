@@ -99,6 +99,18 @@ fn two_clients_share_one_build() {
         "B was served from the build A's call started"
     );
 
+    let markdown_a = a.request(CALLEES);
+    let markdown_b = b.request(CALLEES);
+    assert_eq!(
+        markdown_a["result"]["structuredContent"]["query"],
+        RUN_CALLEES
+    );
+    assert!(markdown_b["result"].get("structuredContent").is_none());
+    assert_eq!(
+        markdown_a["result"]["content"],
+        markdown_b["result"]["content"]
+    );
+
     // A client that arrives after the build is served from it too.
     let (mut c, c_worker) = connect(&state, client_settings(600));
     c.handshake();

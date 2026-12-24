@@ -841,14 +841,11 @@ fn call_tool_at_cap(
     }
 }
 
-fn serialized_len(value: &serde_json::Value) -> usize {
+fn response_wire_bytes(value: &serde_json::Value) -> usize {
     serde_json::to_vec(value).unwrap().len()
 }
 
-/// Canonical Evidence/summary of a REAL-path (env-default) tools/call response. Under the live
-/// default (`omit-default-path`, since 2026-07-03) the default path omits `structuredContent`
-/// from the wire and `content[0].text` is the canonical carrier; agent views and explicit
-/// `always`-mode tests still read `structuredContent` directly.
+/// Read Evidence from a canonical JSON reply or its optional structured copy.
 fn evidence_of(result: &serde_json::Value) -> serde_json::Value {
     result
         .get("structuredContent")
@@ -1045,7 +1042,7 @@ fn initialize_result_carries_snapshot_and_view_instructions_once() {
         "instructions must state the snapshot notice: {instructions}"
     );
     assert!(
-        instructions.contains("Navigation tools default to format=agent_markdown"),
+        instructions.contains(crate::tools::VIEW_NOTICE),
         "instructions must state the view notice: {instructions}"
     );
     // Stated ONCE, not once per tool.
@@ -1129,29 +1126,56 @@ fn omit_default_path_wire_omits_structured_content_but_keeps_content_text_intact
 }
 
 #[test]
-fn omit_default_path_agent_view_keeps_structured_content() {
-    // S2: agent-format results are unaffected by the gate — structuredContent stays on the wire
-    // regardless of mode, since it is the only canonical-Evidence carrier once content_text has
-    // been rewritten into agent_json prose.
-    let (_dir, mut provider) = provider(&[
-        ("util.py", "def helper():\n    return 1\n"),
-        (
-            "main.py",
-            "from util import helper\n\ndef run():\n    return helper()\n",
-        ),
-    ]);
-    let response = call_tool_at_cap_with_mode(
-        &mut provider,
-        &ToolRegistry::nav_v1(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"agent_json","profile":"dependencies"}}}"#,
-        crate::output::MAX_RESULT_CHARS,
-        crate::output::StructuredContentMode::OmitDefaultPath,
+fn wire_modes_cover_each_format() {
+    use crate::output::StructuredContentMode::{Always, OmitDefaultPath};
+    let (_dir, mut provider) = provider(&[("a.py", "def f():\n    return 1\n")]);
+    for mode in [Always, OmitDefaultPath] {
+        for format in ["canonical_json", "agent_markdown", "agent_json"] {
+            let request = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"nav_nodes_at","arguments":{"file":"a.py","line":1,"format":format}
+            }});
+            let response = call_tool_at_cap_with_mode(
+                &mut provider,
+                &ToolRegistry::nav_v1(),
+                &request.to_string(),
+                crate::output::MAX_RESULT_CHARS,
+                mode,
+            );
+            let result = &response["result"];
+            assert_eq!(result["isError"], false);
+            assert_eq!(
+                result.get("structuredContent").is_some(),
+                mode == Always,
+                "{mode:?} {format}"
+            );
+            let text = result["content"][0]["text"].as_str().unwrap();
+            match format {
+                "canonical_json" => assert!(serde_json::from_str::<serde_json::Value>(text)
+                    .unwrap()["items"]
+                    .is_array()),
+                "agent_json" => assert!(serde_json::from_str::<serde_json::Value>(text).unwrap()
+                    ["summary"]
+                    .is_object()),
+                _ => assert!(text.starts_with("# Prism Evidence\n")),
+            }
+        }
+    }
+}
+
+#[test]
+fn wire_modes_cover_error_with_internal_structured_data() {
+    use crate::output::StructuredContentMode::{Always, OmitDefaultPath};
+    let mut result = super::build_failure_result("boom", None);
+    result.meta.insert(
+        crate::output::CONTENT_TEXT_FORMAT_META_KEY.into(),
+        json!("agent_markdown"),
     );
-    assert_eq!(response["result"]["isError"], false);
-    assert!(
-        response["result"].get("structuredContent").is_some(),
-        "agent view must keep structuredContent even under omit-default-path: {response}"
-    );
+    for mode in [Always, OmitDefaultPath] {
+        let wire = result.to_call_tool_result_value(mode);
+        assert_eq!(wire["isError"], true);
+        assert_eq!(wire.get("structuredContent").is_some(), mode == Always);
+    }
+    assert_eq!(result.structured.unwrap()["cause"], "boom");
 }
 
 #[test]
@@ -1263,11 +1287,7 @@ fn stale_index_metadata_warning_and_text_are_visible_after_edit() {
         result["_meta"]["prism/stale_index_paths"],
         serde_json::json!(["a.py"])
     );
-    assert!(evidence_of(&result)["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|warning| warning["kind"] == "StaleIndex"));
+    assert!(result.get("structuredContent").is_none());
     assert!(result["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -1285,24 +1305,30 @@ fn stale_agent_json_clipped_text_remains_bounded_notice() {
         "def target():\n    return 12345\n\ndef caller():\n    return target()\n",
     )
     .unwrap();
-    let o = run_provider(
-        &mut provider,
-        &ToolRegistry::nav_v1(),
-        vec![
-            INIT,
-            INITED,
+    use crate::output::StructuredContentMode::{Always, OmitDefaultPath};
+    for mode in [Always, OmitDefaultPath] {
+        let response = call_tool_at_cap_with_mode(
+            &mut provider,
+            &ToolRegistry::nav_v1(),
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_callers","arguments":{"seed":{"kind":"symbol","name":"target","file":"a.py"},"format":"agent_json","max_view_bytes":1}}}"#,
-        ],
-    );
-    let result = &o[1]["result"];
-    assert_eq!(result["_meta"]["prism/index_freshness"], "stale");
-    assert_eq!(result["_meta"]["prism/view_clipped"], true);
-    assert!(result["content"][0]["text"].as_str().unwrap().len() <= 1);
-    assert!(evidence_of(&result)["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|warning| warning["kind"] == "StaleIndex"));
+            crate::output::MAX_RESULT_CHARS,
+            mode,
+        );
+        let result = &response["result"];
+        assert_eq!(result["_meta"]["prism/index_freshness"], "stale");
+        assert_eq!(result["_meta"]["prism/view_notice_only"], true);
+        assert_eq!(result["_meta"]["prism/view_clipped"], true);
+        assert!(result["content"][0]["text"].as_str().unwrap().len() <= 1);
+        if mode == Always {
+            assert!(evidence_of(result)["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "StaleIndex"));
+        } else {
+            assert!(result.get("structuredContent").is_none());
+        }
+    }
 }
 
 #[test]
@@ -1372,9 +1398,9 @@ fn refresh_index_rebuilds_session_and_clears_stale_warning() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"refresh_index","arguments":{}}}"#,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
         ],
     );
 
@@ -1489,7 +1515,7 @@ fn auto_full_refresh_rebuilds_before_tool_and_clears_stale_warning() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
         ],
     );
 
@@ -1535,7 +1561,7 @@ fn auto_full_refresh_uses_new_repo_map_after_file_addition() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"b.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"b.py","line":1}}}"#,
         ],
     );
 
@@ -1578,7 +1604,7 @@ fn auto_full_refresh_uses_new_callers_after_edit() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"seed":{"kind":"symbol","name":"target","file":"a.py"},"depth":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"format":"canonical_json","seed":{"kind":"symbol","name":"target","file":"a.py"},"depth":1}}}"#,
         ],
     );
 
@@ -1613,7 +1639,7 @@ fn auto_incremental_refresh_uses_new_callers_after_edit() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"seed":{"kind":"symbol","name":"target","file":"a.py"},"depth":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"format":"canonical_json","seed":{"kind":"symbol","name":"target","file":"a.py"},"depth":1}}}"#,
         ],
     );
 
@@ -1659,7 +1685,7 @@ fn auto_incremental_refresh_recomputes_c_indirect_callers_after_assignment_edit(
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"seed":{"kind":"symbol","name":"new_handler","file":"setup.c"},"depth":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"format":"canonical_json","seed":{"kind":"symbol","name":"new_handler","file":"setup.c"},"depth":1}}}"#,
         ],
     );
 
@@ -1713,7 +1739,7 @@ fn auto_incremental_refresh_uses_unbounded_changed_file_set() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"seed":{"kind":"symbol","name":"target_7","file":"f7.py"},"depth":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_callers","arguments":{"format":"canonical_json","seed":{"kind":"symbol","name":"target_7","file":"f7.py"},"depth":1}}}"#,
         ],
     );
 
@@ -1833,7 +1859,7 @@ fn auto_full_refresh_failure_keeps_old_session_and_stale_warning() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
         ],
     );
 
@@ -1871,8 +1897,8 @@ fn auto_full_raced_stale_refresh_retries_on_next_request_and_clears_warning() {
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
         ],
     );
 
@@ -1912,8 +1938,8 @@ fn auto_incremental_raced_stale_refresh_retries_and_clears_via_no_semantic_chang
         vec![
             INIT,
             INITED,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"format":"canonical_json","file":"a.py","line":1}}}"#,
         ],
     );
 
@@ -2038,7 +2064,7 @@ fn auto_full_clean_under_floor_cap_preserves_refresh_metadata() {
         crate::output::MAX_RESULT_CHARS_FLOOR,
     );
 
-    assert!(serialized_len(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
+    assert!(response_wire_bytes(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
     let result = &response["result"];
     assert_eq!(result["_meta"]["prism/auto_refresh"], "refreshed");
     assert_eq!(result["_meta"]["prism/refresh_strategy"], "full");
@@ -2060,7 +2086,7 @@ fn auto_incremental_under_floor_cap_preserves_strategy_metadata() {
         crate::output::MAX_RESULT_CHARS_FLOOR,
     );
 
-    assert!(serialized_len(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
+    assert!(response_wire_bytes(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
     let result = &response["result"];
     assert_eq!(result["_meta"]["prism/auto_refresh"], "refreshed");
     assert_eq!(result["_meta"]["prism/refresh_strategy"], "incremental");
@@ -2085,7 +2111,7 @@ fn auto_full_raced_stale_under_floor_cap_preserves_warning_metadata() {
         crate::output::MAX_RESULT_CHARS_FLOOR,
     );
 
-    assert!(serialized_len(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
+    assert!(response_wire_bytes(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
     let result = &response["result"];
     assert_eq!(result["_meta"]["prism/auto_refresh"], "raced_stale");
     assert_eq!(result["_meta"]["prism/refresh_strategy"], "full");
@@ -2110,7 +2136,7 @@ fn auto_full_refresh_failure_under_floor_cap_preserves_warning_metadata() {
         crate::output::MAX_RESULT_CHARS_FLOOR,
     );
 
-    assert!(serialized_len(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
+    assert!(response_wire_bytes(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
     let result = &response["result"];
     assert_eq!(result["_meta"]["prism/auto_refresh"], "failed");
     assert_eq!(result["_meta"]["prism/index_freshness"], "stale");
@@ -2133,7 +2159,7 @@ fn warn_only_stale_under_floor_cap_preserves_warning_metadata() {
         crate::output::MAX_RESULT_CHARS_FLOOR,
     );
 
-    assert!(serialized_len(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
+    assert!(response_wire_bytes(&response) <= crate::output::MAX_RESULT_CHARS_FLOOR);
     let result = &response["result"];
     assert_eq!(result["_meta"]["prism/index_freshness"], "stale");
     assert!(evidence_of(&result)["warnings"]
