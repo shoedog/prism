@@ -3815,15 +3815,7 @@ impl CallGraph {
         >,
     ) {
         let (updates, asserted) = {
-            let facts = go::receiver_index::GoReceiverFacts {
-                return_types: &self.go_return_types,
-                package_vars: &self.go_package_vars,
-                field_types: &self.go_field_types,
-                field_targets,
-                names: self.go_type_names(),
-                declaration_kinds: &self.go_declaration_kind_index,
-                dot_import_files: &self.go_dot_import_files,
-            };
+            let facts = self.go_receiver_facts(field_targets);
             (
                 self.compute_go_receiver_updates(files, &facts, receiver_config),
                 self.go_asserted_operands(files, &facts, receiver_config),

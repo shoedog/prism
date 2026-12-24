@@ -101,6 +101,8 @@ pub(crate) struct GoSatisfierMemo<'a> {
     #[cfg(test)]
     reference: bool,
     #[cfg(test)]
+    observe_assembly_phases: bool,
+    #[cfg(test)]
     phase: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     requests: [std::sync::atomic::AtomicUsize; 3],
@@ -108,6 +110,14 @@ pub(crate) struct GoSatisfierMemo<'a> {
 
 impl<'a> GoSatisfierMemo<'a> {
     pub(crate) fn new(graph: &'a CallGraph) -> Self {
+        Self::with_phase_observation(graph, true)
+    }
+
+    pub(in crate::resolution) fn for_receiver_pass(graph: &'a CallGraph) -> Self {
+        Self::with_phase_observation(graph, false)
+    }
+
+    fn with_phase_observation(graph: &'a CallGraph, _observe_assembly_phases: bool) -> Self {
         Self {
             graph,
             entries: std::array::from_fn(|_| Mutex::new(BTreeMap::new())),
@@ -115,6 +125,8 @@ impl<'a> GoSatisfierMemo<'a> {
             computations: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             reference: reference_enabled(),
+            #[cfg(test)]
+            observe_assembly_phases: _observe_assembly_phases,
             #[cfg(test)]
             phase: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -294,6 +306,9 @@ fn observe_phases<T>(files: Vec<String>, f: impl FnOnce() -> T) -> (T, Vec<MemoO
 #[cfg(test)]
 impl Drop for GoSatisfierMemo<'_> {
     fn drop(&mut self) {
+        if !self.observe_assembly_phases {
+            return;
+        }
         PHASE_COUNTS.with(|slot| {
             if let Some(observation) = slot.borrow_mut().as_mut() {
                 if observation
