@@ -8,7 +8,7 @@ use tree_sitter::Node;
 
 #[path = "c_dispatch_table/syntax.rs"]
 mod syntax;
-use syntax::{callee, children, declarator, field, Targets};
+use syntax::{callee, children, declarator, field, Selection, Targets, Types};
 
 type Span = (usize, usize);
 type Member<'a> = (&'a str, &'a str);
@@ -30,7 +30,7 @@ struct Binding {
 pub(super) struct DispatchTables<'a> {
     invalidated: HashSet<usize>,
     tables: Vec<Targets<'a>>,
-    calls: HashMap<Span, (usize, Option<&'a str>)>,
+    calls: HashMap<Span, (usize, Option<Selection<'a>>)>,
 }
 
 struct Walk<'a, 'k> {
@@ -40,8 +40,9 @@ struct Walk<'a, 'k> {
     visible: HashMap<&'a str, Binding>,
     undo: Vec<(&'a str, Option<Binding>)>,
     members: HashMap<Member<'a>, Value>,
-    pending: Vec<(Span, Member<'a>, Value, Option<&'a str>)>,
+    pending: Vec<(Span, Member<'a>, Value, Option<Selection<'a>>)>,
     classes_with_clear_lookup: HashSet<&'a str>,
+    types: Types<'a>,
 }
 
 impl<'a> DispatchTables<'a> {
@@ -59,6 +60,7 @@ impl<'a> DispatchTables<'a> {
             members: HashMap::new(),
             pending: Vec::new(),
             classes_with_clear_lookup: HashSet::new(),
+            types: Types::new(parsed.language),
         };
         walk.visit(root, false, None, false);
         for (span, member, global, field) in walk.pending {
@@ -74,39 +76,23 @@ impl<'a> DispatchTables<'a> {
         walk.index
     }
 
-    fn record(&mut self, span: Span, value: Value, field: Option<&'a str>) {
+    fn record(&mut self, span: Span, value: Value, field: Option<Selection<'a>>) {
         if let Value::Table(id) = value {
             self.calls.insert(span, (id, field));
         }
     }
 
     pub(super) fn targets(&self, span: Span) -> impl Iterator<Item = &'a str> + '_ {
-        let (mut values, mut designated) = (&[][..], &[][..]);
-        if let Some(&(id, field)) = self
-            .calls
+        self.calls
             .get(&span)
             .filter(|(id, _)| !self.invalidated.contains(id))
-        {
-            let targets = &self.tables[id];
-            if let Some(field) = field {
-                values = &targets.positional;
-                designated = targets.fields.get(field).map_or(&[], Vec::as_slice);
-            } else {
-                values = &targets.all;
-            }
-        }
-        values.iter().chain(designated).copied()
+            .into_iter()
+            .flat_map(|&(id, field)| self.tables[id].for_call(field).iter().copied())
     }
 }
 
 impl<'a> Walk<'a, '_> {
-    fn visit(
-        &mut self,
-        node: Node<'a>,
-        local: bool,
-        mut owner: Option<&'a str>,
-        conditional: bool,
-    ) {
+    fn visit(&mut self, node: Node<'a>, local: bool, owner: Option<&'a str>, conditional: bool) {
         let kind = node.kind();
         let scope = matches!(
             kind,
@@ -118,6 +104,23 @@ impl<'a> Walk<'a, '_> {
                 | "while_statement"
                 | "catch_clause"
         );
+        let restore_types = (scope || kind == "field_declaration_list" && self.types.cpp())
+            .then(|| self.types.enter_scope());
+        self.visit_node(node, local, owner, conditional, scope);
+        if let Some(restore) = restore_types {
+            self.types.exit_scope(restore);
+        }
+    }
+
+    fn visit_node(
+        &mut self,
+        node: Node<'a>,
+        local: bool,
+        mut owner: Option<&'a str>,
+        conditional: bool,
+        scope: bool,
+    ) {
+        let kind = node.kind();
         let restore = self.undo.len();
         match kind {
             "ERROR"
@@ -133,16 +136,33 @@ impl<'a> Walk<'a, '_> {
             }
             "field_declaration_list" => {
                 let Some(class) = node.parent() else { return };
-                if self.parsed.language != crate::languages::Language::Cpp
-                    || local
-                    || owner.is_some()
-                {
+                if !self.types.cpp() {
+                    // C introduces member type tags in the surrounding scope.
+                    for ty in children(node).filter_map(|member| field(member, "type")) {
+                        self.visit(ty, local, owner, conditional);
+                    }
+                    return;
+                }
+                if local || owner.is_some() {
                     return;
                 }
                 owner = field(class, "name").map(|name| self.text(name));
                 if !conditional && !children(class).any(|n| n.kind() == "base_class_clause") {
                     self.classes_with_clear_lookup.extend(owner);
                 }
+            }
+            "struct_specifier" | "union_specifier" | "class_specifier" => {
+                self.types.record(self.parsed, node, conditional);
+            }
+            "type_definition" => {
+                if let Some(ty) = field(node, "type") {
+                    self.visit(ty, local, owner, conditional);
+                    self.types.typedef(self.parsed, node, ty, conditional);
+                    for child in children(node).filter(|&child| child != ty) {
+                        self.visit(child, local, owner, conditional);
+                    }
+                }
+                return;
             }
             "function_definition" => {
                 let Some(decl) = field(node, "declarator") else {
@@ -161,6 +181,9 @@ impl<'a> Walk<'a, '_> {
                 }
                 let restore = self.undo.len();
                 for param in params.into_iter().flat_map(children) {
+                    if let Some(ty) = field(param, "type") {
+                        self.visit(ty, true, owner, conditional);
+                    }
                     self.parameter(param);
                 }
                 if let Some(body) = field(node, "body") {
@@ -176,11 +199,13 @@ impl<'a> Walk<'a, '_> {
             "alias_declaration" => {
                 if let Some(name) = field(node, "name") {
                     self.bind(self.text(name), Value::Unknown, local);
+                    self.types.alias(self.parsed, node, name, conditional);
                 }
             }
             "using_declaration" => {
                 if let Some((_, name)) = children(node).find_map(|n| self.qualified(n)) {
                     self.bind(name, Value::Unknown, local);
+                    self.types.hide(name);
                 }
             }
             "catch_clause" => {
@@ -191,6 +216,7 @@ impl<'a> Walk<'a, '_> {
             "preproc_def" | "preproc_function_def" => {
                 if let Some(name) = field(node, "name") {
                     self.bind(self.text(name), Value::Unknown, local);
+                    self.types.hide(self.text(name));
                 }
             }
             "assignment_expression" if owner.is_none() => {
@@ -253,9 +279,9 @@ impl<'a> Walk<'a, '_> {
         }
     }
 
-    fn table(&mut self, initializer: Option<Node<'a>>, shape: &str) -> Value {
+    fn table(&mut self, initializer: Option<Node<'a>>, shape: &str, row: Option<usize>) -> Value {
         let Some(targets) = initializer.and_then(|node| {
-            Targets::read(node, shape, self.parsed, |name| {
+            Targets::read(node, shape, self.types.layout(row), self.parsed, |name| {
                 self.known.contains(name)
                     && self
                         .visible
@@ -278,7 +304,7 @@ impl<'a> Walk<'a, '_> {
             return;
         };
         let span = (call.start_byte(), call.end_byte());
-        let selected = selected.map(|n| self.text(n));
+        let selected = selected.map(|(n, indexed)| (self.text(n), indexed));
         if let Some(key) = self.qualified(base) {
             if !self.visible.get(key.0).is_some_and(|b| b.local) {
                 self.pending.push((span, key, Value::Unknown, selected));

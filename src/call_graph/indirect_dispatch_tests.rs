@@ -118,6 +118,96 @@ fn level2_c_table_values() {
 }
 
 #[test]
+fn level2_c_field_positions() {
+    check_rows(Language::C, &[
+        ("Redis-style typedef row",
+         "typedef struct { char *key; fn_t set, get, present; } Row; Row t[] = {{\"a\", h1, h2, h2}}; void run(int i) { t[i].set(1); t[i].get(1); t[i].present(1); }",
+         &[("t[i].set(1)", ONE), ("t[i].get(1)", TWO), ("t[i].present(1)", TWO)]),
+        ("tag, multiple declarators and comment",
+         "struct Row { int a, b; fn_t f, g; }; struct Row t[] = {{0, 0, /* selected */ h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("inline struct and named bit field",
+         "struct { unsigned mode:1; fn_t f, g; } t[] = {{1, h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("array with inner braces",
+         "struct Row { fn_t earlier[1]; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("overridden row and field initializers",
+         "struct Row { fn_t f; }; struct Row t[1] = {[0]={h2}, [0]={.f=h2, .f=h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("mix of positional, designated and resumed positional rows",
+         "struct Row { fn_t first, f, last; }; struct Row t[] = {{h2, h1, h2}, {.last=h2, .f=h1}, {.first=h1, h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", BOTH)]),
+        ("positional continuation after a designator",
+         "typedef struct { fn_t first, f, last; } Row; Row t[] = {{.first=h2, h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("a scoped tag shadows and then restores the outer tag",
+         "struct Row { fn_t f, g; }; void run(int i) { { struct Row { fn_t g, f; }; struct Row t[] = {{h2, h1}}; t[i].f(1); } struct Row t[] = {{h2, h1}}; t[i].f(1); }",
+         &[("t[i].f(1)", ONE), ("t[i].f(1)", TWO)]),
+        ("forward typedef follows its tag definition",
+         "typedef struct Row Row; struct Row { fn_t f, g; }; Row t[] = {{h1, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("a named aggregate before the field is explicitly braced",
+         "struct Ops { fn_t g; }; struct Row { struct Ops ops; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); t[i].ops.g(1); }",
+         &[("t[i].f(1)", ONE), ("t[i].ops.g(1)", NONE)]),
+    ]);
+}
+
+#[test]
+fn level2_c_refuses_uncertain_field_positions() {
+    check_rows(Language::C, &[
+        ("no same-file definition",
+         "External t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("designators alone do not need a same-file definition",
+         "External t[] = {{.g=h2, .f=h1}, {.g=h2, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("multiple definitions",
+         "struct Row { fn_t f, g; }; struct Row { fn_t g, f; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("a parse error in the struct",
+         "struct Row { fn_t g, f; int bad @; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("a preprocessor branch in the struct",
+         "struct Row {\n#ifdef EXTRA\n fn_t g;\n#endif\n fn_t f; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("anonymous struct before the selected field",
+         "struct Row { struct { fn_t g; }; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("anonymous union before the selected field",
+         "struct Row { union { fn_t g; int n; }; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("array without inner braces alongside a valid row",
+         "struct Row { fn_t earlier[1]; fn_t f; }; struct Row t[] = {{h1, h2}, {{h2}, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("nested struct without inner braces",
+         "struct Ops { fn_t g; }; struct Row { struct Ops ops; fn_t f; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("array without row braces",
+         "struct Row { fn_t g, f; }; struct Row t[] = {h2, {h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+    ]);
+}
+
+#[test]
+fn level2_cpp_field_positions() {
+    check_rows(Language::Cpp, &[
+        ("bare struct name",
+         "struct Row { fn_t g, f; }; Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("base subobject before the fields",
+         "struct Base { fn_t g; }; struct Row : Base { fn_t f; }; Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("same-spelled static member does not consume an initializer",
+         "struct Row { static fn_t s; fn_t g, f; }; Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("nearer struct hides an outer typedef",
+         "using Fn = void (*)(int); typedef struct { Fn f, g; } Row; void run(int i) { struct Row { Fn g, f; }; Row t[] = {{h2, h1}}; t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+    ]);
+}
+
+#[test]
 fn level2_binds_the_visible_declaration() {
     check_rows(Language::C, &[
         ("parameter shadows global",

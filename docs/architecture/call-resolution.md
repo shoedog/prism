@@ -371,7 +371,9 @@ parsed file once and keys the result by the source call's byte span.
   for a pointer to an array), and braced C++ array allocations. It reads nested lists and values
   selected by designators. A plain known function name, its address, or a cast of it contributes a
   target. Expressions such as calls, lambdas and conditionals contribute none. A field selection uses
-  matching designators in designated rows. Positional rows still contribute their function values.
+  matching designators and counts positional values in field order only when the declared row
+  type has one visible same-file struct definition and the initializer preserves the aggregate
+  boundaries. A positional value after a designator resumes at the next declared field.
 - A callee or declaration with a parse error contributes nothing. Macro replacement text is opaque.
   Conditional source depends on the grammar's tree, and a list recovered with errors contributes
   nothing. The index skips a parsed `#if 0` arm. Grammar ambiguities can also leave valid declarations
