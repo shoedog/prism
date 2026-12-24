@@ -173,7 +173,7 @@ class A {
     return 0;
     }
 }
-=== RED L11 continue to the outer of two stacked labels
+=== RED L11 continue to the inner of two stacked labels, the one that Java allows
 class A {
     static int run(String a) throws Exception {
     String cmd = "x";
@@ -181,7 +181,7 @@ class A {
         Runtime.getRuntime().exec(cmd); // @found
         for (String y : items()) {
             cmd = a; // @seed
-            continue outer;
+            continue inner;
         }
         cmd = "y";
     }
