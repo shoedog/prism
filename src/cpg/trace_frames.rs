@@ -518,7 +518,7 @@ impl WalkState for FramedState {
                     .go_return_gaps
                     .entry(root)
                     .or_default()
-                    .insert(GoReturnGap::new(call.clone(), GapKind::Walk));
+                    .insert(GoReturnGap::new(call.clone(), GapKind::WalkRetried));
             }
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());

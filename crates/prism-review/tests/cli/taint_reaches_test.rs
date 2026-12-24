@@ -119,6 +119,54 @@ fn go_return_frontier(repo: &std::path::Path, seed: &str, format: &str) -> Strin
 }
 
 #[test]
+fn go_multi_return_walk_warning_in_text_and_json() {
+    let source = GO_MULTI_RETURN.replace(
+        "exec.Command(cmd)",
+        "exec.Command(cmd)\n    other := i.M()\n    exec.Command(other)",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let expected = "Go: returns from 2 calls were left out because the selected analysis does not follow these returns, first at app.go:12 (M)";
+    let mut warnings = Vec::new();
+    for format in ["text", "json"] {
+        let out = crate::prism_bin()
+            .unwrap()
+            .env("PRISM_TAINT_WALK_PROOFS_REAL", "off")
+            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+            .arg(dir.path())
+            .args(["--source", "app.go:7", "--format", format])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let body = String::from_utf8(out.stdout).unwrap();
+        let messages: Vec<String> = if format == "json" {
+            let doc: serde_json::Value = serde_json::from_str(&body).unwrap();
+            doc["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|warning| warning["message"].as_str().unwrap().to_owned())
+                .collect()
+        } else {
+            body.lines()
+                .filter_map(|line| line.trim().strip_prefix("! SkippedPath: "))
+                .map(str::to_owned)
+                .collect()
+        };
+        warnings.push(messages);
+    }
+    assert_eq!(
+        warnings,
+        [vec![expected], vec![expected]],
+        "text and JSON warnings"
+    );
+}
+
+#[test]
 fn go_multi_return_skips_warnings_for_values_that_do_not_return() {
     let source = over_limit_go_source().replace(
         "return input",

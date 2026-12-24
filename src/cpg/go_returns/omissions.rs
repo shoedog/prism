@@ -28,7 +28,10 @@ pub(in crate::cpg) enum GapKind {
     TargetLimit(usize),
     Mixed(usize),
     Partial(String, PartialReason),
-    Walk,
+    WalkDisabled,
+    WalkRetried,
+    ReturnUnmatched,
+    CrossingLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -47,13 +50,16 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
     use std::collections::BTreeMap;
 
     // Deduplicate physical calls per reason across roots, stages and bypass walks.
-    let mut groups: [BTreeMap<&GoCall, &GapKind>; 4] = Default::default();
+    let mut groups: [BTreeMap<&GoCall, &GapKind>; 7] = Default::default();
     for gap in gaps {
         let index = match gap.kind {
             GapKind::TargetLimit(_) => 0,
             GapKind::Mixed(_) => 1,
             GapKind::Partial(..) => 2,
-            GapKind::Walk => 3,
+            GapKind::WalkDisabled => 3,
+            GapKind::WalkRetried => 4,
+            GapKind::ReturnUnmatched => 5,
+            GapKind::CrossingLimit => 6,
         };
         groups[index].entry(&gap.call).or_insert(&gap.kind);
     }
@@ -63,6 +69,9 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
         let calls = if n == 1 { "1 call".to_owned() } else { format!("{n} calls") };
         let (take, were) = if n == 1 { ("takes", "was") } else { ("take", "were") };
         let (file, line, name) = (&call.file, call.line, &call.name);
+        let skipped = |reason| format!(
+            "Go: returns from {calls} were left out because {reason}, first at {file}:{line} ({name})"
+        );
         Some(match kind {
             GapKind::TargetLimit(count) => format!(
                 "Go: {calls} {take} a result from one of more than {MAX_GO_INTERFACE_RETURN_TARGETS} possible methods and {were} not followed, first at {file}:{line} ({name}, {count} methods)"
@@ -74,7 +83,10 @@ pub(crate) fn omission_notes<'a>(gaps: impl IntoIterator<Item = &'a GoReturnGap>
                 "Go: at {calls} some of the possible methods return their value in a form that prism does not follow, first at {file}:{line} ({method}: {})",
                 reason.description()
             ),
-            GapKind::Walk => format!("Go: the returns of {calls} were left out"),
+            GapKind::WalkDisabled => skipped("the selected analysis does not follow these returns"),
+            GapKind::WalkRetried => skipped("Prism retried with a simpler analysis after finding conflicting paths"),
+            GapKind::ReturnUnmatched => skipped("Prism could not match the returned value to its call"),
+            GapKind::CrossingLimit => skipped("Prism reached its limit on steps between functions"),
         })
     }).collect()
 }

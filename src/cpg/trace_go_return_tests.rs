@@ -48,6 +48,18 @@ fn go_multi_return_bare_and_compound_keep_tuple_slot() {
 }
 
 #[test]
+fn go_multi_return_warning_when_the_return_cannot_be_matched() {
+    let case = go(TUPLE);
+    let root = case.def(TUPLE, "a :=", 0);
+    let trace = case.walk(true, false, &[root]);
+    assert_eq!(
+        trace.warnings,
+        ["Go: returns from 1 call were left out because Prism could not match the returned value to its call, first at a.go:14 (M)"]
+    );
+    assert!(case.walk(true, true, &[root]).warnings.is_empty());
+}
+
+#[test]
 fn go_multi_return_walk_does_not_resolve_a_site_again() {
     use crate::resolution::js_ts::anonymous::BINDING_CALLS;
 
@@ -79,6 +91,44 @@ func run(i I) string {
     return first + clean
 }
 "#;
+
+#[test]
+fn go_multi_return_warning_at_the_limit_between_functions() {
+    let source = r#"package p
+type I interface { M() string }
+type A struct{}
+type B struct{}
+func origin() string {
+    seed := "one"
+    return seed
+}
+func relay() string {
+    value := origin()
+    return value
+}
+func (A) M() string {
+    value := relay()
+    return value
+}
+func (B) M() string { return "safe" }
+func run(i I) {
+    result := i.M()
+    _ = result
+}
+"#;
+    let case = go(source);
+    let root = case.def(source, "seed :=", 0);
+    let result = case.def(source, "result :=", 0);
+    let trace = case.walk(true, true, &[root]);
+    assert!(trace.boundary.iter().any(|edge| edge.to == result
+        && edge.relation == RF
+        && edge.reason == LossReason::DepthCap));
+    assert!(!trace.frontier_by_root[&root].contains(&result));
+    assert_eq!(
+        trace.warnings,
+        ["Go: returns from 1 call were left out because Prism reached its limit on steps between functions, first at a.go:19 (M)"]
+    );
+}
 
 #[test]
 fn go_multi_return_pairs_with_entered_call_and_keeps_direct_flow() {
@@ -161,10 +211,10 @@ fn go_multi_return_replay_does_not_cross_into_clean_invocation() {
         .cuts
         .iter()
         .any(|cut| cut.to == clean && cut.reason == LossReason::ReturnNotEnteredSite));
-    assert!(trace
-        .warnings
-        .iter()
-        .any(|warning| warning == "Go: the returns of 2 calls were left out"));
+    assert_eq!(
+        trace.warnings,
+        ["Go: returns from 2 calls were left out because Prism retried with a simpler analysis after finding conflicting paths, first at a.go:9 (M)"]
+    );
 }
 
 #[test]

@@ -414,7 +414,14 @@ impl CodePropertyGraph {
                                     || ret == Some(super::trace_frames::Stacks::UNKNOWN))))
                     {
                         if let Some(call) = self.go_return_sites.result_call(next) {
-                            go_gaps.insert(GoReturnGap::new(call.clone(), GapKind::Walk));
+                            let reason = if vetoes.is_fallback() {
+                                GapKind::WalkRetried
+                            } else if !go_returns {
+                                GapKind::WalkDisabled
+                            } else {
+                                GapKind::ReturnUnmatched
+                            };
+                            go_gaps.insert(GoReturnGap::new(call.clone(), reason));
                         }
                         continue;
                     }
@@ -456,7 +463,8 @@ impl CodePropertyGraph {
                     if let Err(reason) = gate {
                         if rel == Relation::ReturnFlow && reason == LossReason::DepthCap {
                             if let Some(call) = self.go_return_sites.result_call(next) {
-                                go_gaps.insert(GoReturnGap::new(call.clone(), GapKind::Walk));
+                                go_gaps
+                                    .insert(GoReturnGap::new(call.clone(), GapKind::CrossingLimit));
                             }
                         }
                         let first = out.boundary.insert(BoundaryEdge {
