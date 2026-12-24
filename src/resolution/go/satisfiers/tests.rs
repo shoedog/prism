@@ -12,7 +12,7 @@ fn files() -> BTreeMap<String, ParsedFile> {
         ("p/local_test.go", "package p\ntype TestOnly struct{}\nfunc (TestOnly) M(x int) int { return x }\nfunc testUse(i I) { i.M(1) }\n".into()),
         ("p/external_test.go", "package p_test\ntype External struct{}\nfunc (External) M(x int) int { return x }\n".into()),
         ("p/broken.go", "package p\ntype Dup struct{}\nfunc (Dup) Z() {}\nfunc (Dup) Z() {}\n".into()),
-        ("p/uncertain.go", "//go:build (broken\n\npackage p\ntype Uncertain struct{}\nfunc (Uncertain) Z() {}\n".into()),
+        ("p/uncertain.go", "//go:build (broken\n\npackage p\ntype Uncertain struct{}\nfunc (Uncertain) Unrelated() {}\n".into()),
         ("p/tagged.go", "//go:build custom\n\npackage p\ntype Tagged interface { M(int) int }\n".into()),
         ("p/use_linux.go", "package p\nfunc linuxUse(i I) { a := i.M(1); b := i.M(a); sink(b) }\n".into()),
         ("p/use_windows.go", "package p\nfunc windowsUse(i I) { a := i.M(1); sink(a) }\n".into()),
@@ -274,7 +274,15 @@ fn resolved_edges_telemetry_and_call_stats_json_match_reference() {
         );
         assert_eq!(candidate.return_flow_stats, reference.return_flow_stats);
         assert_eq!(candidate.dfg_label_stats, reference.dfg_label_stats);
-        let actual = crate::navigation::queries::call_stats(&candidate.call_graph);
+        let (actual, stats_counts) = observe_phases(files.keys().cloned().collect(), || {
+            crate::navigation::queries::call_stats(&candidate.call_graph)
+        });
+        assert_eq!(stats_counts.len(), 1, "call-stats shares one memo");
+        assert_eq!(
+            stats_counts[0].computations,
+            memo.computations.load(Ordering::Relaxed)
+        );
+        assert!(stats_counts[0].requests[0] > stats_counts[0].computations);
         let expected =
             with_reference(|| crate::navigation::queries::call_stats(&reference.call_graph));
         assert_eq!(

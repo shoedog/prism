@@ -1,6 +1,7 @@
 //! `call_stats`: resolution-kind histogram and drop classification over a call graph.
 
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
+use crate::resolution::go::satisfiers::GoSatisfierMemo;
 use crate::resolution_identity::{resolve_type_path_to_type_scope, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -257,6 +258,7 @@ pub(crate) fn call_stats_with_go_import_trace(
     // bound exactly one Exact target; `kept_main`: it did not, and the site's records are
     // those of an unfollowed alias, i.e. main's).
     let mut js_alias_follow: BTreeMap<String, usize> = BTreeMap::new();
+    let go_satisfiers = GoSatisfierMemo::new(cg);
     for sites in cg.calls.values() {
         for site in sites {
             total += 1;
@@ -301,7 +303,7 @@ pub(crate) fn call_stats_with_go_import_trace(
                 }
                 _ => {}
             }
-            let out = cg.resolve_call_site_full(site);
+            let out = go_satisfiers.resolve_call_site_reported(site);
             match out.drop {
                 Some(DropReason::MultiOwnerCollision) => multi += 1,
                 Some(DropReason::ExternalReceiver) => external += 1,

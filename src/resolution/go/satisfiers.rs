@@ -1,4 +1,4 @@
-//! Immutable, assembly-owned Go satisfier memo. No graph-persistent derived state.
+//! Go satisfier memo scoped to a borrowed call graph.
 use crate::resolution::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -203,6 +203,11 @@ impl<'a> GoSatisfierMemo<'a> {
             .graph
             .resolve_call_site_candidates_with_go_memo(site, Some(self));
         self.graph.admit_and_filter_family(site, outcome)
+    }
+
+    /// The same reported grades as `CallGraph::resolve_call_site_full`.
+    pub(crate) fn resolve_call_site_reported(&self, site: &CallSite) -> ResolutionOutcome<'a> {
+        self.graph.report(site, self.resolve_call_site_full(site))
     }
 }
 
