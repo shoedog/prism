@@ -4,7 +4,7 @@
 //! pair from an outer def of the same spelling (a different variable). S keeps a pair only where
 //! the real value of the formal or result arrives through something prism does not connect, so
 //! the name coincidence is the only edge that carries it (owner precedent from #709: keep main's
-//! behaviour where the replacement path is not connected; the shapes are listed in CLAUDE.md):
+//! behaviour where the replacement path is not connected; the shapes are listed in docs/architecture/cpg-and-dfg.md):
 //!
 //! * a formal of a literal that is not a direct call argument (called in place, `go`/`defer`
 //!   included, or assigned, stored, returned, spread): the call's arguments, however indirect

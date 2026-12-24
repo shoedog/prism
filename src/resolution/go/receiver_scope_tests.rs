@@ -1,0 +1,461 @@
+//! The declaration a receiver name denotes at the call, over every form that declares a name
+//! in Go and every block that ends its scope (#1088, slice 1d). `tests/fixtures/go_receiver_scope`
+//! compiles, and its markers are go's own answers (go/types).
+
+use super::route_tests::edges;
+use super::tests::{load_graph, write_files};
+use std::path::Path;
+
+/// The marker's method by its receiver type.
+fn target(name: &str) -> &'static str {
+    match name {
+        "A" => "kit.go:7 exact",
+        "B" => "kit.go:11 exact",
+        "K" => "kit.go:15 exact",
+        "own" => "app/scope.go:11 exact",
+        "I" => "an implementer",
+        _ => panic!("unknown marker {name}"),
+    }
+}
+
+/// The marked calls whose edges are not the wanted ones.
+fn misses(root: &Path) -> (usize, Vec<String>) {
+    let cg = load_graph(root);
+    let text = std::fs::read_to_string(root.join("app/scope.go")).unwrap();
+    let mut sites: Vec<_> = cg.calls.values().flatten().collect();
+    sites.retain(|s| s.callee_name == "M" && s.caller.file == "app/scope.go");
+    let (mut marked, mut out) = (0, Vec::new());
+    for (line, source) in (1..).zip(text.lines()) {
+        let Some((code, marker)) = source.rsplit_once(" // ") else {
+            continue;
+        };
+        let Some((verb @ ("want" | "go"), name)) = marker.split_once(' ') else {
+            continue;
+        };
+        marked += 1;
+        let mut found: Vec<String> = Vec::new();
+        for site in sites.iter().filter(|s| s.line == line) {
+            found.extend(cg.resolve_call_site_full(site).resolved.iter().map(|r| {
+                let grade = format!("{:?}", r.confidence).to_lowercase();
+                format!("{}:{} {grade}", r.target.file, r.target.start_line)
+            }));
+        }
+        let exact: Vec<&String> = found.iter().filter(|e| e.ends_with(" exact")).collect();
+        let right = match verb {
+            "want" => found == [target(name)],
+            // The interface's own implementers are no wrong answer; one of them alone is.
+            _ if name == "I" => exact.len() != 1,
+            _ => exact.iter().all(|edge| *edge == target(name)),
+        };
+        if !right {
+            out.push(format!("{line}: {} // {marker}: {found:?}", code.trim()));
+        }
+    }
+    (marked, out)
+}
+
+#[test]
+fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
+    let (marked, misses) = misses(&root);
+    assert_eq!(marked, 95);
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+// ---- What a file that was not read in full proves. ----
+
+const KIT: &str = "package kit
+
+type A struct{}
+
+func (a A) M() {}
+
+type W struct{}
+
+func (w W) M() {}
+
+func Must() A { return A{} }
+";
+
+const BROKEN: &str = "\nfunc broken( {\n";
+
+fn found(files: &[(&str, &str)], call: &str) -> Vec<String> {
+    let temp = tempfile::tempdir().unwrap();
+    write_files(temp.path(), files);
+    edges(&load_graph(temp.path()), "app/app.go", call)
+}
+
+/// `kit` is a parameter, but no scope of a file with a syntax error is read: the qualifier is
+/// not proved to be the import, and the call on the right side gives no type.
+#[test]
+fn a_file_with_a_syntax_error_proves_no_import() {
+    for (module, path, dir) in PATHS {
+        let app = format!(
+            "package app
+
+import \"{path}\"
+
+type maker struct{{}}
+
+func (m maker) Must() kit.W {{ return kit.W{{}} }}
+
+func Shadowed(kit maker) {{
+	c := kit.Must()
+	c.M()
+}}
+{BROKEN}"
+        );
+        let go_mod = format!("module {module}\n\ngo 1.22\n");
+        let kit = format!("{dir}kit.go");
+        let files = [("go.mod", &*go_mod), (&*kit, KIT), ("app/app.go", &*app)];
+        let edges = found(&files, "c.M");
+        assert!(
+            !edges.iter().any(|e| e.ends_with(" exact")),
+            "{path}: {edges:?}"
+        );
+    }
+}
+
+/// Module line, import path and directory of `kit`: the last segment of the path is the package
+/// name, or a version.
+const PATHS: [(&str, &str, &str); 2] = [
+    ("example.test/r", "example.test/r/kit", "kit/"),
+    ("example.test/kit/v2", "example.test/kit/v2", ""),
+];
+
+/// A type name has no nearer `kit` (Go rejects it), so a syntax error elsewhere in the caller's
+/// file or in a file of the imported package does not hide the package.
+#[test]
+fn a_syntax_error_elsewhere_does_not_hide_the_package_of_a_type() {
+    let sibling = format!("package kit\n{BROKEN}");
+    for (module, path, dir) in PATHS {
+        let app = format!("package app\n\nimport \"{path}\"\n\nfunc P(a kit.A) {{ a.M() }}\n");
+        let go_mod = format!("module {module}\n\ngo 1.22\n");
+        let kit = format!("{dir}kit.go");
+        let other = format!("{dir}other.go");
+        let expected = [format!("{kit}:5 exact")];
+        let broken_app = format!("{app}{BROKEN}");
+        let caller = [
+            ("go.mod", &*go_mod),
+            (&*kit, KIT),
+            ("app/app.go", &*broken_app),
+        ];
+        assert_eq!(found(&caller, "a.M"), expected, "caller of {path}");
+        let member = [
+            ("go.mod", &*go_mod),
+            (&*kit, KIT),
+            (&*other, &*sibling),
+            ("app/app.go", &*app),
+        ];
+        assert_eq!(found(&member, "a.M"), expected, "member of {path}");
+    }
+}
+
+/// `kit.Pipe` has no readable result. The spelling `kit` leads to another directory than the
+/// import does, so it is no reason to look the local's name up.
+#[test]
+fn control_another_package_of_the_spelling_gives_the_local_no_type_by_its_name() {
+    let app = "package app
+
+import (
+	\"example.test/r/box\"
+	tool \"example.test/r/kit\"
+)
+
+var _ tool.Reader
+
+func Unread() {
+	reader, w := kit.Pipe()
+	_ = w
+	reader.Close()
+}
+";
+    let edges = found(
+        &[
+            ("go.mod", "module example.test/r\n\ngo 1.22\n"),
+            ("box/box.go", "package kit\n\ntype R struct{}\n\nfunc (r R) Close() {}\n\nfunc Pipe() (R, int) { return R{}, 0 }\n"),
+            ("kit/kit.go", "package kit\n\ntype Reader struct{}\n\nfunc (r Reader) Close() {}\n\nfunc Pipe() (Reader, int) { return Reader{}, 0 }\n"),
+            ("spelled/reader.go", "package spelled\n\ntype reader struct{}\n\nfunc (r reader) Close() {}\n"),
+            ("app/app.go", app),
+        ],
+        "reader.Close",
+    );
+    assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+}
+
+/// The call `b.next()` is read by no rule. For a local that is assigned again the lookup by the
+/// method's name stays, as on main.
+#[test]
+fn control_an_assigned_local_without_a_type_keeps_the_lookup_by_name() {
+    let app = "package app
+
+type box struct{}
+
+func (b box) next() box { return b }
+
+func (b box) Only() {}
+
+func P(b box) {
+	c := b.next()
+	c = c.next()
+	c.Only()
+}
+";
+    let go_mod = ("go.mod", "module example.test/r\n\ngo 1.22\n");
+    let edges = found(&[go_mod, ("app/app.go", app)], "c.Only");
+    assert_eq!(edges, ["app/app.go:7 nameonly"]);
+}
+
+/// `replace` leads the path to a directory whose own module line is another: the module graph
+/// knows it, the import index does not.
+#[test]
+fn a_replaced_module_is_the_directory_go_reads() {
+    let lib = "package lib\n\ntype T struct{}\n\nfunc (t T) M() {}\n";
+    let app = "package app\n\nimport \"example.test/lib\"\n\nfunc P(t lib.T) { t.M() }\n";
+    let mut files = vec![
+        (
+            "go.mod",
+            "module example.test/r\n\ngo 1.22\n\nrequire example.test/lib v1.0.0\n\nreplace example.test/lib => ./fork\n",
+        ),
+        ("fork/go.mod", "module example.test/libfork\n\ngo 1.22\n"),
+        ("fork/lib.go", lib),
+        ("app/app.go", app),
+    ];
+    assert_eq!(
+        found(&files, "t.M"),
+        ["fork/lib.go:5 exact"],
+        "the fork alone"
+    );
+    files.push(("orig/go.mod", "module example.test/lib\n\ngo 1.22\n"));
+    files.push(("orig/lib.go", lib));
+    assert_eq!(
+        found(&files, "t.M"),
+        ["fork/lib.go:5 exact"],
+        "beside the original"
+    );
+}
+
+// ---- The name of a local is no name of a type (#1157). ----
+
+const GO_MOD: (&str, &str) = ("go.mod", "module example.test/r\n\ngo 1.22\n");
+const TREE: (&str, &str) = (
+    "tree/tree.go",
+    "package tree
+
+type node struct{}
+
+func (n *node) Pos() int { return 1 }
+",
+);
+
+/// `node` has no type prism reads, and the repository has a type `node` with that method.
+#[test]
+fn a_local_is_not_the_type_of_its_name() {
+    let range = "for _, node := range items {\n\t\tnode.Pos()\n\t}";
+    let switch = "switch node := items[0].(type) {\n\tcase *Item:\n\t\tnode.Pos()\n\t}";
+    let generic = "node := &Box[int]{}\n\tnode.Pos()";
+    for (body, kept) in [(range, "Item"), (switch, "Item"), (generic, "Box")] {
+        let app = format!(
+            "package app
+
+type Item struct{{}}
+
+func (i *Item) Pos() int {{ return 2 }}
+
+type Box[T any] struct{{}}
+
+func (b *Box[T]) Size() int {{ return 3 }}
+
+func Walk(items []any) {{
+	{body}
+}}
+"
+        );
+        let edges = found(&[GO_MOD, TREE, ("app/app.go", &app)], "node.Pos");
+        assert!(
+            !edges.iter().any(|e| e.ends_with(" exact")),
+            "{kept} {body}: {edges:?}"
+        );
+    }
+}
+
+/// Two types have the method, so its name decides nothing. The type of the local's name is a
+/// guess where the call can name it.
+#[test]
+fn a_type_of_the_locals_name_is_a_guess_only_where_the_call_can_name_it() {
+    let caller = |import: &str, own: &str| {
+        format!(
+            "package app
+{import}
+type Item struct{{}}
+
+func (i *Item) Pos() int {{ return 2 }}
+{own}
+func Walk(items []any) {{
+	for _, node := range items {{
+		node.Pos()
+	}}
+}}
+"
+        )
+    };
+    let imported = caller(
+        "\nimport \"example.test/r/tree\"\n\nvar _ = tree.Root\n",
+        "",
+    );
+    let own = caller(
+        "",
+        "\ntype node struct{}\n\nfunc (n *node) Pos() int { return 3 }\n",
+    );
+    let hidden = caller("", "");
+    for (app, expected) in [
+        (&imported, vec!["tree/tree.go:5 nameonly"]),
+        (&own, vec!["app/app.go:9 nameonly"]),
+        (&hidden, vec!["app/app.go:5 nameonly"]),
+    ] {
+        let edges = found(&[GO_MOD, TREE, ("app/app.go", app)], "node.Pos");
+        assert_eq!(edges, expected, "{app}");
+    }
+}
+
+/// Without a type of the local's name the lookup by the method's name is still there, and it is
+/// there with one.
+#[test]
+fn an_untyped_local_keeps_the_lookup_by_the_methods_name() {
+    for name in ["it", "item"] {
+        let app = format!(
+            "package app
+
+type item struct{{}}
+
+func (i item) Only() {{}}
+
+func Walk(items []item) {{
+	for _, {name} := range items {{
+		{name}.Only()
+	}}
+}}
+"
+        );
+        let edges = found(&[GO_MOD, ("app/app.go", &app)], &format!("{name}.Only"));
+        assert_eq!(edges, ["app/app.go:5 nameonly"], "{name}");
+    }
+}
+
+/// `T.M(v)` is a method expression: `T` is the type itself.
+#[test]
+fn control_a_method_expression_keeps_its_type() {
+    let app = "package app
+
+type T struct{}
+
+func (t T) M() {}
+
+type U struct{}
+
+func (u U) M() {}
+
+func Use(t T) { T.M(t) }
+";
+    let edges = found(&[GO_MOD, ("app/app.go", app)], "T.M");
+    assert_eq!(edges, ["app/app.go:5 exact"]);
+}
+
+/// A variable of a function type spells `T` in its name and returns another type.
+#[test]
+fn the_name_of_a_variable_spells_no_constructor() {
+    let app = |decl: &str| {
+        format!(
+            "package app
+
+type T struct{{ in *T }}
+
+func (t *T) M() {{}}
+
+type B struct{{ in *B }}
+
+func (b *B) M() {{}}
+
+{decl}
+
+func Use() {{
+	y, _ := 0, 1
+	_ = y
+	z := NewT()
+	z.M()
+	z.in.M()
+}}
+"
+        )
+    };
+    let variable = app("var NewT = func() *B { return nil }");
+    let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.M");
+    assert!(edges.is_empty(), "{edges:?}");
+    let edges = found(&[GO_MOD, ("app/app.go", &variable)], "z.in.M");
+    assert!(edges.is_empty(), "{edges:?}");
+    // The result list is not read; the function's name says which type.
+    let function = app("func NewT() (t *T) { return nil }");
+    let edges = found(&[GO_MOD, ("app/app.go", &function)], "z.M");
+    assert_eq!(edges, ["app/app.go:5 exact"]);
+}
+
+// ---- A name in two signatures is one type only in one package. ----
+
+const FS: &str = "package fs
+
+type File interface{ Stat() }
+
+type FS interface{ Open(name string) (File, error) }
+
+type Own struct{}
+
+func (o Own) Open(name string) (File, error) { return nil, nil }
+
+func (o Own) Name() string { return \"\" }
+
+type Named interface{ Name() string }
+
+func Read(f FS, n Named) {
+	f.Open(\"\")
+	n.Name()
+}
+
+var _ = Own{}
+";
+
+/// `web.Dir.Open` returns `web.File`: it is no `fs.FS`. A generator of another package clause in
+/// the directory leaves the names of a signature without their import path.
+#[test]
+fn a_method_whose_result_is_another_type_of_the_name_is_no_implementer() {
+    let web = "package web
+
+type File interface{ Stat() }
+
+type Dir struct{}
+
+func (d Dir) Open(name string) (File, error) { return nil, nil }
+
+func (d Dir) Name() string { return \"\" }
+
+var _ = Dir{}
+";
+    let generator = "//go:build ignore\n\npackage main\n\nfunc main() {}\n";
+    let mut files = vec![
+        GO_MOD,
+        ("fs/fs.go", FS),
+        ("web/web.go", web),
+        ("fs/gen.go", generator),
+        ("web/gen.go", generator),
+    ];
+    let implementers = |files: &[(&str, &str)], call: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), files);
+        edges(&load_graph(temp.path()), "fs/fs.go", call)
+    };
+    assert_eq!(implementers(&files, "f.Open"), ["fs/fs.go:9 exact"]);
+    // No name of the signature is declared twice.
+    let named = ["fs/fs.go:11 exact", "web/web.go:9 exact"];
+    assert_eq!(implementers(&files, "n.Name"), named);
+    files.truncate(3);
+    assert_eq!(implementers(&files, "f.Open"), ["fs/fs.go:9 exact"]);
+}

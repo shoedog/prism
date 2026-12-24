@@ -1,0 +1,59 @@
+//! What a Go qualifier that is proved a local rules out in the ladder (#1088, #1157).
+
+use crate::call_graph::go::import_sites::GoSiteBinding;
+use crate::call_graph::{CallGraph, CallSite};
+use crate::resolution::{dir_of, ResolutionConfidence, ResolvedCallee};
+
+impl CallGraph {
+    /// `q` of `q.F(..)` is a local, so it is no import.
+    pub(in crate::resolution) fn go_is_local(&self, site: &CallSite) -> bool {
+        let binding = self.go_import_facts.site_binding(site);
+        matches!(binding, Some(GoSiteBinding::Local(..)))
+    }
+
+    /// `q` is a local other than the enclosing method's receiver, whatever its spelling.
+    pub(in crate::resolution) fn go_is_other_local(&self, site: &CallSite) -> bool {
+        let binding = self.go_import_facts.site_binding(site);
+        binding.is_some_and(GoSiteBinding::is_other_local)
+    }
+
+    /// Whether the rung of the method's own receiver answers for `q`. A local that hides the
+    /// receiver leaves it when it has a type of its own; without one the rung's answer stays,
+    /// as a guess (`NameOnly`).
+    pub(in crate::resolution) fn is_self_qualifier(&self, site: &CallSite, q: &str) -> bool {
+        let receiver = self.receiver_vars.get(&site.caller).map(String::as_str) == Some(q);
+        if !receiver && !matches!(q, "self" | "this" | "cls") {
+            return false;
+        }
+        !self.go_is_other_local(site) || (receiver && site.receiver_type.is_none())
+    }
+
+    /// What the lookup of `q` as the name of a type found. A local is no type: a method of the
+    /// caller's package or of one its file imports stays as a guess (`NameOnly`), because a
+    /// variable is often named after its type; any other is dropped.
+    pub(in crate::resolution) fn go_type_or_guess<'a>(
+        &self,
+        site: &CallSite,
+        mut found: Vec<ResolvedCallee<'a>>,
+    ) -> Option<Vec<ResolvedCallee<'a>>> {
+        if !self.go_is_local(site) {
+            return Some(found);
+        }
+        let file = &site.caller.file;
+        let facts = &self.go_import_facts;
+        found.retain(|callee| {
+            let dir = dir_of(&callee.target.file);
+            let imports = facts.files.get(file);
+            let mut paths = imports.into_iter().flat_map(|f| &f.specs);
+            dir == dir_of(file)
+                || paths.any(|spec| {
+                    let path = spec.path.as_deref();
+                    path.is_some_and(|p| facts.index.lookup(p).dirs.iter().any(|d| d == dir))
+                })
+        });
+        for callee in &mut found {
+            callee.confidence = ResolutionConfidence::NameOnly;
+        }
+        (!found.is_empty()).then_some(found)
+    }
+}

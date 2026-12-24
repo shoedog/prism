@@ -1,5 +1,5 @@
 use super::error::query_error_result;
-use super::evidence_view::{shape_navigation_result, NavigationViewKind};
+use super::evidence_view::{shape_navigation_result_with_reserve, NavigationViewKind};
 use super::input::{
     parse_callees, parse_callers, parse_ego, parse_module_deps, parse_nodes_at, parse_repo_map,
     parse_symbol_spans, SeedInput, Verbosity as InputVerbosity,
@@ -19,7 +19,7 @@ use serde_json::json;
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "Optional LLM views are opt-in: set format to agent_markdown or agent_json. Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.";
+pub(crate) const VIEW_NOTICE: &str = "Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
@@ -98,11 +98,13 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
     };
     let evidence = queries::nodes_at(ctx.session, &input.file, input.line);
     let total = evidence.items.len();
-    shape_navigation_result(
+    let view_basis = evidence.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
-        evidence.clone(),
+        &view_basis,
+        evidence,
         total,
+        0,
         false,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -110,6 +112,7 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         NavigationViewKind::NodesAt,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -141,12 +144,14 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
-    shape_navigation_result(
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -154,6 +159,7 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         NavigationViewKind::Callers,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -172,12 +178,14 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
             Ok(evidence) => evidence,
             Err(error) => return query_error_result(error),
         };
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
-    shape_navigation_result(
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -185,6 +193,7 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         view_kind,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -206,12 +215,15 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         Ok(evidence) => evidence,
         Err(error) => return query_error_result(error),
     };
-    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
-    shape_navigation_result(
+    let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
+    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
+    let view_basis = canonical.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        total_edges,
         max_results_clipped,
         Verbosity::Concise,
         ctx.cap,
@@ -219,6 +231,7 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         NavigationViewKind::EgoGraph,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -228,12 +241,14 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         Err(error) => return error.into_result(),
     };
     let evidence = module_graph::module_deps(ctx.session, &input.file);
-    let (canonical, total, max_results_clipped) = clip_flat(evidence.clone(), input.max_results);
-    shape_navigation_result(
+    let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
+    let view_basis = canonical.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        0,
         max_results_clipped,
         output_verbosity(input.verbosity),
         ctx.cap,
@@ -243,6 +258,7 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         },
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -252,12 +268,15 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         Err(error) => return error.into_result(),
     };
     let evidence = module_graph::repo_map(ctx.session);
-    let (canonical, total, max_results_clipped) = clip_graph(evidence.clone(), input.max_results);
-    shape_navigation_result(
+    let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
+    let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
+    let view_basis = canonical.clone();
+    shape_navigation_result_with_reserve(
         ctx.session,
-        &evidence,
+        &view_basis,
         canonical,
         total,
+        total_edges,
         max_results_clipped,
         Verbosity::Concise,
         ctx.cap,
@@ -265,6 +284,7 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         NavigationViewKind::RepoMap,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -534,9 +554,20 @@ mod tests {
     #[test]
     fn nodes_at_ok() {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
-        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+        let default_out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
             &json!({"file":"a.py","line":1}),
+        );
+        assert!(!default_out.is_error);
+        assert!(default_out.content_text.starts_with("# Prism Evidence"));
+        assert_eq!(
+            default_out.meta["prism/content_text_format"],
+            json!("agent_markdown")
+        );
+
+        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"a.py","line":1,"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -633,7 +664,7 @@ mod tests {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
         let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"file":"/etc/passwd","line":1}),
+            &json!({"file":"/etc/passwd","line":1,"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -656,7 +687,7 @@ mod tests {
         ]);
         let out = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"}}),
+            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"canonical_json"}),
         );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         assert!(v["items"]
@@ -701,7 +732,7 @@ mod tests {
         ]);
         let out = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"max_results":1}),
+            &json!({"max_results":1,"format":"canonical_json"}),
         );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         let n = v["graph"]["nodes"].as_array().unwrap().len();
@@ -725,7 +756,10 @@ mod tests {
         let out = (ToolRegistry::nav_v1()
             .get("nav_module_deps")
             .unwrap()
-            .handler)(&ToolContext::for_test(&s), &json!({"file":"main.py"}));
+            .handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"main.py","format":"canonical_json"}),
+        );
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
         let items = v["items"].as_array().unwrap();
         assert!(items.iter().any(|i| i["location"]["file"] == "util.py"));
@@ -1284,15 +1318,15 @@ mod tests {
 
     #[test]
     fn default_path_slim_mode_slims_default_concise_items() {
-        // S3: default verbosity is Concise (no `verbosity` argument), and the default-path
-        // (canonical_json) response is what `PRISM_MCP_CONCISE_SHAPE=slim` transforms.
+        // S3: default verbosity is Concise (no `verbosity` argument), and the canonical_json
+        // response is what `PRISM_MCP_CONCISE_SHAPE=slim` transforms.
         let s = test_support::session(&[(
             "a.py",
             "def target():\n    return 1\n\ndef caller():\n    return target()\n",
         )]);
         let out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
             &ctx_with_concise_shape(&s, crate::concise_shape::ConciseShapeMode::Slim),
-            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"}}),
+            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"format":"canonical_json"}),
         );
         assert!(!out.is_error);
         let v: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -1304,6 +1338,7 @@ mod tests {
             "location duplicating the symbol span must be dropped: {item}"
         );
         assert!(!item.as_object().unwrap().contains_key("snippet"));
+        assert!(!item["why"].as_array().unwrap().is_empty());
         // Structured (when present) mirrors the same slim projection.
         assert_eq!(out.structured.as_ref(), Some(&v));
     }
@@ -1317,7 +1352,7 @@ mod tests {
             "a.py",
             "def target():\n    return 1\n\ndef caller():\n    return target()\n",
         )]);
-        let args = json!({"seed":{"kind":"symbol","name":"target","file":"a.py"}});
+        let args = json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"format":"canonical_json"});
         let default_ctx_out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
             &ToolContext::for_test(&s),
             &args,
@@ -1371,9 +1406,19 @@ mod tests {
     #[test]
     fn view_controls_require_agent_format() {
         let s = test_support::session(&[("a.py", "def f():\n    return 1\n")]);
-        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+        let implicit_default = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
             &ToolContext::for_test(&s),
             &json!({"file":"a.py","line":1,"snippets":"line"}),
+        );
+        assert!(!implicit_default.is_error);
+        assert_eq!(
+            implicit_default.meta["prism/content_text_format"],
+            json!("agent_markdown")
+        );
+
+        let out = (ToolRegistry::nav_v1().get("nav_nodes_at").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"file":"a.py","line":1,"format":"canonical_json","snippets":"line"}),
         );
         assert!(out.is_error);
         assert!(out.content_text.contains("agent_markdown"));
@@ -1400,5 +1445,179 @@ mod tests {
             .unwrap()
             .description
             .contains("see server instructions"));
+    }
+
+    #[test]
+    fn default_ego_and_repo_map_render_graph_edges_and_respect_max_results() {
+        let s = test_support::session(&[
+            ("util.py", "def helper():\n    return 1\n"),
+            (
+                "main.py",
+                "import util\n\ndef run():\n    return util.helper()\n",
+            ),
+        ]);
+        let ego = (ToolRegistry::nav_v1().get("nav_ego_graph").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"run","file":"main.py"},"hops":1,"edges":["Call"]}),
+        );
+        assert!(!ego.is_error);
+        assert!(
+            ego.content_text.contains("### Edges\n"),
+            "{}",
+            ego.content_text
+        );
+        assert!(
+            ego.content_text.contains("->") && ego.content_text.contains("(Call)"),
+            "{}",
+            ego.content_text
+        );
+
+        let repo_map = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({}),
+        );
+        assert!(!repo_map.is_error);
+        assert!(
+            repo_map.content_text.contains("### Edges\n")
+                && repo_map.content_text.contains("(ModuleDep)"),
+            "{}",
+            repo_map.content_text
+        );
+
+        let clipped_map = (ToolRegistry::nav_v1().get("nav_repo_map").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"max_results":1}),
+        );
+        assert!(
+            clipped_map
+                .content_text
+                .contains("nodes: 1 of 2, edges: 0 of 1"),
+            "{}",
+            clipped_map.content_text
+        );
+        assert!(clipped_map.content_text.contains("truncated: true"));
+    }
+
+    #[test]
+    fn default_markdown_distinguishes_name_only_trust_and_prints_resolution_kind() {
+        let s = test_support::session(&[(
+            "app.py",
+            "class Worker:\n    def execute_job(self):\n        return 1\n\ndef dispatch(w):\n    return w.execute_job()\n",
+        )]);
+        let out = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"dispatch","file":"app.py"}}),
+        );
+        assert!(!out.is_error);
+        assert!(
+            out.content_text.contains("trust: exact=0 name_only=1"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("trust=name_only"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("(r6_single_owner)"),
+            "{}",
+            out.content_text
+        );
+    }
+
+    #[test]
+    fn default_markdown_respects_max_results_cap_on_flat_queries() {
+        let s = test_support::session(&[(
+            "a.py",
+            "def target():\n    return 1\n\ndef one():\n    return target()\n\ndef two():\n    return target()\n",
+        )]);
+        let out = (ToolRegistry::nav_v1().get("nav_callers").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({"seed":{"kind":"symbol","name":"target","file":"a.py"},"max_results":1,"group_by":"none"}),
+        );
+        assert!(!out.is_error);
+        assert!(
+            out.content_text.contains("items: 1 of 2\n"),
+            "{}",
+            out.content_text
+        );
+        assert!(
+            out.content_text.contains("truncated: true\n"),
+            "{}",
+            out.content_text
+        );
+        let bullet_count = out
+            .content_text
+            .lines()
+            .filter(|line| line.starts_with("- `a.py:"))
+            .count();
+        assert_eq!(bullet_count, 1, "{}", out.content_text);
+    }
+
+    #[test]
+    fn agent_markdown_serves_item_fitting_final_wire_budget_when_double_json_would_overflow() {
+        let pad = "x".repeat(40);
+        let mut util_src = String::new();
+        let mut main_src = String::from("import util\n\ndef run():\n");
+        for idx in 0..16 {
+            util_src.push_str(&format!(
+                "def helper_fn_{idx:02}():  # {pad}\n    return {idx}\n"
+            ));
+            main_src.push_str(&format!("    util.helper_fn_{idx:02}()\n"));
+        }
+        let s = test_support::session(&[("util.py", &util_src), ("main.py", &main_src)]);
+        let cap = 12_000;
+        let ctx = ToolContext::new(
+            &s,
+            cap,
+            crate::concise_shape::ConciseShapeMode::Legacy,
+            crate::output::StructuredContentMode::Always,
+        );
+
+        let canonical = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ctx,
+            &json!({
+                "seed": {"kind": "symbol", "name": "run", "file": "main.py"},
+                "format": "canonical_json",
+                "verbosity": "detailed"
+            }),
+        );
+        assert!(!canonical.is_error);
+        let canonical_items = canonical.structured.as_ref().unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert!(
+            canonical_items < 16,
+            "2x pretty+structured canonical JSON must clip below 16 items under 12 KB cap; got {canonical_items}"
+        );
+
+        let markdown = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ctx,
+            &json!({
+                "seed": {"kind": "symbol", "name": "run", "file": "main.py"},
+                "verbosity": "detailed",
+                "group_by": "none"
+            }),
+        );
+        assert!(!markdown.is_error, "{}", markdown.content_text);
+        let markdown_structured_items = markdown.structured.as_ref().unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(
+            markdown_structured_items, 16,
+            "agent_markdown carrier must not double-charge discarded pretty JSON"
+        );
+        assert!(
+            markdown.content_text.contains("items: 16 of 16\n"),
+            "{}",
+            markdown.content_text
+        );
+        assert!(
+            markdown.wire_len(crate::output::StructuredContentMode::Always)
+                <= crate::transport::payload_budget(cap)
+        );
     }
 }

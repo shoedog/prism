@@ -3842,9 +3842,7 @@ impl CallGraph {
                 package_vars: &self.go_package_vars,
                 field_types: &self.go_field_types,
                 field_targets,
-                package_basenames: &self.go_package_basenames,
-                imports: &self.imports,
-                go_file_profiles: &self.go_file_profiles,
+                names: self.go_type_names(),
                 declaration_kinds: &self.go_declaration_kind_index,
                 dot_import_files: &self.go_dot_import_files,
             };
@@ -4015,7 +4013,7 @@ impl CallGraph {
             .language
             .go_receiver_var(&fn_node)
             .map(|n| parsed.node_text(&n).to_string());
-        let file_imports = facts.imports.get(&caller.file);
+        let file_imports = facts.names.imports.get(&caller.file);
         for site in sites {
             let Some(qualifier) = site.qualifier.as_deref() else {
                 continue; // unqualified call -- nothing to retype.
@@ -4037,6 +4035,7 @@ impl CallGraph {
                 receiver_expr,
                 call_line: meta.line,
                 call_start_byte: meta.start_byte,
+                call_end_byte: meta.end_byte,
                 recv_var: recv_var.as_deref(),
                 file_imports,
                 caller_file: &caller.file,
@@ -4053,9 +4052,7 @@ impl CallGraph {
                     facts,
                 );
             evidence.merge(screen_evidence);
-            let same_scope_reuse = parsed
-                .go_same_scope_short_var_reuse_calls(&fn_node, qualifier, meta.start_byte)
-                .is_ok_and(|calls| !calls.is_empty());
+            let same_scope_reuse = ctx.reuses_unread_local(facts);
             if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
                 let direct = classification.recovered.as_ref().is_some_and(|recovered| {
                     matches!(

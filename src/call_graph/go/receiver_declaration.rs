@@ -1,0 +1,169 @@
+//! The type of a Go receiver name from the one declaration it denotes at the call (#1088).
+//!
+//! The lexical binder (`binding_at`) names the declaration; its byte is stored with the call's
+//! import facts. A declaration that writes no readable type gives none: another declaration of
+//! the same name is never asked.
+
+use super::import_sites::GoSiteBinding;
+use super::receiver_index::{GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin};
+use super::receiver_index_visibility::{
+    resolve_go_return_type_call, unique_visible_package_var_type,
+};
+use crate::resolution::go::owner_partition::GoPartitionEvidence;
+use crate::resolution::{
+    dir_of, owner_key, peel_type, resolve_go_receiver_owner_identity, ReceiverClassification,
+    ReceiverRecovery, RecoveredReceiver,
+};
+
+pub(super) type GoClassified = (
+    ReceiverClassification,
+    GoPartitionEvidence,
+    GoReceiverPrereqOrigin,
+);
+
+fn typed(
+    static_type: String,
+    owner_identity: Option<crate::resolution::GoOwnerIdentity>,
+    recovery: ReceiverRecovery,
+) -> ReceiverClassification {
+    ReceiverClassification {
+        recovered: Some(RecoveredReceiver {
+            static_type,
+            owner_identity,
+            recovery,
+            go_field_target: None,
+        }),
+        materialized: true,
+        proof_shadowed: false,
+    }
+}
+
+/// A type is there and could not be read: no later rung may guess it.
+fn unread() -> ReceiverClassification {
+    ReceiverClassification {
+        recovered: None,
+        materialized: true,
+        proof_shadowed: false,
+    }
+}
+
+/// `None`: the binder has no answer for this call (a file with a syntax error, a graph without
+/// import facts), so the caller falls back to the scan of the function.
+pub(super) fn classify_declared_receiver(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    var_local: bool,
+) -> Option<GoClassified> {
+    Some(
+        match facts.names.receiver_binding(ctx.caller_file, ctx.span())? {
+            GoSiteBinding::Local(_, Some(at)) => classify_local(ctx, facts, var_local, *at),
+            GoSiteBinding::Local(_, None) => GoClassified::default(),
+            _ => classify_package_var(ctx, facts, var_local).unwrap_or_default(),
+        },
+    )
+}
+
+fn classify_local(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    var_local: bool,
+    at: usize,
+) -> GoClassified {
+    let declared = ctx.parsed.go_declared_local(at);
+    let written = declared
+        .written
+        .filter(|(_, how)| var_local || *how != ReceiverRecovery::VarDecl)
+        .map(|(ty, how)| (owner_key(&peel_type(&ty)), how));
+    // No type: the rungs for an untyped receiver follow.
+    let open = |evidence| {
+        let none = ReceiverClassification::default();
+        (none, evidence, GoReceiverPrereqOrigin::CallerFile)
+    };
+    let mut evidence = GoPartitionEvidence::default();
+    if let Some(call) = &declared.call {
+        if facts.names.callee_is_local(call, ctx.caller_file) {
+            return open(evidence);
+        }
+        let selection =
+            resolve_go_return_type_call(call, ctx.caller_file, facts.return_types, facts.names);
+        evidence = selection.evidence;
+        if let Some(owner) = selection.value {
+            // `NewX()` names X by its spelling alone; the declared result decides.
+            let spelled = written.as_ref().and_then(|(ty, _)| {
+                resolve_go_receiver_owner_identity(ty, ctx.caller_file, facts.names)
+            });
+            if spelled.as_ref() != Some(&owner) {
+                return (
+                    typed(
+                        owner.name.clone(),
+                        Some(owner),
+                        ReceiverRecovery::ReturnTyped,
+                    ),
+                    evidence,
+                    GoReceiverPrereqOrigin::CarriedOwner,
+                );
+            }
+        } else if evidence.conflict || evidence.uncertain {
+            // A type is there and was not read. It closes the later rungs only for a name that
+            // is bound once, which is where they were closed before.
+            let (_, bindings) = ctx.parsed.receiver_type_in_fn(
+                &ctx.fn_node,
+                ctx.qualifier,
+                ctx.call_line,
+                ctx.call_start_byte,
+                var_local,
+            );
+            if bindings > 1 {
+                return open(evidence);
+            }
+            return (unread(), evidence, GoReceiverPrereqOrigin::CallerFile);
+        }
+    }
+    let Some((ty, how)) = written else {
+        return open(evidence);
+    };
+    // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
+    // owner: `CarriedOwner` without an owner is dropped and counted as such.
+    let call = declared.call.as_ref();
+    let origin = match call {
+        Some(call) if !facts.names.declares_function(&call.callee, ctx.caller_file) => {
+            GoReceiverPrereqOrigin::CarriedOwner
+        }
+        _ => GoReceiverPrereqOrigin::CallerFile,
+    };
+    (typed(ty, None, how), evidence, origin)
+}
+
+/// The package-level `var` of the name; `None` when the package declares none.
+pub(super) fn classify_package_var(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    var_local: bool,
+) -> Option<GoClassified> {
+    // The package-level form of the `var` recovery `var_local` gates in a function.
+    if !var_local {
+        return None;
+    }
+    let key = (
+        dir_of(ctx.caller_file).to_string(),
+        ctx.qualifier.to_string(),
+    );
+    let entries = facts.package_vars.get(&key)?;
+    let selection = unique_visible_package_var_type(ctx.caller_file, entries, facts.names);
+    Some(match selection.value {
+        None => (
+            unread(),
+            selection.evidence,
+            GoReceiverPrereqOrigin::CrossFileUncarried,
+        ),
+        Some(resolved) => (
+            typed(
+                owner_key(&peel_type(&resolved.raw_type)),
+                Some(resolved.owner),
+                ReceiverRecovery::VarDecl,
+            ),
+            selection.evidence,
+            GoReceiverPrereqOrigin::CarriedOwner,
+        ),
+    })
+}

@@ -8,6 +8,7 @@ mod defaults;
 pub(crate) use defaults::GoFileDefaults;
 
 use super::import_index::GoImportIndex;
+use super::type_switch::operand_declaration;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
 use crate::ast::go::qualifier_scope::{
     Descent, GoBinding, GoBindingKind, GoFileBindings, GoUnknownReason,
@@ -46,8 +47,10 @@ impl GoStoredSpec {
 /// The binding of a site's qualifier, as stored.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum GoSiteBinding {
-    /// A declaration nearer than the file block (named by kind): no import at this site.
-    Local(String),
+    /// A declaration nearer than the file block (named by kind): no import at this site. The
+    /// byte is the first one of the declaring name; the name of a type switch has the byte of
+    /// its operand's declaration, or none (`type_switch.rs`).
+    Local(String, Option<usize>),
     /// The explicit alias of spec `n`.
     Alias(usize),
     /// No nearer declaration and no alias: these readable default specs are the candidates.
@@ -70,6 +73,11 @@ pub(crate) struct GoFileImports {
     pub(crate) specs: Vec<GoStoredSpec>,
     /// `(start_byte, end_byte)` of a call site -> the binding of its qualifier.
     pub(crate) sites: BTreeMap<(usize, usize), GoSiteBinding>,
+    /// The same for the base `b` of `b.f.F(..)`: `Local`, or `Unresolved` for any other binding
+    /// that was read.
+    pub(crate) bases: BTreeMap<(usize, usize), GoSiteBinding>,
+    /// The call sites `F(..)` whose name `F` is a local.
+    pub(crate) local_callees: BTreeSet<(usize, usize)>,
     /// Computed from the specs and the index on first use.
     #[serde(skip)]
     defaults: defaults::GoDefaultsCell,
@@ -115,6 +123,13 @@ impl GoImportFacts {
     }
 }
 
+impl GoSiteBinding {
+    /// A local that is not the receiver of the enclosing method.
+    pub(crate) fn is_other_local(&self) -> bool {
+        matches!(self, Self::Local(kind, _) if kind != "receiver")
+    }
+}
+
 /// A bare Go identifier.
 pub(crate) fn is_bare_identifier(text: &str) -> bool {
     let mut chars = text.chars();
@@ -122,11 +137,20 @@ pub(crate) fn is_bare_identifier(text: &str) -> bool {
         && chars.all(|c| c == '_' || c.is_alphanumeric())
 }
 
-/// The byte of `q` in a `q.F(..)` site: the start of the selector's operand, found by the
+/// The first name of a field chain `b.f1.f2`; `None` for a chain with any other link.
+fn chain_base(operand: Node<'_>) -> Option<Node<'_>> {
+    let mut node = operand;
+    while node.kind() == "selector_expression" {
+        node = node.child_by_field_name("operand")?;
+    }
+    (node.kind() == "identifier").then_some(node)
+}
+
+/// The byte of `q` in a `q.F(..)`, `q.f.F(..)` or `q(..)` site: the start of the name, found by the
 /// call expression's syntax node, so comments between the operand and the dot are allowed.
 /// `path` holds the nodes at the site's first byte. `None` when the site's bytes are no call
-/// expression of the file or its operand is no bare identifier spelled `q` (a parenthesized
-/// callee, a chain).
+/// expression of the file or its first name is not `q` (a parenthesized callee, a chain with a
+/// call or an index).
 fn qualifier_byte(
     parsed: &ParsedFile,
     path: &[Node<'_>],
@@ -138,9 +162,11 @@ fn qualifier_byte(
             && node.start_byte() == site.start_byte
             && node.end_byte() == site.end_byte
     })?;
-    let operand = parsed.call_function_qualifier(call)?;
-    (operand.kind() == "identifier" && parsed.node_text(&operand) == q)
-        .then_some(operand.start_byte())
+    let base = chain_base(match site.qualifier {
+        Some(_) => parsed.call_function_qualifier(call)?,
+        None => parsed.call_function_node(call)?,
+    })?;
+    (parsed.node_text(&base) == q).then_some(base.start_byte())
 }
 
 /// Computes the per-file facts for every Go file of `files` and every source site of
@@ -183,7 +209,9 @@ pub(crate) fn compute_file_imports(
             if site.origin != CallSiteOrigin::Source {
                 continue;
             }
-            if let Some(q) = site.qualifier.as_deref().filter(|q| is_bare_identifier(q)) {
+            let name = site.qualifier.as_deref().unwrap_or(&site.callee_name);
+            let base = name.split('.').next().filter(|q| is_bare_identifier(q));
+            if let Some(q) = base {
                 by_file.entry(&caller.file).or_default().push((site, q));
             }
         }
@@ -195,9 +223,12 @@ pub(crate) fn compute_file_imports(
         sites.sort_by_key(|(site, _)| (site.start_byte, site.end_byte));
         let mut descent = Descent::new(parsed);
         let mut bindings = GoFileBindings::new(parsed);
+        // The operands of type switches lie before the calls that use the name.
+        let mut operands = Descent::new(parsed);
         for (site, q) in sites {
             let key = (site.start_byte, site.end_byte);
-            if file.sites.contains_key(&key) {
+            let seen = file.sites.contains_key(&key) || file.bases.contains_key(&key);
+            if seen || file.local_callees.contains(&key) {
                 continue;
             }
             // No scope lies between a call and its operand: the nodes at the call's first
@@ -206,8 +237,30 @@ pub(crate) fn compute_file_imports(
             let Some(byte) = qualifier_byte(parsed, nodes, site, q) else {
                 continue;
             };
-            let binding = stored_binding(bindings.binding(q, byte, nodes), &file.specs, q);
-            file.sites.insert(key, binding);
+            let mut binding = bindings.binding(q, byte, nodes);
+            if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
+                let (alias, clause) = (alias.start, nodes);
+                let at = operand_declaration(parsed, &mut bindings, &mut operands, clause, alias);
+                binding.decl = at.map(|at| at..at);
+            }
+            let binding = stored_binding(binding, &file.specs, q);
+            let local = matches!(binding, GoSiteBinding::Local(..));
+            match site.qualifier.as_deref() {
+                None if local => {
+                    file.local_callees.insert(key);
+                }
+                None => {}
+                Some(name) if name == q => {
+                    file.sites.insert(key, binding);
+                }
+                Some(_) if local => {
+                    file.bases.insert(key, binding);
+                }
+                Some(_) if !matches!(binding, GoSiteBinding::Unknown { .. }) => {
+                    file.bases.insert(key, GoSiteBinding::Unresolved);
+                }
+                Some(_) => {}
+            }
         }
     }
     out
@@ -239,7 +292,10 @@ fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSite
                 defaults,
             }
         }
-        local => GoSiteBinding::Local(local_kind(&local).to_string()),
+        local => {
+            let at = binding.decl.map(|decl| decl.start);
+            GoSiteBinding::Local(local_kind(&local).to_string(), at)
+        }
     }
 }
 

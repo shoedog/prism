@@ -1,6 +1,6 @@
 # mutgate: authoritative text gate and advisory scoped checks
 
-Before merge, run the tiered pre-merge gate described in `CLAUDE.md` ("Mutation
+Before merge, run the tiered pre-merge gate described in `AGENTS.md` ("Mutation
 gate"): an authoritative scoped run plus the lanes the PR adds by default (a lane
 the PR re-anchors onto code it moved needs no own run when `--since <merge-base>
 --scope fn --only <ids> --plan-only` selects every re-anchored id; a removal-only
@@ -147,7 +147,7 @@ not trace callers/dependencies and can omit effects of helper changes. Missing
 registered paths/anchors are selected even outside the diff and fail visibly.
 A green scoped run therefore does not cover dependency effects: when a change
 alters behaviour that other lanes' tests rely on, add those lanes, and use the
-full gate for cross-cutting changes (tiers in `CLAUDE.md`).
+full gate for cross-cutting changes (tiers in `AGENTS.md`).
 
 ## Workspace packages
 

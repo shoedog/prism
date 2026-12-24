@@ -24,8 +24,8 @@
     ],
     "GRW-err-ok": [
       "src/ast/go_receiver_walk/collect.rs",
-      "return Err(());",
-      "return Ok(String::new());",
+      "p.go_call_rhs(right).ok_or(())",
+      "Ok(p.go_call_rhs(right).unwrap_or(GoCallRhs { callee: String::new(), span: (0, 0) }))",
       "ast::go_receiver_walk::tests::semantic_boundaries"
     ],
     "GRW-new-name": [

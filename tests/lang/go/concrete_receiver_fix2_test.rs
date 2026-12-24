@@ -93,45 +93,38 @@ fn rebinding_fixture() -> CallGraph {
     ])
 }
 
+/// The inner `x` is another variable. Its own declaration gives it a type or gives none; the type
+/// of the outer `x` is never taken.
 #[test]
-fn ownerless_value_rebindings_drop_at_terminal_owner_predicate() {
+fn a_rebound_receiver_has_the_type_of_its_own_declaration() {
     let cg = rebinding_fixture();
+    let call = site(&cg, "shortRebind", "M");
+    assert!(!call.receiver_local_type_shadowed, "{call:?}");
+    assert_eq!(call.receiver_type.as_deref(), Some("q.Narrow"), "{call:?}");
+    let outcome = cg.resolve_call_site_full(call);
+    let narrow = outcome.resolved.iter().map(|edge| edge.target.start_line);
+    assert_eq!(narrow.collect::<Vec<_>>(), [5], "{outcome:?}");
+    assert_eq!(manifest_route(&cg, "app/use.go", 18), "concrete_direct");
+
     for (caller, line) in [
         ("typeSwitchConcrete", 6),
-        ("shortRebind", 18),
+        ("typeSwitchInterface", 12),
         ("rangeRebind", 23),
     ] {
         let call = site(&cg, caller, "M");
-        assert!(call.receiver_local_type_shadowed, "{caller}: {call:?}");
+        assert!(!call.receiver_local_type_shadowed, "{caller}: {call:?}");
+        assert_eq!(call.receiver_type, None, "{caller}: {call:?}");
         assert!(call.receiver_owner_identity.is_none(), "{caller}: {call:?}");
         let outcome = cg.resolve_call_site_full(call);
         assert!(outcome.resolved.is_empty(), "{caller}: {outcome:?}");
-        assert_eq!(outcome.drop, Some(DropReason::ExternalReceiver));
+        assert_eq!(outcome.drop, Some(DropReason::MultiOwnerCollision));
         assert_eq!(outcome.telemetry.go_concrete_receiver_direct, 0);
+        assert_eq!(
+            outcome.telemetry.go_unproven_receiver_bare_fallback_sites,
+            0
+        );
         assert!(!manifest_has_site(&cg, "app/use.go", line));
     }
-}
-
-#[test]
-fn ownerless_type_switch_interface_rebinding_does_not_use_legacy_r3() {
-    let cg = rebinding_fixture();
-    let call = site(&cg, "typeSwitchInterface", "M");
-    assert!(call.receiver_local_type_shadowed, "{call:?}");
-    assert!(call.receiver_owner_identity.is_none(), "{call:?}");
-    let outcome = cg.resolve_call_site_full(call);
-
-    assert_eq!(
-        outcome.telemetry.go_unproven_receiver_bare_fallback_sites,
-        0
-    );
-    assert_eq!(outcome.telemetry.go_unproven_receiver_bare_fallback_hits, 0);
-    assert_eq!(
-        outcome.telemetry.go_unproven_receiver_bare_fallback_edges,
-        0
-    );
-    assert!(outcome.resolved.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.drop, Some(DropReason::ExternalReceiver));
-    assert!(!manifest_has_site(&cg, "app/use.go", 12));
 }
 
 #[test]

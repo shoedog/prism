@@ -204,6 +204,9 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
     algorithm_params.taint_context = cli.taint_context.options();
 
     let inputs = prism::api::load_review_inputs(&review_options, &diff_text)?;
+    if cli.format == "text" && inputs.files.is_empty() {
+        eprintln!("Note: diff contains no changed lines in supported files.");
+    }
     let built = prism::api::build_context(&inputs, &review_options)?;
 
     // --format callers: emit raw call graph without running any algorithm.

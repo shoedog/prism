@@ -2,13 +2,18 @@ use super::input::{
     parse_callees, parse_callers, parse_module_deps, parse_nodes_at, EvidenceProfile, GroupPolicy,
     SnippetPolicy, ViewFormat, ViewOptions,
 };
-use super::output::{shape_result, McpToolResult, StructuredContentMode, Verbosity};
+use super::output::{
+    build_agent_carrier_with_count, shape_agent_carrier, shape_result, McpToolResult,
+    StructuredContentMode, Verbosity,
+};
 use prism::navigation::code_context::{classify_file, CodeRole};
+use prism::navigation::render::clean_variable_path;
 use prism::navigation::types::{
     Evidence, EvidenceItem, GraphNode, Location, Reason, ReasoningReason, Source, SymbolRef,
     Warning,
 };
 use prism::navigation::NavigationSession;
+use prism::resolution::ResolutionConfidence;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +69,7 @@ struct ViewSummary {
     warnings: usize,
     visible_files: usize,
     exact: usize,
+    name_only: usize,
     fallback: usize,
     unresolved: usize,
     heuristic: usize,
@@ -136,6 +142,21 @@ struct ViewGraph {
     total_nodes: usize,
     edges: usize,
     nodes: Vec<ViewNode>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    edges_shown: Vec<ViewEdge>,
+}
+
+#[derive(Debug, Serialize)]
+struct ViewEdge {
+    from: usize,
+    to: usize,
+    from_loc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_symbol: Option<String>,
+    to_loc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to_symbol: Option<String>,
+    kind: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -184,6 +205,7 @@ pub fn shape_navigation_result(
     full: &Evidence,
     canonical: Evidence,
     total: usize,
+    total_edges: usize,
     max_results_clipped: bool,
     verbosity: Verbosity,
     cap: usize,
@@ -192,32 +214,48 @@ pub fn shape_navigation_result(
     concise_shape_mode: super::concise_shape::ConciseShapeMode,
     structured_content_mode: StructuredContentMode,
 ) -> McpToolResult {
-    // F1 (controller-adjudicated): size the canonical cap-fit against whichever mode this
-    // PARTICULAR `canonical_result` will actually reach the wire as. An agent-view request keeps
-    // `canonical_result` only as the BASIS for `structuredContent` — which agent views always emit
-    // regardless of the live env setting (their only canonical-Evidence carrier once `content_text`
-    // is rewritten into prose) — so its sizing must stay `Always`. The non-agent-view branch below
-    // returns `canonical_result` (after Concise slimming) AS the final default-path response, so
-    // that sizing must use the RESOLVED mode or the omit-default-path item-retention win never
-    // materializes.
-    let canonical_sizing_mode = if view.agent_requested() {
-        StructuredContentMode::Always
-    } else {
-        structured_content_mode
-    };
-    let canonical_result = shape_result(
+    shape_navigation_result_with_reserve(
+        session,
+        full,
         canonical,
         total,
+        total_edges,
         max_results_clipped,
         verbosity,
         cap,
-        canonical_sizing_mode,
-    );
-    if !view.agent_requested() || canonical_result.is_error {
-        // S3: apply the Concise item-slimming transform ONLY here, on the copy that becomes the
-        // FINAL default-path response — never on `canonical_result` itself before this branch,
-        // since the agent-view path below clones it (`clone_like`) into structuredContent, which
-        // must stay the full canonical shape regardless of `PRISM_MCP_CONCISE_SHAPE`.
+        view,
+        kind,
+        concise_shape_mode,
+        structured_content_mode,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_navigation_result_with_reserve(
+    session: &NavigationSession,
+    full: &Evidence,
+    canonical: Evidence,
+    total: usize,
+    total_edges: usize,
+    max_results_clipped: bool,
+    verbosity: Verbosity,
+    cap: usize,
+    view: ViewOptions,
+    kind: NavigationViewKind,
+    concise_shape_mode: super::concise_shape::ConciseShapeMode,
+    structured_content_mode: StructuredContentMode,
+    view_text_reserve: usize,
+) -> McpToolResult {
+    if !view.agent_requested() {
+        let canonical_result = shape_result(
+            canonical,
+            total,
+            max_results_clipped,
+            verbosity,
+            cap,
+            structured_content_mode,
+        );
         return super::concise_shape::apply_concise_shape(
             canonical_result,
             verbosity,
@@ -225,32 +263,87 @@ pub fn shape_navigation_result(
         );
     }
 
+    let mut canonical_result =
+        shape_agent_carrier(&canonical, total, max_results_clipped, verbosity, cap, 0);
+    if canonical_result.is_error {
+        return canonical_result;
+    }
+
     let budget = super::transport::payload_budget(cap);
-    let full_count = view_count(full);
-    let canonical_items = structured_count(&canonical_result);
-    let mut best = None;
-    let mut lo = 0usize;
-    let mut hi = full_count;
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let candidate = compose_view_result(
+    let effective_max_view_bytes = view.max_view_bytes.saturating_sub(view_text_reserve);
+    let max_items = view_count(full);
+    let full_carrier_items = structured_count(&canonical_result);
+    let compose_for = |mid: usize, carrier_count: usize| -> McpToolResult {
+        let carrier = if carrier_count == full_carrier_items {
+            canonical_result.clone_like()
+        } else {
+            build_agent_carrier_with_count(
+                &canonical,
+                carrier_count,
+                total,
+                max_results_clipped,
+                verbosity,
+                cap,
+            )
+        };
+        compose_view_result(
             session,
             full,
-            canonical_result.clone_like(),
+            carrier,
             view,
             &kind,
             mid,
             total,
-            canonical_items,
-            mid < full_count,
-        );
-        // F1: agent-view results always keep `structuredContent` on the wire regardless of
-        // `StructuredContentMode` (it's their only canonical-Evidence carrier once `content_text` is
-        // rewritten into prose — see `McpToolResult::emit_structured_content_on_wire`), so sizing
-        // with `Always` here is not merely conservative but exactly the real wire shape.
-        if candidate.content_text.len() <= view.max_view_bytes
-            && candidate.wire_len(StructuredContentMode::Always) <= budget
-        {
+            total_edges,
+            max_results_clipped,
+            carrier_count,
+            mid < max_items,
+        )
+    };
+    let fits = |res: &McpToolResult| -> bool {
+        res.content_text.len() <= effective_max_view_bytes
+            && res.wire_len(StructuredContentMode::Always) <= budget
+    };
+    let try_mid = |mid: usize| -> Option<McpToolResult> {
+        if mid > full_carrier_items {
+            return None;
+        }
+        let with_full_carrier = compose_for(mid, full_carrier_items);
+        if with_full_carrier.content_text.len() > effective_max_view_bytes {
+            return None;
+        }
+        if fits(&with_full_carrier) {
+            return Some(with_full_carrier);
+        }
+        // `structuredContent` at `full_carrier_items` pushed the composed JSON-escaped wire frame
+        // past `budget`; test `carrier_count = mid` directly on the real composed frame, and if it
+        // fits, binary-search the largest `carrier_count` in `mid..full_carrier_items`.
+        let min_carrier = compose_for(mid, mid);
+        if !fits(&min_carrier) {
+            return None;
+        }
+        let mut best_carrier = min_carrier;
+        let mut c_lo = mid + 1;
+        let mut c_hi = full_carrier_items.saturating_sub(1);
+        while c_lo <= c_hi {
+            let c_mid = c_lo + (c_hi - c_lo) / 2;
+            let candidate = compose_for(mid, c_mid);
+            if fits(&candidate) {
+                best_carrier = candidate;
+                c_lo = c_mid + 1;
+            } else {
+                c_hi = c_mid - 1;
+            }
+        }
+        Some(best_carrier)
+    };
+
+    let mut best = None;
+    let mut lo = 0usize;
+    let mut hi = max_items;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        if let Some(candidate) = try_mid(mid) {
             best = Some(candidate);
             lo = mid + 1;
         } else if mid == 0 {
@@ -259,13 +352,26 @@ pub fn shape_navigation_result(
             hi = mid - 1;
         }
     }
-
     if let Some(result) = best {
         return result;
     }
 
+    let notice = bounded_notice(view.max_view_bytes);
+    if canonical_result.wire_len(StructuredContentMode::Always) + notice.len() > budget {
+        canonical_result = shape_agent_carrier(
+            &canonical,
+            total,
+            max_results_clipped,
+            verbosity,
+            cap,
+            notice.len(),
+        );
+        if canonical_result.is_error {
+            return canonical_result;
+        }
+    }
     let mut fallback = canonical_result;
-    fallback.content_text = bounded_notice(view.max_view_bytes);
+    fallback.content_text = notice;
     fallback.meta.insert(
         "prism/view_schema_version".into(),
         Value::String(VIEW_SCHEMA_VERSION.into()),
@@ -286,8 +392,12 @@ pub fn shape_navigation_result(
         .meta
         .insert("prism/view_clipped".into(), Value::Bool(true));
     fallback
+        .meta
+        .insert("prism/view_notice_only".into(), Value::Bool(true));
+    fallback
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compose_view_result(
     session: &NavigationSession,
     full: &Evidence,
@@ -296,6 +406,8 @@ fn compose_view_result(
     kind: &NavigationViewKind,
     item_limit: usize,
     total: usize,
+    total_edges: usize,
+    max_results_clipped: bool,
     canonical_items: usize,
     clipped_to_fit: bool,
 ) -> McpToolResult {
@@ -306,6 +418,8 @@ fn compose_view_result(
         kind,
         item_limit,
         total,
+        total_edges,
+        max_results_clipped,
         canonical_items,
         clipped_to_fit,
     );
@@ -339,6 +453,7 @@ fn compose_view_result(
     canonical_result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_view(
     session: &NavigationSession,
     full: &Evidence,
@@ -346,13 +461,15 @@ fn build_view(
     kind: &NavigationViewKind,
     item_limit: usize,
     total: usize,
+    total_edges: usize,
+    max_results_clipped: bool,
     canonical_items: usize,
     clipped_to_fit: bool,
 ) -> EvidenceView {
     let policy = profile_policy(view.profile);
     let group_by = effective_group_by(view, full, policy);
     let items = build_items(session, full, view, kind, item_limit);
-    let graph = build_graph(full, item_limit);
+    let graph = build_graph(full, item_limit, total, total_edges);
     let groups = group_items(&items, group_by);
     let loose_items = if groups.is_empty() { items } else { Vec::new() };
     let visible_items = graph
@@ -366,6 +483,7 @@ fn build_view(
         .as_ref()
         .map(|graph| code_counts_for_nodes(&graph.nodes))
         .unwrap_or_else(|| code_counts(&loose_items, &groups));
+    let truncated = full.truncated || max_results_clipped || item_limit < view_count(full);
     EvidenceView {
         query: full.query.clone(),
         profile: view.profile.as_str().into(),
@@ -373,10 +491,11 @@ fn build_view(
             visible_items,
             total_items: total,
             canonical_items,
-            truncated: full.truncated || item_limit < view_count(full),
+            truncated,
             warnings: full.warnings.len(),
             visible_files: visible_file_count(full, item_limit),
             exact: trust_counts.exact,
+            name_only: trust_counts.name_only,
             fallback: trust_counts.fallback,
             unresolved: trust_counts.unresolved,
             heuristic: trust_counts.heuristic,
@@ -387,13 +506,7 @@ fn build_view(
         items: loose_items,
         graph,
         warnings: full.warnings.clone(),
-        next_queries: next_queries(
-            full,
-            item_limit,
-            view,
-            kind,
-            full.truncated || item_limit < view_count(full),
-        ),
+        next_queries: next_queries(full, item_limit, view, kind, truncated),
         meta: ViewMeta {
             schema_version: VIEW_SCHEMA_VERSION,
             content_text_format: view.format.as_str(),
@@ -462,6 +575,7 @@ fn effective_group_by(view: ViewOptions, full: &Evidence, policy: ProfilePolicy)
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 struct TrustCounts {
     exact: usize,
+    name_only: usize,
     fallback: usize,
     unresolved: usize,
     heuristic: usize,
@@ -485,6 +599,7 @@ fn trust_counts_for_items<'a>(items: impl IntoIterator<Item = &'a ViewItem>) -> 
     let mut counts = TrustCounts::default();
     for item in items {
         match item.trust {
+            "name_only" => counts.name_only += 1,
             "fallback" => counts.fallback += 1,
             "unresolved" => counts.unresolved += 1,
             "heuristic" => counts.heuristic += 1,
@@ -541,14 +656,35 @@ fn visible_file_count(full: &Evidence, item_limit: usize) -> usize {
     files.len()
 }
 
-fn build_graph(full: &Evidence, item_limit: usize) -> Option<ViewGraph> {
+fn build_graph(
+    full: &Evidence,
+    item_limit: usize,
+    total_nodes: usize,
+    total_edges: usize,
+) -> Option<ViewGraph> {
     let graph = full.graph.as_ref()?;
     let nodes: Vec<_> = graph.nodes.iter().take(item_limit).map(view_node).collect();
+    let visible = nodes.len();
+    let edges_shown = graph
+        .edges
+        .iter()
+        .filter(|edge| edge.from < visible && edge.to < visible)
+        .map(|edge| ViewEdge {
+            from: edge.from,
+            to: edge.to,
+            from_loc: nodes[edge.from].loc.clone(),
+            from_symbol: nodes[edge.from].symbol.clone(),
+            to_loc: nodes[edge.to].loc.clone(),
+            to_symbol: nodes[edge.to].symbol.clone(),
+            kind: edge.kind.clone(),
+        })
+        .collect();
     Some(ViewGraph {
-        visible_nodes: nodes.len(),
-        total_nodes: graph.nodes.len(),
-        edges: graph.edges.len(),
+        visible_nodes: visible,
+        total_nodes,
+        edges: total_edges,
         nodes,
+        edges_shown,
     })
 }
 
@@ -595,13 +731,14 @@ fn render_markdown(view: &EvidenceView) -> String {
     let mut out = String::new();
     out.push_str("# Prism Evidence\n");
     out.push_str(&format!(
-        "query: `{}`\nprofile: `{}`\nitems: {} of {}\nfiles: {}\ntrust: exact={} fallback={} unresolved={} heuristic={}\ncode: production={} test={}\n",
+        "query: `{}`\nprofile: `{}`\nitems: {} of {}\nfiles: {}\ntrust: exact={} name_only={} fallback={} unresolved={} heuristic={}\ncode: production={} test={}\n",
         view.query,
         view.profile,
         view.summary.visible_items,
         view.summary.total_items,
         view.summary.visible_files,
         view.summary.exact,
+        view.summary.name_only,
         view.summary.fallback,
         view.summary.unresolved,
         view.summary.heuristic,
@@ -620,8 +757,11 @@ fn render_markdown(view: &EvidenceView) -> String {
     if let Some(graph) = &view.graph {
         out.push_str("\n## Graph\n");
         out.push_str(&format!(
-            "nodes: {} of {}, edges: {}\n",
-            graph.visible_nodes, graph.total_nodes, graph.edges
+            "nodes: {} of {}, edges: {} of {}\n",
+            graph.visible_nodes,
+            graph.total_nodes,
+            graph.edges_shown.len(),
+            graph.edges
         ));
         for node in &graph.nodes {
             out.push_str(&format!(
@@ -630,6 +770,25 @@ fn render_markdown(view: &EvidenceView) -> String {
                 node.symbol.as_deref().unwrap_or(""),
                 node.code.role
             ));
+        }
+        if !graph.edges_shown.is_empty() {
+            out.push_str("\n### Edges\n");
+            for edge in &graph.edges_shown {
+                let from_sym = edge
+                    .from_symbol
+                    .as_deref()
+                    .map(|sym| format!(" {sym}"))
+                    .unwrap_or_default();
+                let to_sym = edge
+                    .to_symbol
+                    .as_deref()
+                    .map(|sym| format!(" {sym}"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "- `{}`{} -> `{}`{} ({})\n",
+                    edge.from_loc, from_sym, edge.to_loc, to_sym, edge.kind
+                ));
+            }
         }
     }
     for group in &view.groups {
@@ -673,6 +832,9 @@ fn markdown_trust_counts(counts: &TrustCounts) -> String {
     let mut parts = Vec::new();
     if counts.exact > 0 {
         parts.push(format!("exact={}", counts.exact));
+    }
+    if counts.name_only > 0 {
+        parts.push(format!("name_only={}", counts.name_only));
     }
     if counts.fallback > 0 {
         parts.push(format!("fallback={}", counts.fallback));
@@ -1227,7 +1389,10 @@ fn symbol_label(symbol: &SymbolRef) -> String {
             path,
             access,
             ..
-        } => format!("variable {path} {access} in {function} @ {file}:{line}"),
+        } => format!(
+            "variable {} {access} in {function} @ {file}:{line}",
+            clean_variable_path(path)
+        ),
     }
 }
 
@@ -1398,6 +1563,8 @@ fn trust_label(item: &EvidenceItem) -> &'static str {
         "fallback"
     } else if !matches!(item.source, Source::PrismCpg) {
         "heuristic"
+    } else if item.resolution_confidence == Some(ResolutionConfidence::NameOnly) {
+        "name_only"
     } else {
         "exact"
     }
@@ -1407,7 +1574,15 @@ fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> String {
     let Some(reason) = item.why.first() else {
         return "matched evidence".into();
     };
-    let base = match reason {
+    let resolution_suffix = if !matches!(reason, Reason::Resolution { .. }) {
+        item.why.iter().find_map(|entry| match entry {
+            Reason::Resolution { kind } => Some(format!(" ({kind})")),
+            _ => None,
+        })
+    } else {
+        None
+    };
+    let mut base = match reason {
         Reason::Calls {
             callee,
             call_site_line,
@@ -1446,6 +1621,9 @@ fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> String {
         Reason::UnresolvedImport { module } => format!("unresolved import `{module}`"),
         Reason::Reasoning(_) => view_reason(reason).label,
     };
+    if let Some(suffix) = resolution_suffix {
+        base.push_str(&suffix);
+    }
     match profile {
         EvidenceProfile::Audit => format!(
             "{base}; source={}; fallback={}",
@@ -1607,3 +1785,7 @@ mod tests {
         assert_eq!(queries.len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "evidence_view_cap_tests.rs"]
+mod cap_tests;

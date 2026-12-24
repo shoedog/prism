@@ -5,7 +5,7 @@
 //! `sarif.rs` assembles what they return.
 //!
 //! Split out of `sarif.rs` to keep both files under the repo's 600-line limit
-//! (CLAUDE.md §7).
+//! (AGENTS.md §7).
 //!
 //! The `fullDescription` table's 29 categories are the complete production set
 //! surveyed in `grounding/finding-inventory.md` §4. A category outside the
