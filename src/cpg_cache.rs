@@ -405,6 +405,7 @@ mod stream;
 ///   and their argument and return flow change. Same layout.
 /// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
+/// - v238: Remove write-only Uses from Go function literals and Rust closure `let` patterns.
 /// - v239: bounded Go interface ReturnFlow edges, their inputs, and assigned-site bindings (#1172).
 const CACHE_VERSION: u32 = 239;
 

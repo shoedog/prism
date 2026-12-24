@@ -239,7 +239,7 @@
 {"case": "09_closure_writer_before", "def_line": 5, "function": "f", "keep": true, "path": "g", "reason": "keep", "use_line": 9}
 {"case": "09_closure_writer_before", "def_line": 6, "function": "f", "keep": false, "path": "x", "reason": "write_only", "use_line": 8}
 {"case": "09_closure_writer_before", "def_line": 6, "function": "f", "keep": true, "path": "x", "reason": "keep", "use_line": 10}
-{"case": "09_closure_writer_before", "def_line": 8, "function": "f", "keep": true, "path": "x", "reason": "keep", "use_line": 6}
+{"case": "09_closure_writer_before", "def_line": 8, "function": "f", "keep": false, "path": "x", "reason": "write_only", "use_line": 6}
 {"case": "09_closure_writer_before", "def_line": 8, "function": "f", "keep": true, "path": "x", "reason": "keep", "use_line": 10}
 {"case": "10_closure_reader", "def_line": 5, "function": "f", "keep": true, "path": "x", "reason": "keep", "use_line": 7}
 {"case": "10_closure_reader", "def_line": 5, "function": "f", "keep": false, "path": "x", "reason": "write_only", "use_line": 9}

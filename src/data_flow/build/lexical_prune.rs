@@ -446,11 +446,34 @@ impl<'a> LexicalFacts<'a> {
                         .any(|w| w.is_header_target() && w.span == (*start, *end))
                 })
             };
+            let go_name = self.parsed.language == Language::Go && path.is_simple();
+            let rust_name = self.parsed.language == Language::Rust && path.is_simple();
             proof.write_only = self
                 .real_reads
                 .get(&key)
                 .is_none_or(|r| r.iter().all(own_target))
                 && occurrences.iter().all(|node| {
+                    if go_name
+                        && node.kind() == "identifier"
+                        && self.nested_at(node.start_byte())
+                        && crate::languages::go::literal_assignment::write_statement(*node)
+                            .is_some()
+                    {
+                        return true;
+                    }
+                    // The fallback reference search sees closure binding tokens.
+                    // Prove simple lets here without enabling nested dominance.
+                    if rust_name
+                        && node.kind() == "identifier"
+                        && super::rust_prune::classify_write(
+                            *node,
+                            (node.start_byte(), node.end_byte()),
+                        )
+                        .is_some_and(|(statement, _)| statement.kind() == "let_declaration")
+                        && crate::ast::rust_closure_let_binding(*node)
+                    {
+                        return true;
+                    }
                     self.writes.get(path).is_some_and(|writes| {
                         writes.iter().any(|w| {
                             w.plain

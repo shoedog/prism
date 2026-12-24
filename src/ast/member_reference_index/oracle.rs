@@ -1,4 +1,4 @@
-//! Unchanged recursive walkers, retained only as a differential oracle.
+//! Recursive walkers retained only as a differential oracle.
 use super::*;
 impl ParsedFile {
     /// Find all references to an AccessPath within a function scope.
@@ -38,8 +38,7 @@ impl ParsedFile {
     ) {
         let line = node.start_position().row + 1;
 
-        // Check field/member access expressions (all languages)
-        if Self::is_field_access_node(node.kind()) {
+        if super::is_member_reference(self, node) {
             super::count_normalization();
             let node_path = self
                 .bounded_member_path(node)

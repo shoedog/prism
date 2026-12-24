@@ -20,6 +20,30 @@ struct Index<'a> {
     root: Node<'a>,
 }
 
+fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    use crate::languages::go::literal_assignment::{plain_selector, write_statement};
+
+    if !ParsedFile::is_field_access_node(node.kind()) {
+        return false;
+    }
+    if parsed.language == Language::Go
+        && node.kind() == "selector_expression"
+        && plain_selector(node)
+    {
+        let Some(mut statement) = write_statement(node) else {
+            return true;
+        };
+        while let Some(owner) = statement.parent() {
+            match owner.kind() {
+                "func_literal" => return false,
+                "function_declaration" | "method_declaration" => break,
+                _ => statement = owner,
+            }
+        }
+    }
+    true
+}
+
 impl<'a> Index<'a> {
     fn build(parsed: &'a ParsedFile) -> Self {
         let mut index = Self {
@@ -33,7 +57,7 @@ impl<'a> Index<'a> {
             let node = cursor.node();
             let preorder = next;
             next += 1;
-            let slot = if ParsedFile::is_field_access_node(node.kind()) {
+            let slot = if is_member_reference(parsed, node) {
                 #[cfg(test)]
                 count_normalization();
                 let path = parsed

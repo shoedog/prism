@@ -172,6 +172,7 @@ fn a_load_keeps_old_legacy_files_while_another_process_holds_the_lock() {
     for name in LEGACY {
         assert!(dir.path().join(name).exists(), "{name}");
     }
+    other.unlock().unwrap();
     drop(other);
     let _ = load_cache(&hashes, false, dir.path());
     for name in LEGACY {
