@@ -252,7 +252,7 @@ func (n *node) Pos() int { return 1 }
 #[test]
 fn a_local_is_not_the_type_of_its_name() {
     let range = "for _, node := range items {\n\t\tnode.Pos()\n\t}";
-    let switch = "switch node := items[0].(type) {\n\tcase *Item:\n\t\tnode.Pos()\n\t}";
+    let switch = "switch node := items[0].(type) {\n\tcase *Item, *Box[int]:\n\t\tnode.Pos()\n\t}";
     let generic = "node := &Box[int]{}\n\tnode.Pos()";
     for (body, kept) in [(range, "Item"), (switch, "Item"), (generic, "Box")] {
         let app = format!(

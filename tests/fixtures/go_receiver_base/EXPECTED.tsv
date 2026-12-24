@@ -35,11 +35,11 @@ app/rb_rows.go	37	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.
 app/rb_rows.go	39	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	46	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
 app/rb_rows.go	48	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
-app/rb_rows.go	56	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
-app/rb_rows.go	58	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
+app/rb_rows.go	56	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12
+app/rb_rows.go	58	s.t.M	STAY	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	60	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	65	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
-app/rb_rows.go	66	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
+app/rb_rows.go	66	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12
 app/rb_rows.go	67	f	STAY	drop UnknownName	funcval
 app/rb_rows.go	67	g	STAY	drop UnknownName	funcval
 app/rb_rows.go	74	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
@@ -48,7 +48,7 @@ app/rb_rows.go	84	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.
 app/rb_rows.go	92	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
 app/rb_rows.go	96	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
 app/rb_rows.go	98	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
-app/rb_rows.go	105	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
+app/rb_rows.go	105	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12
 app/rb_rows.go	108	h	STAY	drop UnknownName	funcval
 app/rb_rows.go	109	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	113	lib.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
