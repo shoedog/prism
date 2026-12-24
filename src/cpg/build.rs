@@ -871,6 +871,7 @@ impl CodePropertyGraph {
             // ordering (this repopulates `method_owners`/`method_class_span`/
             // `class_bases`-dependent state fresh from the merged graph).
             cached_cg.apply_python_property_accesses(files);
+            cached_cg.apply_python_constructor_calls(files, scope_inputs);
             // P9: framework-entry edges (Flask/FastAPI/Express route
             // registrations) are ALSO whole-program derived (Express
             // identifier-arg resolution needs the complete `functions`/
@@ -1497,7 +1498,7 @@ impl CodePropertyGraph {
     fn step5_edges_for_caller(
         caller_id: &FunctionId,
         sites: &BTreeSet<CallSite>,
-        cg: &impl crate::resolution::go::satisfiers::CpgCallResolver,
+        cg: &crate::resolution::go::satisfiers::GoSatisfierMemo<'_>,
         func_index: &BTreeMap<(String, String, usize), NodeIndex>,
     ) -> Vec<PendingEdge> {
         let mut out: Vec<PendingEdge> = Vec::new();
@@ -1513,7 +1514,7 @@ impl CodePropertyGraph {
         for site in sites {
             // S3: Exact + NameOnly included; drops excluded. The edges carry the reported
             // grade (#891), like the reference's public resolution.
-            for resolved in cg.resolve_site_binding(site) {
+            for resolved in cg.resolve_site_execution(site) {
                 let callee_id = resolved.target;
                 let callee_key = (
                     callee_id.file.clone(),
@@ -1521,7 +1522,7 @@ impl CodePropertyGraph {
                     callee_id.start_line,
                 );
                 if let Some(&callee_idx) = func_index.get(&callee_key) {
-                    let grade = cg.call_graph().reported_confidence(site, &resolved);
+                    let grade = cg.graph().reported_confidence(site, &resolved);
                     out.push((caller_idx, callee_idx, CpgEdge::Call(grade)));
                     out.push((callee_idx, caller_idx, CpgEdge::Return(grade)));
                 }

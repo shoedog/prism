@@ -5,6 +5,7 @@ pub(crate) mod attribute_access;
 pub(crate) mod bare_import;
 mod class_lineage;
 mod class_slots;
+pub(crate) mod constructors;
 pub(crate) mod local_names;
 
 #[cfg(test)]
@@ -37,3 +38,7 @@ mod bare_import_tests;
 #[cfg(test)]
 #[path = "python/local_names_tests.rs"]
 mod local_names_tests;
+
+#[cfg(test)]
+#[path = "python/constructor_tests.rs"]
+mod constructor_tests;

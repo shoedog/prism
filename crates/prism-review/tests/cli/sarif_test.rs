@@ -506,3 +506,36 @@ mod document {
         assert!(doc["runs"][0]["properties"].get("errors").is_none());
     }
 }
+
+#[test]
+fn python_constructor_calls_are_structural_evidence_for_echo_and_membrane() {
+    let (_tmp, repo, diff) = write_repo(
+        &[
+            ("model.py", "class C:\n    def __init__(self):\n        return None\n\ndef ordinary():\n    return None\n"),
+            ("app.py", "from model import C, ordinary\ndef build():\n    C()\n    ordinary()\n"),
+        ],
+        &[("model.py", &[3, 6]), ("app.py", &[])],
+    );
+    for algorithm in ["echo", "membrane"] {
+        let (_, doc) = run_sarif(&repo, &diff, algorithm);
+        let lines: Vec<_> = results(&doc)
+            .iter()
+            .filter(|result| {
+                result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "app.py"
+            })
+            .map(|result| {
+                result["locations"][0]["physicalLocation"]["region"]["startLine"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert!(
+            lines.contains(&4),
+            "ordinary call must remain eligible: {algorithm}"
+        );
+        assert!(
+            !lines.contains(&3),
+            "constructor must not produce a finding: {algorithm}"
+        );
+    }
+}

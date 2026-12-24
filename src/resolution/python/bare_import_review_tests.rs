@@ -277,10 +277,19 @@ fn sol5_global_nonlocal_spaced_class_and_match_bindings_keep_main() {
         keeps_main(&graph, &files, "app/spaced.py", "helper(x)"),
         helper
     );
-    assert_eq!(
-        keeps_main(&graph, &files, "app/k.py", "K()"),
-        exact(&files, "kother.py", "def K", ResolutionKind::FreeSingle)
-    );
+    // S7 proves that the imported name denotes a class. With no own
+    // initializer it remains unresolved instead of calling kother.K.
+    let class_sites = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| site.caller.file == "app/k.py" && site.callee_name == "K")
+        .collect::<Vec<_>>();
+    assert_eq!(class_sites.len(), 1);
+    assert!(graph
+        .resolve_call_site_full(class_sites[0])
+        .resolved
+        .is_empty());
     assert!(keeps_main(&graph, &files, "app/m.py", "mfn()").is_ok());
     assert_eq!(
         keeps_main(&graph, &files, "app/b.py", "helper_b()"),

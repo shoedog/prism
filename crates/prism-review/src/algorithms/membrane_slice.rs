@@ -231,7 +231,9 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                             // Mark the call site as potentially unprotected
                             // (it's already included but highlight it).
                             for edge in &caller_edges {
-                                if edge.caller == *caller_id {
+                                if edge.caller == *caller_id
+                                    && edge.kind != ResolutionKind::PythonConstructorCall
+                                {
                                     block.add_line(&caller_id.file, edge.call_site_line, true);
                                     result.findings.push(SliceFinding {
                                         algorithm: "membrane".to_string(),

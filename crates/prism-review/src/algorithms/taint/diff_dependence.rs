@@ -13,7 +13,6 @@
 //! path sources are known, every one is an automatic seed, and the function around each site is
 //! known. Anything else stays.
 use prism::ast::ParsedFile;
-use prism::cpg::query::ConfidenceFilter;
 use prism::cpg::CodePropertyGraph;
 use prism::diff::{DeletionAnchors, DiffInput};
 use std::collections::{BTreeMap, BTreeSet};
@@ -190,7 +189,7 @@ impl<'a> DiffTouch<'a> {
             .collect();
         let callers: BTreeSet<_> = called
             .into_iter()
-            .flat_map(|node| graph.callers_of_node(node, usize::MAX, ConfidenceFilter::All))
+            .flat_map(|node| graph.callers_of_node_for_flow(node))
             .filter_map(|(node, _)| graph.to_function_id(node))
             .collect();
         callers.iter().any(|caller| {

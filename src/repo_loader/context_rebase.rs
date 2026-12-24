@@ -31,6 +31,7 @@ pub(crate) fn rebase_scope_inputs(
         manifest_snapshot: captured.manifest_snapshot.clone(),
         skipped_go_testdata_files: captured.skipped_go_testdata_files,
         go_inventory: None,
+        python_source_paths: captured.python_source_paths.clone(),
         go_siblings: Some(super::go_siblings::GoSiblings::capture(
             &captured.repo_root,
             &captured.manifest_snapshot,

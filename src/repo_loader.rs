@@ -351,7 +351,25 @@ fn scope_graph_build_inputs_from_snapshot(
     manifest_hashes.extend(js_paths_snapshot.topology());
     let cfg = parse_rust_crate_config(files, &manifest_snapshot)
         .unwrap_or_else(|| RustCrateConfig::from_convention(files));
-    let listing = collect_supported_source_paths(root).map(std::sync::Arc::new);
+    let mut python_paths = BTreeSet::new();
+    let listing = collect_source_paths(root, &mut python_paths).map(std::sync::Arc::new);
+    let python_source_paths = listing.as_ref().ok().map(|supported| {
+        // Parsed source names already participate in cache identity. Add
+        // only the route obstructions the ordinary file hashes cannot see.
+        let mut obstructions = python_paths.difference(supported).peekable();
+        if python_paths.iter().any(|p| p.ends_with(".py")) && obstructions.peek().is_some() {
+            let mut digest = Sha256::new();
+            for path in obstructions {
+                digest.update(path.as_bytes());
+                digest.update([0]);
+            }
+            manifest_hashes.insert(
+                "python-source-inventory".to_owned(),
+                format!("{:x}", digest.finalize()),
+            );
+        }
+        std::sync::Arc::new(python_paths)
+    });
     let complete = has_complete_rust_coverage(listing.as_deref().ok(), files);
     let inputs = ScopeGraphBuildInputs {
         repo_root: root.to_path_buf(),
@@ -360,6 +378,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_snapshot,
         skipped_go_testdata_files: 0,
         go_inventory: None,
+        python_source_paths,
         go_siblings: None,
         js_paths_snapshot,
         cfg,
@@ -517,11 +536,19 @@ impl std::fmt::Display for ListingError {
     }
 }
 
+#[cfg(test)]
 fn collect_supported_source_paths(
     root: &Path,
 ) -> std::result::Result<BTreeSet<String>, ListingError> {
+    collect_source_paths(root, &mut BTreeSet::new())
+}
+
+fn collect_source_paths(
+    root: &Path,
+    python_paths: &mut BTreeSet<String>,
+) -> std::result::Result<BTreeSet<String>, ListingError> {
     let mut out = BTreeSet::new();
-    collect_supported_source_paths_inner(root, root, &mut out)?;
+    collect_supported_source_paths_inner(root, root, &mut out, python_paths)?;
     Ok(out)
 }
 
@@ -529,6 +556,7 @@ fn collect_supported_source_paths_inner(
     root: &Path,
     dir: &Path,
     out: &mut BTreeSet<String>,
+    python_paths: &mut BTreeSet<String>,
 ) -> std::result::Result<(), ListingError> {
     let fail = |e: std::io::Error| ListingError {
         dir: rel(root, dir).trim_end_matches('/').to_string(),
@@ -544,11 +572,18 @@ fn collect_supported_source_paths_inner(
             continue;
         }
         if file_type.is_symlink() {
+            let relp = rel(root, &path);
+            if name.ends_with(".py") || name.ends_with(".so") || name.ends_with(".pyd") {
+                python_paths.insert(relp);
+            } else if !name.starts_with('.') && path.is_dir() {
+                // A symlink can hide a package initializer or any descendant.
+                python_paths.insert(format!("{relp}/"));
+            }
             continue;
         }
         if file_type.is_dir() {
             if !name.starts_with('.') {
-                collect_supported_source_paths_inner(root, &path, out)?;
+                collect_supported_source_paths_inner(root, &path, out, python_paths)?;
             }
             continue;
         }
@@ -557,6 +592,9 @@ fn collect_supported_source_paths_inner(
         }
 
         let relp = rel(root, &path);
+        if name.ends_with(".py") || name.ends_with(".so") || name.ends_with(".pyd") {
+            python_paths.insert(relp.clone());
+        }
         if Language::from_path(&relp).is_none() {
             continue;
         }

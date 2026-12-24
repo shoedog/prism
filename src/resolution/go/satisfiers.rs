@@ -181,6 +181,14 @@ impl<'a> GoSatisfierMemo<'a> {
         result.clone()
     }
 
+    pub(crate) fn resolve_site_execution(&self, site: &CallSite) -> Vec<ResolvedCallee<'a>> {
+        filter_func_value_fanout(
+            self.graph
+                .with_execution_link(site, self.resolve_call_site_full(site))
+                .resolved,
+        )
+    }
+
     /// The binding outcome (`CallGraph::resolve_call_site_binding`): the CPG decides by it.
     pub(crate) fn resolve_call_site_full(&self, site: &CallSite) -> ResolutionOutcome<'a> {
         #[cfg(test)]
