@@ -540,6 +540,7 @@ func (l Logged) Get(s Store) string {
 type I interface{ M() int }
 type A struct{}
 type W struct{ inner I }
+func (A) Tag() {}
 func (A) M() int {
     x := 7
     return x
@@ -571,12 +572,15 @@ func (w W) M() int {
             wrapper.replace("Get(Store) string }", "Get(Store) string; Tag() }"),
             "println(y)",
         ),
+        (
+            field,
+            field.replace("M() int }", "M() int; Tag() }"),
+            "println(y)",
+        ),
     ] {
         assert_eq!(reached(&narrow, read), (true, false));
         assert_eq!(reached(source, read), (true, true), "{source}");
     }
-    // #1180 opens the field row by supplying its targets through ordinary call resolution.
-    assert_eq!(reached(field, "println(y)"), (false, false));
 }
 
 #[test]
