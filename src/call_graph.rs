@@ -8,7 +8,6 @@ use crate::ast::ParsedFile;
 use crate::name_resolution::graph::ScopeGraph;
 use crate::name_resolution::rust_populator::{enclosing_scope, populate_rust, RustCrateConfig};
 use crate::name_resolution::types::{ScopeId, ScopeKind};
-use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
 use crate::resolution_identity::{resolve_type_path_to_type_scope, TypeKey};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -4040,50 +4039,11 @@ impl CallGraph {
                 file_imports,
                 caller_file: &caller.file,
             };
-            let (raw_classification, mut evidence, origin) =
-                go::receiver_index::classify_go_receiver_expanded_with_partition(
-                    &ctx, classifier, facts, var_local,
-                );
-            let (classification, screen_evidence, prereq_drop) =
-                go::receiver_index::screen_go_receiver_prerequisites(
-                    &ctx,
-                    raw_classification,
-                    origin,
-                    facts,
-                );
-            evidence.merge(screen_evidence);
-            let same_scope_reuse = ctx.reuses_unread_local(facts);
-            if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
-                let direct = classification.recovered.as_ref().is_some_and(|recovered| {
-                    matches!(
-                        self.go_concrete_receiver_route(
-                            &recovered.static_type,
-                            recovered.owner_identity.as_ref(),
-                            false,
-                            site.receiver_newly_recovered || site.receiver_type.is_none(),
-                            &site.callee_name,
-                            &caller.file,
-                        ),
-                        GoConcreteReceiverRoute::ConcreteDirect { .. }
-                    )
-                });
-                if !direct {
-                    // Wave 3 narrows the exception to the constructible failure:
-                    // same-block `x, err := reset(x)` may restore an existing
-                    // concrete own-method edge, but must not broaden R2 or any
-                    // non-direct route that f16663e kept behind the R3 shadow
-                    // bail. Skip the update entirely so every legacy CallSite
-                    // field and drop bucket remains byte-identical.
-                    continue;
-                }
+            if let Some((classification, evidence, drop)) =
+                self.go_receiver_update(&ctx, classifier, facts, site, var_local)
+            {
+                out.push((caller.clone(), site.clone(), classification, evidence, drop));
             }
-            out.push((
-                caller.clone(),
-                site.clone(),
-                classification,
-                evidence,
-                prereq_drop,
-            ));
         }
         out
     }

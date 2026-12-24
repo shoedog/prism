@@ -10,6 +10,7 @@ mod local_name;
 pub mod owner_partition;
 pub(crate) mod owner_partition_s4;
 pub mod promoted_snapshot;
+pub(crate) mod receiver_base;
 pub(crate) mod satisfiers;
 pub(crate) mod selector_supply;
 pub(crate) mod type_name;

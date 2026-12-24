@@ -227,7 +227,7 @@ pub fn extract_go_package_vars(
 /// segment, call segment, or non-`field_identifier` field rejects (`None`).
 /// Depth is NOT capped here (a 3+-hop chain decomposes fine); the caller caps
 /// `segments.len()` to 1..=2 per the spec's field-chain-depth guard.
-fn decompose_go_selector_chain<'a>(
+pub(crate) fn decompose_go_selector_chain<'a>(
     node: Node<'a>,
     parsed: &ParsedFile,
 ) -> Option<(Node<'a>, Vec<String>)> {
@@ -288,6 +288,9 @@ pub(crate) enum GoReceiverPrereqDrop {
     DotImportBareUnproven,
     TypeParameter,
     LocalTypeDeclaration,
+    /// No drop: the field chain on a method receiver keeps the outcome it had without the
+    /// certificate of `resolution/go/receiver_base.rs`; the first line not proved.
+    ReceiverBase(&'static str),
 }
 
 impl GoReceiverPrereqDrop {
@@ -298,6 +301,7 @@ impl GoReceiverPrereqDrop {
             Self::DotImportBareUnproven => "dot_import_bare_unproven",
             Self::TypeParameter => "type_parameter",
             Self::LocalTypeDeclaration => "local_type_declaration",
+            Self::ReceiverBase(line) => line,
         }
     }
 }
@@ -315,7 +319,7 @@ fn drop_receiver_prerequisite(
     (classification, Default::default(), Some(reason))
 }
 
-fn declaration_is_admissible(
+pub(crate) fn declaration_is_admissible(
     owner: &GoOwnerIdentity,
     caller_file: &str,
     mode: crate::resolution::go::owner_partition::GoOwnerReferenceMode,
@@ -479,7 +483,7 @@ pub struct GoReceiverCtx<'a> {
 
 impl GoReceiverCtx<'_> {
     /// The key of the call site.
-    pub(super) fn span(&self) -> (usize, usize) {
+    pub(crate) fn span(&self) -> (usize, usize) {
         (self.call_start_byte, self.call_end_byte)
     }
 
