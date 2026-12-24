@@ -16,6 +16,7 @@ use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
     js_ts_literal_string_value,
 };
+use prism::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -114,6 +115,7 @@ fn js_ts_node_is_literal_string_collection(parsed: &ParsedFile, node: &Node<'_>)
         let mut cursor = node.walk();
         return node
             .named_children(&mut cursor)
+            .filter(Language::is_positional_list_child)
             .all(|child| js_ts_literal_string_value(parsed, &child).is_some());
     }
     let Some(actual) = call_or_constructor_path_text(parsed, &node) else {
@@ -291,6 +293,7 @@ fn js_ts_call_args_are_literal_strings(parsed: &ParsedFile, call: &Node<'_>) -> 
     let mut cursor = args.walk();
     let all_literal = args
         .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
         .all(|arg| js_ts_literal_string_value(parsed, &arg).is_some());
     all_literal
 }

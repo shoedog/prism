@@ -413,3 +413,36 @@ pub(in crate::algorithms::taint) fn python_yaml_load_uses_safe_loader(
     }
     false
 }
+
+#[cfg(test)]
+mod comment_round1 {
+    use super::*;
+
+    #[test]
+    fn parameterized_sql() {
+        let source = "session.execute( # c\n    text('SELECT :name').bindparams(name=name))\n";
+        let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
+        let mut calls = Vec::new();
+        collect_calls_on_line(&parsed, 1, &mut calls);
+        let call = calls
+            .iter()
+            .find(|call| call_path_text(&parsed, call).as_deref() == Some("session.execute"))
+            .unwrap();
+        assert!(
+            python_sql_call_is_parametrized(&parsed, call),
+            "a leading comment must preserve the bound SQL argument"
+        );
+    }
+
+    #[test]
+    fn inline_flask_source() {
+        let source = "from flask import Flask, request\nimport requests\n\
+                      def fetch():\n    return requests.get( # c\n        request.args.get('url'))\n";
+        let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
+        assert_eq!(
+            python_sink_with_inline_flask_source(&parsed, 4).map(|pat| pat.category),
+            Some(SanitizerCategory::Ssrf),
+            "the inline request value is the first argument to requests.get"
+        );
+    }
+}

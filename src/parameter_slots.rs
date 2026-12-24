@@ -466,7 +466,13 @@ fn field_or_first_named<'a>(node: Node<'a>, fields: &[&str]) -> Option<Node<'a>>
     fields
         .iter()
         .find_map(|field| node.child_by_field_name(field))
-        .or_else(|| named_children(node).into_iter().next())
+        .or_else(|| {
+            let mut cursor = node.walk();
+            let first = node
+                .named_children(&mut cursor)
+                .find(Language::is_positional_list_child);
+            first
+        })
 }
 
 fn simple_pattern(node: Node<'_>) -> Option<Node<'_>> {
@@ -480,7 +486,11 @@ fn simple_pattern(node: Node<'_>) -> Option<Node<'_>> {
 
 fn javascript_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for parameter in named_children(params) {
+    let mut cursor = params.walk();
+    for parameter in params
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+    {
         match parameter.kind() {
             "rest_pattern" | "object_pattern" | "array_pattern" => break,
             _ => match simple_pattern(parameter) {
@@ -494,7 +504,11 @@ fn javascript_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<No
 
 fn typescript_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for parameter in named_children(params) {
+    let mut cursor = params.walk();
+    for parameter in params
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+    {
         if matches!(
             parameter.kind(),
             "rest_pattern" | "object_pattern" | "array_pattern"

@@ -263,3 +263,150 @@ fn comment_positions_bash_commands_have_argument_fields_and_no_formal_list() {
         .collect();
     assert_eq!(args, ["x", "y"]);
 }
+
+fn check_js_formal_comments(language: Language, path: &str) {
+    let template = "function f({P}) { return a + b; }\nfunction caller(x, y) { return f({A}); }";
+    for comment in ["\n// line\n", " /* block */ ", " /** doc */ "] {
+        for position in 0..3 {
+            check_comment_positions(language, path, template, position, comment, true);
+        }
+    }
+}
+
+fn check_js_special_formals(language: Language, path: &str, rest: bool) {
+    let second = if language == Language::JavaScript {
+        "b"
+    } else {
+        "b: number"
+    };
+    let template = "function f({P}) { return a + b; }\nfunction caller(x, y) { return f({A}); }";
+    let (params, expected_slots) = if rest {
+        let annotation = if language == Language::JavaScript {
+            ""
+        } else {
+            ": number[]"
+        };
+        (
+            format!("/** first */ a, /* rest */ ...b{annotation} /* end */"),
+            vec!["a"],
+        )
+    } else {
+        (
+            format!("/* first */ a = 0, /** next */ {second}"),
+            vec!["a", "b"],
+        )
+    };
+    let source = template.replace("{P}", &params).replace("{A}", "x, y");
+    let parsed = ParsedFile::parse(path, &source, language).unwrap();
+    assert!(!parsed.tree.root_node().has_error(), "{source}");
+    let callee = parsed.find_function_by_name("f").unwrap();
+    let slots = parsed.function_parameter_slots(&callee);
+    let cpg = CodePropertyGraph::build(&BTreeMap::from([(path.to_string(), parsed)]));
+    let actual: BTreeSet<_> = cpg
+        .graph
+        .edge_references()
+        .filter(|edge| edge.weight().is_data_flow())
+        .filter_map(
+            |edge| match (&cpg.graph[edge.source()], &cpg.graph[edge.target()]) {
+                (
+                    CpgNode::Variable {
+                        function: caller,
+                        path: from,
+                        ..
+                    },
+                    CpgNode::Variable {
+                        function: callee,
+                        path: to,
+                        line: 1,
+                        ..
+                    },
+                ) if caller == "caller" && callee == "f" => {
+                    Some((from.base.as_str(), to.base.as_str()))
+                }
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(actual, BTreeSet::from([("x", "a"), ("y", "b")]), "{source}");
+    assert_eq!(slots.unwrap(), expected_slots, "{source}");
+}
+
+#[test]
+fn comment_round1_javascript_formals() {
+    check_js_formal_comments(Language::JavaScript, "comments.js");
+}
+
+#[test]
+fn comment_round1_typescript_formals() {
+    check_js_formal_comments(Language::TypeScript, "comments.ts");
+}
+
+#[test]
+fn comment_round1_tsx_formals() {
+    check_js_formal_comments(Language::Tsx, "comments.tsx");
+}
+
+#[test]
+fn comment_round1_javascript_defaults() {
+    check_js_special_formals(Language::JavaScript, "comments.js", false);
+}
+
+#[test]
+fn comment_round1_typescript_defaults() {
+    check_js_special_formals(Language::TypeScript, "comments.ts", false);
+}
+
+#[test]
+fn comment_round1_javascript_rest() {
+    check_js_special_formals(Language::JavaScript, "comments.js", true);
+}
+
+#[test]
+fn comment_round1_typescript_rest() {
+    check_js_special_formals(Language::TypeScript, "comments.ts", true);
+}
+
+#[test]
+fn comment_round1_formal_prefix_callable_shapes() {
+    let cases = [
+        (
+            Language::JavaScript,
+            "const f = (/* c */ a, {x}, b) => a;",
+            "arrow_function",
+            vec!["a"],
+        ),
+        (
+            Language::JavaScript,
+            "use(function (/* c */ a, b) { return a; });",
+            "function_expression",
+            vec!["a", "b"],
+        ),
+        (
+            Language::TypeScript,
+            "class C { m(/* c */ this: C, /** c */ a: number, b?: number) {} }",
+            "method_definition",
+            vec!["a", "b"],
+        ),
+        (
+            Language::TypeScript,
+            "class C { constructor(/* c */ a: number, b?: number) {} }",
+            "method_definition",
+            vec!["a", "b"],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (language, source, kind, expected) in cases {
+        let parsed = ParsedFile::parse("formals", source, language).unwrap();
+        assert!(!parsed.tree.root_node().has_error(), "{source}");
+        let function = parsed
+            .all_functions()
+            .into_iter()
+            .find(|node| node.kind() == kind)
+            .unwrap();
+        let actual = parsed.function_parameter_slots(&function).unwrap();
+        if actual != expected {
+            failures.push(format!("{source}: expected {expected:?}, got {actual:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

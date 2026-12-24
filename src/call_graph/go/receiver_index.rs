@@ -141,14 +141,17 @@ fn extract_one_return_type(decl: &Node, parsed: &ParsedFile) -> Option<(String, 
 }
 
 /// Expand a Go result `parameter_list` to one raw type-text entry per return
-/// slot (grouped names repeat the type). Any child that is not a plain
+/// slot (grouped names repeat the type). After comments are skipped, any child that is not a plain
 /// `parameter_declaration` (an unrecognized shape — returns never carry a
 /// variadic slot) makes the whole list unrecognized -> empty (the caller's
 /// `len() != 2` check then drops safely).
 fn expand_go_result_list(list: &Node, parsed: &ParsedFile) -> Vec<String> {
     let mut out = Vec::new();
     let mut cursor = list.walk();
-    for decl in list.named_children(&mut cursor) {
+    for decl in list
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+    {
         if decl.kind() != "parameter_declaration" {
             return Vec::new();
         }

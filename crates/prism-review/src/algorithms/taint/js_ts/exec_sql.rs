@@ -20,6 +20,7 @@ use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
     js_ts_literal_string_value,
 };
+use prism::languages::Language;
 use tree_sitter::Node;
 
 pub(in crate::algorithms::taint) fn js_ts_exec_file_is_literal_binary(
@@ -100,7 +101,10 @@ fn js_ts_exec_file_interpreter_argv_is_inspectably_safe(
         return false;
     }
     let mut cursor = argv.walk();
-    for arg in argv.named_children(&mut cursor) {
+    for arg in argv
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+    {
         let Some(value) = js_ts_literal_string_value(parsed, &arg) else {
             return false;
         };

@@ -16,21 +16,15 @@ fn js_spawn_uses_shell_true(call: &CallSite) -> bool {
 }
 
 fn js_yaml_load_uses_unsafe_schema(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .map_or(true, |text| !js_yaml_load_text_uses_safe_schema(text))
-}
-
-fn js_yaml_load_text_uses_safe_schema(text: &str) -> bool {
-    let yaml_receiver = js_yaml_load_receiver(text);
-    js_text_top_level_call_args(text)
-        .get(1)
-        .is_some_and(|arg| js_yaml_schema_arg_is_safe(arg, yaml_receiver))
-}
-
-fn js_yaml_load_receiver(text: &str) -> Option<&str> {
-    let callee = text.split_once('(')?.0.trim();
-    callee.strip_suffix(".load")
+    let source = call.source.as_bytes();
+    let receiver = call
+        .call_node
+        .child_by_field_name("function")
+        .and_then(|callee| callee.utf8_text(source).ok())
+        .and_then(|callee| callee.trim().strip_suffix(".load"));
+    call_arg_node(&call.call_node, 1)
+        .and_then(|arg| arg.utf8_text(source).ok())
+        .is_none_or(|arg| !js_yaml_schema_arg_is_safe(arg, receiver))
 }
 
 fn js_yaml_schema_arg_is_safe(arg: &str, yaml_receiver: Option<&str>) -> bool {
@@ -110,46 +104,6 @@ fn js_trusted_object_property_value_text<'a>(object_text: &'a str, key: &str) ->
         }
     }
     value
-}
-
-fn js_text_top_level_call_args(text: &str) -> Vec<&str> {
-    let Some(open) = text.find('(') else {
-        return Vec::new();
-    };
-    let body = &text[open + 1..];
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut quote = None;
-    let mut escape = false;
-    let mut args = Vec::new();
-
-    for (idx, ch) in body.char_indices() {
-        if let Some(q) = quote {
-            if escape {
-                escape = false;
-            } else if ch == '\\' {
-                escape = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' | '`' => quote = Some(ch),
-            '(' | '[' | '{' => depth += 1,
-            ')' if depth == 0 => {
-                args.push(body[start..idx].trim());
-                return args;
-            }
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(body[start..idx].trim());
-                start = idx + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    args
 }
 
 pub(super) fn js_split_top_level_commas(text: &str) -> Vec<&str> {

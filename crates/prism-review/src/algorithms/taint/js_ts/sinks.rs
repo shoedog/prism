@@ -31,6 +31,7 @@ use prism::frameworks::js_ts::call_classify::{
     js_ts_assignment_target, js_ts_assignment_value, js_ts_framework_receiver_names,
 };
 use prism::frameworks::{SanitizerCategory, SinkPattern};
+use prism::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -65,7 +66,11 @@ pub(in crate::algorithms::taint) fn js_ts_sink_call_has_inline_framework_source_
         return false;
     };
     let mut cursor = arguments.walk();
-    for (idx, arg) in arguments.named_children(&mut cursor).enumerate() {
+    for (idx, arg) in arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .enumerate()
+    {
         if sink_pat.tainted_arg_indices.contains(&idx)
             && node_contains_js_ts_source_access(parsed, arg, framework, &source_params)
         {
@@ -319,9 +324,13 @@ fn js_ts_call_has_tainted_or_source_arg(
         return false;
     };
     let mut cursor = arguments.walk();
-    let has_tainted_arg = arguments.named_children(&mut cursor).any(|arg| {
-        arg_node_taints_match(parsed, &arg, path) || node_contains_any_range(&arg, source_ranges)
-    });
+    let has_tainted_arg = arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .any(|arg| {
+            arg_node_taints_match(parsed, &arg, path)
+                || node_contains_any_range(&arg, source_ranges)
+        });
     has_tainted_arg
 }
 

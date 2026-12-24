@@ -31,7 +31,10 @@ pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
         found
     })?;
     let mut cursor = arguments.walk();
-    let arg = arguments.named_children(&mut cursor).nth(arg_idx);
+    let arg = arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .nth(arg_idx);
     arg
 }
 

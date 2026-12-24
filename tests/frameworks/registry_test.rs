@@ -73,3 +73,21 @@ fn test_registry_iteration_order() {
         "registry order must keep more-specific frameworks first"
     );
 }
+
+#[test]
+fn comment_round1_call_site_literal_arg() {
+    let source = "package p\nfunc f() { sink(/* c */ \"value\", other) }\n";
+    let parsed = parse_go(source);
+    let mut calls = Vec::new();
+    prism::ast::tree_helpers::collect_calls_on_line(&parsed, 2, &mut calls);
+    let call = calls
+        .into_iter()
+        .find(|call| call.kind() == "call_expression")
+        .unwrap();
+    let site = frameworks::CallSite {
+        call_node: call,
+        source,
+    };
+    assert_eq!(site.literal_arg(0), Some("value"));
+    assert_eq!(site.literal_arg(1), None);
+}

@@ -540,3 +540,16 @@ pub(in crate::algorithms::taint) fn go_sink_outcome(
         SinkMatchOutcome::NoMatch
     }
 }
+
+#[cfg(test)]
+#[test]
+fn comment_round1_go_inline_source() {
+    let source = "package p\nimport \"github.com/gin-gonic/gin\"\n\
+                  func handler(c *gin.Context) {\n c.File(/* c */ c.Param(\"file\"))\n}\n";
+    let parsed = ParsedFile::parse("app.go", source, Language::Go).unwrap();
+    assert_eq!(
+        find_sink_with_inline_framework_source(&parsed, 4).map(|pat| pat.category),
+        Some(SanitizerCategory::PathTraversal),
+        "the inline request value is the first argument to c.File"
+    );
+}

@@ -532,3 +532,89 @@ fn comment_positions_taint_finding_follows_first_parameter() {
         "expected the first sink only, found {lines:?}"
     );
 }
+
+fn check_js_comment_sink(
+    language: Language,
+    path: &str,
+    imports: &str,
+    call: &str,
+    expected: bool,
+) {
+    let source = format!(
+        "import express from 'express';\n{imports}\nconst app = express();\n\
+         app.get('/', (req, res) => {{\n  const value = req.query.value;\n  {call};\n}});\n"
+    );
+    let parsed = ParsedFile::parse(path, &source, language).unwrap();
+    assert!(!parsed.tree.root_node().has_error(), "{source}");
+    let files = BTreeMap::from([(path.to_string(), parsed)]);
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: path.to_string(),
+            modify_type: ModifyType::Modified,
+            diff_lines: BTreeSet::from([5, 6]),
+        }],
+    };
+    let result = algorithms::run_slicing_compat(
+        &files,
+        &diff,
+        &SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint),
+        None,
+    )
+    .unwrap();
+    let sink_lines: BTreeSet<_> = result
+        .findings
+        .iter()
+        .filter(|finding| is_taint_sink(finding))
+        .map(|finding| finding.line)
+        .collect();
+    let expected_lines = if expected {
+        BTreeSet::from([6])
+    } else {
+        BTreeSet::new()
+    };
+    assert_eq!(sink_lines, expected_lines, "{call}");
+}
+
+#[test]
+fn comment_round1_js_sql_template_sink() {
+    check_js_comment_sink(
+        Language::JavaScript,
+        "test.js",
+        "const db = connection;",
+        "db.query(/* sql */ `SELECT * FROM u WHERE id = ${value}`)",
+        true,
+    );
+}
+
+#[test]
+fn comment_round1_js_exec_sink() {
+    check_js_comment_sink(
+        Language::JavaScript,
+        "test.js",
+        "import { exec } from 'child_process';",
+        "exec(/* c */ value)",
+        true,
+    );
+}
+
+#[test]
+fn comment_round1_ts_exec_sink() {
+    check_js_comment_sink(
+        Language::TypeScript,
+        "test.ts",
+        "import { exec } from 'child_process';",
+        "exec(/* c */ value)",
+        true,
+    );
+}
+
+#[test]
+fn comment_round1_js_yaml_safe_schema() {
+    check_js_comment_sink(
+        Language::JavaScript,
+        "test.js",
+        "import yaml from 'js-yaml';",
+        "yaml.load(value, /* c */ { schema: yaml.JSON_SCHEMA })",
+        false,
+    );
+}

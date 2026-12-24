@@ -16,9 +16,7 @@ use crate::algorithms::taint::python::clients::{
 use crate::algorithms::taint::python::sinks::python_sink_outcome;
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, collect_calls_on_line, is_js_ts_language,
-};
+use prism::ast::tree_helpers::{call_path_matches, collect_calls_on_line, is_js_ts_language};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
@@ -61,20 +59,12 @@ pub(crate) enum SinkMatchOutcome {
     NoMatch,
 }
 
-fn sink_argument<'a>(language: Language, call: &Node<'a>, index: usize) -> Option<Node<'a>> {
-    if language.is_js_family() {
-        call_arg_node(call, index)
-    } else {
-        language.call_argument(call, index)
-    }
-}
-
 pub(super) fn call_literal_arg(
     parsed: &ParsedFile,
     call: &Node<'_>,
     arg_idx: usize,
 ) -> Option<String> {
-    let arg = sink_argument(parsed.language, call, arg_idx)?;
+    let arg = parsed.language.call_argument(call, arg_idx)?;
     let text = parsed.node_text(&arg).trim();
     if matches!(
         arg.kind(),
@@ -142,7 +132,7 @@ pub(super) fn arg_is_tainted_in_path(
     arg_idx: usize,
     path: &FlowPath,
 ) -> bool {
-    let arg_node = match sink_argument(parsed.language, call, arg_idx) {
+    let arg_node = match parsed.language.call_argument(call, arg_idx) {
         Some(n) => n,
         None => return false,
     };
@@ -271,7 +261,7 @@ pub(super) fn sink_call_uses_var_in_tainted_arg(
     let mut cursor = arguments.walk();
     for (idx, arg) in arguments
         .named_children(&mut cursor)
-        .filter(|arg| parsed.language.is_js_family() || Language::is_positional_list_child(arg))
+        .filter(Language::is_positional_list_child)
         .enumerate()
     {
         if sink_pat.tainted_arg_indices.contains(&idx)
