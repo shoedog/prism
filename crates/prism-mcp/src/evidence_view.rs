@@ -199,8 +199,9 @@ struct ViewMeta {
     snippets: &'static str,
     group_by: &'static str,
     clipped_to_fit: bool,
+    /// `max_view_bytes`, when the Markdown of a cut view is to name its limits.
     #[serde(skip)]
-    max_view_bytes: usize,
+    limit_named: Option<usize>,
     indexing_policy: &'static str,
 }
 
@@ -428,7 +429,7 @@ fn build_view(
             snippets: view.snippets.as_str(),
             group_by: group_by.as_str(),
             clipped_to_fit,
-            max_view_bytes: view.max_view_bytes,
+            limit_named: None,
             indexing_policy: VIEW_INDEXING_POLICY,
         },
     }
@@ -664,10 +665,9 @@ fn render_markdown(view: &EvidenceView) -> String {
     if view.summary.truncated {
         out.push_str("truncated: true\n");
     }
-    if view.meta.clipped_to_fit {
+    if let Some(max_view_bytes) = view.meta.limit_named {
         out.push_str(&format!(
-            "clipped: by max_view_bytes={} or the MCP result cap\n",
-            view.meta.max_view_bytes
+            "clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n"
         ));
     }
     if !view.warnings.is_empty() {
@@ -1566,9 +1566,12 @@ fn source_label(source: &Source) -> &'static str {
 }
 
 fn bounded_notice(max_view_bytes: usize) -> String {
-    let notice = "Evidence view clipped to fit the MCP result cap; inspect structuredContent for canonical Evidence.";
+    let notice = format!(
+        "Evidence view clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
+         inspect structuredContent for canonical Evidence."
+    );
     if notice.len() <= max_view_bytes {
-        return notice.into();
+        return notice;
     }
     let end = notice
         .char_indices()

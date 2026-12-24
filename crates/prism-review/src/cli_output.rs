@@ -43,13 +43,14 @@ pub(super) fn emit_warnings_to_stderr(warnings: &[prism::slice::DiagramWarning])
 }
 
 /// Why a review that loaded no file has nothing to look at. A review loads the supported files the
-/// diff adds lines to, after the `--files` filter.
+/// diff adds lines to, or a JSON spec selects lines in, after the `--files` filter.
 pub(super) fn empty_review_note(
     diff_text: &str,
     inputs: &prism::api::ReviewInputs,
 ) -> anyhow::Result<&'static str> {
     use prism::diff::DiffInput;
-    let unfiltered = if diff_text.trim_start().starts_with('{') {
+    let spec = diff_text.trim_start().starts_with('{');
+    let unfiltered = if spec {
         DiffInput::from_json(diff_text)?
     } else {
         DiffInput::parse_unified_diff(diff_text)
@@ -58,12 +59,16 @@ pub(super) fn empty_review_note(
         !info.diff_lines.is_empty()
             && prism::languages::Language::from_path(&info.file_path).is_some()
     });
-    Ok(if left_out {
-        "--files selects no supported file that the diff adds lines to."
-    } else if inputs.deletion_anchors.is_empty() {
-        "the diff adds no lines in supported files."
-    } else {
-        "the diff adds no lines in supported files; deleted lines alone are not reviewed."
+    Ok(match (spec, left_out) {
+        (true, true) => "--files selects no supported file that the diff spec selects lines in.",
+        (true, false) => "the diff spec selects no lines in supported files.",
+        (false, true) => "--files selects no supported file that the diff adds lines to.",
+        (false, false) if inputs.deletion_anchors.is_empty() => {
+            "the diff adds no lines in supported files."
+        }
+        (false, false) => {
+            "the diff adds no lines in supported files; deleted lines alone are not reviewed."
+        }
     })
 }
 

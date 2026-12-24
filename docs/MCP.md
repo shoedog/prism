@@ -158,9 +158,10 @@ navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`,
 `Evidence` in `structuredContent` (pass `"format": "canonical_json"` for raw `Evidence` JSON or
 `"format": "agent_json"` for structured view JSON; `concise` verbosity preserves `why` reasons).
 `max_view_bytes` limits the text of a view, on default calls too: 12,000 bytes when it is not given, so a
-call can show fewer items than `max_results` asks for. A Markdown view cut to fit says `items: N of M` and
-`clipped: by max_view_bytes=.. or the MCP result cap`; pass a larger `max_view_bytes` (at most 80,000)
-to see more, up to the result cap (`PRISM_MCP_MAX_RESULT_CHARS`).
+call can show fewer items than `max_results` asks for. A Markdown view says `items: N of M`, and one that
+was cut to fit adds `clipped: by max_view_bytes=.. or the MCP result cap` when there is room for that
+line. Under a very small limit the text is only a short notice. Pass a larger `max_view_bytes` (at most
+80,000) to see more, up to the result cap (`PRISM_MCP_MAX_RESULT_CHARS`).
 `taint_reaches` returns a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
 coordinate-only `SymbolSpans` v1 result. `refresh_index` is the exception — it changes local server
 state (not the repo) and returns a refresh summary.

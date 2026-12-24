@@ -1,12 +1,15 @@
 //! How many items an agent view shows: the most whose text fits `max_view_bytes` and whose wire
 //! form fits the result cap.
 //!
-//! "Fits" is not monotone in that number. A cut view adds a hint and the lines that say it was cut,
+//! "Fits" is not monotone in that number. A cut view adds a hint and the line that says it was cut,
 //! and one more item can replace a long next query with a short one, so a view of more items can be
 //! shorter (#1165). The search therefore tries the whole view first. For a cut one it takes a bound
 //! that is monotone, the view without its next queries, and goes down from the largest number that
-//! meets the bound to the first view that fits. The next queries are at most `MAX_NEXT_QUERIES`
-//! lines, so that walk is short.
+//! meets the bound to the first view that fits. The length of that walk depends on the bytes of the
+//! next queries, which the items left out have to make room for.
+//!
+//! The Markdown line that names the limits is no part of the search. It is added to the chosen view
+//! when that still fits, so it never costs an item.
 
 use super::*;
 
@@ -79,8 +82,23 @@ impl<'a> ViewFit<'a> {
         }
         (0..end).rev().find_map(|shown| {
             let carried = self.carried_with(shown)?;
-            Some(self.compose(shown, carried))
+            let mut result = self.compose(shown, carried);
+            if let Some(text) = self.text_with_limits_named(shown, carried) {
+                result.content_text = text;
+            }
+            Some(result)
         })
+    }
+
+    /// The Markdown of the cut view with the line that names the limits, if it fits both.
+    fn text_with_limits_named(&mut self, shown: usize, carried: usize) -> Option<String> {
+        if self.request.view.format != ViewFormat::AgentMarkdown {
+            return None;
+        }
+        let mut view = self.cut_view(shown, carried);
+        view.meta.limit_named = Some(self.request.view.max_view_bytes);
+        let text = render_markdown(&view);
+        (text.len() <= self.max_text && self.wire_fits(&text, carried)).then_some(text)
     }
 
     /// Whether the cut view of `shown` items fits when its next queries are left out. The rest of
