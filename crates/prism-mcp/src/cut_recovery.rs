@@ -23,6 +23,9 @@ pub(crate) fn taint_narrow(witness: bool) -> &'static str {
     }
 }
 
+/// The spaces before the advice in the two copies, and the digits of the cap in the metadata.
+const ADVICE_SLACK: usize = 32;
+
 /// A JSON retry is only useful if the actual wire fitter can carry additional rows.
 pub(crate) fn advise_json(
     shape: impl Fn(Option<usize>, usize) -> McpToolResult,
@@ -41,10 +44,19 @@ pub(crate) fn advise_json(
     let shown = rows(evidence);
     let advice = limit.and_then(|(current, available)| {
         result_advice(current, available, |limit, _| {
-            shape(Some(limit), cap)
-                .structured
-                .as_ref()
-                .is_some_and(|evidence| rows(evidence) > shown)
+            let carries_more = |room: usize, whole: bool| {
+                let retry = shape(Some(limit), room);
+                retry.structured.is_some_and(|evidence| {
+                    rows(&evidence) > shown && (!whole || evidence["truncated"] == false)
+                })
+            };
+            // A retry that is cut again gives up rows for its own advice, in both copies.
+            let spare = if mode == StructuredContentMode::Always {
+                2 * narrow.len() + ADVICE_SLACK
+            } else {
+                0
+            };
+            carries_more(cap.saturating_sub(spare), false) || carries_more(cap, true)
         })
     });
     let advice = advice.as_deref().unwrap_or(narrow);

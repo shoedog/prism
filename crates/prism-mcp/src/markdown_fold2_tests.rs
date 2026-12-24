@@ -481,3 +481,41 @@ fn g5_canonical_copy_includes_advice_at_the_wire_boundary() {
         );
     }
 }
+
+/// The advised retry carries its own advice in both copies, which can cost it a row.
+#[test]
+fn g5_advised_canonical_retry_shows_more_at_every_cap() {
+    let calls = "    target()\n".repeat(12);
+    let source = format!("def target(): pass\ndef caller():\n{calls}");
+    let s = session(&[("a.py", &source)]);
+    let tool = ToolRegistry::all_v1();
+    let handler = &tool.get("nav_callers").unwrap().handler;
+    let run = |cap, limit: usize| {
+        let args =
+            json!({"seed":seed("target","a.py"),"max_results":limit,"format":"canonical_json"});
+        let ctx = ToolContext::new(&s, cap, Default::default(), Always);
+        handler(&ctx, &args)
+    };
+    let shown = |result: &crate::output::McpToolResult| {
+        result.structured.as_ref().map(crate::cut_recovery::rows)
+    };
+    let cap_for = |limit| {
+        let envelope = 80_000 - crate::transport::payload_budget(80_000);
+        run(80_000, limit).wire_len(Always) + envelope
+    };
+    let (mut followed, mut narrowed) = (0, 0);
+    for cap in (cap_for(4) - 200..cap_for(6)).step_by(7) {
+        let result = run(cap, 4);
+        let wire = result.to_call_tool_result_value(Always);
+        let warning = truncation(&wire["structuredContent"]);
+        if warning.ends_with("Set max_results=12.") {
+            let retry = run(cap, 12);
+            assert!(shown(&retry) > shown(&result), "cap={cap}: {warning}");
+            followed += 1;
+        } else {
+            assert!(warning.ends_with("Narrow the query."), "{warning}");
+            narrowed += 1;
+        }
+    }
+    assert!(followed > 0 && narrowed > 0, "{followed} {narrowed}");
+}
