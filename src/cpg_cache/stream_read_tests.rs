@@ -1,6 +1,6 @@
 //! Read-side tests for the cache file: the file is mapped and decoded by `read_cache_file`.
 
-use super::super::{cache_bin_path, load_cache, save_cache, CacheResult};
+use super::super::{cache_bin_path, load_cache, save_cache, CacheResult, SaveOutcome};
 use super::tests::{fixture, fixture_of, graph_dump, owned_encoding};
 use super::{read_cache_file, BUFFERED_READS, MAPPED_READS};
 use std::fs;
@@ -169,11 +169,19 @@ fn a_save_after_a_load_leaves_the_loaded_graph_alone_and_the_next_load_sees_the_
     let (cpg_a, hashes_a) = fixture();
     let (cpg_b, hashes_b) = fixture_of(OTHER_SOURCE);
     assert_ne!(graph_dump(&cpg_a), graph_dump(&cpg_b), "graphs must differ");
-    save_cache(&cpg_a, &hashes_a, false, dir.path()).unwrap();
+    assert_eq!(
+        save_cache(&cpg_a, &hashes_a, false, dir.path()).unwrap(),
+        SaveOutcome::Saved,
+        "save of the first graph was skipped"
+    );
     let CacheResult::Hit(first) = load_cache(&hashes_a, false, dir.path()) else {
         panic!("expected a hit for the first graph");
     };
-    save_cache(&cpg_b, &hashes_b, false, dir.path()).unwrap();
+    assert_eq!(
+        save_cache(&cpg_b, &hashes_b, false, dir.path()).unwrap(),
+        SaveOutcome::Saved,
+        "save of the second graph was skipped"
+    );
     assert_eq!(graph_dump(&cpg_a), graph_dump(&first), "loaded graph moved");
     let CacheResult::Hit(second) = load_cache(&hashes_b, false, dir.path()) else {
         panic!("expected a hit for the second graph");

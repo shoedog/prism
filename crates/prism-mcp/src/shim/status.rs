@@ -14,7 +14,7 @@ use super::connect::{PeerUid, Refusal, Transient};
 use super::control::{exchange, Exchanged};
 use super::diagnostic::{one_line, pid_file};
 use super::key_files::{KeyDir, Marker};
-use crate::daemon::files::MarkerContents;
+use crate::daemon::files::{HeldFileLock, MarkerContents};
 use crate::daemon::peer::peer_uid;
 use crate::session::canonical_config;
 use crate::shared::control::{ControlRequest, DaemonStatus};
@@ -296,10 +296,13 @@ pub(super) fn under_locks<T>(
             "cannot lock {}: {error}",
             paths.start_lock().display()
         )),
-        Ok(()) => match dir.try_own().map_err(|error| error.to_string())? {
-            None => Ok(Holder::Alive),
-            Some(_owner) => Ok(Holder::Free(free(&dir))),
-        },
+        Ok(()) => {
+            let _start = HeldFileLock::from_locked(start);
+            match dir.try_own().map_err(|error| error.to_string())? {
+                None => Ok(Holder::Alive),
+                Some(_owner) => Ok(Holder::Free(free(&dir))),
+            }
+        }
     }
 }
 

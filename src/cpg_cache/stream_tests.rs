@@ -1,7 +1,7 @@
 use super::super::{
     cache_bin_path, cache_meta_path, compute_file_hashes, compute_topology_key,
-    current_cache_build_identity, load_cache, save_cache, CacheResult, CpgCache, SerializedCpg,
-    CACHE_VERSION, SKIP_POLICY_VERSION,
+    current_cache_build_identity, load_cache, save_cache, CacheResult, CpgCache, SaveOutcome,
+    SerializedCpg, CACHE_VERSION, SKIP_POLICY_VERSION,
 };
 use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode};
 use std::collections::BTreeMap;
@@ -565,7 +565,6 @@ fn a_skipped_publish_runs_no_follow_up() {
 
 #[test]
 fn a_save_reports_whether_it_wrote_and_a_skip_writes_no_metadata() {
-    use super::super::SaveOutcome;
     let dir = tempfile::tempdir().unwrap();
     let (cpg, hashes) = fixture();
 
@@ -578,4 +577,73 @@ fn a_save_reports_whether_it_wrote_and_a_skip_writes_no_metadata() {
     let saved = save_cache(&cpg, &hashes, false, dir.path()).unwrap();
     assert_eq!(saved, SaveOutcome::Saved);
     assert!(cache_meta_path(dir.path()).exists());
+}
+
+#[cfg(unix)]
+fn check_release_with_duplicate(
+    before_retry: impl FnOnce(&CodePropertyGraph, &BTreeMap<String, String>, &std::path::Path),
+) {
+    use std::{cell::Cell, rc::Rc};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (cpg, hashes) = fixture();
+    let duplicate = Rc::new(Cell::new(None));
+    let captured = Rc::clone(&duplicate);
+    super::AFTER_LOCK.with(|slot| {
+        slot.replace(Some(Box::new(move |file| {
+            captured.set(Some(file.try_clone().unwrap()));
+        })));
+    });
+    before_retry(&cpg, &hashes, dir.path());
+    let duplicate = duplicate
+        .take()
+        .expect("the first operation acquired the directory lock");
+
+    assert_eq!(
+        save_cache(&cpg, &hashes, false, dir.path()).unwrap(),
+        SaveOutcome::Saved,
+        "the next save was skipped with a duplicate of the previous lock descriptor alive"
+    );
+    assert!(matches!(
+        load_cache(&hashes, false, dir.path()),
+        CacheResult::Hit(_)
+    ));
+    drop(duplicate);
+}
+
+#[cfg(unix)]
+#[test]
+fn releases_with_duplicate_after_save() {
+    check_release_with_duplicate(|cpg, hashes, dir| {
+        assert_eq!(
+            save_cache(cpg, hashes, false, dir).unwrap(),
+            SaveOutcome::Saved
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn releases_with_duplicate_after_cleanup() {
+    check_release_with_duplicate(|_, _, dir| {
+        fs::File::create(dir.join(LOCK_NAME)).unwrap();
+        let orphan = dir.join(super::TEMP_NAME);
+        fs::write(&orphan, b"orphan").unwrap();
+        super::clean_after_load(dir);
+        assert!(!orphan.exists(), "cleanup ran under the lock");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn releases_with_duplicate_after_temp_create_error() {
+    check_release_with_duplicate(|cpg, hashes, dir| {
+        let temp_path = dir.join(super::TEMP_NAME);
+        fs::create_dir(&temp_path).unwrap();
+        assert_eq!(
+            save_cache(cpg, hashes, false, dir).unwrap_err().kind(),
+            std::io::ErrorKind::IsADirectory
+        );
+        fs::remove_dir(temp_path).unwrap();
+    });
 }

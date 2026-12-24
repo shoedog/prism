@@ -5,7 +5,7 @@
 //! created with `O_EXCL` and then opened (S4's D53), never through a symlink, and never removed.
 use crate::daemon::files::{
     open_private, open_runtime_dir, parse_build_marker, unlink_at, Create, FilesError,
-    MarkerContents,
+    HeldFileLock, MarkerContents,
 };
 use crate::shared::paths::DaemonPaths;
 use std::fs::{File, TryLockError};
@@ -54,7 +54,7 @@ impl<'a> KeyDir<'a> {
 
     /// Take the owner lock if no daemon holds it: `Some` holds it until dropped, `None` means a
     /// daemon is alive (starting, serving or draining).
-    pub(super) fn try_own(&self) -> Result<Option<File>, FilesError> {
+    pub(super) fn try_own(&self) -> Result<Option<HeldFileLock>, FilesError> {
         let owner = open_private(
             &self.dir,
             self.paths.owner_lock(),
@@ -62,7 +62,7 @@ impl<'a> KeyDir<'a> {
             Create::Yes,
         )?;
         match owner.try_lock() {
-            Ok(()) => Ok(Some(owner)),
+            Ok(()) => Ok(Some(HeldFileLock::from_locked(owner))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(source)) => Err(FilesError::Io {
                 op: "lock",
