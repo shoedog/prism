@@ -499,7 +499,9 @@ fn d23_a_header_read_after_other_statements_of_the_block_never_sees_the_old_valu
         } else {
             ""
         };
-        let certified = head.contains("if");
+        let certified = ["if", "for", "while"]
+            .iter()
+            .any(|word| head.contains(word));
         let want = if certified { "killed" } else { "incomplete" };
         let body = format!("{head}        func = get_fn()\n{inner}{tail}");
         assert_eq!([stale(&body, 5), stale(&body, 6)], [want; 2], "{body}");

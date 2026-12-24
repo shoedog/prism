@@ -1,0 +1,527 @@
+=== RED I01 a nested if ends the arm, the other returns
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED I02 a nested if ends the arm, the other raises
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        throw new E1();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I03 a statement stands behind the nested if
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+        log();
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I04 the changed line stands before both
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        if (cond()) {
+            log();
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED I05 three deep
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I06 a nested if ends the second arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        return 1;
+    } else {
+        log();
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== RED I07 both arms end in a nested if, one leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        } else {
+            return 1;
+        }
+    } else if (cond()) {
+        return 1;
+    } else {
+        throw new E1();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I08 a loop ends the arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        while (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I09 a with ends the arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I10 two arms of a chain leave, a sink after
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I11 two arms of a chain leave, a sink in the else
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I12 three arms leave, a sink in the fourth
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else if (cond()) {
+        return 1;
+    } else if (cond()) {
+        cp.exec(cmd); // @found
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I13 the second arm of a chain goes on, the else leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        log();
+    } else if (cond()) {
+        cmd = a; // @seed
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I14 the third arm goes on, the else leaves
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        log();
+    } else if (cond()) {
+        log();
+    } else if (cond()) {
+        cmd = a; // @seed
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I15 the else starts with a with
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        {
+            cp.exec(cmd); // @found
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I16 the else starts with two
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        {
+            {
+                cp.exec(cmd); // @found
+            }
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I17 every arm leaves (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @silent
+}
+=== KEEP I18 the value of one arm, a sink in the next (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        cmd = a; // @seed
+    } else {
+        cp.exec(cmd); // @found-dead
+    }
+}
+=== RED I19 the value of a nested if, a sink in the else (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        log();
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        cp.exec(cmd); // @found-dead
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I20 the value of one arm, a sink in a later one (dead)
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        cmd = a; // @seed
+    } else if (cond()) {
+        log();
+    } else if (cond()) {
+        cp.exec(cmd); // @found-dead
+    } else {
+        cp.exec(cmd); // @found-dead
+    }
+}
+=== KEEP I21 a nested if ends the body of a loop, a sink at its top
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cp.exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    }
+    return 1;
+}
+=== KEEP I22 a chain ends the body of a loop
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    while (cond()) {
+        cp.exec(cmd); // @found
+        if (cond()) {
+            log();
+        } else if (cond()) {
+            cmd = a; // @seed
+        } else {
+            return 1;
+        }
+    }
+    return 1;
+}
+=== RED I23 a nested if ends an arm in an arm of a switch
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    switch (pick()) {
+        case 1:
+            if (cond()) {
+                if (cond()) {
+                    cmd = a; // @seed
+                }
+            } else {
+                return 1;
+            }
+            cp.exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED I24 a nested if ends an arm in a try
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+        cp.exec(cmd); // @found
+    } catch (e) {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I25 a nested if ends an arm in a handler
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    try {
+        risk();
+    } catch (e) {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I26 the seed in the last arm, no else
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        return 1;
+    } else if (cond()) {
+        cmd = a; // @seed
+    }
+    cp.exec(cmd); // @found
+}
+=== RED I27 a switch ends the arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                cmd = a; // @seed
+                break;
+            default:
+                return 1;
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP I28 a try ends the arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        try {
+            cmd = a; // @seed
+        } catch (e) {
+            return 1;
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP J01 arms without a block
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond())
+        if (cond()) cmd = a; // @seed
+        else log();
+    else return 1;
+    cp.exec(cmd); // @found
+}
+=== KEEP J02 a chain without blocks
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) return 1;
+    else if (cond()) return 2;
+    else log();
+    cp.exec(cmd); // @found
+}
+=== KEEP J03 a statement behind the closing brace
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else { return 1; } log();
+    cp.exec(cmd); // @missed
+}
+=== KEEP J04 the else belongs to the inner if
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond())
+        if (cond()) {
+            cmd = a; // @seed
+        } else {
+            cp.exec(cmd); // @found-dead
+            return 1;
+        }
+    cp.exec(cmd); // @found
+}
+=== RED J05 a labelled block ends the arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    if (cond()) {
+        out: {
+            if (cond()) { break out; }
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== RED J06 an empty arm
+const cp = require("child_process");
+function run(a) {
+    let cmd;
+    cmd = a; // @seed
+    if (cond()) {
+    } else {
+        return 1;
+    }
+    cp.exec(cmd); // @found
+}
+=== KEEP G01 a check in the arm that goes on
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    if (k) {
+        if (!allowedHosts.includes(parsed.hostname)) {
+            return 1;
+        }
+    } else {
+        return 2;
+    }
+    fetch(url); // @found-dead
+}
+=== KEEP G02 a check under a condition in the arm that goes on
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    if (k) {
+        if (k > 1) {
+            if (!allowedHosts.includes(parsed.hostname)) {
+                return 1;
+            }
+        }
+    } else {
+        return 2;
+    }
+    fetch(url); // @found
+}
+=== KEEP G03 a check in front of the nested if
+const allowedHosts = ["example.com"];
+function run(a, k) {
+    const url = a; // @seed
+    const parsed = new URL(url);
+    if (!allowedHosts.includes(parsed.hostname)) {
+        return 1;
+    }
+    if (k) {
+        if (k > 1) {
+            log();
+        }
+    } else {
+        return 2;
+    }
+    fetch(url); // @silent
+}

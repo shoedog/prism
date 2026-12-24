@@ -293,7 +293,7 @@ fn combines_paths_and_inline_on_final_admitted_key() {
                         &parsed,
                         SinkWalk {
                             cpg: &cpg,
-                            steps: false,
+                            steps: None,
                         },
                         path,
                         1,

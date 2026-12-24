@@ -394,7 +394,8 @@ mod stream;
 /// - v227: a Go receiver has the type of its own declaration and a type name `q.T` the package of its import
 ///   (#1088 PR 1d), a local is no type of its name (#1157); resolved Go edges and their argument, return and
 ///   callback flow change, and `CallGraph`'s Go import facts change their layout.
-const CACHE_VERSION: u32 = 227;
+/// - v228: a certified Python pair takes its own graph's label also in a function with a loop (#1085 S4.3). Labels only, same layout.
+const CACHE_VERSION: u32 = 228;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -928,7 +929,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 227);
+        assert_eq!(super::CACHE_VERSION, 228);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
