@@ -17,7 +17,9 @@
 //! changed line to an origin below the sink (#1138).
 //!
 //! Two more stages take the paths of the walks with more steps than the graph has
-//! (`exit_paths.rs`, #1131, #1137): each judges the lines on which no stage before judged a sink.
+//! (`exit_paths.rs`, #1131, #1137). They defer to earlier walks' decisions, including cleansing.
+//! The final stage checks cleansing on its own Go interface return paths and also defers to
+//! earlier sink judgments. The wrapped-assignment stage gives precedence to reported sinks.
 //!
 //! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.

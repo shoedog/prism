@@ -155,21 +155,27 @@ fn go_multi_return_serial_reference_keeps_the_supported_tuple() {
 fn go_multi_return_serial_reference_counts_rejected_pools_before_destinations() {
     let mut source = String::from(
         "package p
-type I interface { M() int }
+type I interface { M(int) int }
 ",
     );
     for n in 0..6 {
         source.push_str(&format!(
             "type T{n} struct{{}}
-func (T{n}) M() int {{ return 0 }}
+func (T{n}) M(int) int {{ return 0 }}
 "
         ));
     }
     source.push_str(
         "type Box struct{ field int }
+func direct() int { return 0 }
 func Run(i I, b *Box) {
- _ = i.M()
- b.field = i.M()
+ _ = i.M(1)
+ b.field = i.M(1)
+ _ = i.M(1+)
+ b.field = i.M(1+)
+ _ = direct()
+ b.field = direct()
+ b.field = unresolved()
 }
 ",
     );
@@ -178,11 +184,15 @@ func Run(i I, b *Box) {
         graph.return_flow_stats.return_flow_skipped_go_target_limit,
         2
     );
-    assert_eq!(graph.return_flow_stats.return_flow_skipped_blank_lhs, 0);
+    // Parse recovery keeps both i.M(1+) call sites, but the return pool refuses them.
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 2);
+    // The direct calls still get destination refusals. The unresolved call gets NameOnly.
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_blank_lhs, 1);
     assert_eq!(
         graph.return_flow_stats.return_flow_skipped_non_simple_lhs,
-        0
+        1
     );
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_nameonly, 1);
 }
 
 #[test]

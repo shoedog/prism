@@ -1,7 +1,7 @@
 //! Serial return-flow reference, retaining both full-graph scans.
 use super::step5c::destination_slots;
 use super::*;
-use crate::cpg::go_returns::{tracked_site, GoReturnSites, ReturnPool, Skipped};
+use crate::cpg::go_returns::{tracked_site, GoReturnSites, ReturnPool};
 use std::cell::Cell;
 
 thread_local! { static REFERENCE: Cell<bool> = const { Cell::new(false) }; }
@@ -57,7 +57,7 @@ impl CodePropertyGraph {
             let interface_site = tracked_site(caller, site, &candidates);
 
             let pool = ReturnPool::classify(caller, interface_site, &candidates);
-            if let ReturnPool::Skipped(reason @ (Skipped::Mixed | Skipped::GoTargetLimit)) = pool {
+            if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;
             }

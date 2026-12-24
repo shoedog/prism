@@ -226,13 +226,13 @@ fn go_multi_return_review_witness() {
     );
 }
 
-fn with_over_limit_targets(source: &str) -> String {
+fn with_over_limit_targets(source: &str, method: &str) -> String {
     use std::fmt::Write;
     let mut source = source.to_owned();
     for i in 0..4 {
         writeln!(
             source,
-            "type Extra{i} struct{{}}\nfunc (Extra{i}) M() string {{ return \"true\" }}"
+            "type Extra{i} struct{{}}\nfunc (Extra{i}) {method}() string {{ return \"true\" }}"
         )
         .unwrap();
     }
@@ -245,7 +245,7 @@ fn go_multi_return_site_with_six_targets_is_counted() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("app.go"),
-        with_over_limit_targets(GO_MULTI_RETURN),
+        with_over_limit_targets(GO_MULTI_RETURN, "M"),
     )
     .unwrap();
     let out = crate::prism_bin()
@@ -572,7 +572,7 @@ func entry(i I) {
         }
         std::fs::write(&diff, serde_json::json!({"files": files}).to_string()).unwrap();
         // Keep ordinary return flow active in both runs.
-        let off = with_over_limit_targets(source);
+        let off = with_over_limit_targets(source, "M");
         for (format, context, floor) in [
             ("json", "off", "nameonly"),
             ("sarif", "off", "nameonly"),
@@ -607,6 +607,93 @@ func entry(i I) {
             std::fs::remove_file(dir.path().join("entry.go")).unwrap();
         }
     }
+
+    // Based on review-r3/sol-programs/sanitize.py. Keep its source and sink lines.
+    let guarded = r#"package example
+
+import (
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
+)
+
+type Path interface { Get() string }
+type A struct{ request *http.Request }
+type B struct{}
+func (A) Tag() {}
+func (a A) Get() string {
+    unguarded := a.request.FormValue("destination")
+    return unguarded
+}
+func (B) Get() string { return "/srv/safe/default" }
+
+func handle(i Path, r *http.Request) {
+    raw := r.FormValue("origin")
+    guarded := filepath.Clean(raw)
+    if !strings.HasPrefix(guarded, "/srv/safe/") {
+        return
+    }
+    returned := i.Get()
+    _ = os.Rename(guarded, returned)
+}
+"#;
+    let singleton = guarded.replace("Get() string }", "Get() string; Tag() }");
+    let guarded_only = guarded.replace(
+        "os.Rename(guarded, returned)",
+        "os.Rename(guarded, \"/srv/safe/default\")\n    println(returned)",
+    );
+    let both_guarded = guarded.replace(
+        "    _ = os.Rename",
+        "    returned = filepath.Clean(returned)\n    if !strings.HasPrefix(returned, \"/srv/safe/\") { return }\n    _ = os.Rename",
+    );
+    let neither_guarded = guarded.replace("HasPrefix(guarded,", "HasPrefix(\"/srv/safe/default\",");
+    std::fs::write(
+        &diff,
+        r#"{"files":[{"file_path":"app.go","modify_type":"Modified","diff_lines":[15]}]}"#,
+    )
+    .unwrap();
+    for format in ["json", "sarif"] {
+        let review = |source: &str| run(source, format, "off", "nameonly");
+        let from_return = "from line 15 reaches sink at line 27";
+        assert!(
+            review(&singleton)
+                .iter()
+                .any(|finding| finding.to_string().contains(from_return)),
+            "{format}: singleton should report {from_return}"
+        );
+        for (case, source, expect_sink) in [
+            ("sanitized-only", guarded_only.as_str(), false),
+            ("both sanitized", both_guarded.as_str(), false),
+            ("neither sanitized", neither_guarded.as_str(), true),
+        ] {
+            let base = review(&with_over_limit_targets(source, "Get"));
+            let more = review(source);
+            for finding in &base {
+                assert!(
+                    more.contains(finding),
+                    "{format}/{case}: lost {finding}, got {more:?}"
+                );
+            }
+            if expect_sink {
+                assert!(
+                    base.iter()
+                        .any(|f| f.to_string().contains("reaches sink at line 27")),
+                    "{format}/{case}: {base:?}"
+                );
+                assert_eq!(
+                    more.iter()
+                        .filter(|f| f.to_string().contains("reaches sink at line 27"))
+                        .count(),
+                    1,
+                    "{format}/{case}: {more:?}"
+                );
+            } else {
+                assert!(base.is_empty(), "{format}/{case}: {base:?}");
+                assert!(more.is_empty(), "{format}/{case}: {more:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -633,7 +720,7 @@ fn go_multi_return_frontier_keeps_the_existing_wrapped_witness() {
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         doc["items"].as_array().unwrap().clone()
     };
-    let main = items(&with_over_limit_targets(GO_WRAPPED_COMPETITION));
+    let main = items(&with_over_limit_targets(GO_WRAPPED_COMPETITION, "M"));
     let both = items(GO_WRAPPED_COMPETITION);
     assert!(main.iter().any(|item| item["location"]["start_line"] == 21));
     assert!(both.len() > main.len());

@@ -1,6 +1,6 @@
 //! Return flow: owner-local read selection, with the original serial mutations.
 use super::*;
-use crate::cpg::go_returns::{GoReturnSites, ReturnPool, Skipped};
+use crate::cpg::go_returns::{GoReturnSites, ReturnPool};
 
 #[cfg(test)]
 #[path = "step5c_blank_tests.rs"]
@@ -66,7 +66,7 @@ impl CodePropertyGraph {
             let interface_site = metadata.interface.get(&index).copied();
 
             let pool = ReturnPool::classify(caller, interface_site, candidates);
-            if let ReturnPool::Skipped(reason @ (Skipped::Mixed | Skipped::GoTargetLimit)) = pool {
+            if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;
             }
