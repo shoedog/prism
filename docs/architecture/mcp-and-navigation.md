@@ -40,20 +40,24 @@ a few MB); `--warm-at-startup` starts the background build at process start; `--
 before answering `initialize`. See `docs/MCP.md`. `--shared` (opt-in, Unix) serves through the
 shared per-repository daemon instead of an index of the process's own (the shim, below).
 
-The server exposes nine tools: seven read-only navigation tools (six graph/evidence queries over
-Prism `Evidence`, and `nav_symbol_spans`, which returns a dedicated coordinate result), one
-read-only reasoning tool `taint_reaches` (returns `Evidence` JSON), and one
-non-destructive local-state-changing tool `refresh_index` (returns a refresh summary).
+The server exposes ten tools. The six graph and evidence queries, `nav_onboard`, and `taint_reaches`
+return Markdown in `content[0].text` by default. Programs can request `format: "canonical_json"` for
+JSON text and must do so if they parse the text of `taint_reaches` as JSON. `nav_symbol_spans`
+and `refresh_index` always return JSON text.
 
-The six graph/evidence queries return Markdown in `content[0].text` by default.
-`format: "canonical_json"` returns the `Evidence` JSON as text. The tool responses include a
-structured copy only with `PRISM_MCP_STRUCTURED_CONTENT=always`. Claude Code 2.1.357
-gave the model the structured copy when one was present (#1165).
-A view shows the largest number of items whose text fits `max_view_bytes` and whose wire form fits the
-result cap, both less the room kept for a stale notice when the index is stale
-(`crates/prism-mcp/src/evidence_view_fit.rs`; "fits" is not monotone in that number, so the search does
-not assume it). A stale notice is appended to a Markdown view as its last section
-(`freshness.rs`).
+Programs that read `structuredContent` from default answers need `PRISM_MCP_STRUCTURED_CONTENT=always`.
+Only that setting sends the copy, and it applies per connection, including through the shared daemon.
+The server measures the result in that connection's mode, so only the copies sent use the wire budget.
+Claude Code 2.1.357 gave the model the structured copy when one was present (#1165).
+
+The text limit for Markdown views defaults to 32,000 bytes. A cut answer gives the shown and total
+counts and one next step. It can suggest raising `max_view_bytes` or `max_results` when that would
+show more, or narrowing the query when the server cap cuts it. A very small limit can leave only a
+short notice. The view and wire budgets reserve room for a stale notice on stale answers.
+The graph and evidence fitter checks complete candidates in `crates/prism-mcp/src/evidence_view_fit.rs`.
+`freshness.rs` adds the stale notice as the final section of a Markdown answer.
+
+`agent_json` is still accepted by the six graph and evidence navigation tools.
 
 - `nav_nodes_at` — evidence for a repository file and 1-indexed line.
 - `nav_symbol_spans` — exact read-only callable coordinates without source text.
@@ -62,6 +66,7 @@ not assume it). A stale notice is appended to a Markdown view as its last sectio
 - `nav_ego_graph` — local graph around a symbol or location seed.
 - `nav_module_deps` — outbound module dependencies for one file.
 - `nav_repo_map` — whole-repository module dependency graph.
+- `nav_onboard` — repository overview and suggested next queries.
 - `taint_reaches` — forward taint reachability from a seed.
 - `refresh_index` — re-indexes the repo snapshot for this server session.
 

@@ -172,6 +172,7 @@ fn the_opt_out_arm_is_the_output_before_the_slice() {
     let review = doc(&go(dir.path(), D, "review", &[], &OFF));
     assert_eq!(review["findings"], json!([]));
     assert!(review.get("findings_below_floor").is_none(), "{review}");
+    assert_eq!(review["info_findings_below_floor"], 1, "{review}");
 }
 
 /// T1

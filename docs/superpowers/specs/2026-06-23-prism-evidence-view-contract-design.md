@@ -3,9 +3,8 @@
 Status: Historical implemented design; updated 2026-07-01
 Branch: `evidence-view-spec`, based on `origin/main`
 
-> Current status: EvidenceView contract hardening is implemented in the current codebase. Current
-> `VIEW_SCHEMA_VERSION` is `0.4` in `src/mcp/evidence_view.rs`; earlier version references below are retained
-> only where they describe spec-time context.
+> This design records the format contract at the time of the slice. See the
+> [current MCP guide](../../MCP.md) for defaults and options.
 
 > Next MCP/query-layer slice after the merged evidence-shaping and evidence-profile-quality work.
 > This is not a resolver, CPG, or navigation-query slice. It tightens the opt-in `EvidenceView` contract so
@@ -86,7 +85,7 @@ best low-conflict follow-on after the MCP work.
 
 Keep multiple formats because they serve different consumers:
 
-| Format | Consumer | Contract |
+| Format | Original audience | Contract at the time of the slice |
 |---|---|---|
 | `canonical_json` | Tests, deterministic clients, regressions, compatibility | Existing canonical `Evidence`; default path; unchanged. |
 | `agent_json` | LLMs that chain MCP calls, agents that post-process results | Stable view schema with normalized handles, grouped summaries, trust, reasons, and next queries. |

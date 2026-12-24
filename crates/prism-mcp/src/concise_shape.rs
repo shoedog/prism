@@ -1,10 +1,7 @@
 //! S3: MCP-only Concise-mode item slimming (`PRISM_MCP_CONCISE_SHAPE`).
 //!
-//! **Grounded fact:** Concise IS the MCP default verbosity (`input::parse_verbosity` returns
-//! `Concise` when a tool call omits `verbosity`), so an unconditional slim projection would
-//! silently change the default response shape for every existing MCP client. The slim shape is
-//! therefore env-gated DEFAULT-OFF (`legacy`), exactly like S2's `StructuredContentMode`
-//! (codex MAJOR).
+//! The server uses `slim` by default for concise JSON items. Each connection can select
+//! `legacy` through `PRISM_MCP_CONCISE_SHAPE` to keep the full item fields.
 //!
 //! This operates on the already-shaped `serde_json::Value` (not the typed `Evidence`/
 //! `EvidenceItem` structs) because those output types intentionally have no `Deserialize` impl

@@ -87,9 +87,13 @@ code review; compact by default, see below) · `sarif` (SARIF 2.1 — upload fin
 code-scanning annotations; one rule per algorithm/category pair).
 
 ```bash
-prism --repo . --diff /tmp/change.patch --algorithm review --format json | jq '.all_findings[]'
-# Single-algorithm runs (e.g. --algorithm taint) emit top-level `.findings[]` instead of `.all_findings[]`.
+prism --repo . --diff /tmp/change.patch --algorithm review --format json | jq '(.findings // .all_findings)[]'
 ```
+
+| Run | Findings in `--format json` and `--format review` |
+|---|---|
+| One algorithm, such as `taint` | Top-level `.findings[]` |
+| Multiple algorithms, including the `review` preset | Top-level `.all_findings[]`, with each algorithm's findings in `.results[].findings[]` |
 
 `--format review` is compact by default: findings below `warning` severity (`info`, `suggestion`) are
 dropped, `slice_lines`/`diff_lines` are omitted from each slice block (keeps `slice_text`), and any block
@@ -130,9 +134,9 @@ prism targets --repo . --diff /tmp/change.patch --strict
 - **`review`/`all` are aggregates** — convenient, but the combined output is large and (for `review`)
   not byte-stable across runs. For a reproducible single answer, name one algorithm.
 - **`--format review`'s default floor can hide what you're looking for.** If you expect an `info`-severity
-  finding (e.g. a `taint_source` origin) and don't see it, that's by design — either it didn't reach a
-  sink (see below) or it's below the default `warning` floor. Pass `--review-min-severity info` to see
-  everything, or `--format json` for the always-uncompacted shape.
+  finding, `info_findings_below_floor` counts hidden findings when all findings in that result are
+  `info`. A nested result can have a count even when the full run contains higher-severity findings.
+  Use `--review-min-severity info` to see all severities, or `--format json` for the full shape.
 - **Taint `taint_source` findings are gated on reaching a sink.** A diff-seeded source that never flows
   into a sink no longer gets its own finding (this shrank the taint-heavy firehose considerably) — this is
   independent of the severity floor above; it happens at generation time, in all formats.

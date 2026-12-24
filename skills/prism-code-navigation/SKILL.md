@@ -79,6 +79,7 @@ is not proof** that code is unreachable: confirm with a targeted read.
 
 | Question | Tool |
 |---|---|
+| How large is the repo and where should I look first? | `nav_onboard` (no args) |
 | Where am I? what's the module structure? | `nav_repo_map` (no args) |
 | What's defined/called at this exact line? | `nav_nodes_at({file, line})` |
 | What exact callable coordinates should my editor use? | `nav_symbol_spans({seed})` |
@@ -89,7 +90,7 @@ is not proof** that code is unreachable: confirm with a targeted read.
 
 **Use a different tool when:** the question is *type-resolved* (the exact type at a point, trait
 implementors, references through generics) → **lsp-nav**. The input is a *diff* you're reviewing → the
-prism **`slicing` CLI**. You want *literal* text, comments, strings, or config → grep/read.
+**`prism` diff CLI**. You want *literal* text, comments, strings, or config → grep/read.
 
 ## Workflow: orient → seed → expand → stop
 
@@ -105,7 +106,11 @@ prism **`slicing` CLI**. You want *literal* text, comments, strings, or config �
 
 ## Gotchas (don't skip)
 
-- **Default output is compact `agent_markdown` (with `why` reasons preserved).** The six graph/evidence navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`, `nav_repo_map`) render `content[0].text` as `agent_markdown` by default (grouped with `trust: exact=... name_only=...` summaries, `### Edges` on `nav_ego_graph`/`nav_repo_map`, call-site lines, unresolved callee names, and `(resolution_kind)` annotations). Pass `"snippets": "line"` to inline source lines or `"format": "canonical_json"` for raw `Evidence` JSON (`concise` verbosity also preserves `why` items). The other three tools (`nav_symbol_spans`, `taint_reaches`, `refresh_index`) do not accept `format` and always emit JSON.
+- **Use the default Markdown.** The six graph and evidence tools, `nav_onboard`, and `taint_reaches`
+  use it. Read the cited sites, reasons, and confidence in the answer. `"snippets": "line"`
+  puts the source line beside each site of the six. Leave `format` out: only a
+  program that parses the answer needs `format: "canonical_json"`. `nav_symbol_spans` and
+  `refresh_index` always return JSON text.
 
 - **Read the `score` field.** Scores start from resolution confidence (`1.0` exact, `0.6` name-only);
   callers/callees decay that by hop, so a lower score means farther-away exact evidence or weaker
@@ -145,8 +150,11 @@ prism **`slicing` CLI**. You want *literal* text, comments, strings, or config �
 - **`nav_symbol_spans` is callable-only and coordinate-only.** Offsets are end-exclusive UTF-8 bytes;
   its raw `body_span` may include braces/delimiters, and null fields explain themselves in
   `unavailable`. It never returns body text or edits source.
-- **Graphs truncate (50 items by default, raise with `max_results` up to 1000; 80 KB byte cap)** and the
-  **first call on a fresh checkout can take seconds to minutes** (building the CPG); fast while loaded. After 10 minutes idle, the next call reloads the index.
+- **Follow the cut notice.** Markdown views default to 32,000 bytes. A cut answer says how many items
+  it shows out of the total and gives one next step. Raise `max_view_bytes` or `max_results` when
+  the notice identifies that limit, or narrow the query when it says so.
+- **The first call on a fresh checkout can take seconds to minutes** (building the CPG); fast while
+  loaded. After 10 minutes idle, the next call reloads the index.
 - **A retryable answer is not a result.** `_meta` `prism/retryable: true` with `status` `warming` or
   `indexing` means the index is still building: retry the same call (after `retry_after_secs`, when
   given). `build_failed` reports why; the next call retries the build. Under a shared server

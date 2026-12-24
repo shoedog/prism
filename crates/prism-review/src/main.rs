@@ -297,6 +297,7 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
                     results: review_results,
                     all_findings: filtered_all_findings,
                     findings_below_floor,
+                    info_findings_below_floor: output::count_hidden_info(&all_findings, min_rank),
                     errors: all_errors,
                     warnings,
                     parse_quality: inputs.parse_quality.clone(),
