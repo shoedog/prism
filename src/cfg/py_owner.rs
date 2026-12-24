@@ -17,13 +17,14 @@
 //! 6. no line belongs to two statements or to a statement and the signature. A compound statement holds the
 //!    lines of its header, through the end of its test or iterable;
 //! 7. two nodes or more (`py_single` serves the others) and at most the caller's limit;
-//! 8. no `if` or `elif` tests a literal (`if True`, `elif 0`, `if "a"`): the compiler drops an arm there. No
-//!    `while` tests one other than `True` or another integer than zero: it drops the body, or what follows. No
-//!    `assert` with a message tests one other than `False` or an integer zero (`assert True, x`): it drops the message.
+//! 8. no test is a constant, or has one as an operand of its `and` or `or` (`if 0`, `while not True`,
+//!    `if 0 and x`): the compiler drops an arm, the operand or what follows. The tests are those of an `if`,
+//!    `elif`, `while` and conditional expression, and of an `assert` with a message, which it drops for
+//!    `assert True, x`. `while` admits `True` and every integer but zero, `assert` admits `False` and zero.
 //!
 //! Every other branch counts as possible, except that `while True` has no false exit and `assert False` does
-//! not complete. Known limit: a constant in another form (`if 0 and x`, `while not True`, `assert not True`) leaves a
-//! path in the graph that no run takes.
+//! not complete. Known limits: `__debug__` counts as free, since `-O` decides it; a constant operand outside
+//! these tests (`y = 0 and x`, an `assert` without a message, the filter of a comprehension) is not looked for.
 use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -169,10 +170,10 @@ impl Survey<'_> {
             Rule::Def if holds(statement, "nonlocal_statement") => {
                 self.reasons.insert("nested_nonlocal");
             }
-            Rule::Branch if tests_a_literal(statement) => {
+            Rule::Branch if has_a_decided_test(statement) => {
                 self.reasons.insert("literal_test");
             }
-            Rule::While if tests_a_literal(statement) && !endless(self.parsed, statement) => {
+            Rule::While if has_a_decided_test(statement) && !endless(self.parsed, statement) => {
                 self.reasons.insert("literal_test");
             }
             Rule::Assert if drops_its_message(self.parsed, statement) => {
@@ -196,8 +197,13 @@ impl Survey<'_> {
             }
             _ => {}
         }
-        if runs_a_walrus(whole) {
-            self.reasons.insert("walrus");
+        for (found, reason) in [
+            (is_walrus as fn(Node<'_>) -> bool, "walrus"),
+            (is_decided_choice, "literal_test"),
+        ] {
+            if runs(whole, found) {
+                self.reasons.insert(reason);
+            }
         }
         self.lines.push((line_of(whole), header_end(whole)));
         let in_loop = in_loop || matches!(rule(statement.kind()), Rule::While | Rule::For);
@@ -215,7 +221,7 @@ impl Survey<'_> {
                 "block" if statement.kind() == "match_statement" => self.suites(child, in_loop),
                 "block" => self.suite(&named(child), in_loop),
                 "elif_clause" | "except_clause" | "except_group_clause" => {
-                    if child.kind() == "elif_clause" && tests_a_literal(child) {
+                    if child.kind() == "elif_clause" && has_a_decided_test(child) {
                         self.reasons.insert("literal_test");
                     }
                     self.lines.push((line_of(child), header_end(child)));
@@ -522,10 +528,38 @@ fn end_of(expression: Option<Node<'_>>, whole: Node<'_>) -> usize {
     expression.map_or(whole.start_byte(), |e| e.end_byte())
 }
 
-/// Whether the test of an `if`, `elif` or `while` is a literal: the compiler drops an arm that the graph would keep.
-fn tests_a_literal(branch: Node<'_>) -> bool {
+/// Whether the compiler decides something in the test of an `if`, `elif` or `while`: it drops an arm or an
+/// operand that the graph would keep.
+fn has_a_decided_test(branch: Node<'_>) -> bool {
     let test = branch.child_by_field_name("condition");
-    test.is_some_and(is_literal)
+    test.is_some_and(is_decided)
+}
+
+/// `a if 0 else b`: its named children are the first arm, the test and the second arm.
+fn is_decided_choice(node: Node<'_>) -> bool {
+    node.kind() == "conditional_expression"
+        && named(node).get(1).is_some_and(|test| is_decided(*test))
+}
+
+/// Whether a test is a constant, or has one as an operand of its `and`, `or` and `not`.
+fn is_decided(test: Node<'_>) -> bool {
+    let test = bare(test);
+    match test.kind() {
+        "boolean_operator" | "not_operator" => named(test).into_iter().any(is_decided),
+        _ => is_constant(test),
+    }
+}
+
+/// What the compiler folds: a literal, a tuple of constants, `not`, `+`, `-` and `~` of a constant, and
+/// arithmetic on constants.
+fn is_constant(expression: Node<'_>) -> bool {
+    let expression = bare(expression);
+    match expression.kind() {
+        "tuple" | "not_operator" | "unary_operator" | "binary_operator" => {
+            named(expression).into_iter().all(is_constant)
+        }
+        _ => is_literal(expression),
+    }
 }
 
 /// `while True`: the loop ends only by a `break`.
@@ -538,13 +572,12 @@ fn endless(parsed: &ParsedFile, statement: Node<'_>) -> bool {
 /// literal (`None`), which is refused all the same.
 fn drops_its_message(parsed: &ParsedFile, assert: Node<'_>) -> bool {
     match named(assert)[..] {
-        [test, _] => is_literal(test) && literal(parsed, test) != Some(false),
+        [test, _] => is_decided(test) && literal(parsed, test) != Some(false),
         _ => false,
     }
 }
 
 fn is_literal(test: Node<'_>) -> bool {
-    let test = bare(test);
     match test.kind() {
         "true" | "false" | "none" | "integer" | "float" | "ellipsis" => true,
         "string" | "concatenated_string" => !holds(test, "interpolation"),
@@ -608,13 +641,19 @@ fn holds(node: Node<'_>, kind: &str) -> bool {
     false
 }
 
-/// Whether the owner runs a walrus in `statement` itself, its suites aside. Of a nested `def` it runs all but
-/// the body, of a lambda the defaults, of a class the decorators and arguments.
-fn runs_a_walrus(statement: Node<'_>) -> bool {
+fn is_walrus(node: Node<'_>) -> bool {
+    node.kind() == "named_expression"
+}
+
+/// Whether the owner runs an expression that `is` finds in `statement` itself, its suites aside. Of a nested
+/// `def` it runs all but the body, of a lambda the defaults, of a class the decorators and arguments.
+fn runs(statement: Node<'_>, is: fn(Node<'_>) -> bool) -> bool {
     let mut stack = vec![statement];
     while let Some(node) = stack.pop() {
+        if is(node) {
+            return true;
+        }
         match node.kind() {
-            "named_expression" => return true,
             "block" if node.parent().map(|p| p.kind()) != Some("match_statement") => continue,
             "lambda" => {
                 stack.extend(node.child_by_field_name("parameters"));

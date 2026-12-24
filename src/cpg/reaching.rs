@@ -692,6 +692,8 @@ fn reaching_definitions_impl(
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
             .or_insert(label);
     }
+    // Edges with the same ends share a label, the worst of theirs.
+    loop_carried_edges.retain(|key| labels[key].is_exact());
     py_labels::write_moves(py_labels, &labels);
 
     let recall = contribution::analyze(

@@ -63,7 +63,9 @@ fn reachable(graph: &Graph, root: usize) -> BitSet {
 }
 
 /// The lowest line among `nodes` whose node kills `def_index` on a route from its def to
-/// `use_node` (a statement node, or a Python `for` bind node at its header line, `py_bind`).
+/// `use_node` (a statement node, or a Python `for` bind node at its header line, `py_bind`). `use_node`
+/// itself stores after it reads, so its line is named only where no other node qualifies: the entry does not
+/// reach the def (the graph has no way past a `try` whose handlers all leave), and nothing is proved there.
 pub(super) fn lowest_kill(
     def_index: usize,
     def_node: Option<usize>,
@@ -80,8 +82,9 @@ pub(super) fn lowest_kill(
                 && paths.path_exists(def_node, *node)
                 && paths.reaches_target(*node, use_node)
         })
-        .map(|(line, _)| line)
+        .map(|(line, node)| (node == use_node, line))
         .min()
+        .map(|(_, line)| line)
 }
 
 /// One row per definition, not per use. Binding-aware and flat kills have

@@ -201,7 +201,8 @@ pub(super) fn lowest_reachable_kill(
             (kill[*node].contains(def_index)
                 && path_exists(successors, def_node, *node, false)
                 && path_exists(successors, *node, use_node, false))
-            .then_some(*line)
+            .then_some((*node == use_node, *line))
         })
         .min()
+        .map(|(_, line)| line)
 }

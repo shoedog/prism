@@ -9,12 +9,14 @@
 //! - a definition that the entry does not reach: `cfg_incomplete`;
 //! - a definition that is live where the read's node starts: `exact`;
 //! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest line on which
-//!   a killing statement starts;
+//!   a statement that overwrites the value starts. The value itself arrives there, so a store that runs only
+//!   after the read (its own statement's, or one further on in the loop) is none;
 //! - no route: `cfg_incomplete`.
 //!
 //! A route may go round a loop: `exact` says that the value can arrive, in this turn or a later one. An `exact`
 //! read above its definition is counted as loop-carried (`loop_carried_edges`, `dfg_label_loop_carried`): the
-//! lines of the nodes are disjoint and ascend, so only a back edge leads there.
+//! lines of the nodes are disjoint and ascend, so only a back edge leads there. The count is of positions; it
+//! says nothing about a pair whose read stands below and is live only in the next turn.
 //!
 //! The label replaces what `py_bind::Binds::withhold` left, on purpose. That rule keeps every import from
 //! `exact`, because the line graph often has no node for it, and in a file that names a hidden reader (`eval`,
@@ -151,14 +153,15 @@ impl PyLabels {
         } else if !self.paths.path_exists(def_node, use_node) {
             FlowDoubt::CfgIncomplete
         } else {
-            // The nodes that store the name, by line: the first that kills on a route has the lowest.
-            let (kill, paths) = (&self.inputs.kill, &mut self.paths);
+            // The nodes that store the name, by line: the first where the definition is live and that leads to
+            // the read has the lowest. There is one: the first kill on any route.
+            let (kill, live_in, paths) = (&self.inputs.kill, &self.live_in, &mut self.paths);
             let mut stores = self.stores.get(name).into_iter().flatten();
             let line = stores.find_map(|&(line, node)| {
                 #[cfg(test)]
                 super::reach_memo_tests::visit();
                 let kills = kill[node].contains(index)
-                    && paths.path_exists(def_node, node)
+                    && live_in[node].contains(index)
                     && paths.reaches_target(node, use_node);
                 kills.then_some(line)
             });
