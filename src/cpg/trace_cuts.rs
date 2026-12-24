@@ -464,6 +464,8 @@ impl CodePropertyGraph {
                 line,
                 function,
                 function_start_line,
+                start_byte,
+                end_byte,
                 ..
             } => {
                 if let Some(at) = self.location_index.get(&(file.clone(), *line)) {
@@ -479,7 +481,7 @@ impl CodePropertyGraph {
                                     function_start_line: def_start_line,
                                     ..
                                 } if def_fn == function && def_start_line == function_start_line
-                            ) && self.admits_literal_assignment(node, o)
+                            ) && self.admits_literal_assignment(*start_byte, *end_byte, o)
                         })
                         .collect();
                     same.sort_by_key(|&i| self.node_sort_key(i));

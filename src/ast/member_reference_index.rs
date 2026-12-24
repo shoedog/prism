@@ -21,14 +21,12 @@ struct Index<'a> {
 }
 
 fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
-    use crate::languages::go::literal_assignment;
-
     if parsed.language == Language::Go {
         // `x[i].f` normalizes to `x[]`. Index the receiver so that the element
         // def can reach the store without treating the written selector as a read.
         return match node.kind() {
-            "selector_expression" => literal_assignment::target(node).is_none(),
-            "index_expression" => literal_assignment::is_indexed_selector_store_operand(node),
+            "selector_expression" => !parsed.go_literal_assignments().is_target(node),
+            "index_expression" => parsed.go_literal_assignments().is_indexed_receiver(node),
             _ => false,
         };
     }

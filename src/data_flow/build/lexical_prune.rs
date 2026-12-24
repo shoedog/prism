@@ -448,8 +448,7 @@ impl<'a> LexicalFacts<'a> {
             };
             let go_name = self.parsed.language == Language::Go && path.is_simple();
             let literal_target = |node: &Node<'_>| {
-                node.kind() == "identifier"
-                    && crate::languages::go::literal_assignment::target(*node).is_some()
+                node.kind() == "identifier" && self.parsed.go_literal_assignments().is_target(*node)
             };
             let selector_label = |node: &Node<'_>| {
                 node.kind() == "field_identifier"

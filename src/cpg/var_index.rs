@@ -316,11 +316,11 @@ impl CodePropertyGraph {
         let legacy_key = Self::legacy_var_key(loc, access);
         let nonzero = loc.start_byte < loc.end_byte;
         let materialize_exact = nonzero
-            && (Self::exact_occurrence_language(files, &loc.file)
-                || access == VarAccess::Use
-                    && files.get(&loc.file).is_some_and(|parsed| {
-                        super::go_literal_flow::exact_use(parsed, loc.start_byte, loc.end_byte)
-                    }));
+            && files.get(&loc.file).is_some_and(|parsed| {
+                parsed.language.is_js_family()
+                    || access == VarAccess::Use
+                        && super::go_literal_flow::exact_use(parsed, loc.start_byte, loc.end_byte)
+            });
 
         if materialize_exact {
             if let Some(existing) = exact_var_index

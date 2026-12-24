@@ -311,7 +311,11 @@ impl ParsedFile {
             while let Some(m) = matches.next() {
                 for capture in m.captures {
                     if capture.index == assign_idx {
-                        if self.language == Language::Go && capture.node.kind() == "var_declaration"
+                        if self.language == Language::Go
+                            && capture.node.kind() == "var_declaration"
+                            && self
+                                .go_literal_assignments()
+                                .contains(capture.node.start_byte(), capture.node.end_byte())
                         {
                             for spec in
                                 crate::languages::go::literal_assignment::var_specs(capture.node)
@@ -335,7 +339,8 @@ impl ParsedFile {
                         {
                             if self.is_augmented_assignment(&capture.node)
                                 || self.language == Language::Go
-                                    && crate::languages::go::literal_assignment::Assignment::inside_literal(capture.node).is_some()
+                                    && self.go_literal_assignments().contains(capture.node.start_byte(), capture.node.end_byte())
+                                    && crate::languages::go::literal_assignment::Assignment::from_node(capture.node).is_some()
                             {
                                 if let Some(lhs) = self.language.assignment_target(&capture.node) {
                                     self.collect_identifier_path_spans_scoped(

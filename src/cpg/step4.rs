@@ -61,6 +61,9 @@ impl CodePropertyGraph {
         let Some(parsed) = files.get(&loc.file).filter(|p| p.language == Language::Go) else {
             return Vec::new();
         };
+        if !parsed.go_literal_assignments().contains(span.0, span.1) {
+            return Vec::new();
+        }
         let key = Self::legacy_var_key(loc, VarAccess::Use);
         let Some(spans) = exact
             .get(&key)

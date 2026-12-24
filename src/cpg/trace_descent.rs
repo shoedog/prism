@@ -380,9 +380,10 @@ impl CodePropertyGraph {
         let Some(peer) = sites.next() else {
             return Ok(site);
         };
-        // An indexed store can nominate the enclosing IIFE as an indirect
-        // site for the same call. Keep the concrete site that holds the read.
-        if sites.next().is_none() && self.is_literal_store_rhs(from) {
+        // A call through an alias can surround a literal that calls the same
+        // target in a store. Keep the concrete site that holds the RHS read.
+        if sites.next().is_none() && self.is_literal_store_rhs(file, *line, *start_byte, *end_byte)
+        {
             for (source, wrapper) in [(site, peer), (peer, site)] {
                 if source.origin == CallSiteOrigin::Source
                     && wrapper.origin == CallSiteOrigin::IndirectResolution

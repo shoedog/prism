@@ -474,6 +474,8 @@ pub struct ParsedFile {
     pub framework: std::sync::OnceLock<Option<&'static crate::frameworks::FrameworkSpec>>,
     functions: Vec<FunctionInfo>,
     go_compat: go_compat_types::Cache,
+    go_literal_assignments:
+        std::sync::OnceLock<Box<crate::languages::go::literal_assignment::Index>>,
     /// Lazily-built call-argument index (Task S1.5). Lazy so warm nav-cache loads,
     /// AST-only consumers, and callers with no resolved-call args pay nothing; the
     /// cold CPG/nav build that runs Step 5b builds it on demand.
@@ -601,6 +603,17 @@ impl ParsedFile {
         self.c_object_names.get_or_init(|| build(self))
     }
 
+    pub(crate) fn go_literal_assignments(
+        &self,
+    ) -> &crate::languages::go::literal_assignment::Index {
+        debug_assert_eq!(self.language, Language::Go);
+        self.go_literal_assignments.get_or_init(|| {
+            Box::new(crate::languages::go::literal_assignment::Index::build(
+                self.tree.root_node(),
+            ))
+        })
+    }
+
     /// Parse source code in the given language.
     pub fn parse(path: &str, source: &str, language: Language) -> Result<Self> {
         let mut parser = Parser::new();
@@ -630,6 +643,7 @@ impl ParsedFile {
             framework: std::sync::OnceLock::new(),
             functions: Vec::new(),
             go_compat: go_compat_types::Cache::default(),
+            go_literal_assignments: std::sync::OnceLock::new(),
             call_args: std::sync::OnceLock::new(),
             js_export_facts: std::sync::OnceLock::new(),
             js_name_reads: std::sync::OnceLock::new(),

@@ -205,9 +205,10 @@ impl ParsedFile {
         let Some(node) = self.compat_value_node(node) else {
             return;
         };
+        let kind = node.kind();
         if self.language == Language::Go
-            && matches!(node.kind(), "identifier" | "selector_expression")
-            && crate::languages::go::literal_assignment::target(node).is_some()
+            && matches!(kind, "identifier" | "selector_expression")
+            && self.go_literal_assignments().is_target(node)
         {
             if let Some(operand) = node.child_by_field_name("operand") {
                 self.collect_identifier_spans_in_value_context(operand, out);
@@ -215,7 +216,8 @@ impl ParsedFile {
             return;
         }
         if self.language == Language::Go
-            && crate::languages::go::literal_assignment::is_indexed_selector_store_operand(node)
+            && kind == "index_expression"
+            && self.go_literal_assignments().is_indexed_receiver(node)
         {
             out.push(PathSpan {
                 path: AccessPath::from_expr(self.node_text(&node)),
@@ -224,15 +226,16 @@ impl ParsedFile {
                 end_byte: node.end_byte(),
             });
         }
-        if (node
-            .parent()
-            .is_some_and(|p| p.kind() == "named_expression")
+        if (self.language == Language::Python
+            && node
+                .parent()
+                .is_some_and(|p| p.kind() == "named_expression")
             && self.is_python_non_read_name(node))
             || self.language == Language::Rust && rust_closure_let_binding(node)
         {
             return;
         }
-        if Self::is_field_access_node(node.kind()) {
+        if Self::is_field_access_node(kind) {
             if let Some(member) = self.bounded_member_path(node) {
                 out.push(PathSpan {
                     path: member.path,
@@ -258,7 +261,7 @@ impl ParsedFile {
             return;
         }
 
-        if self.language.is_identifier_node(node.kind()) {
+        if self.language.is_identifier_node(kind) {
             self.push_identifier_path_span(node, out);
         }
         let mut cursor = node.walk();

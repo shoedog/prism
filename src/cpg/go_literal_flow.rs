@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{CodePropertyGraph, CpgEdge, CpgNode, VarAccess};
 use crate::ast::ParsedFile;
-use crate::languages::go::literal_assignment;
 use crate::languages::Language;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -17,6 +16,14 @@ pub(crate) struct LiteralWrites(BTreeMap<usize, Write>);
 struct Write {
     end_byte: usize,
     rhs: Option<Range<usize>>,
+}
+
+impl Write {
+    fn admits_read(&self, start: usize, end: usize) -> bool {
+        self.rhs
+            .as_ref()
+            .is_some_and(|rhs| start < end && rhs.start <= start && end <= rhs.end)
+    }
 }
 
 impl LiteralWrites {
@@ -42,24 +49,18 @@ impl LiteralWrites {
             if start_byte >= end_byte {
                 continue;
             }
-            let Some(node) = parsed
-                .tree
-                .root_node()
-                .descendant_for_byte_range(*start_byte, *end_byte)
-                .filter(|node| node.start_byte() == *start_byte && node.end_byte() == *end_byte)
-            else {
-                continue;
-            };
-            let Some((assignment, slot)) = literal_assignment::target(node) else {
+            let Some(write) = parsed.go_literal_assignments().write_at(
+                parsed.tree.root_node(),
+                *start_byte,
+                *end_byte,
+            ) else {
                 continue;
             };
             writes.insert(
                 idx.index(),
                 Write {
-                    end_byte: assignment.node.end_byte(),
-                    rhs: assignment
-                        .value_for_slot(slot)
-                        .map(|value| value.byte_range()),
+                    end_byte: write.statement_end,
+                    rhs: write.rhs.clone(),
                 },
             );
         }
@@ -68,35 +69,31 @@ impl LiteralWrites {
 }
 
 impl CodePropertyGraph {
-    pub(super) fn is_literal_store_rhs(&self, read: NodeIndex) -> bool {
-        let node = self.node(read);
+    pub(super) fn is_literal_store_rhs(
+        &self,
+        file: &str,
+        line: usize,
+        start: usize,
+        end: usize,
+    ) -> bool {
         self.location_index
-            .get(&(node.file().to_owned(), node.line()))
+            .get(&(file.to_owned(), line))
             .into_iter()
             .flatten()
-            .any(|&def| {
-                self.go_literal_writes.0.contains_key(&def.index())
-                    && self.admits_literal_assignment(read, def)
-            })
+            .filter_map(|def| self.go_literal_writes.0.get(&def.index()))
+            .any(|write| write.admits_read(start, end))
     }
 
-    pub(super) fn admits_literal_assignment(&self, from: NodeIndex, to: NodeIndex) -> bool {
+    pub(super) fn admits_literal_assignment(
+        &self,
+        start: usize,
+        end: usize,
+        to: NodeIndex,
+    ) -> bool {
         self.go_literal_writes
             .0
             .get(&to.index())
-            .is_none_or(|write| {
-                let CpgNode::Variable {
-                    start_byte,
-                    end_byte,
-                    ..
-                } = self.node(from)
-                else {
-                    return false;
-                };
-                write.rhs.as_ref().is_some_and(|rhs| {
-                    start_byte < end_byte && rhs.start <= *start_byte && *end_byte <= rhs.end
-                })
-            })
+            .is_none_or(|write| write.admits_read(start, end))
     }
 
     pub(super) fn admits_literal_recovery(&self, def: NodeIndex, read: NodeIndex) -> bool {
@@ -109,12 +106,7 @@ impl CodePropertyGraph {
 }
 
 pub(super) fn exact_use(parsed: &ParsedFile, start: usize, end: usize) -> bool {
-    parsed.language == Language::Go
-        && parsed
-            .tree
-            .root_node()
-            .descendant_for_byte_range(start, end)
-            .is_some_and(|node| literal_assignment::enclosing_literal(node).is_some())
+    parsed.language == Language::Go && parsed.go_literal_assignments().contains(start, end)
 }
 
 /// Go literal stores may name an indexed or selected destination. Step 5c
@@ -122,12 +114,7 @@ pub(super) fn exact_use(parsed: &ParsedFile, start: usize, end: usize) -> bool {
 pub(super) fn exact_destination(parsed: &ParsedFile, start: usize, end: usize) -> bool {
     parsed.language == Language::Go
         && parsed
-            .tree
-            .root_node()
-            .descendant_for_byte_range(start, end)
-            .is_some_and(|node| {
-                node.start_byte() == start
-                    && node.end_byte() == end
-                    && literal_assignment::target(node).is_some()
-            })
+            .go_literal_assignments()
+            .write_at(parsed.tree.root_node(), start, end)
+            .is_some()
 }

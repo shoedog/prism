@@ -162,9 +162,13 @@ impl ParsedFile {
             .descendant_for_byte_range(call_start_byte, call_end_byte)?;
         let mut current = Some(leaf);
         while let Some(node) = current {
-            if self.language == Language::Go {
+            if self.language == Language::Go
+                && self
+                    .go_literal_assignments()
+                    .contains(node.start_byte(), node.end_byte())
+            {
                 if let Some(assignment) =
-                    crate::languages::go::literal_assignment::Assignment::inside_literal(node)
+                    crate::languages::go::literal_assignment::Assignment::from_node(node)
                 {
                     let slot = assignment.values.iter().position(|value| {
                         value.start_byte() == call_start_byte && value.end_byte() == call_end_byte

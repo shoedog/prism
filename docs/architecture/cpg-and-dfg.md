@@ -158,7 +158,9 @@ also covers an initialized identifier `let` in a closure when the line has no re
 and the existing attribute and macro guards admit the proof.
 
 The CPG retains distinct byte-bearing Go literal reads on a shared line. The same-line
-forward shortcuts use the assignment's syntax. When the RHS contains several expressions,
+forward shortcuts use the assignment's syntax. One cursor walk per parsed Go file indexes
+literal containment, write targets, and indexed selector receivers by byte range for the
+AST and CPG. When the RHS contains several expressions,
 only the corresponding expression supplies a target. With a sole RHS expression the ordinary
 fallback can use that expression for each slot. An exact callee supplies its separate return
 slots through Step 5c, which also recognizes a literal's multi-name `var` specs and indexed or
