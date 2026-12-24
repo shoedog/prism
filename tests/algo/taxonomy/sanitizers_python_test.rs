@@ -539,3 +539,48 @@ def load_config():
         );
     }
 }
+
+#[test]
+fn comment_round1_python_url_binding() {
+    let source = r#"from flask import Flask, request
+from urllib.parse import urlparse
+import requests
+
+ALLOWED_HOSTS = {"example.com"}
+app = Flask(__name__)
+
+@app.route("/fetch")
+def fetch():
+    url = request.args.get("url")
+    parsed = urlparse( # c
+        url)
+    if parsed.hostname not in ALLOWED_HOSTS:
+        return "blocked"
+    return requests.get(url)
+"#;
+    let result = run_taint_python_single(source, "app.py", BTreeSet::from([1]));
+    assert!(
+        !has_taint_sink(&result),
+        "urlparse hostname allowlist reject branch should suppress SSRF"
+    );
+}
+
+#[test]
+fn comment_round1_python_safeloader() {
+    let source = r#"from flask import Flask, request
+import yaml
+
+app = Flask(__name__)
+
+@app.route("/load")
+def load_config():
+    payload = request.get_data()
+    return yaml.load(payload, # SafeLoader
+        Loader=yaml.Loader)
+"#;
+    let result = run_taint_python_single(source, "app.py", BTreeSet::from([1]));
+    assert!(
+        has_taint_sink(&result),
+        "a SafeLoader name in a comment must not suppress the unsafe YAML sink"
+    );
+}

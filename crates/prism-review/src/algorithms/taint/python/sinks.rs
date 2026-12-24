@@ -11,9 +11,7 @@ use crate::algorithms::taint::sink_match::{
 };
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, call_path_text, collect_calls_on_line,
-};
+use prism::ast::tree_helpers::{call_path_matches, call_path_text, collect_calls_on_line};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
@@ -238,7 +236,9 @@ pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
                 continue;
             }
             if pat.tainted_arg_indices.iter().any(|&idx| {
-                call_arg_node(call, idx)
+                parsed
+                    .language
+                    .call_argument(call, idx)
                     .is_some_and(|arg| node_contains_flask_request_data_access(parsed, arg))
             }) {
                 #[cfg(test)]
@@ -301,7 +301,7 @@ pub(in crate::algorithms::taint) fn python_sql_call_is_parametrized(
         return python_sql_literal_has_placeholder(&query) && call_has_arg_after(call, 0);
     }
 
-    let arg0 = match call_arg_node(call, 0) {
+    let arg0 = match parsed.language.call_argument(call, 0) {
         Some(n) => n,
         None => return false,
     };
@@ -330,11 +330,7 @@ pub(in crate::algorithms::taint) fn python_sql_literal_has_named_placeholder(que
 }
 
 fn call_has_arg_after(call: &Node<'_>, arg_idx: usize) -> bool {
-    let Some(arguments) = call.child_by_field_name("arguments") else {
-        return false;
-    };
-    let mut cursor = arguments.walk();
-    arguments.named_children(&mut cursor).count() > arg_idx + 1
+    Language::Python.call_argument(call, arg_idx + 1).is_some()
 }
 
 fn first_string_literal_text(parsed: &ParsedFile, node: &Node<'_>) -> Option<String> {
@@ -405,14 +401,48 @@ pub(in crate::algorithms::taint) fn python_yaml_load_uses_safe_loader(
         return false;
     };
     let mut cursor = arguments.walk();
-    for (idx, arg) in arguments.named_children(&mut cursor).enumerate() {
-        if idx == 0 {
-            continue;
-        }
+    for arg in arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .skip(1)
+    {
         let text = parsed.node_text(&arg);
         if text.contains("SafeLoader") || text.contains("CSafeLoader") {
             return true;
         }
     }
     false
+}
+
+#[cfg(test)]
+mod comment_round1 {
+    use super::*;
+
+    #[test]
+    fn parameterized_sql() {
+        let source = "session.execute( # c\n    text('SELECT :name').bindparams(name=name))\n";
+        let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
+        let mut calls = Vec::new();
+        collect_calls_on_line(&parsed, 1, &mut calls);
+        let call = calls
+            .iter()
+            .find(|call| call_path_text(&parsed, call).as_deref() == Some("session.execute"))
+            .unwrap();
+        assert!(
+            python_sql_call_is_parametrized(&parsed, call),
+            "a leading comment must preserve the bound SQL argument"
+        );
+    }
+
+    #[test]
+    fn inline_flask_source() {
+        let source = "from flask import Flask, request\nimport requests\n\
+                      def fetch():\n    return requests.get( # c\n        request.args.get('url'))\n";
+        let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
+        assert_eq!(
+            python_sink_with_inline_flask_source(&parsed, 4).map(|pat| pat.category),
+            Some(SanitizerCategory::Ssrf),
+            "the inline request value is the first argument to requests.get"
+        );
+    }
 }

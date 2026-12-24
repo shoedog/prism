@@ -937,3 +937,15 @@ fn a_partial_graph_keeps_no_route_table() {
     cg.merge(build());
     assert!(cg.js_module_route(M.0, "./x").is_none(), "merge");
 }
+
+#[test]
+fn comment_round1_rollup_alias_argument() {
+    let config = (
+        "rollup.config.js",
+        "export default { plugins: [alias(/* c */ { entries: { widget: './w' } })] };",
+    );
+    assert_eq!(
+        at(&[M, APP, config], M.0, "widget"),
+        "unknown:bundler_alias"
+    );
+}

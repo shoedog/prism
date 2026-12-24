@@ -1203,3 +1203,16 @@ fn function_at_returns_smallest_enclosing() {
         );
     }
 }
+
+#[test]
+fn comment_positions_go_interface_and_free_call_resolve() {
+    let source = "package p\ntype Caller interface { G(a, b int) }\ntype Impl struct{}\nfunc (Impl) G(a, b int) {}\nfunc f(a, b int) {}\nfunc caller(c Caller) { c.G(1, 2 /* note */); f(/* note */ 1, 2) }\n";
+    let files = BTreeMap::from([(
+        "test.go".to_string(),
+        ParsedFile::parse("test.go", source, Language::Go).unwrap(),
+    )]);
+    let ctx = CpgContext::build(&files, None);
+    let mut targets = exact_callee_names(&ctx, "caller");
+    targets.sort();
+    assert_eq!(targets, ["G", "f"]);
+}

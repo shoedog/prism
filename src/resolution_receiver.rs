@@ -546,7 +546,7 @@ fn rust_arg_count(arguments: Node<'_>) -> usize {
     let mut cursor = arguments.walk();
     arguments
         .children(&mut cursor)
-        .filter(|child| child.is_named())
+        .filter(crate::languages::Language::is_positional_list_child)
         .count()
 }
 

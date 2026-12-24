@@ -383,9 +383,8 @@ impl<'s> Script<'s> {
                 }
                 "call_expression" => {
                     let callee = n.child_by_field_name("function").and_then(|f| self.name(f));
-                    let args = n.child_by_field_name("arguments");
                     if let (Some("alias"), Some(first)) =
-                        (callee, args.and_then(|a| a.named_child(0)))
+                        (callee, Language::JavaScript.call_argument(&n, 0))
                     {
                         self.found
                             .push(("alias".to_owned(), first, values::Held::Called));

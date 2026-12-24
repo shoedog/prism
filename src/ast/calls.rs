@@ -243,7 +243,7 @@ impl ParsedFile {
                                 let mut cursor2 = args.walk();
                                 for child in args.children(&mut cursor2) {
                                     if !self.is_positional_argument_node(child) {
-                                        continue; // punctuation and JS/TS comment trivia
+                                        continue; // punctuation and comment trivia
                                     }
                                     if child.kind() == "variadic_argument" {
                                         spread = true;

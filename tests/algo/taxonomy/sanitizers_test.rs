@@ -445,3 +445,31 @@ func handler(c *gin.Context) {
         "PathTraversal cleansing should NOT suppress OsCommand sink finding"
     );
 }
+
+#[test]
+fn comment_round1_go_hasprefix() {
+    let source = r#"package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+func handler(c *gin.Context) {
+	name := c.Param("file")
+	cleaned := filepath.Clean(name)
+	if !strings.HasPrefix(/* c */ cleaned, "/safe") {
+		return
+	}
+	_, _ = os.ReadFile(cleaned)
+}
+"#;
+    let result = run_taint_go(source, BTreeSet::from([1]));
+    assert!(
+        !has_structured_sink(&result, 17),
+        "a comment before the checked path must preserve the HasPrefix proof"
+    );
+}
