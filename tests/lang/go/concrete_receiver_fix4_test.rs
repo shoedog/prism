@@ -119,31 +119,26 @@ fn eager_local_owner_bypasses_the_bare_name_collision_guard() {
     assert_eq!(stats["go_r2_on_demand_name_collision_bail"], 0);
 }
 
+/// `it, err := reset(it)` declares `err` and assigns `it`, which keeps the type of its `var`. The
+/// other package's `Iterator` has another signature and is not reached.
 #[test]
-fn shadowed_on_demand_interface_collision_drops_at_terminal_owner_predicate() {
+fn a_reassigned_interface_variable_keeps_the_interface_of_its_declaration() {
     let cg = colliding_interfaces();
     let call = site(&cg, "rebound");
-    assert!(call.receiver_owner_identity.is_none(), "{call:?}");
-    assert!(call.receiver_local_type_shadowed, "{call:?}");
+    assert_eq!(
+        call.receiver_owner_identity.as_ref(),
+        Some(&expected_owner("Iterator")),
+        "{call:?}"
+    );
+    assert!(!call.receiver_local_type_shadowed, "{call:?}");
 
     let outcome = cg.resolve_call_site_full(call);
-    assert!(outcome.resolved.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.drop, Some(DropReason::ExternalReceiver));
-    assert_eq!(outcome.telemetry.go_r2_on_demand_name_collision_bail, 0);
+    assert_eq!(outcome.drop, None, "{outcome:?}");
     assert_eq!(
-        outcome.telemetry.go_unproven_receiver_bare_fallback_sites,
-        0
+        resolved_files(&cg, "rebound"),
+        BTreeSet::from(["p/types.go".into()])
     );
-
-    let manifest = prism::navigation::queries::interface_dispatch_manifest(&cg);
-    assert!(
-        manifest["sites"]
-            .as_array()
-            .expect("manifest sites")
-            .iter()
-            .all(|record| record["file"] != "app/rebound.go"),
-        "{manifest}"
-    );
+    assert_eq!(outcome.telemetry.go_r2_on_demand_name_collision_bail, 0);
 }
 
 #[test]

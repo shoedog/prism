@@ -4239,7 +4239,7 @@ fn var_local_concrete_receiver_owner_resolves() {
 }
 
 #[test]
-fn var_local_shadowed_binding_bails() {
+fn var_local_assigned_later_keeps_its_declared_type() {
     use prism::languages::Language::Go;
     let (cg, _) = build(&[(
         "main.go",
@@ -4248,7 +4248,9 @@ fn var_local_shadowed_binding_bails() {
          func run(x Runner) { var r Runner; r = x; r.Go() }\n",
         Go,
     )]);
-    assert_eq!(site_in(&cg, "run", "Go").receiver_type, None); // >1 binding → bail
+    // `r = x` is an assignment: the declaration of `r` is the only one of the name.
+    let site = site_in(&cg, "run", "Go");
+    assert_eq!(site.receiver_type.as_deref(), Some("Runner"));
 }
 
 #[test]

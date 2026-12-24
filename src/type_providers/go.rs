@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod selector_fields;
 mod signature_inputs;
+mod signature_names;
 pub(crate) mod type_alias;
 use signature_inputs::{FileSignatureImports, ImportScan};
 #[cfg(test)]

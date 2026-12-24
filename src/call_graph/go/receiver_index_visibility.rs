@@ -1,50 +1,53 @@
 //! Exact visibility for Go cross-file receiver facts.
 
 use super::receiver_index::{GoReturnTypes, GoTypedFact};
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoOwnerReferenceMode, GoPartitionSelection,
 };
+use crate::resolution::go::type_name::GoTypeNames;
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-/// Resolve a call-RHS callee reference (`newDemux` or `pkg.New`, as written)
+/// Resolve the call on a right side (`newDemux` or `pkg.New`, as written)
 /// to its recorded S1 return type. Reuses `resolve_go_owner_identity`'s
 /// bare/`pkg.`-qualified resolution rules and fails closed on every ambiguous
 /// or inexact build-profile consult.
 pub(crate) fn resolve_go_return_type_call(
-    callee_text: &str,
+    rhs: &GoCallRhs,
     caller_file: &str,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
     return_types: &GoReturnTypes,
-    go_file_profiles: &BTreeMap<String, crate::resolution::go::build_profile::GoBuildProfile>,
+    names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoOwnerIdentity> {
-    let Some(identity) = resolve_go_receiver_owner_identity(
-        callee_text,
-        caller_file,
-        imports,
-        package_basenames,
-        go_file_profiles,
-    ) else {
-        return GoPartitionSelection {
-            value: None,
-            evidence: crate::resolution::go::owner_partition::GoPartitionEvidence {
-                uncertain: true,
-                ..Default::default()
-            },
-        };
+    let unproven = || GoPartitionSelection {
+        value: None,
+        evidence: crate::resolution::go::owner_partition::GoPartitionEvidence {
+            uncertain: true,
+            ..Default::default()
+        },
+    };
+    let callee_text = rhs.callee.as_str();
+    if !names.callee_is_package_level(callee_text, caller_file, rhs.span) {
+        return unproven();
+    }
+    let Some(identity) = resolve_go_receiver_owner_identity(callee_text, caller_file, names) else {
+        return unproven();
     };
     let Some(facts) = return_types.get(&identity) else {
-        return Default::default();
+        // No readable result. Without a type here the spelling of the local is looked up
+        // next: only where the spelled import map leads to this same callee.
+        return if names.spelled_owner(callee_text, caller_file) == Some(identity) {
+            Default::default()
+        } else {
+            unproven()
+        };
     };
     unique_visible_return_owner(
         &identity,
         caller_file,
         GoOwnerReferenceMode::from_type_text(callee_text),
         facts,
-        imports,
-        package_basenames,
-        go_file_profiles,
+        names,
     )
 }
 
@@ -65,9 +68,7 @@ pub(crate) fn resolve_go_struct_field_owner(
     mode: GoOwnerReferenceMode,
     field_name: &str,
     declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    go_file_profiles: &BTreeMap<String, crate::resolution::go::build_profile::GoBuildProfile>,
+    names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedStructField> {
     let all_values: BTreeSet<Option<String>> = declarations
         .iter()
@@ -82,7 +83,7 @@ pub(crate) fn resolve_go_struct_field_owner(
             caller_file,
             mode,
             &declaration.defining_file,
-            go_file_profiles,
+            names.profiles,
         );
         if !visible {
             evidence.filtered_declarations += 1;
@@ -101,13 +102,9 @@ pub(crate) fn resolve_go_struct_field_owner(
         let Some(field_type) = field_type else {
             continue;
         };
-        let Some(field_owner) = resolve_go_receiver_owner_identity(
-            &field_type,
-            &declaration.defining_file,
-            imports,
-            package_basenames,
-            go_file_profiles,
-        ) else {
+        let Some(field_owner) =
+            resolve_go_receiver_owner_identity(&field_type, &declaration.defining_file, names)
+        else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,
@@ -143,9 +140,7 @@ fn unique_visible_return_owner(
     caller_file: &str,
     mode: GoOwnerReferenceMode,
     facts: &BTreeSet<GoTypedFact>,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    go_file_profiles: &BTreeMap<String, crate::resolution::go::build_profile::GoBuildProfile>,
+    names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoOwnerIdentity> {
     let all_values: BTreeSet<_> = facts.iter().map(|fact| fact.ty.clone()).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
@@ -157,7 +152,7 @@ fn unique_visible_return_owner(
             caller_file,
             mode,
             &fact.defining_file,
-            go_file_profiles,
+            names.profiles,
         );
         if !visible {
             evidence.filtered_declarations += 1;
@@ -171,13 +166,9 @@ fn unique_visible_return_owner(
                 evidence,
             };
         }
-        let Some(return_owner) = resolve_go_receiver_owner_identity(
-            &fact.ty,
-            &fact.defining_file,
-            imports,
-            package_basenames,
-            go_file_profiles,
-        ) else {
+        let Some(return_owner) =
+            resolve_go_receiver_owner_identity(&fact.ty, &fact.defining_file, names)
+        else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,
@@ -214,13 +205,11 @@ pub(crate) struct GoResolvedPackageVarType {
 pub(crate) fn unique_visible_package_var_type(
     caller_file: &str,
     facts: &BTreeSet<GoTypedFact>,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    go_file_profiles: &BTreeMap<String, crate::resolution::go::build_profile::GoBuildProfile>,
+    names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedPackageVarType> {
     let all_values: BTreeSet<_> = facts.iter().map(|fact| fact.ty.clone()).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
-    let Some(caller_profile) = go_file_profiles.get(caller_file) else {
+    let Some(caller_profile) = names.profiles.get(caller_file) else {
         evidence.uncertain = true;
         return GoPartitionSelection {
             value: None,
@@ -247,7 +236,7 @@ pub(crate) fn unique_visible_package_var_type(
                 evidence,
             };
         }
-        let Some(defining_profile) = go_file_profiles.get(&fact.defining_file) else {
+        let Some(defining_profile) = names.profiles.get(&fact.defining_file) else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,
@@ -273,13 +262,8 @@ pub(crate) fn unique_visible_package_var_type(
                 evidence,
             };
         }
-        let Some(owner) = resolve_go_receiver_owner_identity(
-            &fact.ty,
-            &fact.defining_file,
-            imports,
-            package_basenames,
-            go_file_profiles,
-        ) else {
+        let Some(owner) = resolve_go_receiver_owner_identity(&fact.ty, &fact.defining_file, names)
+        else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,
