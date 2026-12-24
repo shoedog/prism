@@ -447,26 +447,15 @@ impl<'a> LexicalFacts<'a> {
                 })
             };
             let go_name = self.parsed.language == Language::Go && path.is_simple();
-            let literal_target = |node: &Node<'_>| {
-                node.kind() == "identifier" && self.parsed.go_literal_assignments().is_target(*node)
-            };
-            let selector_label = |node: &Node<'_>| {
-                node.kind() == "field_identifier"
-                    && node
-                        .parent()
-                        .is_some_and(|p| p.kind() == "selector_expression")
-            };
-            // A selector label cannot read the bare variable written by a literal.
-            let ignore_labels = go_name
-                && occurrences.iter().any(selector_label)
-                && occurrences.iter().any(literal_target);
             let rust_name = self.parsed.language == Language::Rust && path.is_simple();
             proof.write_only = self
                 .real_reads
                 .get(&key)
                 .is_none_or(|r| r.iter().all(own_target))
                 && occurrences.iter().all(|node| {
-                    if go_name && (literal_target(node) || (ignore_labels && selector_label(node)))
+                    if go_name
+                        && node.kind() == "identifier"
+                        && crate::languages::go::literal_assignment::is_target(*node)
                     {
                         return true;
                     }

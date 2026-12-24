@@ -74,7 +74,7 @@ impl CodePropertyGraph {
                     continue;
                 };
 
-                if !facts::supported_lhs(files.get(&caller_id.file), &lvalues) {
+                if lvalues.is_empty() || lvalues.iter().any(|lhs| !lhs.path.fields.is_empty()) {
                     stats.return_flow_skipped_non_simple_lhs += 1;
                     continue;
                 }

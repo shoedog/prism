@@ -556,6 +556,7 @@ UNLISTED           m_lit2.go:lit2DerefWrite                   p        (517->519
 UNLISTED           m_lit2.go:lit2DerefWrite                   p        (519->517) prism ['cfg_incomplete'] to=['p']
 UNLISTED           m_lit2.go:lit2ShadowLocalInLiteral         x        (580->582) prism ['sameline'] to=['x']
 UNLISTED           m_lit2.go:lit2BodyFlow                     a        (613->611) prism ['cfg_incomplete'] to=['a']
+UNLISTED           m_lit2.go:lit2AssignParenCommentInLiteral  x        (661->663) prism ['cfg_incomplete'] to=['x']
 UNLISTED           m_lit2.go:lit2ForPostDirectKill            x        (827->828) prism ['exact'] to=['x']
 ok                 m_misc.go:namedResultBare                  n        d1>u1 (4->8) truth +  prism ['exact']
 ok                 m_misc.go:namedResultBare                  n        d2>u1 (6->8) truth +  prism ['exact']
@@ -735,4 +736,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d3>
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
 UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=20 UNLISTED=53 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=54 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4

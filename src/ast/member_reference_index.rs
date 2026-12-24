@@ -25,8 +25,10 @@ fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
         // `x[i].f` normalizes to `x[]`. Index the receiver so that the element
         // def can reach the store without treating the written selector as a read.
         return match node.kind() {
-            "selector_expression" => !parsed.go_literal_assignments().is_target(node),
-            "index_expression" => parsed.go_literal_assignments().is_indexed_receiver(node),
+            "selector_expression" => !crate::languages::go::literal_assignment::is_target(node),
+            "index_expression" => {
+                crate::languages::go::literal_assignment::is_indexed_receiver(node)
+            }
             _ => false,
         };
     }

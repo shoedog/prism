@@ -311,24 +311,6 @@ impl ParsedFile {
             while let Some(m) = matches.next() {
                 for capture in m.captures {
                     if capture.index == assign_idx {
-                        if self.language == Language::Go
-                            && capture.node.kind() == "var_declaration"
-                            && self
-                                .go_literal_assignments()
-                                .contains(capture.node.start_byte(), capture.node.end_byte())
-                        {
-                            for spec in
-                                crate::languages::go::literal_assignment::var_specs(capture.node)
-                            {
-                                if lines.contains(&(spec.start_position().row + 1)) {
-                                    if let Some(value) = spec.child_by_field_name("value") {
-                                        self.collect_identifier_path_spans_scoped(
-                                            value, &scope, &mut spans,
-                                        );
-                                    }
-                                }
-                            }
-                        }
                         let line = capture.node.start_position().row + 1;
                         if lines.contains(&line)
                             && self.language.is_assignment_node(capture.node.kind())
@@ -337,11 +319,7 @@ impl ParsedFile {
                                 RvalueOwnerDecision::Owned
                             )
                         {
-                            if self.is_augmented_assignment(&capture.node)
-                                || self.language == Language::Go
-                                    && self.go_literal_assignments().contains(capture.node.start_byte(), capture.node.end_byte())
-                                    && crate::languages::go::literal_assignment::Assignment::from_node(capture.node).is_some()
-                            {
+                            if self.is_augmented_assignment(&capture.node) {
                                 if let Some(lhs) = self.language.assignment_target(&capture.node) {
                                     self.collect_identifier_path_spans_scoped(
                                         lhs, &scope, &mut spans,

@@ -23,60 +23,6 @@ pub(super) fn occurrence(cpg: &CodePropertyGraph, start: usize, access: VarAcces
     node
 }
 
-#[test]
-fn go_literal_store_chooses_the_concrete_rhs_call() {
-    use crate::call_graph::CallSiteOrigin;
-
-    let source = "package m
-type W struct { f int }
-func get() *W { return nil }
-func sink(w any) {}
-func fw(w any) int {
-    sink(w)
-    return 0
-}
-func host() {
-    x := get()
-    m := map[*W]int{}
-    alias := fw
-    alias(func() { m[x] = fw(x) })
-}
-";
-    let mut cpg = build(Language::Go, &[("m", source)], "go");
-    let call = source.find("fw(x)").unwrap();
-    let rhs = occurrence(&cpg, call + "fw(".len(), VarAccess::Use);
-    let lhs = occurrence(
-        &cpg,
-        source.find("m[x]").unwrap() + "m[".len(),
-        VarAccess::Use,
-    );
-    let formal = occurrence(
-        &cpg,
-        source.find("fw(w any)").unwrap() + "fw(".len(),
-        VarAccess::Def,
-    );
-    let sites = &cpg.call_graph.callers["fw"];
-    assert_eq!(sites.len(), 2);
-    assert!(sites.iter().any(|site| {
-        site.origin == CallSiteOrigin::IndirectResolution
-            && site.start_byte == source.find("alias(func()").unwrap()
-            && site.end_byte > call + "fw(x)".len()
-    }));
-
-    for _ in 0..2 {
-        let site = cpg.binding_site(rhs, formal).unwrap();
-        assert_eq!(
-            (site.origin, site.start_byte),
-            (CallSiteOrigin::Source, call)
-        );
-        assert_eq!(
-            cpg.binding_site(lhs, formal),
-            Err(LossReason::AmbiguousSite)
-        );
-        cpg.call_graph.callers.get_mut("fw").unwrap().reverse();
-    }
-}
-
 fn add_binding(cpg: &mut CodePropertyGraph, from: NodeIndex, to: NodeIndex, label: FlowConfidence) {
     // The product may already draw this binding (an argument-follow payload edge, lane 9 E2);
     // then the test checks it carries the label it would have been given, instead of adding one.

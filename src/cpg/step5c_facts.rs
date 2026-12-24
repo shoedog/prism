@@ -27,22 +27,6 @@ pub(super) fn singleton_exact<'a>(
         .then(|| &resolved[0])
 }
 
-pub(super) fn supported_lhs(parsed: Option<&ParsedFile>, lvalues: &[PathSpan]) -> bool {
-    !lvalues.is_empty()
-        && lvalues
-            .iter()
-            .find(|lhs| lhs.path.has_fields())
-            .is_none_or(|lhs| {
-                parsed.is_some_and(|parsed| {
-                    crate::cpg::go_literal_flow::exact_destination(
-                        parsed,
-                        lhs.start_byte,
-                        lhs.end_byte,
-                    )
-                })
-            })
-}
-
 pub(super) fn collect<'a>(
     resolver: &crate::resolution::go::satisfiers::GoSatisfierMemo<'a>,
     files: &BTreeMap<String, ParsedFile>,
@@ -84,9 +68,15 @@ pub(super) fn collect<'a>(
                                 continue;
                             };
                             let outcome = resolver.resolve_call_site_full(site);
-                            // Unresolved calls and unsupported targets need no semantic-use walk.
+                            // The old path queried these reads only after admitting a
+                            // singleton exact callee and simple LHS. Keep that gate so
+                            // unresolved calls never trigger semantic-use walks.
                             let rhs_uses = if singleton_exact(&outcome.resolved).is_some()
-                                && supported_lhs(Some(parsed), &assignment.lvalues)
+                                && !assignment.lvalues.is_empty()
+                                && assignment
+                                    .lvalues
+                                    .iter()
+                                    .all(|lhs| lhs.path.fields.is_empty())
                             {
                                 uses.within_certificate(
                                     caller,

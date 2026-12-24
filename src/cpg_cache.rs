@@ -22,7 +22,7 @@
 //! the cache is invalidated (Miss).
 
 use crate::call_graph::CallGraph;
-use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode, VarAccess};
+use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, ReturnFlowStats, VarAccess};
 use crate::data_flow::DataFlowGraph;
 
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -405,7 +405,7 @@ mod stream;
 ///   and their argument and return flow change. Same layout.
 /// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
-/// - v238: Go function-literal assignment slots and write order constrain same-line flow (#1187).
+/// - v238: Remove write-only Uses from Go function literals, Python lambdas and Rust closures.
 const CACHE_VERSION: u32 = 238;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
@@ -439,7 +439,28 @@ struct CpgCache {
     /// forces a cache miss to prevent stale/missing virtual dispatch edges.
     has_type_db: bool,
     /// The serialized CPG graph data.
-    graph: stream::SerializedCpg,
+    graph: SerializedCpg,
+}
+
+/// Serializable representation of a `CodePropertyGraph`.
+///
+/// petgraph's `DiGraph` doesn't implement Serialize directly. We serialize it
+/// as a node list + edge list with u32 indices, then reconstruct the DiGraph
+/// on load with the same insertion order to preserve NodeIndex stability.
+#[derive(Serialize, Deserialize)]
+struct SerializedCpg {
+    /// All graph nodes in insertion order.
+    nodes: Vec<CpgNode>,
+    /// All graph edges as (source_index, target_index, edge_data).
+    edges: Vec<(u32, u32, CpgEdge)>,
+    /// The call graph.
+    call_graph: CallGraph,
+    /// The data flow graph.
+    dfg: DataFlowGraph,
+    /// Return-flow construction counters survive cold/cache-hit parity.
+    return_flow_stats: ReturnFlowStats,
+    /// DFG label counters survive cold/cache-hit parity.
+    dfg_label_stats: DfgLabelStats,
 }
 
 /// Human-readable metadata written alongside the binary cache for debugging.
@@ -581,7 +602,6 @@ pub fn save_cache_with_topology(
             dfg: &cpg.dfg,
             return_flow_stats: &cpg.return_flow_stats,
             dfg_label_stats: &cpg.dfg_label_stats,
-            go_literal_writes: &cpg.go_literal_writes,
         },
     };
 
@@ -764,7 +784,7 @@ fn read_cache(
 }
 
 /// Reconstruct a `CodePropertyGraph` from serialized node/edge lists.
-fn reconstruct_cpg(ser: stream::SerializedCpg) -> CodePropertyGraph {
+fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     let mut graph = DiGraph::with_capacity(ser.nodes.len(), ser.edges.len());
 
     // Add nodes in order — this preserves NodeIndex values (0, 1, 2, ...). Nodes and edges
@@ -866,7 +886,6 @@ fn reconstruct_cpg(ser: stream::SerializedCpg) -> CodePropertyGraph {
     );
     cpg.return_flow_stats = ser.return_flow_stats;
     cpg.dfg_label_stats = ser.dfg_label_stats;
-    cpg.go_literal_writes = ser.go_literal_writes;
     cpg
 }
 
@@ -1836,14 +1855,13 @@ mod tests {
             file_hashes: hashes.clone(),
             topology_key: compute_topology_key(&hashes, &BTreeMap::new()),
             has_type_db: false,
-            graph: stream::SerializedCpg {
+            graph: SerializedCpg {
                 nodes: vec![],
                 edges: vec![],
                 call_graph: CallGraph::empty(),
                 dfg: DataFlowGraph::empty(),
-                return_flow_stats: Default::default(),
-                dfg_label_stats: Default::default(),
-                go_literal_writes: Default::default(),
+                return_flow_stats: ReturnFlowStats::default(),
+                dfg_label_stats: DfgLabelStats::default(),
             },
         };
         std::fs::write(
@@ -1872,14 +1890,13 @@ mod tests {
             file_hashes: hashes.clone(),
             topology_key: compute_topology_key(&hashes, &BTreeMap::new()),
             has_type_db: false,
-            graph: stream::SerializedCpg {
+            graph: SerializedCpg {
                 nodes: vec![],
                 edges: vec![],
                 call_graph: CallGraph::empty(),
                 dfg: DataFlowGraph::empty(),
-                return_flow_stats: Default::default(),
-                dfg_label_stats: Default::default(),
-                go_literal_writes: Default::default(),
+                return_flow_stats: ReturnFlowStats::default(),
+                dfg_label_stats: DfgLabelStats::default(),
             },
         };
         std::fs::write(

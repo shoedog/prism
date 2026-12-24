@@ -806,8 +806,6 @@ impl CodePropertyGraph {
                 line,
                 function,
                 function_start_line,
-                start_byte,
-                end_byte,
                 ..
             } = &self.graph[node]
             {
@@ -822,7 +820,6 @@ impl CodePropertyGraph {
                         {
                             if def_fn == function
                                 && def_fsl == function_start_line
-                                && self.admits_literal_assignment(*start_byte, *end_byte, other)
                                 && !visited.contains(&other)
                             {
                                 queue.push_back((other, path_confidence, Some((node, None))));

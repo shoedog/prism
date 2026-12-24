@@ -1,0 +1,101 @@
+# row | source type | body statements separated by ~ | sink operands separated by ~
+twoslot|int|a, b := x, x|a~b
+varslot|int|var a, b = x, x|a~b
+mapkey|int|m := map[int]int{}~m[x] = 1|m
+fieldarg|*T|x.f = id(x)|x.f
+mapstore|int|m := map[int]any{}~m[x] = id(x)|m
+elem|[]*T|x[0].f = 1|x[0]
+own|int|a, b := get(x)|a~b
+selfasg|any|x = id(x)|x
+nested|int|t := &T{}~t.f = id(id(x))|t.f
+seqdef|int|a := any(0)~a = x|a
+swap|int|a, b := x, any(0)~a, b = b, a|a~b
+fields|T|a, b := x.f, x.g|a~b
+prior|int|use(x)~y := x|y
+noread|any|_ = x~y, x := any(1), any(2)|y~x
+original-error-result|int|resp, err := get(x)|resp~err
+slice-pair|string|i := 1~name, arg := x[:i], x[i+1:]|name~arg
+indices-pair|[]string|src, dst := x[0], x[1]|src~dst
+calls-pair|int|a, b := id(x), other(x)|a~b
+call-copy-pair|int|a, b := id(x), x|a~b
+copy-call-pair|int|a, b := x, id(x)|a~b
+var-calls-pair|int|var a, b = id(x), other(x)|a~b
+for-pair|string|for lo, hi := x, x; lo != ""; lo = "" { use(hi) }|
+earlier-callback-argument|int|wrapArg(x, func() { y := x; use(y) })|
+earlier-condition-call|string|if len(x) > 0 { y := x; use(y) }|
+earlier-if-initializer|int|if v := id(x); v != nil { w := x; use(w) }|
+earlier-if-comparison|string|y := ""~if x != "" { y = x }|y
+earlier-other-statement|int|y := 0~use(x)~y = x|y
+earlier-assignment|int|y, z := 0, 0~y = x~z = x|y~z
+field-map-key|int|s := struct{ m map[int]int }{}~s.m[x] = 1|s.m
+map-key-multi-result|int|m := map[int]any{}~var err any~m[x], err = pair(x)|m~err
+index-element-read|*T|xs := []*T{nil}~xs[0] = x~xs[0].f = 1|xs[0]
+indexed-field-chain|*T|xs := []*T{nil}~i := 0~xs[i] = x~xs[i].p.f = 1|xs[0]
+map-element-read|*T|m := map[int]*T{}~k := 0~m[k] = x~m[k].f = 1|m[k]
+parenthesized-selector|*T|(x.f) = id(x)|x.f
+parenthesized-name|int|a := 0~(a) = x|a
+pointer-store|int|a := 0~p := &a~*p = x|a~p
+pointer-arg|*T|*x.n = tInt(x)|x
+selector-call|int|t := &T{}~t.pick(x).f = x|t
+compound-name|int|a := 0~a += x~x += 1|a~x
+compound-field|*T|x.i += tInt(x)|x.i
+compound-index|int|m := map[int]int{}~m[x] += x|m[x]
+increment-name|int|x++|x
+decrement-name|int|x--|x
+increment-field|*T|x.i++|x.i
+increment-index|int|m := map[int]int{}~m[x]++|m[x]
+var-empty|int|var a int~a = x|a
+var-single|int|var a = x|a
+var-group|int|var (a = x; b = x; c int;)~c = x|a~b~c
+var-group-calls|int|var (a = id(x); b = id(x);)|a~b
+var-multiple-nested|int|var a, b = id(id(x)), 0|a~b
+var-multiple-comments|int|var a, b = /* lhs */ id(x), /* rhs */ id(0)|a~b
+range-short|[]int|for a, b := range x { use(a); use(b) }|
+range-assignment|[]int|var a, b int~for a, b = range x { use(a); use(b) }|a~b
+range-shadow|int|for x := range []int{0} { use(x) }|x
+receive-short|chan int|select { case a, ok := <-x: use(a); use(ok) }|
+receive-assignment|chan int|var a int~ok := false~select { case a, ok = <-x: use(a); use(ok) }|a~ok
+type-switch|any|switch a := x.(type) { default: use(a) }|
+switch-header|int|switch a := id(x); a { default: use(a) }|
+switch-assignment|int|var a any~switch a = id(x); a { default: use(a) }|a
+if-header|int|if a := id(x); a != nil { use(a) }|
+if-assignment|int|var a, b any~if a, b = pair(x); b != nil { use(a) }|a
+for-header|int|for a := x; a > 0; a-- { use(a) }|
+for-condition|int|for a := 0; a < x; a++ { use(a) }|
+loop-carried|int|a := 0~for i := 0; i < 2; i++ { use(a); a = x }|a
+go-call|int|go use(x)~a := x|a
+defer-call|int|defer use(x)~a := x|a
+go-literal|int|go func() { a := x; use(a) }()|
+defer-literal|int|defer func() { a := x; use(a) }()|
+shadow-block|int|m := map[int]int{}~m[x] = 0; { x := 0; use(x) }|m
+shadow-formal|int|m := map[int]int{}~m[x] = 0; func(x int) { use(x) }(0)|m
+shadow-prior-rhs|int|{ x := x; use(x) }|x
+shadow-package|float64|{ math := x; m := map[float64]int{}; m[math] = 0 }; use(math.Pi)|
+nested-iife|int|func() { a := x; use(a) }()|
+nested-callback|int|wrap(func() { use(x) }); a := x|a
+nested-assignment|int|a := apply(func() int { use(x); return 0 })|a
+ignored-callback|int|a := discard(func() int { return x })|a
+bound-literal|int|f := func() { a := x; use(a) }~f()|
+composite-literal|int|f := []func(){func() { a := x; use(a) }}~f[0]()|
+sequential-field|*T|x.f = 0; x.f = x|x.f
+sequential-index|int|m := map[int]int{}~m[0] = 0; m[0] = x|m[0]
+sequential-overwrite|int|a := x; a = 0|a
+parallel-repeated-target|int|a := 0~a, a = 0, x|a
+parallel-overwrite|int|a := 0~a, a = x, 0|a
+parenthesized-result|int|a, b := (pair(x))|a~b
+commented-result|int|a, b := /* call */ pair(x)|a~b
+nested-field-result|int|t := &T{}~t.f = id(id(x))|t.f
+nested-map-result|int|m := map[int]any{}~m[0] = id(id(x))|m[0]
+nested-parallel-result|int|a, b := id(id(x)), 0|a~b
+selector-result|int|t := &T{}~a := 0~t.f, a = pair(x)|t.f~a
+map-result|int|m := map[int]any{}~var err any~m[0], err = pair(x)|m[0]~err
+two-calls-on-line|int|a := id(x); b := id(0)|a~b
+distinct-calls-on-line|int|a := id(x); b := other(0)|a~b
+same-line-old-use|int|a := 0~use(a); a = x|a
+same-line-new-use|int|a := 0~a = x; use(a)|a
+same-line-unrelated-write|int|a := 0~a += 0; b := x|a~b
+prior-map-key|int|m := map[int]int{}~use(x); m[x] = x|m[x]
+prior-pointer|int|a := 0~p := &a~use(x); *p = x|a
+prior-nested-selector|*T|use(x); x.p.f = x|x.p.f
+blank-target|int|_, a := pair(x)|a
+address-taken|int|a := 0~touch(&a)~a = x|a

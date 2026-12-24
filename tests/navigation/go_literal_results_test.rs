@@ -23,319 +23,6 @@ fn build(file: &str, source: &str, language: Language) -> CodePropertyGraph {
     CodePropertyGraph::build(&BTreeMap::from([(file.to_owned(), parsed)]))
 }
 
-fn check_go(body: &str, root: &str, expected: &[(&str, VarAccess, &str)]) {
-    use VarAccess::{Def, Use};
-    let source = format!("{GO}{body}\n}}\n");
-    let cpg = build("m.go", &source, Language::Go);
-    let root_at = source.find(root).unwrap() + root.len() - 1;
-    let root_access = if root.starts_with("host(") { Def } else { Use };
-    let seed = cpg
-        .node_indices()
-        .find(|&i| matches!(cpg.node(i), CpgNode::Variable { access, start_byte, .. } if *access == root_access && *start_byte == root_at))
-        .expect("source occurrence");
-    let trace = cpg.taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On);
-    let mut actual: Vec<_> = trace
-        .frontier()
-        .into_iter()
-        .filter(|&i| i != seed)
-        .filter_map(|i| match cpg.node(i) {
-            CpgNode::Variable {
-                function,
-                path,
-                start_byte,
-                access,
-                ..
-            } if function == "host" => Some((path.to_string(), *access, *start_byte)),
-            _ => None,
-        })
-        .collect();
-    actual.sort();
-    let mut want: Vec<_> = expected
-        .iter()
-        .map(|&(path, access, marker)| {
-            let start = source
-                .find(marker)
-                .unwrap_or_else(|| panic!("missing marker {marker}"));
-            let byte = match access {
-                Def => start + marker.find(path).unwrap(),
-                Use if marker.starts_with("look(") => start + 5,
-                Use => start + marker.rfind(path).unwrap(),
-            };
-            (path.to_owned(), access, byte)
-        })
-        .collect();
-    want.sort();
-    assert_eq!(actual, want, "{body}");
-}
-
-macro_rules! check_pair {
-    ($name:ident, $wrapper:literal, $statement:literal) => {
-        #[test]
-        fn $name() {
-            use VarAccess::{Def, Use};
-            let body = format!($wrapper, concat!($statement, "\nlook(a)\nlook(b)"));
-            check_go(
-                &body,
-                "return 0, x",
-                &[("b", Def, $statement), ("b", Use, "look(b)")],
-            );
-        }
-    };
-}
-
-check_pair!(plain_control, "{}", "a, b := pair(e)");
-check_pair!(short_callback, "with(func() {{\n{}\n}})", "a, b := pair(e)");
-check_pair!(
-    plain_assignment,
-    "with(func() {{\nvar a, b int\n{}\n}})",
-    "a, b = pair(e)"
-);
-check_pair!(var_spec, "with(func() {{\n{}\n}})", "var a, b = pair(e)");
-check_pair!(
-    var_group,
-    "with(func() {{\n{}\n}})",
-    "var (
-a, b = pair(e)
-)"
-);
-check_pair!(
-    nested_literal,
-    "with(func() {{\nwith(func() {{\n{}\n}})\n}})",
-    "a, b := pair(e)"
-);
-check_pair!(
-    deferred_literal,
-    "defer func() {{\n{}\n}}()",
-    "a, b := pair(e)"
-);
-check_pair!(
-    goroutine_literal,
-    "go func() {{\n{}\n}}()",
-    "a, b := pair(e)"
-);
-check_pair!(
-    bound_literal,
-    "f := func() {{\n{}\n}}\nf()",
-    "a, b := pair(e)"
-);
-check_pair!(
-    composite_literal,
-    "fs := []func(){{func() {{\n{}\n}}}}\nfs[0]()",
-    "a, b := pair(e)"
-);
-
-#[test]
-fn scalar_result_and_separate_declaration() {
-    use VarAccess::{Def, Use};
-    check_go(
-        "with(func() {\na := 0\nb := id(e)\nlook(a)\nlook(b)\n})",
-        "return x",
-        &[("b", Def, "b := id(e)"), ("b", Use, "look(b)")],
-    );
-}
-
-fn check_store_arguments(statement: &str, literal: bool, reads: usize, sinks: &[&str]) {
-    use VarAccess::{Def, Use};
-    let body = if literal {
-        format!("func() {{ {statement} }}()")
-    } else {
-        statement.to_owned()
-    };
-    let initial = if statement == "x = 2" { "1" } else { "get()" };
-    let source = format!(
-        "package m
-type W struct {{ f int; p *int; a *W }}
-func get() *W {{ return nil }}
-func sink(w *W) {{}}
-func fw(w *W) int {{
-    sink(w)
-    return 1
-}}
-func h(w *W) int {{
-    sink(w)
-    return 2
-}}
-func host(m map[*W]int) {{
-    x := {initial}
-    var y int
-    _ = y
-    {body}
-}}
-"
-    );
-    let cpg = build("m.go", &source, Language::Go);
-    let at = source.find(statement).unwrap();
-    let seed = cpg.node_indices().find(|&i| matches!(cpg.node(i),
-        CpgNode::Variable { access: Def, start_byte, .. } if *start_byte == source.find("x :=").unwrap()
-    )).unwrap();
-    let frontier = cpg
-        .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
-        .frontier();
-    let mut reached = Vec::new();
-    for (callee, offset) in [("fw", 0), ("h", 1)] {
-        let sink_at = source.match_indices("sink(w)").nth(offset).unwrap().0 + 5;
-        if frontier.iter().any(|&i| {
-            matches!(cpg.node(i),
-                CpgNode::Variable { access: Use, start_byte, .. } if *start_byte == sink_at
-            )
-        }) {
-            reached.push(callee);
-        }
-    }
-    assert_eq!(reached, sinks, "{statement}: sinks reached");
-    let actual: Vec<_> = cpg
-        .node_indices()
-        .filter_map(|i| match cpg.node(i) {
-            CpgNode::Variable {
-                access: Use,
-                start_byte,
-                path,
-                ..
-            } if path.is_simple()
-                && path.base == "x"
-                && (at..at + statement.len()).contains(start_byte) =>
-            {
-                assert!(
-                    frontier.contains(&i),
-                    "{statement}: source did not reach x at offset {}",
-                    start_byte - at
-                );
-                Some(start_byte - at)
-            }
-            _ => None,
-        })
-        .collect();
-    let expected: Vec<_> = statement
-        .match_indices('x')
-        .skip(usize::from(!literal))
-        .map(|(i, _)| i)
-        .take(reads)
-        .collect();
-    assert_eq!(actual, expected, "{statement}: x read order");
-}
-
-macro_rules! store_arguments {
-    ($name:ident, $stmt:literal, $literal:literal, $reads:literal, $sinks:expr) => {
-        #[test]
-        fn $name() {
-            check_store_arguments($stmt, $literal, $reads, $sinks);
-        }
-    };
-}
-
-store_arguments!(store_args_field, "x.f = fw(x)", true, 2, &["fw"]);
-store_arguments!(store_args_index, "m[x] = fw(x)", true, 2, &["fw"]);
-store_arguments!(store_args_deref, "*x.p = fw(x)", true, 2, &["fw"]);
-store_arguments!(store_args_parallel, "x.f, y = fw(x), 1", true, 2, &["fw"]);
-store_arguments!(store_args_nested_field, "x.a.f = fw(x.a)", true, 2, &["fw"]);
-store_arguments!(store_args_if, "if true { x.f = fw(x) }", true, 2, &["fw"]);
-store_arguments!(
-    store_args_two_calls,
-    "x.f = fw(x) + h(x)",
-    true,
-    3,
-    &["fw", "h"]
-);
-store_arguments!(
-    store_args_read_order,
-    "x.f, y = fw(x), h(x)",
-    true,
-    3,
-    &["fw", "h"]
-);
-store_arguments!(store_args_write_only, "x = 2", true, 0, &[]);
-store_arguments!(store_args_operand_only, "x.f = 1", true, 1, &[]);
-store_arguments!(
-    store_args_next_statement,
-    "x.f = 1; fw(x)",
-    true,
-    2,
-    &["fw"]
-);
-store_arguments!(store_args_plain, "x.f = fw(x)", false, 1, &["fw"]);
-
-#[test]
-fn two_call_results() {
-    use VarAccess::{Def, Use};
-    let body = "a, b := id(e), other(y)\nlook(a)\nlook(b)";
-    let want = [("a", Def, "a, b :="), ("a", Use, "look(a)")];
-    check_go(body, "return x", &want);
-    check_go(&format!("with(func() {{\n{body}\n}})"), "return x", &want);
-}
-
-#[test]
-fn same_line_statements() {
-    use VarAccess::{Def, Use};
-    check_go(
-        "with(func() {\na, b := pair(e); c := b; unrelated := 0\nlook(a)\nlook(b)\nlook(c)\nlook(unrelated)\n})",
-        "return 0, x",
-        &[
-            ("b", Def, "a, b :="), ("b", Use, "look(b)"), ("c", Def, "c := b"),
-            ("c", Use, "look(c)"), ("b", Use, "c := b"),
-        ],
-    );
-}
-
-#[test]
-fn swap_reads_old_values() {
-    use VarAccess::{Def, Use};
-    check_go(
-        "with(func() {\na := id(e)\nb := 0\na, b = b, a; look(a); look(b)\n})",
-        "b, a",
-        &[("b", Def, "a, b ="), ("b", Use, "look(b)")],
-    );
-}
-
-fn check_reads(
-    statement: &str,
-    reads: &[(&str, usize)],
-    writes: &[(&str, usize)],
-) -> CodePropertyGraph {
-    let body = format!("with(func() {{\nvar b int\nx := e\nm := map[int]int{{}}\nk := 0\np := struct{{f int}}{{}}\n{statement}\nlook(b)\n}})");
-    let source = format!("{GO}{body}\n}}\n");
-    let cpg = build("m.go", &source, Language::Go);
-    let at = source.find(statement).unwrap();
-    let actual: Vec<_> = cpg
-        .node_indices()
-        .filter_map(|i| match cpg.node(i) {
-            CpgNode::Variable {
-                path,
-                access: VarAccess::Use,
-                start_byte,
-                ..
-            } if (at..at + statement.len()).contains(start_byte) => {
-                Some((path.to_string(), start_byte - at))
-            }
-            _ => None,
-        })
-        .collect();
-    let wanted: Vec<_> = reads
-        .iter()
-        .filter(|(path, byte)| !actual.contains(&(path.to_string(), *byte)))
-        .collect();
-    let fabricated: Vec<_> = writes
-        .iter()
-        .filter(|(path, byte)| actual.contains(&(path.to_string(), *byte)))
-        .collect();
-    assert!(wanted.is_empty() && fabricated.is_empty(), "{statement}: missing reads {wanted:?}, write-only Uses {fabricated:?}; actual Uses {actual:?}");
-    cpg
-}
-
-#[test]
-fn read_and_write() {
-    check_reads("x, b = pair(x)", &[("x", 12)], &[("x", 0), ("b", 3)]);
-}
-
-#[test]
-fn index_operand_reads() {
-    check_reads("m[k], b = pair(e)", &[("m", 0), ("k", 2)], &[("b", 6)]);
-}
-
-#[test]
-fn selector_receiver_reads() {
-    check_reads("p.f, b = pair(e)", &[("p", 0)], &[("p.f", 0), ("b", 5)]);
-}
-
 #[test]
 fn python_lambda_named_expression() {
     let source =
@@ -345,64 +32,6 @@ fn python_lambda_named_expression() {
     assert!(!cpg.node_indices().any(|i| matches!(cpg.node(i),
         CpgNode::Variable { path, start_byte, access: VarAccess::Use, .. } if path.base == "a" && *start_byte == at
     )), "lambda walrus target a published a Use at its write bytes");
-}
-
-#[test]
-fn cached_graph_keeps_literal_slot_and_write_order() {
-    use prism::cpg_cache::{compute_file_hashes, load_cache, save_cache, CacheResult, SaveOutcome};
-
-    let source = format!(
-        "{GO}with(func() {{\na, b := pair(e); c := b; unrelated := 0\nlook(a)\nlook(c)\nlook(unrelated)\n}})\n}}\n"
-    );
-    let cold = build("m.go", &source, Language::Go);
-    let seed_at = source.find("return 0, x").unwrap() + "return 0, ".len();
-    let seed = cold.node_indices().find(|&i| matches!(cold.node(i),
-        CpgNode::Variable { access: VarAccess::Use, start_byte, .. } if *start_byte == seed_at
-    )).unwrap();
-    let hashes = compute_file_hashes(&BTreeMap::from([("m.go".into(), source)]));
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        save_cache(&cold, &hashes, false, dir.path()).unwrap(),
-        SaveOutcome::Saved
-    );
-    let CacheResult::Hit(hit) = load_cache(&hashes, false, dir.path()) else {
-        panic!("expected a full CPG cache hit");
-    };
-    let cold = cold.taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On);
-    let warm = hit.taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On);
-    assert_eq!(warm.parents_by_root, cold.parents_by_root);
-    assert_eq!(warm.frontier(), cold.frontier());
-    for idx in warm.frontier() {
-        if let CpgNode::Variable { path, .. } = hit.node(idx) {
-            assert!(path.base != "a" && path.base != "unrelated", "{path}");
-        }
-    }
-}
-
-#[test]
-fn deferred_var_spec_registers_rhs_slots() {
-    use VarAccess::{Def, Use};
-    check_go(
-        "defer func() {\nvar a, b = e, y\nlook(a)\nlook(b)\n}()",
-        "host(e",
-        &[
-            ("e", Use, "b = e"),
-            ("a", Def, "a, b ="),
-            ("a", Use, "look(a)"),
-        ],
-    );
-}
-
-#[test]
-fn indexed_and_selected_targets_keep_other_return_slot() {
-    use VarAccess::{Def, Use};
-    for lhs in ["m[k], b = pair(e)", "p.f, b = pair(e)"] {
-        check_go(
-            &format!("with(func() {{\nvar b int\nm := map[int]int{{}}\nk := 0\np := struct{{f int}}{{}}\n{lhs}\nlook(b)\n}})"),
-            "return 0, x",
-            &[("b", Def, lhs), ("b", Use, "look(b)")],
-        );
-    }
 }
 
 #[test]
@@ -551,37 +180,20 @@ fn go_plain_field_overwrite() {
 }
 
 #[test]
-fn go_literal_bare_overwrite_with_same_field_name() {
-    check_go_overwrite(
-        "closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr\nlook(closurePtr)",
-        "closurePtr",
-        true,
-        None,
-    );
+fn go_bare_overwrite_with_same_field_name_keeps_the_plain_fallback() {
+    for literal in [false, true] {
+        check_go_overwrite(
+            "closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr\nlook(closurePtr)",
+            "closurePtr",
+            literal,
+            Some(0),
+        );
+    }
 }
 
 #[test]
 fn go_literal_bare_read_with_same_field_name() {
     check_go_overwrite("closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr + closurePtr\nlook(closurePtr)", "closurePtr", true, Some(29));
-    check_go_overwrite(
-        "closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr\nlook(closurePtr)",
-        "closurePtr",
-        false,
-        Some(0),
-    );
-}
-
-#[test]
-fn go_literal_selector_store_keeps_call_operands() {
-    let cpg = check_reads("p.f(x).g = e", &[("p", 0), ("p.f", 0), ("x", 4)], &[]);
-    assert!(
-        cpg.call_graph
-            .calls
-            .values()
-            .flatten()
-            .any(|site| { site.callee_name == "f" && site.qualifier.as_deref() == Some("p") }),
-        "selector store lost the call p.f(x)"
-    );
 }
 
 fn check_selector_operand_edges(setup: &str, store: &str, written: &str, reads: &[&str]) {
@@ -696,4 +308,304 @@ fn rust_callback_mut_binding_dataflow() {
             "{owner} lost the same-line read passed to take"
         );
     }
+}
+
+#[test]
+fn go_literal_argument_uses_the_rhs_occurrence() {
+    for (statement, callee) in [
+        ("x.f = fw(x)", "fw"),
+        ("m[x] = fw(x)", "fw"),
+        ("*x.p = fw(x)", "fw"),
+        ("x.f = 1; fw(x)", "fw"),
+    ] {
+        for (open, close) in [("{", "}"), ("func() {", "}()"), ("with(func() {", "})")] {
+            let source = format!(
+                "package m
+type W struct {{ f int; p *int }}
+func get() *W {{ return nil }}
+func with(f func()) {{ f() }}
+func sink(w *W) {{}}
+func fw(arg *W) int {{
+    sink(arg)
+    return 1
+}}
+func host(m map[*W]int) {{
+    x := get()
+    {open}
+    {statement}
+    {close}
+}}"
+            );
+            let cpg = build("m.go", &source, Language::Go);
+            let seed = cpg
+                .node_indices()
+                .find(|&i| {
+                    matches!(cpg.node(i), CpgNode::Variable {
+                    access: VarAccess::Def, start_byte, ..
+                } if *start_byte == source.find("x :=").unwrap())
+                })
+                .unwrap();
+            let frontier = cpg
+                .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
+                .frontier();
+            assert!(
+                frontier.iter().any(|&i| matches!(cpg.node(i),
+                    CpgNode::Variable { function, path, access: VarAccess::Def, .. }
+                        if function == callee && path.base == "arg"
+                )),
+                "{open} {statement}: lost the argument flow into {callee}"
+            );
+        }
+    }
+}
+
+#[test]
+fn go_literal_write_only_result_does_not_feed_peer() {
+    for (open, close) in [("{", "}"), ("func() {", "}()"), ("with(func() {", "})")] {
+        let source = format!(
+            "{GO}{open}
+resp, err := pair(e)
+look(resp)
+look(err)
+{close}
+}}"
+        );
+        let cpg = build("m.go", &source, Language::Go);
+        let return_use = source.find("return 0, x").unwrap() + "return 0, ".len();
+        let seed = cpg
+            .node_indices()
+            .find(|&i| {
+                matches!(cpg.node(i), CpgNode::Variable {
+                access: VarAccess::Use, start_byte, ..
+            } if *start_byte == return_use)
+            })
+            .unwrap();
+        let frontier = cpg
+            .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
+            .frontier();
+        let line = |text| source[..source.find(text).unwrap()].lines().count() + 1;
+        let reached_line = |wanted| {
+            frontier.iter().any(|&i| {
+                matches!(cpg.node(i),
+                    CpgNode::Variable { line, .. } if *line == wanted
+                )
+            })
+        };
+        assert!(reached_line(line("look(err)")), "{open}: lost err");
+        assert!(!reached_line(line("look(resp)")), "{open}: reached resp");
+    }
+}
+
+#[test]
+fn plain_python_named_expression_in_call_keeps_main_inventory() {
+    for source in [
+        "def host(x):\n    return sink(a := x)\n",
+        "def host(x):\n    def nested():\n        return sink(a := x)\n",
+        "def host(x):\n    return sink(lambda default=(a := x): default)\n",
+    ] {
+        let cpg = build("m.py", source, Language::Python);
+        let write = source.find("a :=").unwrap();
+        assert!(
+            cpg.node_indices().any(|i| matches!(cpg.node(i),
+                CpgNode::Variable { access: VarAccess::Use, start_byte, .. }
+                    if *start_byte == write
+            )),
+            "{source}"
+        );
+    }
+}
+
+const PARITY_PRELUDE: &str = "package m
+import \"math\"
+type T struct { f, g any; i int; n *int; p *T }
+func (v *T) pick(x int) *T { return v }
+func use(a any) {}
+func id(a any) any { return a }
+func other(a any) any { return a }
+func get(a any) (any, any) { return nil, a }
+func pair(a any) (any, any) { return a, nil }
+func tInt(t *T) int { return t.i }
+func wrap(f func()) { f() }
+func wrapArg(a any, f func()) { f() }
+func apply(f func() int) int { return f() }
+func discard(f func() int) int { return 0 }
+func touch(a *int) {}
+";
+
+#[derive(Default)]
+struct Snapshot {
+    nodes: std::collections::BTreeSet<(usize, String, VarAccess)>,
+    pairs:
+        std::collections::BTreeSet<((usize, String, &'static str), (usize, String, &'static str))>,
+    flat: std::collections::BTreeSet<usize>,
+    framed: std::collections::BTreeSet<usize>,
+}
+
+fn parity_cases() -> impl Iterator<Item = (&'static str, &'static str, &'static str, &'static str)>
+{
+    include_str!("go_literal_cases.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let parts: Vec<_> = line.split('|').collect();
+            assert_eq!(parts.len(), 4, "{line}");
+            (parts[0], parts[1], parts[2], parts[3])
+        })
+}
+
+fn render_parity(
+    ty: &str,
+    body: &str,
+    sinks: &str,
+    inside: bool,
+    same_line: bool,
+    literal: bool,
+) -> String {
+    let (open, close) = if literal {
+        ("func() {", "}()")
+    } else {
+        ("{", "}")
+    };
+    let (outside, first) = if inside {
+        ("", "x := source()")
+    } else {
+        ("x := source()", "")
+    };
+    let mut statements: Vec<_> = [first]
+        .into_iter()
+        .chain(body.split('~'))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    statements.extend(
+        sinks
+            .split('~')
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("use({s})")),
+    );
+    if same_line {
+        let outside = if inside { "" } else { "x := source(); " };
+        format!("{PARITY_PRELUDE}func source() {ty} {{ panic(0) }}\nfunc host() {{\n{outside}{open} {} {close}\n}}\n", statements.join("; "))
+    } else {
+        format!("{PARITY_PRELUDE}func source() {ty} {{ panic(0) }}\nfunc host() {{\n{outside}\n{open}\n{}\n{close}\n}}\n", statements.join("\n"))
+    }
+}
+
+fn parity_snapshot(source: &str) -> Snapshot {
+    use prism::data_flow::{VarAccessKind, VarLocation};
+    use prism::navigation::queries::dfg_edge_dump;
+
+    let cpg = build("m.go", source, Language::Go);
+    let mut snapshot = Snapshot::default();
+    let source_byte = source.find("x := source()").unwrap();
+    let mut root = None;
+    for index in cpg.node_indices() {
+        if let CpgNode::Variable {
+            line,
+            path,
+            access,
+            start_byte,
+            end_byte,
+            file,
+            function,
+            function_start_line,
+        } = cpg.node(index)
+        {
+            snapshot.nodes.insert((*line, path.to_string(), *access));
+            if *start_byte == source_byte && *access == VarAccess::Def {
+                root = Some((
+                    index,
+                    VarLocation {
+                        file: file.clone(),
+                        function: function.clone(),
+                        function_start_line: *function_start_line,
+                        line: *line,
+                        path: path.clone(),
+                        start_byte: *start_byte,
+                        end_byte: *end_byte,
+                        kind: VarAccessKind::Def,
+                    },
+                ));
+            }
+        }
+    }
+    let (seed, location) = root.unwrap_or_else(|| panic!("source Def missing:\n{source}"));
+    snapshot
+        .flat
+        .extend(cpg.dfg_forward_reachable(&location).iter().map(|v| v.line));
+    snapshot.framed.extend(
+        cpg.taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
+            .frontier()
+            .into_iter()
+            .filter_map(|i| match cpg.node(i) {
+                CpgNode::Variable { line, .. } => Some(*line),
+                _ => None,
+            }),
+    );
+    snapshot
+        .pairs
+        .extend(dfg_edge_dump(&cpg).into_iter().map(|e| {
+            (
+                (e.from.line, e.from.path.to_string(), e.from.access),
+                (e.to.line, e.to.path.to_string(), e.to.access),
+            )
+        }));
+    snapshot
+}
+
+fn parity_differences() -> Vec<String> {
+    let mut differences = Vec::new();
+    for (row, ty, body, sinks) in parity_cases() {
+        for inside in [false, true] {
+            for same_line in [false, true] {
+                let plain =
+                    parity_snapshot(&render_parity(ty, body, sinks, inside, same_line, false));
+                let literal =
+                    parity_snapshot(&render_parity(ty, body, sinks, inside, same_line, true));
+                let source = if inside { "inside" } else { "outside" };
+                let layout = if same_line { "inline" } else { "separate" };
+                macro_rules! compare {
+                    ($field:ident) => {
+                        for (label, got, other) in [
+                            ("plain-only", &plain.$field, &literal.$field),
+                            ("literal-only", &literal.$field, &plain.$field),
+                        ] {
+                            for difference in got.difference(other) {
+                                differences.push(format!(
+                                    "{row} {source} {layout} {label} {} {difference:?}",
+                                    stringify!($field)
+                                ));
+                            }
+                        }
+                    };
+                }
+                compare!(nodes);
+                compare!(pairs);
+                compare!(flat);
+                compare!(framed);
+            }
+        }
+    }
+    differences
+}
+
+#[test]
+fn plain_and_literal_statements_use_the_same_flow_rules() {
+    let known = include_str!("go_literal_known_differences.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect::<std::collections::BTreeSet<_>>();
+    let differences = parity_differences();
+    let actual = differences
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let resolved: Vec<_> = known.difference(&actual).copied().collect();
+    let new: Vec<_> = actual.difference(&known).copied().collect();
+    assert!(
+        resolved.is_empty() && new.is_empty(),
+        "resolved differences:\n{}\nnew differences:\n{}",
+        resolved.join("\n"),
+        new.join("\n")
+    );
 }

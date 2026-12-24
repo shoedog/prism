@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::call_graph::{CallSite, CallSiteOrigin};
+use crate::call_graph::CallSite;
 use crate::resolution::ResolutionConfidence;
 use petgraph::graph::NodeIndex;
 
@@ -377,25 +377,10 @@ impl CodePropertyGraph {
                 )
             });
         let site = sites.next().ok_or(LossReason::NoMatchingSite)?;
-        let Some(peer) = sites.next() else {
-            return Ok(site);
-        };
-        // A call through an alias can surround a literal that calls the same
-        // target in a store. Keep the concrete site that holds the RHS read.
-        if sites.next().is_none() && self.is_literal_store_rhs(file, *line, *start_byte, *end_byte)
-        {
-            for (source, wrapper) in [(site, peer), (peer, site)] {
-                if source.origin == CallSiteOrigin::Source
-                    && wrapper.origin == CallSiteOrigin::IndirectResolution
-                    && wrapper.start_byte < source.start_byte
-                    && source.end_byte <= wrapper.end_byte
-                    && site_contains_occurrence(source, *start_byte, *end_byte)
-                {
-                    return Ok(source);
-                }
-            }
+        if sites.next().is_some() {
+            return Err(LossReason::AmbiguousSite);
         }
-        Err(LossReason::AmbiguousSite)
+        Ok(site)
     }
 
     /// Nominate sites from the executing caller by the legacy line or byte

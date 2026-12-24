@@ -1,7 +1,6 @@
 //! Ordered DataFlow materialization using the DFG's existing occurrence IDs.
 use super::*;
 use crate::data_flow::{AssemblyId, AssemblyView};
-use crate::languages::Language;
 
 // The refusal identity intentionally omits line and access kind, just like
 // ExactFlowEdge::binding_key. Do not substitute an occurrence ID for this key.
@@ -48,62 +47,6 @@ impl Endpoints<'_> {
 }
 
 impl CodePropertyGraph {
-    /// Preserve the first ordinary read and the other reads within a literal store.
-    pub(super) fn literal_store_reads(
-        loc: &VarLocation,
-        files: &BTreeMap<String, ParsedFile>,
-        exact: &ExactVarIndex,
-    ) -> Vec<NodeIndex> {
-        let span = (loc.start_byte, loc.end_byte);
-        if loc.kind != VarAccessKind::Use || span.0 >= span.1 {
-            return Vec::new();
-        }
-        let Some(parsed) = files.get(&loc.file).filter(|p| p.language == Language::Go) else {
-            return Vec::new();
-        };
-        if !parsed.go_literal_assignments().contains(span.0, span.1) {
-            return Vec::new();
-        }
-        let key = Self::legacy_var_key(loc, VarAccess::Use);
-        let Some(spans) = exact
-            .get(&key)
-            .filter(|s| s.len() > 1 && s.contains_key(&span))
-        else {
-            return Vec::new();
-        };
-        let root = parsed.tree.root_node();
-        let store = |(start, end)| {
-            std::iter::successors(
-                root.descendant_for_byte_range(start, end),
-                tree_sitter::Node::parent,
-            )
-            .take_while(|n| n.kind() != "func_literal")
-            .find(|n| n.kind() == "assignment_statement")
-        };
-        let Some(assignment) = store(span) else {
-            return Vec::new();
-        };
-        let on_left = |occurrence: (usize, usize)| {
-            store(occurrence)
-                .filter(|node| {
-                    node.child_by_field_name("operator")
-                        .is_some_and(|op| op.kind() == "=")
-                })
-                .and_then(|node| node.child_by_field_name("left"))
-                .is_some_and(|left| occurrence.1 <= left.end_byte())
-        };
-        let ordinary = on_left(span)
-            .then(|| spans.keys().copied().find(|&other| !on_left(other)))
-            .flatten();
-        spans
-            .iter()
-            .filter(|&(&other, _)| {
-                other != span && (store(other) == Some(assignment) || ordinary == Some(other))
-            })
-            .flat_map(|(_, nodes)| nodes.iter().copied())
-            .collect()
-    }
-
     pub(super) fn assemble_step4(
         dfg: &mut DataFlowGraph,
         files: &BTreeMap<String, ParsedFile>,
@@ -175,11 +118,7 @@ impl CodePropertyGraph {
                             ));
                             FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)
                         });
-                    let peers = Self::literal_store_reads(view.location(t), files, exact_var_index);
-                    for to in std::iter::once(to).chain(peers) {
-                        if !materialized.insert((from, to, confidence)) {
-                            continue;
-                        }
+                    if materialized.insert((from, to, confidence)) {
                         legacy_labels
                             .entry((from, to))
                             .and_modify(|stored: &mut FlowConfidence| {

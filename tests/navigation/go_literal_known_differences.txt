@@ -1,0 +1,63 @@
+# Expected literal-only and plain-only differences inherited from main. A literal's incomplete CFG keeps definitions that a plain function kills.
+selfasg outside separate literal-only pairs ((18, "x", "def"), (21, "x", "use"))
+selfasg inside separate literal-only pairs ((20, "x", "def"), (22, "x", "use"))
+seqdef outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+seqdef inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+swap outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+swap outside separate literal-only pairs ((20, "b", "def"), (23, "b", "use"))
+swap inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+swap inside separate literal-only pairs ((21, "b", "def"), (24, "b", "use"))
+noread inside separate literal-only pairs ((20, "x", "def"), (24, "x", "use"))
+noread inside separate literal-only pairs ((22, "x", "def"), (21, "x", "use"))
+noread inside separate literal-only flat 24
+noread inside separate literal-only framed 24
+earlier-other-statement outside separate literal-only pairs ((20, "y", "def"), (23, "y", "use"))
+earlier-other-statement inside separate literal-only pairs ((21, "y", "def"), (24, "y", "use"))
+earlier-assignment outside separate literal-only pairs ((20, "y", "def"), (23, "y", "use"))
+earlier-assignment outside separate literal-only pairs ((20, "z", "def"), (24, "z", "use"))
+earlier-assignment inside separate literal-only pairs ((21, "y", "def"), (24, "y", "use"))
+earlier-assignment inside separate literal-only pairs ((21, "z", "def"), (25, "z", "use"))
+map-key-multi-result outside separate literal-only pairs ((21, "err", "def"), (24, "err", "use"))
+map-key-multi-result inside separate literal-only pairs ((22, "err", "def"), (25, "err", "use"))
+compound-name outside separate literal-only pairs ((18, "x", "def"), (24, "x", "use"))
+compound-name outside separate literal-only pairs ((20, "a", "def"), (23, "a", "use"))
+compound-name outside separate literal-only pairs ((22, "x", "def"), (21, "x", "use"))
+compound-name inside separate literal-only pairs ((20, "x", "def"), (25, "x", "use"))
+compound-name inside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
+compound-name inside separate literal-only pairs ((23, "x", "def"), (22, "x", "use"))
+increment-name outside separate literal-only framed 20
+increment-name inside separate literal-only framed 21
+decrement-name outside separate literal-only framed 20
+decrement-name inside separate literal-only framed 21
+increment-field outside separate literal-only framed 20
+increment-field inside separate literal-only framed 21
+var-empty outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+var-empty inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+var-group outside separate literal-only pairs ((20, "c", "def"), (24, "c", "use"))
+var-group inside separate literal-only pairs ((21, "c", "def"), (25, "c", "use"))
+sequential-field outside separate plain-only pairs ((20, "x.f", "def"), (20, "x", "use"))
+sequential-field outside inline plain-only pairs ((18, "x.f", "def"), (18, "x", "use"))
+sequential-field inside separate plain-only pairs ((21, "x.f", "def"), (21, "x", "use"))
+sequential-field inside inline plain-only pairs ((18, "x.f", "def"), (18, "x", "use"))
+parallel-repeated-target outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+parallel-repeated-target inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+parallel-overwrite outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+parallel-overwrite inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+selector-result outside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
+selector-result inside separate literal-only pairs ((22, "a", "def"), (25, "a", "use"))
+map-result outside separate literal-only pairs ((21, "err", "def"), (24, "err", "use"))
+map-result inside separate literal-only pairs ((22, "err", "def"), (25, "err", "use"))
+same-line-old-use outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+same-line-old-use inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+same-line-new-use outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+same-line-new-use inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+same-line-unrelated-write outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
+same-line-unrelated-write inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
+address-taken outside separate literal-only pairs ((20, "a", "def"), (23, "a", "use"))
+address-taken outside separate literal-only pairs ((22, "a", "def"), (21, "a", "use"))
+address-taken outside separate literal-only flat 21
+address-taken outside separate literal-only framed 21
+address-taken inside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
+address-taken inside separate literal-only pairs ((23, "a", "def"), (22, "a", "use"))
+address-taken inside separate literal-only flat 22
+address-taken inside separate literal-only framed 22

@@ -206,31 +206,23 @@ impl ParsedFile {
             return;
         };
         let kind = node.kind();
+        // Assignments nested in a Go value are literal-body statements. The
+        // assignment query visits them directly, with the same read roles as
+        // in a named function.
         if self.language == Language::Go
-            && matches!(kind, "identifier" | "selector_expression")
-            && self.go_literal_assignments().is_target(node)
+            && matches!(
+                kind,
+                "assignment_statement" | "short_var_declaration" | "var_declaration"
+            )
         {
-            if let Some(operand) = node.child_by_field_name("operand") {
-                self.collect_identifier_spans_in_value_context(operand, out);
-            }
             return;
-        }
-        if self.language == Language::Go
-            && kind == "index_expression"
-            && self.go_literal_assignments().is_indexed_receiver(node)
-        {
-            out.push(PathSpan {
-                path: AccessPath::from_expr(self.node_text(&node)),
-                line: node.start_position().row + 1,
-                start_byte: node.start_byte(),
-                end_byte: node.end_byte(),
-            });
         }
         if (self.language == Language::Python
             && node
                 .parent()
                 .is_some_and(|p| p.kind() == "named_expression")
-            && self.is_python_non_read_name(node))
+            && self.is_python_non_read_name(node)
+            && in_python_lambda(node))
             || self.language == Language::Rust && rust_closure_let_binding(node)
         {
             return;
@@ -702,6 +694,17 @@ pub(crate) fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
             "closure_expression" => return true,
             "function_item" => return false,
             _ => parent = ancestor,
+        }
+    }
+    false
+}
+
+fn in_python_lambda(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "lambda" if parent.child_by_field_name("body") == Some(node) => return true,
+            "function_definition" | "class_definition" => return false,
+            _ => node = parent,
         }
     }
     false
