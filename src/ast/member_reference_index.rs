@@ -33,7 +33,12 @@ impl<'a> Index<'a> {
             let node = cursor.node();
             let preorder = next;
             next += 1;
-            let slot = if ParsedFile::is_field_access_node(node.kind()) {
+            // The DFG can turn a reference candidate into a line-anchored Use even
+            // when the span collector excluded it. Still visit the store's receiver.
+            let slot = if ParsedFile::is_field_access_node(node.kind())
+                && !(parsed.language == Language::Go
+                    && crate::languages::go::literal_assignment::target(node).is_some())
+            {
                 #[cfg(test)]
                 count_normalization();
                 let path = parsed

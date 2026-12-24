@@ -166,7 +166,11 @@ fn swap_reads_old_values() {
     );
 }
 
-fn check_reads(statement: &str, reads: &[(&str, usize)], writes: &[(&str, usize)]) {
+fn check_reads(
+    statement: &str,
+    reads: &[(&str, usize)],
+    writes: &[(&str, usize)],
+) -> CodePropertyGraph {
     let body = format!("with(func() {{\nvar b int\nx := e\nm := map[int]int{{}}\nk := 0\np := struct{{f int}}{{}}\n{statement}\nlook(b)\n}})");
     let source = format!("{GO}{body}\n}}\n");
     let cpg = build("m.go", &source, Language::Go);
@@ -194,6 +198,7 @@ fn check_reads(statement: &str, reads: &[(&str, usize)], writes: &[(&str, usize)
         .filter(|(path, byte)| actual.contains(&(path.to_string(), *byte)))
         .collect();
     assert!(wanted.is_empty() && fabricated.is_empty(), "{statement}: missing reads {wanted:?}, write-only Uses {fabricated:?}; actual Uses {actual:?}");
+    cpg
 }
 
 #[test]
@@ -282,21 +287,19 @@ fn indexed_and_selected_targets_keep_other_return_slot() {
 
 #[test]
 fn rust_callback_tuple_pattern() {
-    let source = "fn get(x: i32) -> (i32, i32) { (0, x) }
-fn host(e: i32) {
-    with(|| {
-        let (a, b) = get(e);
-        look(a);
-        look(b);
-    });
+    check_rust_pattern("(a, b)", "(0, x)", "(i32, i32)", true);
 }
-fn with(f: impl FnOnce()) { f(); }
-fn look(x: i32) {}
-";
-    let cpg = build("lib.rs", source, Language::Rust);
-    let at = source.find("(a, b) =").unwrap();
-    let targets = [at + 1, at + 4];
-    let rhs = source.find("get(e)").unwrap() + 4;
+
+fn check_rust_pattern(pattern: &str, result: &str, ty: &str, closure: bool) {
+    let body = format!("let {pattern} = get(e);\nlook(a);\nlook(b);");
+    let body = if closure {
+        format!("with(|| {{\n{body}\n}});")
+    } else {
+        body
+    };
+    let source = format!("struct Pair {{ first: i32, second: i32 }}\nfn get(x: i32) -> {ty} {{ {result} }}\nfn host(e: i32) {{\n{body}\n}}\nfn with(f: impl FnOnce()) {{ f(); }}\nfn look<T>(x: T) {{}}\n");
+    let cpg = build("lib.rs", &source, Language::Rust);
+    let at = source.find(&format!("let {pattern}")).unwrap() + 4;
     let uses: Vec<_> = cpg
         .node_indices()
         .filter_map(|i| match cpg.node(i) {
@@ -308,9 +311,155 @@ fn look(x: i32) {}
             _ => None,
         })
         .collect();
-    assert!(uses.contains(&rhs), "closure let lost its initializer read");
+    for read in ["get(e)", "look(a)", "look(b)"] {
+        assert!(
+            uses.contains(&(source.find(read).unwrap() + read.find('(').unwrap() + 1)),
+            "{pattern}: lost {read}"
+        );
+    }
+    let phantom: Vec<_> = uses
+        .into_iter()
+        .filter(|byte| (at..at + pattern.len()).contains(byte))
+        .map(|byte| byte - at)
+        .collect();
     assert!(
-        targets.iter().all(|target| !uses.contains(target)),
-        "tuple let published target Uses at {targets:?}"
+        phantom.is_empty(),
+        "{pattern}: let pattern published Uses at offsets {phantom:?}"
+    );
+}
+
+#[test]
+fn rust_callback_tuple_mut() {
+    check_rust_pattern("(mut a, mut b)", "(0, x)", "(i32, i32)", true);
+}
+
+#[test]
+fn rust_callback_nested_tuple_ref() {
+    check_rust_pattern("((ref a,), ref b)", "((0,), x)", "((i32,), i32)", true);
+}
+
+#[test]
+fn rust_callback_struct_pattern() {
+    check_rust_pattern(
+        "Pair { first: a, second: b }",
+        "Pair { first: 0, second: x }",
+        "Pair",
+        true,
+    );
+}
+
+#[test]
+fn rust_plain_tuple_mut() {
+    check_rust_pattern("(mut a, mut b)", "(0, x)", "(i32, i32)", false);
+}
+
+fn check_go_overwrite(body: &str, path: &str, literal: bool, expected_read: Option<usize>) {
+    let body = if literal {
+        format!("with(func() {{\n{body}\n}})")
+    } else {
+        body.to_owned()
+    };
+    let source =
+        format!("{GO}c := struct{{n int}}{{}}\nfr := struct{{closurePtr int}}{{}}\n{body}\n}}\n");
+    let cpg = build("m.go", &source, Language::Go);
+    let first_line =
+        source[..source.find(&body).unwrap()].lines().count() + usize::from(literal) + 1;
+    let use_offsets = |line| {
+        let line_at = source
+            .split_inclusive('\n')
+            .take(line - 1)
+            .map(str::len)
+            .sum::<usize>();
+        cpg.nodes_at("m.go", line)
+            .into_iter()
+            .filter_map(|i| match cpg.node(i) {
+                CpgNode::Variable {
+                    path: p,
+                    start_byte,
+                    access: VarAccess::Use,
+                    ..
+                } if p.to_string() == path => Some(start_byte - line_at),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        !use_offsets(first_line + 1).is_empty(),
+        "{path}: lost the read before the store"
+    );
+    assert!(
+        !use_offsets(first_line + 3).is_empty(),
+        "{path}: lost the read after the store"
+    );
+    assert_eq!(
+        use_offsets(first_line + 2),
+        expected_read.into_iter().collect::<Vec<_>>(),
+        "{path}: unexpected Use offsets on the overwrite line"
+    );
+}
+
+#[test]
+fn go_literal_field_overwrite() {
+    check_go_overwrite(
+        "c.n = id(e)\nlook(c.n)\nc.n = 0\nlook(c.n)",
+        "c.n",
+        true,
+        None,
+    );
+}
+
+#[test]
+fn go_literal_field_read_modify_write() {
+    for (statement, at) in [("c.n = c.n + 1", 6), ("c.n += 1", 0)] {
+        check_go_overwrite(
+            &format!("c.n = id(e)\nlook(c.n)\n{statement}\nlook(c.n)"),
+            "c.n",
+            true,
+            Some(at),
+        );
+    }
+}
+
+#[test]
+fn go_plain_field_overwrite() {
+    check_go_overwrite(
+        "c.n = id(e)\nlook(c.n)\nc.n = 0\nlook(c.n)",
+        "c.n",
+        false,
+        None,
+    );
+}
+
+#[test]
+fn go_literal_bare_overwrite_with_same_field_name() {
+    check_go_overwrite(
+        "closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr\nlook(closurePtr)",
+        "closurePtr",
+        true,
+        None,
+    );
+}
+
+#[test]
+fn go_literal_bare_read_with_same_field_name() {
+    check_go_overwrite("closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr + closurePtr\nlook(closurePtr)", "closurePtr", true, Some(29));
+    check_go_overwrite(
+        "closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr\nlook(closurePtr)",
+        "closurePtr",
+        false,
+        Some(0),
+    );
+}
+
+#[test]
+fn go_literal_selector_store_keeps_call_operands() {
+    let cpg = check_reads("p.f(x).g = e", &[("p", 0), ("p.f", 0), ("x", 4)], &[]);
+    assert!(
+        cpg.call_graph
+            .calls
+            .values()
+            .flatten()
+            .any(|site| { site.callee_name == "f" && site.qualifier.as_deref() == Some("p") }),
+        "selector store lost the call p.f(x)"
     );
 }

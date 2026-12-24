@@ -549,10 +549,6 @@ FALSE-KILLED       m_lit2.go:lit2ForPostDirectKill            x        d1>u1 (82
 WRONG-EXACT        m_lit2.go:lit2ForPostDirectKill            x        d3>u1 (828->829) truth -  prism ['exact']
 UNLISTED           m_lit2.go:lit2RecallFieldIIFE              s        (111->112) prism ['exact'] to=['s']
 UNLISTED           m_lit2.go:lit2RecallFieldIIFE              s        (111->114) prism ['cfg_incomplete'] to=['s']
-UNLISTED           m_lit2.go:lit2RecallFieldIIFE              s.f      (112->114) prism ['cfg_incomplete'] to=['s.f']
-UNLISTED           m_lit2.go:lit2RecallReceiver               t.f      (122->124) prism ['cfg_incomplete'] to=['t.f']
-UNLISTED           m_lit2.go:lit2FieldWrite                   p.f      (478->480) prism ['cfg_incomplete'] to=['p.f']
-UNLISTED           m_lit2.go:lit2FieldReadBeforeCreation      s.f      (488->491) prism ['cfg_incomplete'] to=['s.f']
 UNLISTED           m_lit2.go:lit2WholeWriteOverField          s        (500->498) prism ['cfg_incomplete'] to=['s']
 UNLISTED           m_lit2.go:lit2IndexWrite                   a        (507->508) prism ['exact'] to=['a']
 UNLISTED           m_lit2.go:lit2IndexWrite                   a        (507->510) prism ['cfg_incomplete'] to=['a']
@@ -739,4 +735,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d3>
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
 UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=20 UNLISTED=57 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=53 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4

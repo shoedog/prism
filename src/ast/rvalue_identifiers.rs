@@ -659,16 +659,23 @@ impl ParsedFile {
 }
 
 // In a closure body the enclosing call's argument scan can visit both the let
-// pattern and its initializer. Match the ordinary bare/tuple binding shape.
+// pattern and its initializer. Follow binding patterns back to the let's pattern slot.
 fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
-    if node.kind() != "identifier" {
+    if !matches!(
+        node.kind(),
+        "identifier" | "field_identifier" | "type_identifier"
+    ) {
         return false;
     }
-    while let Some(tuple) = node
-        .parent()
-        .filter(|parent| parent.kind() == "tuple_pattern")
-    {
-        node = tuple;
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "tuple_pattern" | "mut_pattern" | "ref_pattern" | "field_pattern" => {}
+            "struct_pattern"
+                if node.kind() == "field_pattern"
+                    || parent.child_by_field_name("type") == Some(node) => {}
+            _ => break,
+        }
+        node = parent;
     }
     let Some(mut parent) = node.parent().filter(|parent| {
         parent.kind() == "let_declaration"
