@@ -322,7 +322,7 @@ fn test_files_filter() {
 
 #[test]
 fn test_files_filter_nonexistent_file() {
-    // Filtering to a file not in the diff should produce empty output
+    // Filtering to a file not in the diff should produce empty stdout and an explicit stderr note.
     prism_cmd()
         .args([
             "--repo",
@@ -335,7 +335,48 @@ fn test_files_filter_nonexistent_file() {
             "nonexistent.py",
         ])
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains(
+            "Note: diff contains no changed lines in supported files.",
+        ));
+
+    // Mode-only unified diff (`old mode 100644` / `new mode 100755`) also emits the empty-diff note,
+    // while a normal supported diff line does not.
+    let tmp = TempDir::new().unwrap();
+    let mode_only = tmp.path().join("mode.patch");
+    fs::write(
+        &mode_only,
+        "diff --git a/calc.py b/calc.py\nold mode 100644\nnew mode 100755\n",
+    )
+    .unwrap();
+    prism_cmd()
+        .args([
+            "--repo",
+            "tests/fixtures/python",
+            "--diff",
+            mode_only.to_str().unwrap(),
+            "--algorithm",
+            "thin",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "Note: diff contains no changed lines in supported files.",
+        ));
+
+    prism_cmd()
+        .args([
+            "--repo",
+            "tests/fixtures/python",
+            "--diff",
+            &fixture_path("python/calc.diff"),
+            "--algorithm",
+            "thin",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("no changed lines in supported files").not());
 }
 
 #[test]

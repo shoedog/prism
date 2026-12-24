@@ -9,6 +9,7 @@ const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"p
 const INITED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 const CALLEES: &str = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"}}}}"#;
+const CALLEES_CANONICAL: &str = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"canonical_json"}}}"#;
 const REFRESH: &str = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"refresh_index","arguments":{}}}"#;
 
 fn settings(structured_content: StructuredContentMode) -> ConnectionSettings {
@@ -302,12 +303,12 @@ fn output_settings_belong_to_the_call_site_not_the_process() {
     let omit = settings(StructuredContentMode::OmitDefaultPath);
 
     let with = read_response(dispatch_tool_read(
-        &tool_call(&registry, CALLEES, &always),
+        &tool_call(&registry, CALLEES_CANONICAL, &always),
         &provider,
         &always,
     ));
     let without = read_response(dispatch_tool_read(
-        &tool_call(&registry, CALLEES, &omit),
+        &tool_call(&registry, CALLEES_CANONICAL, &omit),
         &provider,
         &omit,
     ));
@@ -444,7 +445,7 @@ fn serve_connection_applies_the_settings_it_is_given() {
         (StructuredContentMode::OmitDefaultPath, false),
     ] {
         let (_dir, mut provider) = provider(RefreshPolicy::WarnOnly);
-        let mut transport = InMemoryTransport::new(vec![INIT, INITED, CALLEES]);
+        let mut transport = InMemoryTransport::new(vec![INIT, INITED, CALLEES_CANONICAL]);
         serve_connection(&mut provider, &registry, &mut transport, &settings(mode)).unwrap();
         let responses = transport.responses();
         assert_eq!(responses.len(), 2);

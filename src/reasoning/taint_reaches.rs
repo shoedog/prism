@@ -111,6 +111,7 @@ fn frontier_mode(
                 path_proven: false,
             })],
             snippet: None,
+            resolution_confidence: None,
         });
     }
     items.sort_by(|a, b| {
