@@ -355,6 +355,24 @@ A Go bare call `f(..)` binds a function of the caller's own package or nothing (
 
 Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.
 
+## Dispatch Tables (C and C++)
+
+A callee such as `t[i]` or `(*s->ops[i])` names no function. Level 2 of the indirect resolution
+(`src/call_graph/indirect.rs`, `src/ast/fptr_text.rs`) adds one call record for every known function
+named in the initializer of `t`, and each record resolves as a call by that name (#1174).
+
+- C and C++ only. No other language has a dispatch-table rule.
+- The text before the first `[`, without `(` and `*`, is a name or a member path (`t`, `p->ops`,
+  `C::t`), compared as a whole name.
+- Only a braced initializer of that name is read: `type t[..] = {..}`, `type (*t[])(..) = {..}`,
+  `t = (type[]){..}`, `new type[n]{..}`. The name, a `[` and the `=` share a line; the `{` may follow.
+  The read ends at the closing brace. Comments and literals are blanked first. An array that is
+  declared, or filled element by element, gives nothing.
+- The caller's own lines are read first, then the whole file. A table in another file is not found.
+- Known limits: a local table of the same name in another function of the file is read when the
+  caller holds none; every known function named anywhere in the initializer is a target, also one
+  named in another field of a row or inside a C++ lambda.
+
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 
 `Exact` is a static-binding grade: the site's name resolves, by the language's declaration, scope, import

@@ -139,7 +139,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v97: Go field chains on the receiver and concrete type-switch clauses are typed (#1088 PR 4b-1, CPG v229).
 // v98: a Go interface call keeps implementers that no code is seen to construct, and on an asserted
 //      value those that its operand can hold (#1155, CPG v230).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 98;
+// v99: a dispatch table is read in C and C++ only, from its braced initializer (#1174, CPG v231).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 99;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -777,7 +778,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 98);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 99);
     }
 
     #[test]

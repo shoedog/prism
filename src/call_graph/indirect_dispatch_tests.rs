@@ -90,10 +90,15 @@ fn level2_reads_every_table_form_that_holds_an_initializer() {
 }
 
 #[test]
-fn level2_reads_a_cpp_static_member_table() {
+fn level2_reads_cpp_static_member_and_new_tables() {
     let src = format!(
         "{PREAMBLE}struct C {{ static fn_t t[]; void go(int i); }};\nfn_t C::t[] = {{ h1, h2 }};\n\
          void run(int i) {{\n    t[i](1);\n    C::t[i](1);\n}}\n"
+    );
+    assert_eq!(run_targets(Language::Cpp, "a.cc", &src), ["h1", "h2"]);
+
+    let src = format!(
+        "{PREAMBLE}void run(int i) {{\n    fn_t *t = new fn_t[2]{{ h1, h2 }};\n    t[i](1);\n}}\n"
     );
     assert_eq!(run_targets(Language::Cpp, "a.cc", &src), ["h1", "h2"]);
 }
