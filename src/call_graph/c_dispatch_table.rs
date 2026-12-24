@@ -1,336 +1,266 @@
-//! Level 2. Read declarations and calls in source order, restoring bindings at
-//! scope exit. Calls retain table IDs, so neither lookup nor target extraction
-//! walks the file again. Class members can have a later out-of-class definition.
+//! Level 2 certifies same-file C arrays by accounting for every use of their name.
 
-use crate::ast::ParsedFile;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
 
 #[path = "c_dispatch_table/syntax.rs"]
 mod syntax;
-use syntax::{callee, children, declarator, field, Selection, Targets, Types};
+use syntax::{callee, children, declarator, field, words, Layout, Shape, Targets, Types};
 
 type Span = (usize, usize);
-type Member<'a> = (&'a str, &'a str);
-
-#[derive(Clone, Copy, PartialEq)]
-enum Value {
-    Unknown,
-    Function,
-    Table(usize),
-}
-
-#[derive(Clone, Copy)]
-struct Binding {
-    local: bool,
-    value: Value,
-}
+type Selection<'a> = Option<&'a str>;
+type Table<'a> = (Node<'a>, Shape, Node<'a>);
+type Calls<'a> = Vec<(Span, Selection<'a>)>;
 
 #[derive(Default)]
 pub(super) struct DispatchTables<'a> {
-    invalidated: HashSet<usize>,
     tables: Vec<Targets<'a>>,
-    calls: HashMap<Span, (usize, Option<Selection<'a>>)>,
+    calls: HashMap<Span, (usize, Selection<'a>)>,
 }
 
-struct Walk<'a, 'k> {
-    parsed: &'a ParsedFile,
-    known: &'k BTreeSet<String>,
-    index: DispatchTables<'a>,
-    visible: HashMap<&'a str, Binding>,
-    undo: Vec<(&'a str, Option<Binding>)>,
-    members: HashMap<Member<'a>, Value>,
-    pending: Vec<(Span, Member<'a>, Value, Option<Selection<'a>>)>,
-    classes_with_clear_lookup: HashSet<&'a str>,
+#[derive(Default)]
+struct Census<'a> {
+    arrays: HashMap<&'a str, Vec<Table<'a>>>,
+    calls: HashMap<&'a str, Calls<'a>>,
+    declarations: HashSet<&'a str>,
+    nonfunctions: HashSet<&'a str>,
+    allowed_declarators: HashSet<usize>,
+    refused: HashSet<&'a str>,
+    macros: HashMap<&'a str, bool>,
+    single_args: HashSet<usize>,
+    count_uses: Vec<(&'a str, &'a str)>,
     types: Types<'a>,
 }
 
 impl<'a> DispatchTables<'a> {
-    pub(super) fn new(parsed: &'a ParsedFile, known: &BTreeSet<String>) -> Self {
-        let root = parsed.tree.root_node();
-        if root.end_byte() != parsed.source.len() {
+    pub(super) fn new(root: Node<'a>, source: &'a str, known: &BTreeSet<String>) -> Self {
+        if root.end_byte() != source.len() {
             return Self::default();
         }
-        let mut walk = Walk {
-            parsed,
-            known,
-            index: Self::default(),
-            visible: HashMap::new(),
-            undo: Vec::new(),
-            members: HashMap::new(),
-            pending: Vec::new(),
-            classes_with_clear_lookup: HashSet::new(),
-            types: Types::new(parsed.language),
-        };
-        walk.visit(root, false, None, false);
-        for (span, member, global, field) in walk.pending {
-            let value = walk.members.get(&member).copied().unwrap_or_else(|| {
-                if walk.classes_with_clear_lookup.contains(member.0) {
-                    global
-                } else {
-                    Value::Unknown
-                }
-            });
-            walk.index.record(span, value, field);
+        let mut census = Census::default();
+        census.walk(root, source);
+        for (name, callee) in census.count_uses {
+            if known.contains(callee)
+                || census.declarations.contains(callee)
+                || census.macros.get(callee) == Some(&false)
+            {
+                census.refused.insert(name);
+            }
         }
-        walk.index
-    }
 
-    fn record(&mut self, span: Span, value: Value, field: Option<Selection<'a>>) {
-        if let Value::Table(id) = value {
-            self.calls.insert(span, (id, field));
+        let mut result = Self::default();
+        let mut layouts = HashMap::<_, Option<Layout>>::new();
+        for (name, sites) in census.calls {
+            if census.refused.contains(name) {
+                continue;
+            }
+            let Some(&[(base, element, list)]) = census.arrays.get(name).map(Vec::as_slice) else {
+                continue;
+            };
+            let layout = census
+                .types
+                .record(source, base, element)
+                .and_then(|record| {
+                    layouts
+                        .entry(record.id())
+                        .or_insert_with(|| census.types.layout(source, record))
+                        .as_ref()
+                });
+            let Some(targets) = Targets::read(
+                source,
+                list,
+                layout,
+                |target| known.contains(target) && !census.nonfunctions.contains(target),
+                |name| census.types.has_alias(name) && !census.macros.contains_key(name),
+            ) else {
+                continue;
+            };
+            let id = result.tables.len();
+            result.tables.push(targets);
+            result.calls.extend(
+                sites
+                    .into_iter()
+                    .map(|(span, selection)| (span, (id, selection))),
+            );
         }
+        result
     }
 
     pub(super) fn targets(&self, span: Span) -> impl Iterator<Item = &'a str> + '_ {
         self.calls
             .get(&span)
-            .filter(|(id, _)| !self.invalidated.contains(id))
             .into_iter()
-            .flat_map(|&(id, field)| self.tables[id].for_call(field).iter().copied())
+            .flat_map(|&(id, selection)| self.tables[id].get(selection))
     }
 }
 
-impl<'a> Walk<'a, '_> {
-    fn visit(&mut self, node: Node<'a>, local: bool, owner: Option<&'a str>, conditional: bool) {
-        let kind = node.kind();
-        let scope = matches!(
-            kind,
-            "function_definition"
-                | "compound_statement"
-                | "for_statement"
-                | "if_statement"
-                | "switch_statement"
-                | "while_statement"
-                | "catch_clause"
-        );
-        let restore_types = (scope || kind == "field_declaration_list" && self.types.cpp())
-            .then(|| self.types.enter_scope());
-        self.visit_node(node, local, owner, conditional, scope);
-        if let Some(restore) = restore_types {
-            self.types.exit_scope(restore);
-        }
-    }
-
-    fn visit_node(
-        &mut self,
-        node: Node<'a>,
-        local: bool,
-        mut owner: Option<&'a str>,
-        conditional: bool,
-        scope: bool,
-    ) {
-        let kind = node.kind();
-        let restore = self.undo.len();
-        match kind {
-            "ERROR"
-            | "namespace_definition"
-            | "template_declaration"
-            | "lambda_expression"
-            | "for_range_loop" => return,
-            "preproc_if" if field(node, "condition").is_some_and(|n| self.text(n) == "0") => {
-                if let Some(other) = field(node, "alternative") {
-                    self.visit(other, local, owner, conditional);
+impl<'a> Census<'a> {
+    fn walk(&mut self, root: Node<'a>, source: &'a str) {
+        // Node::parent searches from the root. Keep the path on the heap instead.
+        let mut path = Vec::new();
+        let mut work = vec![(root, 0, false, false, false)];
+        while let Some((node, depth, in_sizeof, callable, inactive)) = work.pop() {
+            path.truncate(depth);
+            let parent = path.last().copied();
+            let global = depth == 1;
+            let text = |node: Node<'_>| &source[node.byte_range()];
+            let kind = node.kind();
+            match kind {
+                "declaration"
+                | "type_definition"
+                | "parameter_declaration"
+                | "function_definition" => {
+                    self.declare(source, node, global);
                 }
-                return;
-            }
-            "field_declaration_list" => {
-                let Some(class) = node.parent() else { return };
-                if !self.types.cpp() {
-                    // C introduces member type tags in the surrounding scope.
-                    for ty in children(node).filter_map(|member| field(member, "type")) {
-                        self.visit(ty, local, owner, conditional);
-                    }
-                    return;
+                "struct_specifier" if field(node, "body").is_some() => {
+                    self.types.define_struct(
+                        source,
+                        node,
+                        global
+                            || depth == 2
+                                && parent.is_some_and(|p: Node<'_>| {
+                                    matches!(p.kind(), "declaration" | "type_definition")
+                                }),
+                    );
                 }
-                if local || owner.is_some() {
-                    return;
-                }
-                owner = field(class, "name").map(|name| self.text(name));
-                if !conditional && !children(class).any(|n| n.kind() == "base_class_clause") {
-                    self.classes_with_clear_lookup.extend(owner);
-                }
-            }
-            "struct_specifier" | "union_specifier" | "class_specifier" => {
-                self.types.record(self.parsed, node, conditional);
-            }
-            "type_definition" => {
-                if let Some(ty) = field(node, "type") {
-                    self.visit(ty, local, owner, conditional);
-                    self.types.typedef(self.parsed, node, ty, conditional);
-                    for child in children(node).filter(|&child| child != ty) {
-                        self.visit(child, local, owner, conditional);
+                "preproc_def" | "preproc_function_def" => {
+                    if let Some(name) = field(node, "name") {
+                        let name = text(name);
+                        let safe = kind == "preproc_function_def"
+                            && field(node, "value").is_some_and(|body| {
+                                let body = text(body);
+                                words(body).any(|word| word == "sizeof")
+                                    && !["=", "++", "--", "{", ";"]
+                                        .iter()
+                                        .any(|op| body.contains(op))
+                            });
+                        self.macros
+                            .entry(name)
+                            .and_modify(|prior| *prior &= safe)
+                            .or_insert(safe);
+                        self.nonfunctions.insert(name);
+                        self.refused.insert(name);
                     }
                 }
-                return;
-            }
-            "function_definition" => {
-                let Some(decl) = field(node, "declarator") else {
-                    return;
-                };
-                let Some((name, _, params)) = declarator(decl) else {
-                    return;
-                };
-                if name.kind() == "qualified_identifier" {
-                    let Some((class, _)) = self.qualified(name) else {
-                        return;
-                    };
-                    owner = Some(class);
-                } else if owner.is_none() {
-                    self.bind(self.text(name), Value::Function, local);
+                "argument_list" if syntax::single_argument(node) => {
+                    self.single_args.insert(node.id());
                 }
-                let restore = self.undo.len();
-                for param in params.into_iter().flat_map(children) {
-                    if let Some(ty) = field(param, "type") {
-                        self.visit(ty, true, owner, conditional);
+                "preproc_arg" => self.refused.extend(words(text(node))),
+                "identifier" | "type_identifier" | "statement_identifier" => {
+                    let name = text(node);
+                    if parent.is_some_and(|p| {
+                        matches!(p.kind(), "enumerator" | "parameter_list")
+                            && (field(p, "name") == Some(node) || p.kind() == "parameter_list")
+                    }) {
+                        self.declarations.insert(name);
+                        self.nonfunctions.insert(name);
+                        self.refused.insert(name);
                     }
-                    self.parameter(param);
-                }
-                if let Some(body) = field(node, "body") {
-                    self.visit(body, true, owner, conditional);
-                }
-                self.restore(restore);
-                return;
-            }
-            "declaration" | "field_declaration" => {
-                self.declare(node, local, owner, conditional);
-                return;
-            }
-            "alias_declaration" => {
-                if let Some(name) = field(node, "name") {
-                    self.bind(self.text(name), Value::Unknown, local);
-                    self.types.alias(self.parsed, node, name, conditional);
-                }
-            }
-            "using_declaration" => {
-                if let Some((_, name)) = children(node).find_map(|n| self.qualified(n)) {
-                    self.bind(name, Value::Unknown, local);
-                    self.types.hide(name);
-                }
-            }
-            "catch_clause" => {
-                for param in field(node, "parameters").into_iter().flat_map(children) {
-                    self.parameter(param);
-                }
-            }
-            "preproc_def" | "preproc_function_def" => {
-                if let Some(name) = field(node, "name") {
-                    self.bind(self.text(name), Value::Unknown, local);
-                    self.types.hide(self.text(name));
-                }
-            }
-            "assignment_expression" if owner.is_none() => {
-                if let Some(name) = field(node, "left").filter(|n| n.kind() == "identifier") {
-                    if let Some(Binding {
-                        value: Value::Table(id),
-                        ..
-                    }) = self.visible.get(self.text(name))
-                    {
-                        self.index.invalidated.insert(*id);
+                    if !self.allowed_declarators.contains(&node.id()) {
+                        self.check_use(name, node, &path, source, in_sizeof);
                     }
                 }
-            }
-            "call_expression" if !conditional => self.call(node, owner),
-            _ => {}
-        }
-        let branch = matches!(
-            kind,
-            "preproc_if" | "preproc_ifdef" | "preproc_elif" | "preproc_elifdef"
-        );
-        for child in children(node) {
-            self.visit(child, local || scope, owner, conditional || branch);
-        }
-        if scope {
-            self.restore(restore);
-        }
-    }
-
-    fn bind(&mut self, name: &'a str, value: Value, local: bool) {
-        let prior = self.visible.insert(name, Binding { local, value });
-        if local {
-            self.undo.push((name, prior));
-        }
-    }
-
-    fn restore(&mut self, to: usize) {
-        while self.undo.len() > to {
-            let (name, prior) = self.undo.pop().unwrap();
-            match prior {
-                Some(binding) => {
-                    self.visible.insert(name, binding);
+                "call_expression" if callable && !inactive => {
+                    if let Some((name, selection)) = field(node, "function").and_then(callee) {
+                        self.calls
+                            .entry(text(name))
+                            .or_default()
+                            .push(((node.start_byte(), node.end_byte()), selection.map(text)));
+                    }
                 }
-                None => {
-                    self.visible.remove(name);
-                }
+                _ => {}
             }
-        }
-    }
-
-    fn parameter(&mut self, node: Node<'a>) {
-        let name = if node.kind() == "identifier" {
-            Some(node)
-        } else {
-            field(node, "declarator")
-                .and_then(declarator)
-                .map(|(name, _, _)| name)
-        };
-        if let Some(name) = name {
-            self.bind(self.text(name), Value::Unknown, true);
-        }
-    }
-
-    fn table(&mut self, initializer: Option<Node<'a>>, shape: &str, row: Option<usize>) -> Value {
-        let Some(targets) = initializer.and_then(|node| {
-            Targets::read(node, shape, self.types.layout(row), self.parsed, |name| {
-                self.known.contains(name)
-                    && self
-                        .visible
-                        .get(name)
-                        .is_none_or(|b| b.value == Value::Function)
-            })
-        }) else {
-            return Value::Unknown;
-        };
-        let value = Value::Table(self.index.tables.len());
-        self.index.tables.push(targets);
-        value
-    }
-
-    fn call(&mut self, call: Node<'a>, owner: Option<&'a str>) {
-        let Some((base, selected)) = field(call, "function")
-            .filter(|n| !n.has_error())
-            .and_then(callee)
-        else {
-            return;
-        };
-        let span = (call.start_byte(), call.end_byte());
-        let selected = selected.map(|(n, indexed)| (self.text(n), indexed));
-        if let Some(key) = self.qualified(base) {
-            if !self.visible.get(key.0).is_some_and(|b| b.local) {
-                self.pending.push((span, key, Value::Unknown, selected));
-            }
-        } else if base.kind() == "identifier" {
-            let name = self.text(base);
-            let binding = self.visible.get(name);
-            let value = binding.map_or(Value::Unknown, |b| b.value);
-            if let Some(owner) = owner.filter(|_| !binding.is_some_and(|b| b.local)) {
-                self.pending.push((span, (owner, name), value, selected));
+            path.push(node);
+            let callable = if kind == "function_definition" {
+                !node.has_error()
             } else {
-                self.index.record(span, value, selected);
+                callable
+            };
+            let in_sizeof = in_sizeof || kind == "sizeof_expression";
+            let zero_branch = kind == "preproc_if"
+                && field(node, "condition").is_some_and(|cond| text(cond) == "0");
+            let alternative = field(node, "alternative");
+            work.extend(children(node).map(|child| {
+                let inactive = inactive || zero_branch && alternative != Some(child);
+                (child, depth + 1, in_sizeof, callable, inactive)
+            }));
+        }
+    }
+
+    fn declare(&mut self, source: &'a str, node: Node<'a>, global: bool) {
+        let mut cursor = node.walk();
+        for decl in node.children_by_field_name("declarator", &mut cursor) {
+            let Some((id, shape, element)) = declarator(decl) else {
+                continue;
+            };
+            let name = &source[id.byte_range()];
+            self.declarations.insert(name);
+            if shape != Shape::Function
+                || matches!(node.kind(), "type_definition" | "parameter_declaration")
+            {
+                self.nonfunctions.insert(name);
+            }
+            if node.kind() == "type_definition" {
+                self.types.define_alias(
+                    name,
+                    global && !node.has_error(),
+                    field(node, "type"),
+                    shape,
+                );
+            }
+            if global
+                && node.kind() == "declaration"
+                && !node.has_error()
+                && shape == Shape::Array
+                && element != Shape::Array
+            {
+                self.allowed_declarators.insert(id.id());
+                if let (Some(base), Some(list)) = (field(node, "type"), field(decl, "value")) {
+                    self.arrays
+                        .entry(name)
+                        .or_default()
+                        .push((base, element, list));
+                }
+            } else {
+                self.refused.insert(name);
             }
         }
     }
 
-    fn text(&self, node: Node<'a>) -> &'a str {
-        self.parsed.source.get(node.byte_range()).unwrap_or("")
-    }
-
-    fn qualified(&self, node: Node<'a>) -> Option<Member<'a>> {
-        if node.kind() != "qualified_identifier" {
-            return None;
+    fn check_use(
+        &mut self,
+        name: &'a str,
+        mut child: Node<'a>,
+        path: &[Node<'a>],
+        source: &'a str,
+        in_sizeof: bool,
+    ) {
+        // Discard transparent parentheses around the name before inspecting its role.
+        let mut parents = path.iter().rev().copied();
+        let parent = loop {
+            match parents.next() {
+                Some(p) if p.kind() == "parenthesized_expression" => child = p,
+                parent => break parent,
+            }
+        };
+        if let Some(p) = parent {
+            if p.kind() == "subscript_expression" && field(p, "argument") == Some(child) {
+                if syntax::read_subscript(p, parents) {
+                    return;
+                }
+            } else if in_sizeof && child.kind() != "type_identifier" {
+                return;
+            } else if self.single_args.contains(&p.id()) {
+                if let Some(callee) = parents
+                    .next()
+                    .and_then(|call| field(call, "function"))
+                    .filter(|callee| callee.kind() == "identifier")
+                {
+                    self.count_uses.push((name, &source[callee.byte_range()]));
+                    return;
+                }
+            }
         }
-        let scope = field(node, "scope").filter(|n| n.kind() == "namespace_identifier")?;
-        let name = field(node, "name").filter(|n| n.kind() == "identifier")?;
-        Some((self.text(scope), self.text(name)))
+        self.refused.insert(name);
     }
 }

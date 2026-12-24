@@ -357,32 +357,33 @@ Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `sr
 
 ## Dispatch Tables (C and C++)
 
-Level 2 of indirect call resolution adds a call record for each known function value in a C or C++
-dispatch table's initializer (#1174). The index in `src/call_graph/c_dispatch_table.rs` walks the
-parsed file once and keys the result by the source call's byte span.
+Level 2 adds targets from certified C array initializers (#1174). C++ gets no targets from
+this rule. The index accounts for uses of the table name across the parsed file and keys
+calls by their byte spans.
 
-- The callee reads a subscript, optionally through parentheses or dereference. Additional dimensions
-  keep the same base. Supported bases are a plain name and a simple qualified name such as `C::t`.
-  A call can also select a field from a subscripted row, as in `t[i].cb(x)` or `t[i].cb[j](x)`.
-- Lookup follows declaration order and scope, including block and `for` declarations and function
-  parameters. A parameter or a declaration without a supported initializer shadows any outer table.
-  Ordinary C++ member functions can use a same-file static table of their class by its plain name.
-- The index reads braced array declarations, array compound literals (including an address taken
-  for a pointer to an array), and braced C++ array allocations. It reads nested lists and values
-  selected by designators. A plain known function name, its address, or a cast of it contributes a
-  target. Expressions such as calls, lambdas and conditionals contribute none. A field selection uses
-  matching designators and counts positional values in field order only when the declared row
-  type has one visible same-file struct definition and the initializer preserves the aggregate
-  boundaries. A positional value after a designator resumes at the next declared field.
-- A callee or declaration with a parse error contributes nothing. Macro replacement text is opaque.
-  Conditional source depends on the grammar's tree, and a list recovered with errors contributes
-  nothing. The index skips a parsed `#if 0` arm. Grammar ambiguities can also leave valid declarations
-  unrecognized, such as `fn_t (*t)[2] = &(fn_t[2]){f}` in the C grammar.
-- The rule is same-file and declaration-based. Member paths such as `p->ops`, assignment-built and
-  element-filled tables, template and namespace lookup, inherited lookup and complex C++ scopes are
-  outside its proof. A directly visible write to a plain table binding can invalidate its initializer
-  evidence. Target sets describe initializers across all numeric slots. General mutation is outside
-  the rule's scope.
+- A one-dimensional file-scope array needs exactly one braced initializer. File-scope
+  declarations of the same array without an initializer may accompany it. The declaration,
+  initializer and containing function must parse cleanly. Preprocessor nodes around the
+  declaration or inside the initializer disqualify the table.
+- Other uses of the table name must be subscript reads, uses in `sizeof`, or a sole argument
+  to a count-like call. A local declaration, macro use of the spelling, write or address taken
+  disqualifies the table. Field names have their own namespace. A count-like call must have a
+  bare callee with no same-file declaration and no known repository function. A macro defined
+  in the file must contain `sizeof` and none of `=`, `++`, `--`, `{` or `;`.
+- Array slots are all positional or all distinct `[X] =` designators. `X` is a decimal
+  integer spelling or a plain identifier. For rows, a struct defined once in the file must
+  establish the field layout. Rows use positional entries throughout or use unique
+  `.field =` designators throughout. Aggregate fields consume one braced entry, and a string
+  literal consumes one `char` array field.
+- Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
+  the callee. Each selected slot across the initializer contributes a known function name
+  or its address, optionally parenthesized or cast. A nonfunction declarator of the same
+  name anywhere in the file rules out that target. Other initializer expressions contribute
+  no target.
+
+Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
+same slot. A macro absent from the file is trusted when it receives only the table name.
+Whole-array typedefs, nested subscripts and mutations outside the file are beyond this proof.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 

@@ -93,27 +93,27 @@ fn level2_c_table_values() {
         ("const pointers, an array bound and an attribute",
          "void (*const t[sizeof(int[2])])(int) __attribute__((unused)) = { h1, h2 }; void run(int i) { t[i](1); }",
          &[("t[i](1)", BOTH)]),
-        ("nested rows",
+        ("indexed row field is unsupported",
          "struct row { const char *n; fn_t proc[1]; }; static struct row t[] = {{\"a[0] = {\", {h1}}, {\"b\", {h2}}}; void run(int i) { t[i].proc[0](1); }",
-         &[("t[i].proc[0](1)", BOTH)]),
+         &[("t[i].proc[0](1)", NONE)]),
         ("only the selected designator, including field after subscript",
          "struct row { fn_t other, cb; }; struct row t[] = {{.other=h2, .cb=h1}, {.other=h2}}; void run(int i) { t[i].cb(1); t[i].other(1); }",
          &[("t[i].cb(1)", ONE), ("t[i].other(1)", TWO)]),
         ("literal braces and another declarator",
          "struct { char c; fn_t f; } t[] = {{'{', h1}}, u[] = {{'}', h2}}; void run(int i) { t[i].f(1); u[i].f(1); }",
          &[("t[i].f(1)", ONE), ("u[i].f(1)", TWO)]),
-        ("brace in a comment and code after the initializer",
+        ("block-scope array despite balanced braces",
          "void run(int i) { fn_t t[] = { /* } */ h1 }; helper(); h2(1); t[i](1); }",
-         &[("t[i](1)", ONE)]),
-        ("wrapped compound literal and cast",
+         &[("t[i](1)", NONE)]),
+        ("pointer to a wrapped compound literal is not a file-scope array",
          "void run(int i) { fn_t *t = ((fn_t[]){ (fn_t)h1, &h2 }); t[i](1); }",
-         &[("t[i](1)", BOTH)]),
-        ("pointer to an array compound literal",
+         &[("t[i](1)", NONE)]),
+        ("pointer to an array compound literal is not an array declaration",
          "void run(int i) { fn_t (*const t)[2] = &(fn_t[2]){h1, h2}; (*t)[i](1); }",
-         &[("(*t)[i](1)", BOTH)]),
-        ("second subscript",
+         &[("(*t)[i](1)", NONE)]),
+        ("multidimensional array",
          "fn_t t[][2] = {{ h1, h2 }}; void run(int i, int j) { t[i][j](1); }",
-         &[("t[i][j](1)", BOTH)]),
+         &[("t[i][j](1)", NONE)]),
     ]);
 }
 
@@ -132,18 +132,18 @@ fn level2_c_field_positions() {
         ("array with inner braces",
          "struct Row { fn_t earlier[1]; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", ONE)]),
-        ("overridden row and field initializers",
-         "struct Row { fn_t f; }; struct Row t[1] = {[0]={h2}, [0]={.f=h2, .f=h1}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
-        ("mix of positional, designated and resumed positional rows",
-         "struct Row { fn_t first, f, last; }; struct Row t[] = {{h2, h1, h2}, {.last=h2, .f=h1}, {.first=h1, h2, h1}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", BOTH)]),
-        ("positional continuation after a designator",
+        ("duplicate top-level slot and field designator",
+         "struct Row { fn_t f; }; struct Row t[1] = {[0]={h2}, [0]={.f=\n h2, .f=\n h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("mixed positional and designated initializers",
+         "struct Row { fn_t first, f, last; }; struct Row t[] = {{h2, h1, h2}, {.last=h2, .f=\n h1}, {.first=h1, h2, h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("positional continuation after a designator refuses the table",
          "typedef struct { fn_t first, f, last; } Row; Row t[] = {{.first=h2, h1, h2}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
-        ("a scoped tag shadows and then restores the outer tag",
+         &[("t[i].f(1)", NONE)]),
+        ("two block-scope arrays",
          "struct Row { fn_t f, g; }; void run(int i) { { struct Row { fn_t g, f; }; struct Row t[] = {{h2, h1}}; t[i].f(1); } struct Row t[] = {{h2, h1}}; t[i].f(1); }",
-         &[("t[i].f(1)", ONE), ("t[i].f(1)", TWO)]),
+         &[("t[i].f(1)", NONE), ("t[i].f(1)", NONE)]),
         ("forward typedef follows its tag definition",
          "typedef struct Row Row; struct Row { fn_t f, g; }; Row t[] = {{h1, h2}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", ONE)]),
@@ -159,9 +159,9 @@ fn level2_c_refuses_uncertain_field_positions() {
         ("no same-file definition",
          "External t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", NONE)]),
-        ("designators alone do not need a same-file definition",
-         "External t[] = {{.g=h2, .f=h1}, {.g=h2, h2}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
+        ("designators without a same-file layout",
+         "External t[] = {{.g=h2, .f=\n h1}, {.g=h2, h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
         ("multiple definitions",
          "struct Row { fn_t f, g; }; struct Row { fn_t g, f; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", NONE)]),
@@ -177,9 +177,9 @@ fn level2_c_refuses_uncertain_field_positions() {
         ("anonymous union before the selected field",
          "struct Row { union { fn_t g; int n; }; fn_t f; }; struct Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", NONE)]),
-        ("array without inner braces alongside a valid row",
+        ("one row without inner braces refuses the table",
          "struct Row { fn_t earlier[1]; fn_t f; }; struct Row t[] = {{h1, h2}, {{h2}, h1}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
+         &[("t[i].f(1)", NONE)]),
         ("nested struct without inner braces",
          "struct Ops { fn_t g; }; struct Row { struct Ops ops; fn_t f; }; struct Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", NONE)]),
@@ -194,34 +194,34 @@ fn level2_cpp_field_positions() {
     check_rows(Language::Cpp, &[
         ("bare struct name",
          "struct Row { fn_t g, f; }; Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
+         &[("t[i].f(1)", NONE)]),
         ("base subobject before the fields",
          "struct Base { fn_t g; }; struct Row : Base { fn_t f; }; Row t[] = {{{h2}, h1}}; void run(int i) { t[i].f(1); }",
          &[("t[i].f(1)", NONE)]),
         ("same-spelled static member does not consume an initializer",
          "struct Row { static fn_t s; fn_t g, f; }; Row t[] = {{h2, h1}}; void run(int i) { t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
+         &[("t[i].f(1)", NONE)]),
         ("nearer struct hides an outer typedef",
          "using Fn = void (*)(int); typedef struct { Fn f, g; } Row; void run(int i) { struct Row { Fn g, f; }; Row t[] = {{h2, h1}}; t[i].f(1); }",
-         &[("t[i].f(1)", ONE)]),
+         &[("t[i].f(1)", NONE)]),
     ]);
 }
 
 #[test]
-fn level2_binds_the_visible_declaration() {
+fn level2_refuses_ambiguous_bindings() {
     check_rows(Language::C, &[
         ("parameter shadows global",
          "fn_t t[] = {h1}; void run(fn_t *t, int i) { (t[i])(1); }",
          &[("(t[i])(1)", NONE)]),
-        ("before, during and after a block shadow on the same line",
+        ("block array shadow refuses calls before and after it",
          "fn_t t[] = {h1}; void run(int i) { t[i](1); { fn_t t[1]; t[i](1); } t[i](1); }",
-         &[("t[i](1)", ONE), ("t[i](1)", NONE), ("t[i](1)", ONE)]),
-        ("a later declarator is invisible to the earlier initializer",
+         &[("t[i](1)", NONE), ("t[i](1)", NONE), ("t[i](1)", NONE)]),
+        ("later local declarator refuses even the earlier call",
          "fn_t t[] = {h1}; void run(int i) { int x = (t[i](1), 0), *t = &x; (void)t; }",
-         &[("t[i](1)", ONE)]),
-        ("for initializer shadows the global",
+         &[("t[i](1)", NONE)]),
+        ("for initializer shadow refuses both calls",
          "fn_t t[] = {h1}; void run(int i) { for (fn_t t[] = {h2}; i; --i) t[0](1); t[0](1); }",
-         &[("t[0](1)", TWO), ("t[0](1)", ONE)]),
+         &[("t[0](1)", NONE), ("t[0](1)", NONE)]),
         ("table in another function and a later global",
          "void setup(void) { static fn_t t[] = {h1}; } void run(fn_t *t, int i) { t[i](1); } fn_t t[] = {h2};",
          &[("t[i](1)", NONE)]),
@@ -243,7 +243,7 @@ fn level2_binds_the_visible_declaration() {
         ("assignment after declaration",
          "void run(int i) { fn_t *t; t = (fn_t[]){h1}; t[i](1); }",
          &[("t[i](1)", NONE)]),
-        ("typedef pointer to array parsed as an assignment expression",
+        ("pointer to array parsed as an assignment expression",
          "void run(int i) { fn_t (*t)[2] = &(fn_t[2]){h1, h2}; (*t)[i](1); }",
          &[("(*t)[i](1)", NONE)]),
     ]);
@@ -255,9 +255,9 @@ fn level2_ignores_non_values_and_opaque_source() {
         ("call line itself",
          "void run(fn_t *cleanups, int i) { int pending[4]; pending[i] = (cleanups[i](1), 1); if (pending[i]) helper(); }",
          &[("cleanups[i](1)", NONE)]),
-        ("initializer is a call result and contains no direct function value",
+        ("block-scope table containing a call result",
          "fn_t choose(fn_t cb) { return h2; } void run(int i) { fn_t t[] = {choose(h1), h2}; (t[i])(1); }",
-         &[("(t[i])(1)", TWO)]),
+         &[("(t[i])(1)", NONE)]),
         ("conditional and comma operator",
          "void run(int i) { fn_t t[] = {i ? h1 : h2, (helper(), h1)}; t[i](1); }",
          &[("t[i](1)", NONE)]),
@@ -290,30 +290,30 @@ fn level2_cpp_tables_and_class_scope() {
     check_rows(Language::Cpp, &[
         ("qualified alone",
          "struct C { static fn_t t[]; }; fn_t C::t[] = {h1,h2}; void run(int i) { C :: t[i](1); }",
-         &[("C :: t[i](1)", BOTH)]),
+         &[("C :: t[i](1)", NONE)]),
         ("class selected before a same-spelled global, with parameter shadowing",
          "fn_t t[] = {h2}; struct C { static fn_t t[]; void run(int); void shadow(fn_t*, int); void in(int i) { t[i](1); } }; fn_t C::t[] = {h1}; void C::run(int i) { t[i](1); } void C::shadow(fn_t *t, int i) { t[i](1); }",
-         &[("t[i](1)", ONE), ("t[i](1)", ONE), ("t[i](1)", NONE)]),
+         &[("t[i](1)", NONE), ("t[i](1)", NONE), ("t[i](1)", NONE)]),
         ("static table defined in the class",
          "struct C { inline static fn_t t[] = {h1}; void run(int i) { t[i](1); } }; void run(int i) { C::t[i](1); }",
-         &[("t[i](1)", ONE), ("C::t[i](1)", ONE)]),
+         &[("t[i](1)", NONE), ("C::t[i](1)", NONE)]),
         ("another class",
          "struct Other { static fn_t t[]; }; fn_t Other::t[] = {h1}; void run(fn_t *t, int i) { (t[i])(1); }",
          &[("(t[i])(1)", NONE)]),
         ("new and global new arrays",
          "void run(int i) { fn_t *t = new fn_t[2]{h1,h2}; fn_t *u = (::new fn_t[1]{h2}); t[i](1); u[i](1); }",
-         &[("t[i](1)", BOTH), ("u[i](1)", TWO)]),
+         &[("t[i](1)", NONE), ("u[i](1)", NONE)]),
         ("scalar new is a constructor call",
          "struct Opts { fn_t cb; int n; }; struct Worker { Worker(Opts); void operator()(int); }; void run(Worker **t, int i) { t[0] = new Worker({h1, 3}); (*t[i])(1); Worker *u = new Worker({h2, 3}); u[0](1); }",
          &[("(*t[i])(1)", NONE), ("u[0](1)", NONE)]),
         ("lambda body and static cast",
          "void run(int i) { fn_t t[] = {[](int x) { h1(x); }, static_cast<fn_t>(h2)}; t[i](1); }",
-         &[("t[i](1)", TWO)]),
+         &[("t[i](1)", NONE)]),
     ]);
 }
 
 #[test]
-fn level2_is_not_applied_outside_c_and_cpp() {
+fn level2_is_not_applied_outside_c() {
     let rows = [
         (Language::Python, "def echo(m=None): return m\ndef color(): return 1\ndef run(gen):\n    i = cast(\"Callable[[], list]\", gen)()\n    echo(i)\n    color()\n", "cast(\"Callable[[], list]\", gen)()"),
         (Language::Python, "def run(app):\n    @app.template_filter()\n    def my_reverse(s): return s[::-1]\n    assert app.filters[\"my_reverse\"] == my_reverse\n    assert app.filters[\"my_reverse\"](\"ab\") == \"ba\"\n    app.add_template_filter(my_reverse, \"r\")\n", "app.filters[\"my_reverse\"](\"ab\")"),
@@ -359,4 +359,186 @@ fn level2_indexes_one_long_line_with_many_calls() {
     for (got, want) in got.into_iter().zip(want) {
         assert_eq!(got, want);
     }
+}
+
+#[test]
+fn level2_c_certificate_reads() {
+    check_rows(Language::C, &[
+        ("extern before call and again after the definition",
+         "extern fn_t t[]; void run(int i) { t[i](1); } fn_t t[] = {h1}; extern fn_t t[];",
+         &[("t[i](1)", ONE)]),
+        ("Redis shape with a header count macro and ordinary field reads",
+         "#include \"server.h\"\ntypedef void cb(int); typedef struct { char *field; cb *setter, *getter, *isPresent; } auxFieldHandler; auxFieldHandler auxFieldHandlers[] = {{\"shard-id\", h1, h2, h1}, {\"nodename\", h1, h2, h2}}; void read(const char *); void run(int j) { for (; j < numElements(auxFieldHandlers); j++) { read(auxFieldHandlers[j].field); auxFieldHandlers[j].setter(1); auxFieldHandlers[j].getter(1); auxFieldHandlers[j].isPresent(1); } }",
+         &[("auxFieldHandlers[j].setter(1)", ONE), ("auxFieldHandlers[j].getter(1)", TWO), ("auxFieldHandlers[j].isPresent(1)", BOTH)]),
+        ("kernel style symbolic slots and designated fields",
+         "enum { CMD_A, CMD_B }; struct cmd { fn_t run, unused; }; static const struct cmd cmds[] = { [CMD_A] = { .run = h1 }, [CMD_B] = { .run = h2 } }; void run(int i) { (*cmds[i].run)(1); }",
+         &[("(*cmds[i].run)(1)", BOTH)]),
+        ("sizeof and an in-file count macro",
+         "#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))\nfn_t t[] = {h1}; void run(int i) { i += sizeof(t) + sizeof t + ARRAY_SIZE((t)); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("reads passed by value and field names in their own namespace",
+         "struct Row { char name[8]; fn_t f; }; struct Row t[] = {{\"cm\" \"d\", h1}}; struct Other { fn_t t; }; void pass(struct Row, const char *); void run(int i) { struct Row copy = t[i]; struct Other x = {.t=h2}; pass(t[i], t[i].name); (void)x.t; t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("cast, address, null and compound literals",
+         "#define NULL ((void *)0)\nfn_t t[] = {(fn_t)(&h1), &h2, NULL, 0, (struct {fn_t f;}){h1}.f}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("named function declarators",
+         "void h1(int); void run(int i) { extern void h1(int); } fn_t t[] = {h1}; void call(int i) { t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("inactive branch does not contribute a synthetic call",
+         "fn_t t[] = {h1}; void run(int i) {\n#if 0\n t[i](1);\n#else\n t[i](1);\n#endif\n}",
+         &[("t[i](1)", NONE), ("t[i](1)", ONE)]),
+        ("known_limit_equal_enumerators_with_distinct_spellings",
+         "enum { CMD_A = 0, CMD_ALIAS = 0 }; fn_t t[] = {[CMD_A]=h1, [CMD_ALIAS]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+    ]);
+}
+
+#[test]
+fn level2_c_certificate_refuses_uses() {
+    check_rows(Language::C, &[
+        ("slot write anywhere in the file",
+         "fn_t t[] = {h1}; void run(int i) { t[i](1); } void setup(void) { t[0] = h2; }",
+         &[("t[i](1)", NONE)]),
+        ("member write through parentheses",
+         "struct Row { fn_t f; }; struct Row t[] = {{h1}}; void run(int i) { ((t[i]).f) = h2; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("row increment on another field",
+         "struct Row { fn_t f; int n; }; struct Row t[] = {{h1, 0}}; void run(int i) { ++t[i].n; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("slot address",
+         "fn_t t[] = {h1}; void run(int i) { fn_t *p = &(t[i]); *p=h2; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("member address",
+         "struct Row { fn_t f; }; struct Row t[] = {{h1}}; void run(int i) { fn_t *p=&t[i].f; *p=h2; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("bare name in pointer operand or pointer stepping",
+         "fn_t t[] = {h1}; void run(int i) { *(t + i) = h2; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("bare name in initializer",
+         "fn_t t[] = {h1}; fn_t *alias = t; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("bare name beside another argument",
+         "fn_t t[] = {h1}; void run(int i) { UNKNOWN(t, 1); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("known function taking the table",
+         "fn_t t[] = {h1}; void init(fn_t *p) { p[0]=h2; } void run(int i) { init(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("same-file function pointer taking the table",
+         "fn_t t[] = {h1}; void (*init)(fn_t *); void run(int i) { init(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("bare name in in-file macro without sizeof",
+         "#define COUNT(x) ((x)[0](1), 1)\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("sizeof macro with a write",
+         "#define COUNT(x) ((x)[0] = h2, sizeof(x))\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("sizeof macro with increment or decrement",
+         "#define COUNT(x) (sizeof(x), ++*(x))\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("sizeof macro with statement expression",
+         "#define COUNT(x) ({ sizeof(x); })\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("table spelling in macro text",
+         "#define REPLACE() (t[0] = h2)\nfn_t t[] = {h1}; void run(int i) { REPLACE(); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("macro name is file-wide even if its definition is in a block",
+         "fn_t t[] = {h1}, other[] = {h2}; void run(int i) { {\n#define t other\n t[i](1); } t[i](1); }",
+         &[("t[i](1)", NONE), ("t[i](1)", NONE)]),
+        ("table spelling in a type role",
+         "fn_t t[] = {h1}; struct t { int f; }; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("pointer-to-array shadow parsed as an expression by tree-sitter",
+         "fn_t t[] = {h1}; void run(int i) { { fn_t (*t)[2] = &(fn_t[2]){h2,h2}; (*t)[i](1); } t[i](1); }",
+         &[("(*t)[i](1)", NONE), ("t[i](1)", NONE)]),
+        ("nonfunction declaration of an initializer name, even outside the call",
+         "fn_t t[] = {h1,h2}; void shadow(fn_t h1) { h1(1); } void run(int i) { t[i](1); }",
+         &[("t[i](1)", TWO)]),
+        ("function syntax in a parameter declares a pointer",
+         "fn_t t[] = {h1,h2}; void shadow(void h1(int)) { h1(1); } void run(int i) { t[i](1); }",
+         &[("t[i](1)", TWO)]),
+        ("initializer macro shadows a known function name",
+         "#define h1 h2\nfn_t t[] = {h1,h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", TWO)]),
+    ]);
+}
+
+#[test]
+fn level2_c_certificate_refuses_declarations_and_initializers() {
+    check_rows(Language::C, &[
+        ("parse error in table declaration",
+         "fn_t t[1 @] = {h1}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("parse error in initializer",
+         "fn_t t[] = {h1, @}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("parse error in containing function only",
+         "fn_t t[] = {h1}; void run(int i) { t[i](1); int bad @; } void fine(int i) { t[i](1); }",
+         &[("t[i](1)", NONE), ("t[i](1)", ONE)]),
+        ("preprocessor around declaration",
+         "#ifdef EXTRA\nfn_t t[] = {h1};\n#endif\nvoid run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("preprocessor inside row initializer",
+         "struct Row { fn_t f, g; }; struct Row t[] = {{\n#ifdef EXTRA\nh1,\n#endif\nh2}}; void run(int i) { t[i].g(1); }",
+         &[("t[i].g(1)", NONE)]),
+        ("duplicate scalar slots",
+         "fn_t t[1] = {[0]=h1, [0]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("duplicate symbolic slots",
+         "enum { A }; fn_t t[1] = {[A]=h1, [A]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("computed slot",
+         "fn_t t[1] = {[1-1]=h1, [0]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("GNU range slot",
+         "fn_t t[2] = {[0 ... 1]=h1, [0]=h2, [1]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("octal spelling of a decimal slot",
+         "fn_t t[2] = {[01]=h1, [1]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("mixed positional and indexed slots",
+         "fn_t t[2] = {h1, [1]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("repeated member designator alone",
+         "struct Row { fn_t f; }; struct Row t[] = {{.f=\n h1, .f=\n h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("designators into an anonymous union",
+         "struct Row { union { fn_t f; fn_t g; }; }; struct Row t[] = {{.f=\n h1, .g=h2}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("two initialized declarations",
+         "fn_t t[] = {h1}; fn_t t[] = {h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+    ]);
+}
+
+#[test]
+fn level2_certificate_walk_is_iterative_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let mut source = format!("{PREAMBLE}fn_t t[] = {{h1}}; void run(int i) {{");
+            source.push_str(&"{".repeat(5_000));
+            source.push_str("t[i]();");
+            source.push_str(&"}".repeat(5_001));
+            let mut parser = tree_sitter::Parser::new();
+            parser
+                .set_language(&Language::C.tree_sitter_language())
+                .unwrap();
+            let tree = parser.parse(&source, None).unwrap();
+            let start = source.find("t[i]()").unwrap();
+            let tables = DispatchTables::new(
+                tree.root_node(),
+                &source,
+                &BTreeSet::from(["h1".to_owned()]),
+            );
+            assert_eq!(
+                tables
+                    .targets((start, start + "t[i]()".len()))
+                    .collect::<Vec<_>>(),
+                ONE
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

@@ -65,12 +65,16 @@ impl CallGraph {
                 // The bracket is only a lazy-index hint. The tree and the source
                 // call span determine whether the callee reads a dispatch table.
                 let bracket = site.callee_name.contains('[');
-                if matches!(parsed.language, Language::C | Language::Cpp)
+                if parsed.language == Language::C
                     && (bracket || site.qualifier.as_ref().is_some_and(|q| q.contains('[')))
                 {
-                    let table = dispatch
-                        .entry(caller_id.file.as_str())
-                        .or_insert_with(|| DispatchTables::new(parsed, &known_fn_names));
+                    let table = dispatch.entry(caller_id.file.as_str()).or_insert_with(|| {
+                        DispatchTables::new(
+                            parsed.tree.root_node(),
+                            &parsed.source,
+                            &known_fn_names,
+                        )
+                    });
                     extra_sites.extend(table.targets((site.start_byte, site.end_byte)).map(
                         |target| {
                             (
