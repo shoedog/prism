@@ -456,7 +456,7 @@ function run(a) {
     }
     cp.exec(cmd); // @found
 }
-=== KEEP E13 last in switch case
+=== RED E13 last in switch case
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -475,7 +475,7 @@ function run(a) {
         default:
             log();
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
 === KEEP F01 body returns (after is dead)
 const cp = require("child_process");
@@ -660,7 +660,7 @@ function run(a) {
     }
     cp.exec(cmd); // @silent
 }
-=== KEEP F13 body: switch, one arm completes
+=== RED F13 body: switch, one arm completes
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -679,7 +679,7 @@ function run(a) {
     } catch (e) {
         return 1;
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
 === RED G01 seed in body
 const cp = require("child_process");
@@ -890,7 +890,7 @@ on("x", (a) => {
   }
   cp.exec(cmd); // @found
 });
-=== KEEP J07 labelled break out of try
+=== RED J07 labelled break out of try
 const cp = require("child_process");
 function run(a) {
   let cmd;
@@ -903,7 +903,7 @@ function run(a) {
     return;
   }
   }
-  cp.exec(cmd); // @missed
+  cp.exec(cmd); // @found
 }
 === RED J08 for..of, handler continues, sink below
 const cp = require("child_process");
@@ -994,7 +994,7 @@ class C {
   cp.exec(cmd); // @found
 }
 }
-=== KEEP N01 switch, all arms leave but one
+=== RED N01 switch, all arms leave but one
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -1008,9 +1008,9 @@ function run(a) {
         default:
             throw new E1();
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
-=== KEEP N12 switch, every arm breaks
+=== RED N12 switch, every arm breaks
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -1026,9 +1026,9 @@ function run(a) {
             log();
             break;
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
-=== KEEP N13 switch, last arm falls out
+=== RED N13 switch, last arm falls out
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -1043,7 +1043,7 @@ function run(a) {
         default:
             log();
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
 === KEEP N20 loop: seed then break
 const cp = require("child_process");
@@ -1055,7 +1055,7 @@ function run(a) {
     }
     cp.exec(cmd); // @found
 }
-=== KEEP N24 try in loop: seed, break; handler leaves
+=== RED N24 try in loop: seed, break; handler leaves
 const cp = require("child_process");
 function run(a) {
     let cmd;
@@ -1068,7 +1068,7 @@ function run(a) {
             return 1;
         }
     }
-    cp.exec(cmd); // @missed
+    cp.exec(cmd); // @found
 }
 === KEEP U00 no guard, no try
 const allowedHosts = ["example.com"];

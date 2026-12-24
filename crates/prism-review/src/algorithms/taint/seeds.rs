@@ -21,7 +21,7 @@ use crate::algorithms::taint::{TaintSeed, TargetSeedSynthesisContext};
 use prism::access_path::AccessPath;
 use prism::ast::tree_helpers::is_js_ts_language;
 use prism::ast::ParsedFile;
-use prism::cpg::CpgContext;
+use prism::cpg::{CpgContext, ExitWalk};
 use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind, VarLocation};
 use prism::languages::Language;
 use std::collections::BTreeSet;
@@ -51,17 +51,19 @@ pub(super) fn synthesize_target_seed_paths(
     added: &mut AddedHops,
     scope: RunScope<'_>,
 ) {
-    synthesize_with(seeds, ctx, paths, added, scope, false);
+    synthesize_with(seeds, ctx, paths, added, scope, None);
 }
 
-/// The paths of the seeds that reach more with the steps of a `try` (#1131).
+/// The paths of the seeds that reach more with the steps the graph lacks, by [`ExitWalk`] (#1131).
 pub(super) fn synthesize_exit_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
-    paths: &mut Vec<FlowPath>,
+    paths: &mut [Vec<FlowPath>],
     scope: RunScope<'_>,
 ) {
-    synthesize_with(seeds, ctx, paths, &mut AddedHops::new(), scope, true);
+    for (walk, paths) in ExitWalk::EACH.into_iter().zip(paths) {
+        synthesize_with(seeds, ctx, paths, &mut AddedHops::new(), scope, Some(walk));
+    }
 }
 
 fn synthesize_with(
@@ -70,7 +72,7 @@ fn synthesize_with(
     paths: &mut Vec<FlowPath>,
     added: &mut AddedHops,
     scope: RunScope<'_>,
-    steps: bool,
+    walk: Option<ExitWalk>,
 ) {
     for seed in seeds {
         let target = match &seed.target {
@@ -81,7 +83,7 @@ fn synthesize_with(
             Some(p) => p,
             None => continue,
         };
-        if steps && !parsed.has_try_steps() {
+        if walk.is_some_and(|walk| !parsed.adds_exit_steps(walk, seed.line)) {
             continue;
         }
         let func = match parsed.enclosing_function(seed.line) {
@@ -101,22 +103,24 @@ fn synthesize_with(
             .unwrap_or_else(|| "<anonymous>".to_string());
         // The bytes of a parameter tell which callable on the line it belongs to.
         let mut bytes = 0..0;
-        let mut reach = |steps: bool| {
-            let entry =
-                ctx.cpg
-                    .parameter_entry_scope(parsed, &func, seed.line, &target.base, steps);
+        let mut reach = |walk: Option<ExitWalk>| {
+            let entry = ctx
+                .cpg
+                .parameter_entry_scope(parsed, &func, seed.line, &target.base, walk);
             match entry {
                 Some((scope, name)) => {
                     bytes = name;
                     scope
                 }
-                None if steps => ctx.cpg.review_reachable_lines(parsed, seed.line),
-                None => ctx.cpg.cfg_reachable_lines(&seed.file, seed.line),
+                None => match walk {
+                    Some(walk) => ctx.cpg.review_reachable_lines(parsed, walk, seed.line),
+                    None => ctx.cpg.cfg_reachable_lines(&seed.file, seed.line),
+                },
             }
         };
         let has_cfg = ctx.cpg.has_cfg_edges();
-        let reachable = has_cfg.then(|| reach(steps));
-        if steps && (!has_cfg || reachable == Some(reach(false))) {
+        let reachable = has_cfg.then(|| reach(walk));
+        if walk.is_some() && (!has_cfg || reachable == Some(reach(None))) {
             continue;
         }
         let from = VarLocation {

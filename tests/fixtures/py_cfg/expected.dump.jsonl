@@ -38,10 +38,7 @@
 {"pair": ["xs", 2124, 154, []], "file": "cf_fold.py", "owner": "fh03", "first": 151}
 {"pair": ["r", 2167, 157, []], "file": "cf_fold.py", "owner": "fh03", "first": 151}
 {"owner": "lt01", "file": "cf_fold.py", "first": 160, "last": 164, "refused": ["literal_test"]}
-{"owner": "lt02", "file": "cf_fold.py", "first": 167, "last": 171, "refused": [], "nodes": ["168-168", "169-169", "170-170", "171-171", "entry"], "edges": [["168-168", "169-169"], ["169-169", "170-170"], ["169-169", "171-171"], ["170-170", "169-169"], ["entry", "168-168"]], "stores": [["x", 2291, "168-168"], ["x", 2318, "170-170"]], "reads": [["a", 2295, "eager", "168-168"], ["x", 2335, "eager", "171-171"]], "gen": [["a", 2283, "entry", "real"], ["x", 2291, "168-168", "real"], ["x", 2318, "170-170", "real"]], "kill": [["168-168", "x", 2318], ["170-170", "x", 2291]], "names": []}
-{"pair": ["a", 2283, 168, []], "file": "cf_fold.py", "owner": "lt02", "first": 167}
-{"pair": ["x", 2291, 171, []], "file": "cf_fold.py", "owner": "lt02", "first": 167}
-{"pair": ["x", 2318, 171, []], "file": "cf_fold.py", "owner": "lt02", "first": 167}
+{"owner": "lt02", "file": "cf_fold.py", "first": 167, "last": 171, "refused": ["literal_test"]}
 {"owner": "lt03", "file": "cf_fold.py", "first": 174, "last": 178, "refused": [], "nodes": ["175-175", "176-176", "177-177", "178-178", "bind:176", "entry", "turn:176"], "edges": [["175-175", "176-176"], ["176-176", "turn:176"], ["177-177", "turn:176"], ["bind:176", "177-177"], ["entry", "175-175"], ["turn:176", "178-178"], ["turn:176", "bind:176"]], "stores": [["_", 2370, "bind:176"], ["x", 2356, "175-175"], ["x", 2387, "177-177"]], "reads": [["a", 2360, "eager", "175-175"], ["x", 2404, "eager", "178-178"]], "gen": [["_", 2370, "bind:176", "real"], ["a", 2348, "entry", "real"], ["x", 2356, "175-175", "real"], ["x", 2387, "177-177", "real"]], "kill": [["175-175", "x", 2387], ["177-177", "x", 2356]], "names": []}
 {"pair": ["a", 2348, 175, []], "file": "cf_fold.py", "owner": "lt03", "first": 174}
 {"pair": ["x", 2356, 178, []], "file": "cf_fold.py", "owner": "lt03", "first": 174}
@@ -290,47 +287,7 @@
 {"owner": "wi05", "file": "cf_try.py", "first": 195, "last": 203, "refused": ["with"]}
 {"owner": "wi06", "file": "cf_try.py", "first": 206, "last": 213, "refused": ["with"]}
 {"owner": "keep", "file": "s41_rows.py", "first": 5, "last": 6, "refused": ["one_node"]}
-{"owner": "lb01", "file": "s41_rows.py", "first": 9, "last": 25, "refused": [], "nodes": ["10-10", "11-11", "12-12", "13-13", "14-14", "15-15", "17-17", "18-18", "19-19", "20-20", "21-22", "23-23", "24-24", "25-25", "bind:11", "bind:20", "entry", "turn:11", "turn:20"], "edges": [["10-10", "11-11"], ["11-11", "turn:11"], ["12-12", "13-13"], ["12-12", "14-14"], ["13-13", "turn:11"], ["14-14", "15-15"], ["14-14", "17-17"], ["15-15", "turn:11"], ["17-17", "18-18"], ["18-18", "19-19"], ["19-19", "20-20"], ["19-19", "23-23"], ["20-20", "turn:20"], ["21-22", "turn:20"], ["23-23", "24-24"], ["23-23", "25-25"], ["24-24", "25-25"], ["bind:11", "12-12"], ["bind:20", "21-22"], ["entry", "10-10"], ["turn:11", "19-19"], ["turn:11", "bind:11"], ["turn:20", "23-23"], ["turn:20", "bind:20"]], "stores": [["line", 309, "bind:11"], ["line", 520, "bind:20"], ["margin", 287, "10-10"], ["margin", 363, "13-13"], ["margin", 410, "15-15"], ["margin", 457, "17-17"], ["text", 661, "24-24"]], "reads": [["line", 372, "eager", "13-13"], ["line", 553, "eager", "21-22"], ["line", 624, "eager", "21-22"], ["lines", 317, "eager", "11-11"], ["margin", 335, "eager", "12-12"], ["margin", 390, "eager", "14-14"], ["margin", 419, "eager", "15-15"], ["margin", 500, "eager", "19-19"], ["margin", 569, "eager", "21-22"], ["margin", 630, "eager", "21-22"], ["margin", 645, "eager", "23-23"], ["margin", 668, "eager", "24-24"], ["text", 528, "eager", "20-20"], ["text", 677, "eager", "24-24"], ["text", 693, "eager", "25-25"]], "gen": [["line", 309, "bind:11", "real"], ["line", 520, "bind:20", "real"], ["lines", 269, "entry", "real"], ["margin", 287, "10-10", "real"], ["margin", 363, "13-13", "real"], ["margin", 410, "15-15", "real"], ["margin", 457, "17-17", "real"], ["text", 276, "entry", "real"], ["text", 661, "24-24", "real"]], "kill": [["10-10", "margin", 363], ["10-10", "margin", 410], ["10-10", "margin", 457], ["13-13", "margin", 287], ["13-13", "margin", 410], ["13-13", "margin", 457], ["15-15", "margin", 287], ["15-15", "margin", 363], ["15-15", "margin", 457], ["17-17", "margin", 287], ["17-17", "margin", 363], ["17-17", "margin", 410], ["24-24", "text", 276], ["bind:11", "line", 520], ["bind:20", "line", 309]], "names": []}
-{"pair": ["lines", 269, 11, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["text", 276, 20, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["text", 276, 24, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["text", 276, 25, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 12, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 14, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 15, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 19, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 21, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 22, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 23, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 287, 24, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["line", 309, 13, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 12, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 14, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 15, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 19, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 21, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 22, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 23, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 363, 24, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 12, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 14, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 19, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 21, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 22, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 23, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 410, 24, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 12, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 14, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 15, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 19, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 21, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 22, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 23, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["margin", 457, 24, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["line", 520, 21, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["line", 520, 22, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["text", 661, 20, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
-{"pair": ["text", 661, 25, []], "file": "s41_rows.py", "owner": "lb01", "first": 9}
+{"owner": "lb01", "file": "s41_rows.py", "first": 9, "last": 25, "refused": ["literal_test"]}
 {"owner": "le01", "file": "s41_rows.py", "first": 28, "last": 36, "refused": [], "nodes": ["29-29", "30-30", "31-31", "32-32", "33-33", "35-35", "36-36", "bind:30", "entry", "turn:30"], "edges": [["29-29", "30-30"], ["30-30", "turn:30"], ["31-31", "32-32"], ["32-32", "33-33"], ["32-32", "turn:30"], ["33-33", "36-36"], ["35-35", "36-36"], ["bind:30", "31-31"], ["entry", "29-29"], ["turn:30", "35-35"], ["turn:30", "bind:30"]], "stores": [["v", 735, "bind:30"], ["x", 721, "29-29"], ["x", 752, "31-31"], ["x", 808, "35-35"]], "reads": [["a", 725, "eager", "29-29"], ["v", 756, "eager", "31-31"], ["v", 769, "eager", "32-32"], ["x", 825, "eager", "36-36"], ["xs", 740, "eager", "30-30"]], "gen": [["a", 713, "entry", "real"], ["v", 735, "bind:30", "real"], ["x", 721, "29-29", "real"], ["x", 752, "31-31", "real"], ["x", 808, "35-35", "real"], ["xs", 709, "entry", "real"]], "kill": [["29-29", "x", 752], ["29-29", "x", 808], ["31-31", "x", 721], ["31-31", "x", 808], ["35-35", "x", 721], ["35-35", "x", 752]], "names": []}
 {"pair": ["a", 713, 29, []], "file": "s41_rows.py", "owner": "le01", "first": 28}
 {"pair": ["xs", 709, 30, []], "file": "s41_rows.py", "owner": "le01", "first": 28}
@@ -1181,11 +1138,7 @@
 {"pair": ["a", 2387, 196, []], "file": "s4_refuse.py", "owner": "xh04", "first": 195}
 {"pair": ["a", 2387, 197, []], "file": "s4_refuse.py", "owner": "xh04", "first": 195}
 {"pair": ["x", 2411, 202, []], "file": "s4_refuse.py", "owner": "xh04", "first": 195}
-{"owner": "xh05", "file": "s4_refuse.py", "first": 205, "last": 210, "refused": [], "nodes": ["206-206", "207-207", "208-208", "209-209", "210-210", "entry"], "edges": [["206-206", "207-207"], ["207-207", "208-208"], ["207-207", "210-210"], ["208-208", "209-209"], ["209-209", "210-210"], ["entry", "206-206"]], "stores": [["x", 2449, "206-206"], ["x", 2484, "208-208"]], "reads": [["a", 2453, "eager", "206-206"], ["a", 2465, "eager", "207-207"], ["x", 2515, "eager", "210-210"]], "gen": [["a", 2441, "entry", "real"], ["x", 2449, "206-206", "real"], ["x", 2484, "208-208", "real"]], "kill": [["206-206", "x", 2484], ["208-208", "x", 2449]], "names": []}
-{"pair": ["a", 2441, 206, []], "file": "s4_refuse.py", "owner": "xh05", "first": 205}
-{"pair": ["a", 2441, 207, []], "file": "s4_refuse.py", "owner": "xh05", "first": 205}
-{"pair": ["x", 2449, 210, []], "file": "s4_refuse.py", "owner": "xh05", "first": 205}
-{"pair": ["x", 2484, 210, []], "file": "s4_refuse.py", "owner": "xh05", "first": 205}
+{"owner": "xh05", "file": "s4_refuse.py", "first": 205, "last": 210, "refused": ["literal_test"]}
 {"owner": "xi01", "file": "s4_refuse.py", "first": 213, "last": 219, "refused": [], "nodes": ["214-214", "215-215", "216-216", "217-217", "218-218", "219-219", "entry"], "edges": [["214-214", "215-215"], ["214-214", "218-218"], ["216-216", "217-217"], ["217-217", "218-218"], ["218-218", "219-219"], ["entry", "214-214"]], "stores": [["x", 2594, "218-218"], ["y", 2570, "216-216"], ["z", 2584, "217-217"]], "reads": [["a", 2560, "eager", "215-215"], ["a", 2598, "eager", "218-218"], ["c", 2542, "eager", "214-214"], ["x", 2611, "eager", "219-219"], ["y", 2588, "eager", "217-217"]], "gen": [["a", 2528, "entry", "real"], ["c", 2531, "entry", "real"], ["x", 2594, "218-218", "real"], ["y", 2570, "216-216", "real"], ["z", 2584, "217-217", "real"]], "kill": [], "names": []}
 {"pair": ["a", 2528, 215, []], "file": "s4_refuse.py", "owner": "xi01", "first": 213}
 {"pair": ["a", 2528, 218, []], "file": "s4_refuse.py", "owner": "xi01", "first": 213}

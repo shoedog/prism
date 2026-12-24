@@ -414,6 +414,27 @@ fn loop_back_edge_makes_a_textually_earlier_use_reachable() {
         .contains(&(loop_edge.from, loop_edge.to)));
 }
 
+/// Two edges with the same ends, of a store and of its alias twin: the set follows the stored label, the worse one.
+#[test]
+fn a_twin_that_is_not_exact_takes_the_pair_out_of_the_loop_carried_edges() {
+    let parsed = parsed(
+        "def f(c):\n    while c:\n        use(x)\n        x, y = make()\n    done()\n",
+        Language::Python,
+    );
+    let func = function(&parsed);
+    let own = def(&parsed, 0, "x", 4, 0, false);
+    let mut twin = def(&parsed, 1, "x", 4, 0, true);
+    twin.start_byte = byte_on_line(&parsed, 4, "y", 0);
+    let edges = [&own, &twin].map(|def| edge(&parsed, &func, def, 3));
+    let outcome = run(&parsed, &[own, twin], &edges).0;
+    let twins = FlowConfidence::NameOnly(FlowDoubt::SameLine);
+    assert_label(&outcome, &edges[0], twins);
+    let RdOutcome::Available(result) = outcome else {
+        unreachable!()
+    };
+    assert!(result.loop_carried_edges.is_empty());
+}
+
 #[test]
 fn kill_line_is_the_lowest_reachable_killing_line() {
     let parsed = parsed(

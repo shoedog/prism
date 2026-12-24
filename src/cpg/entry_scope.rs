@@ -11,22 +11,22 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use tree_sitter::Node;
 
-use super::CodePropertyGraph;
+use super::{CodePropertyGraph, ExitWalk};
 
 type Lines = BTreeSet<(String, usize)>;
 
 impl CodePropertyGraph {
     /// The lines control can reach from the entry of `func`, for a seed that is its parameter
     /// `formal` on its first line (decorators included), and the bytes of the parameter. `None`
-    /// for any other seed, which keeps the scope of its own line. `steps` adds those of a `try`
-    /// ([`Self::review_reachable_lines`]).
+    /// for any other seed, which keeps the scope of its own line. `walk` adds the steps
+    /// of [`Self::review_reachable_lines`].
     pub fn parameter_entry_scope(
         &self,
         parsed: &ParsedFile,
         func: &Node<'_>,
         line: usize,
         formal: &str,
-        steps: bool,
+        walk: Option<ExitWalk>,
     ) -> Option<(Lines, Range<usize>)> {
         if line != func.start_position().row + 1 {
             return None;
@@ -34,7 +34,7 @@ impl CodePropertyGraph {
         let (_, name) = parsed
             .entry_formals(func)
             .find(|(name, _)| name == formal)?;
-        Some((self.entry_scope(parsed, func, line, steps), name))
+        Some((self.entry_scope(parsed, func, line, walk), name))
     }
 
     /// The same scope for a graph variable that is the entry definition of a parameter, found
@@ -43,23 +43,28 @@ impl CodePropertyGraph {
         &self,
         parsed: &ParsedFile,
         def: &VarLocation,
-        steps: bool,
+        walk: Option<ExitWalk>,
     ) -> Option<Lines> {
         if def.kind != VarAccessKind::Def {
             return None;
         }
         let func = parsed.callable_of_formal(def.start_byte..def.end_byte)?;
-        Some(self.entry_scope(parsed, &func, def.line, steps))
+        Some(self.entry_scope(parsed, &func, def.line, walk))
     }
 
     /// The rows that run on entry and all that control reaches from them. The scope of the seed's
     /// own line stays in: the callable's first statement can stand there.
-    fn entry_scope(&self, parsed: &ParsedFile, func: &Node<'_>, line: usize, steps: bool) -> Lines {
+    fn entry_scope(
+        &self,
+        parsed: &ParsedFile,
+        func: &Node<'_>,
+        line: usize,
+        walk: Option<ExitWalk>,
+    ) -> Lines {
         let file = &parsed.path;
-        let mut scope = if steps {
-            self.review_reachable_lines(parsed, line)
-        } else {
-            self.cfg_reachable_lines(file, line)
+        let mut scope = match walk {
+            Some(walk) => self.review_reachable_lines(parsed, walk, line),
+            None => self.cfg_reachable_lines(file, line),
         };
         if func.kind() == "func_literal" {
             let rows = crate::cfg::go_literal_reachable_rows(parsed, *func);
@@ -68,10 +73,9 @@ impl CodePropertyGraph {
         }
         let entry = parsed.callable_entry(func);
         if let Some(first) = entry.first {
-            scope.extend(if steps {
-                self.review_reachable_from(parsed, first)
-            } else {
-                self.cfg_reachable_lines(file, first)
+            scope.extend(match walk {
+                Some(walk) => self.review_reachable_from(parsed, walk, first),
+                None => self.cfg_reachable_lines(file, first),
             });
         }
         let rows = entry.rows.into_iter().chain(entry.first);

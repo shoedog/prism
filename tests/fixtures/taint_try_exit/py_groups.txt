@@ -1,0 +1,157 @@
+=== KEEP X01 both handlers of a group run
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+    except* TypeError:
+        os.system(cmd) # @found
+=== KEEP X02 a handler between them has no match
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+    except* TypeError:
+        log()
+    except* KeyError:
+        os.system(cmd) # @found
+=== RED X03 the first handler raises, the second still runs
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+        raise
+    except* TypeError:
+        os.system(cmd) # @found
+=== KEEP X04 a try that ends the first handler
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        try:
+            cmd = a # @seed
+            risk()
+        except KeyError:
+            raise
+        log()
+    except* TypeError:
+        os.system(cmd) # @found
+=== KEEP X05 an if that ends the first handler
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+        if cond():
+            log()
+        else:
+            raise ValueError()
+    except* TypeError:
+        os.system(cmd) # @found
+=== RED X06 a raise in one arm, the third handler
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        if cond():
+            cmd = a # @seed
+            raise
+    except* TypeError:
+        log()
+    except* KeyError:
+        os.system(cmd) # @found
+=== KEEP X07 the else of a group is not reached from a handler
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+    except* TypeError:
+        log()
+    else:
+        os.system(cmd) # @found-dead
+=== KEEP X08 past the group
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+    except* TypeError:
+        log()
+    os.system(cmd) # @found
+=== KEEP X09 the second handler does not lead to the first
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        os.system(cmd) # @silent
+    except* TypeError:
+        cmd = a # @seed
+=== KEEP X10 replaced in the handler between
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+    except* TypeError:
+        cmd = "y"
+    except* KeyError:
+        os.system(cmd) # @found
+=== KEEP X11 all handlers raise
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except* ValueError:
+        cmd = a # @seed
+        raise
+    except* TypeError:
+        raise
+    os.system(cmd) # @silent
+=== KEEP X12 the handlers of a plain try stay apart
+import os
+def run(a):
+    cmd = "x"
+    try:
+        risk()
+    except ValueError:
+        cmd = a # @seed
+        log()
+    except TypeError:
+        os.system(cmd) # @found-dead
+=== RED X13 in a loop
+import os
+def run(a):
+    for i in (1, 2):
+        cmd = "x"
+        try:
+            risk()
+        except* ValueError:
+            cmd = a # @seed
+            raise ValueError()
+        except* TypeError:
+            os.system(cmd) # @found
+        log()

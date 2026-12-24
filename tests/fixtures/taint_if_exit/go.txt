@@ -1,0 +1,47 @@
+=== KEEP E01 a nested if ends the arm, the other returns
+package main
+
+import "os/exec"
+
+func run(a string, k int) {
+	cmd := ""
+	if k > 0 {
+		if k > 1 {
+			cmd = a // @seed
+		}
+	} else {
+		return
+	}
+	exec.Command("sh", "-c", cmd).Run() // @found
+}
+=== KEEP E02 two arms of a chain leave, a sink after
+package main
+
+import "os/exec"
+
+func run(a string, k int) {
+	cmd := ""
+	cmd = a // @seed
+	if k == 1 {
+		return
+	} else if k == 2 {
+		return
+	}
+	exec.Command("sh", "-c", cmd).Run() // @found
+}
+=== KEEP E03 two arms of a chain leave, a sink in the else
+package main
+
+import "os/exec"
+
+func run(a string, k int) {
+	cmd := ""
+	cmd = a // @seed
+	if k == 1 {
+		return
+	} else if k == 2 {
+		return
+	} else {
+		exec.Command("sh", "-c", cmd).Run() // @found
+	}
+}

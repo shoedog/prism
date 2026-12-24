@@ -1,0 +1,467 @@
+=== RED I01 a nested if ends the arm, the other returns
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I02 a nested if ends the arm, the other raises
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I03 a statement stands behind the nested if
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        }
+        log();
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I04 the changed line stands before both
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        if (cond()) {
+            log();
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I05 three deep
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I06 a nested if ends the second arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        return 1;
+    } else {
+        log();
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I07 both arms end in a nested if, one leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+        } else {
+            return 1;
+        }
+    } else if (cond()) {
+        return 1;
+    } else {
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I08 a loop ends the arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        while (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I09 a with ends the arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        synchronized (LOCK) {
+            cmd = a; // @seed
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I10 two arms of a chain leave, a sink after
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I11 two arms of a chain leave, a sink in the else
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I12 three arms leave, a sink in the fourth
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else if (cond()) {
+        return 1;
+    } else if (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I13 the second arm of a chain goes on, the else leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        log();
+    } else if (cond()) {
+        cmd = a; // @seed
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I14 the third arm goes on, the else leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        log();
+    } else if (cond()) {
+        log();
+    } else if (cond()) {
+        cmd = a; // @seed
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I15 the else starts with a with
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        synchronized (LOCK) {
+            Runtime.getRuntime().exec(cmd); // @found
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I16 the else starts with two
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else {
+        synchronized (LOCK) {
+            synchronized (LOCK) {
+                Runtime.getRuntime().exec(cmd); // @found
+            }
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I17 every arm leaves (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        throw new E1();
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP I18 the value of one arm, a sink in the next (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        cmd = a; // @seed
+    } else {
+        Runtime.getRuntime().exec(cmd); // @found-dead
+    }
+    return 0;
+    }
+}
+=== RED I19 the value of a nested if, a sink in the else (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        log();
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    } else {
+        Runtime.getRuntime().exec(cmd); // @found-dead
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I20 the value of one arm, a sink in a later one (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        cmd = a; // @seed
+    } else if (cond()) {
+        log();
+    } else if (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found-dead
+    } else {
+        Runtime.getRuntime().exec(cmd); // @found-dead
+    }
+    return 0;
+    }
+}
+=== RED I21 a nested if ends the body of a loop, a sink at its top
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+        }
+    }
+    return 1;
+    return 0;
+    }
+}
+=== RED I22 a chain ends the body of a loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        if (cond()) {
+            log();
+        } else if (cond()) {
+            cmd = a; // @seed
+        } else {
+            return 1;
+        }
+    }
+    return 1;
+    return 0;
+    }
+}
+=== RED I23 a nested if ends an arm in an arm of a switch
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1:
+            if (cond()) {
+                if (cond()) {
+                    cmd = a; // @seed
+                }
+            } else {
+                return 1;
+            }
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I24 a nested if ends an arm in a try
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I25 a nested if ends an arm in a handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    try {
+        risk();
+    } catch (E1 e) {
+        if (cond()) {
+            if (cond()) {
+                cmd = a; // @seed
+            }
+        } else {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I26 the seed in the last arm, no else
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        return 1;
+    } else if (cond()) {
+        return 1;
+    } else if (cond()) {
+        cmd = a; // @seed
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED I27 a switch ends the arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                cmd = a; // @seed
+                break;
+            default:
+                return 1;
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP I28 a try ends the arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    if (cond()) {
+        try {
+            cmd = a; // @seed
+        } catch (E1 e) {
+            return 1;
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}

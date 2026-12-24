@@ -1,0 +1,946 @@
+=== RED N01 switch, all arms leave but one
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+            break;
+        default:
+            throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N02 switch, one falls through to default
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            log();
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N03 switch, all leave, no default
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP N05 loop, body always continues
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        risk();
+        continue;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP N06 loop, break last
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        if (cond()) {
+            continue;
+        }
+        break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP N11 endless loop with break in if
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (true) {
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N12 switch, every arm breaks
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N13 switch, last arm falls out
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N14 switch, no default, arms break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+            break;
+        case 2:
+            log();
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N15 switch, sinks in 1st and 2nd arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        case 2:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        default:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+    }
+    return 0;
+    }
+}
+=== RED N16 seed in 1st arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            log();
+            break;
+        default:
+            log();
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N20 loop: seed then break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        cmd = a; // @seed
+        break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N21 loop: seed then break in if
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        risk();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N22 loop: seed then continue, sink on top
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        risk();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N23 forever: try, seed, break; handler continues
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (true) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1 e) {
+            continue;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED N24 try in loop: seed, break; handler leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            risk();
+            cmd = a; // @seed
+            break;
+        } catch (E1 e) {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S01 a later arm falls into the last
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = a; // @seed
+        case 3:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S02 an empty arm falls into the next
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            log();
+        case 2:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S03 switch in a loop, arms break and continue
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                continue;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S04 a break of the loop is no break of the switch
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            default:
+                log();
+        }
+        if (cond()) {
+            break;
+        }
+        risk();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S05 nested switch, inner arms break
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    log();
+                    break;
+                default:
+                    return 1;
+            }
+            break;
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP S06 nested switch, inner arms leave (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    throw new E1();
+                default:
+                    return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP S07 every arm leaves (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            throw new E1();
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP S08 seed in one arm, sink in another (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            break;
+        case 2:
+            Runtime.getRuntime().exec(cmd); // @silent
+            break;
+        default:
+            Runtime.getRuntime().exec(cmd); // @silent
+            break;
+    }
+    return 0;
+    }
+}
+=== KEEP S09 seed in the loop that starts the first arm (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1:
+            while (cond()) {
+                cmd = a; // @seed
+            }
+            break;
+        case 2:
+            Runtime.getRuntime().exec(cmd); // @silent
+            break;
+        default:
+            Runtime.getRuntime().exec(cmd); // @silent
+            break;
+    }
+    return 0;
+    }
+}
+=== RED S10 seed in an arm, the switch in a loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                break;
+            case 2:
+                Runtime.getRuntime().exec(cmd); // @found
+                break;
+            default:
+                log();
+                break;
+        }
+    }
+    return 0;
+    }
+}
+=== KEEP S11 try last in an arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            try {
+                risk();
+            } catch (E1 e) {
+                return 1;
+            }
+        case 2:
+            return 1;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED S12 switch last in a try body
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } catch (E1 e) {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S13 break passes a finally
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break;
+        } finally {
+            log();
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP S14 a finally that leaves stops the break (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        try {
+            cmd = a; // @seed
+            break;
+        } finally {
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== KEEP S15 seed, break, then a sink in the loop (dead)
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+        log();
+        Runtime.getRuntime().exec(cmd); // @silent
+    }
+    return 0;
+    }
+}
+=== RED S16 seed, continue, then a sink in the loop, reached in the next round
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        if (cond()) {
+            cmd = a; // @seed
+            continue;
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+    }
+    return 0;
+    }
+}
+=== RED S17 break in an if in an arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            if (cond()) {
+                break;
+            }
+            return 1;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED S18 first arm is a switch
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            switch (pick()) {
+                case 1:
+                    return 1;
+                case 2:
+                    Runtime.getRuntime().exec(cmd); // @found
+                    break;
+                default:
+                    log();
+            }
+            break;
+        case 2:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        default:
+            return 1;
+    }
+    return 0;
+    }
+}
+=== RED S19 switch in the arm of an if, the other leaves
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    if (cond()) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            case 2:
+                log();
+                break;
+            default:
+                return 1;
+        }
+    } else {
+        return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED J01 the default stands first
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        default:
+            return 1;
+        case 1:
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        case 2:
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED J02 arms on one row
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: return 1;
+        case 2: Runtime.getRuntime().exec(cmd); break; // @found
+        default: return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED J03 arms in blocks
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1: {
+            return 1;
+        }
+        case 2: {
+            Runtime.getRuntime().exec(cmd); // @found
+            break;
+        }
+        default: {
+            throw new E1();
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED J04 the value is replaced in the arm that goes on
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        default:
+            cmd = "x";
+            break;
+    }
+    Runtime.getRuntime().exec(cmd); // @found-dead
+    return 0;
+    }
+}
+=== RED J05 the value is replaced in one arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            cmd = "x";
+            break;
+        default:
+            log();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP J06 labels that share an arm, default among them
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED J07 a loop as the last statement of an arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            return 1;
+        case 2:
+            while (cond()) {
+                if (cond()) {
+                    break;
+                }
+                log();
+            }
+            break;
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP J08 an endless loop left by a return only
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1:
+            while (true) {
+                if (cond()) {
+                    return 1;
+                }
+            }
+        default:
+            return 1;
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED J09 a continue in an arm goes on with the loop
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    while (cond()) {
+        Runtime.getRuntime().exec(cmd); // @found
+        switch (pick()) {
+            case 1:
+                cmd = a; // @seed
+                continue;
+            default:
+                log();
+        }
+        Runtime.getRuntime().exec(cmd); // @found
+        cmd = "x";
+    }
+    return 0;
+    }
+}
+=== KEEP J10 the switch in a handler
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    try {
+        risk();
+    } catch (E1 e) {
+        switch (pick()) {
+            case 1:
+                return 1;
+            default:
+                log();
+                break;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED R01 arrow arms
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1 -> { return 1; }
+        case 2 -> {
+            Runtime.getRuntime().exec(cmd); // @found
+        }
+        default -> throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP R02 arrow arms do not run into each other
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    switch (pick()) {
+        case 1 -> {
+            cmd = a; // @seed
+        }
+        case 2 -> Runtime.getRuntime().exec(cmd); // @found-dead
+        default -> {
+            Runtime.getRuntime().exec(cmd); // @found-dead
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP R03 arrow arms that all leave
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1 -> throw new E1();
+        default -> throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @silent
+    return 0;
+    }
+}
+=== RED R04 no arrow arm must match
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1 -> throw new E1();
+        case 2 -> throw new E1();
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP R05 a switch as a value
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    int n = switch (pick()) {
+        case 1 -> throw new E1();
+        case 2 -> {
+            Runtime.getRuntime().exec(cmd); // @found
+            yield 2;
+        }
+        default -> 3;
+    };
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== KEEP R06 a yield ends the arm: no statement of the graph
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    int n = switch (pick()) {
+        case 1:
+            cmd = a; // @seed
+            yield 1;
+        default:
+            Runtime.getRuntime().exec(cmd); // @silent
+            yield 2;
+    };
+    Runtime.getRuntime().exec(cmd); // @missed
+    return 0;
+    }
+}
+=== RED R07 a break in an arrow arm
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    cmd = a; // @seed
+    switch (pick()) {
+        case 1 -> throw new E1();
+        default -> {
+            if (cond()) {
+                break;
+            }
+            return 1;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}
+=== RED R08 a loop over a collection
+class A {
+    static int run(String a) throws Exception {
+    String cmd = null;
+    for (String s : a.split("x")) {
+        if (cond()) {
+            cmd = a; // @seed
+            break;
+        }
+    }
+    Runtime.getRuntime().exec(cmd); // @found
+    return 0;
+    }
+}

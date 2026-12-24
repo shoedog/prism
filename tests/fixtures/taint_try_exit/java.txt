@@ -564,7 +564,7 @@ class A {
     return 0;
     }
 }
-=== KEEP E13 last in switch case
+=== RED E13 last in switch case
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -583,7 +583,7 @@ class A {
         default:
             log();
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
@@ -794,7 +794,7 @@ class A {
     return 0;
     }
 }
-=== KEEP F13 body: switch, one arm completes
+=== RED F13 body: switch, one arm completes
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -813,7 +813,7 @@ class A {
     } catch (E1 e) {
         return 1;
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
@@ -1093,7 +1093,7 @@ class A {
     return 0;
     }
 }
-=== KEEP N01 switch, all arms leave but one
+=== RED N01 switch, all arms leave but one
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1107,11 +1107,11 @@ class A {
         default:
             throw new E1();
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
-=== KEEP N12 switch, every arm breaks
+=== RED N12 switch, every arm breaks
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1127,11 +1127,11 @@ class A {
             log();
             break;
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
-=== KEEP N13 switch, last arm falls out
+=== RED N13 switch, last arm falls out
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1146,11 +1146,11 @@ class A {
         default:
             log();
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
-=== KEEP N20 loop: seed then break
+=== RED N20 loop: seed then break
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1158,11 +1158,11 @@ class A {
         cmd = a; // @seed
         break;
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
-=== KEEP N24 try in loop: seed, break; handler leaves
+=== RED N24 try in loop: seed, break; handler leaves
 class A {
     static int run(String a) throws Exception {
     String cmd = null;
@@ -1175,7 +1175,7 @@ class A {
             return 1;
         }
     }
-    Runtime.getRuntime().exec(cmd); // @missed
+    Runtime.getRuntime().exec(cmd); // @found
     return 0;
     }
 }
@@ -1249,7 +1249,7 @@ class A {
     return 0;
   }
 }
-=== KEEP V06 arrow switch, all but one leave
+=== RED V06 arrow switch, all but one leave
 class A {
   int run(String a) throws Exception {
     String cmd = null;
@@ -1258,7 +1258,7 @@ class A {
       case 1 -> { return 1; }
       default -> { log(); }
     }
-  Runtime.getRuntime().exec(cmd); // @missed
+  Runtime.getRuntime().exec(cmd); // @found
     return 0;
   }
 }

@@ -385,7 +385,7 @@ fn g19_a_receiver_in_a_lazy_alias() {
 /// deferred form in the same decorator, and the body of the definition stays as it was.
 #[test]
 fn g20_a_receiver_in_a_refused_header() {
-    let mut rows = Vec::new();
+    let (mut rows, mut certified) = (Vec::new(), Vec::new());
     for read in RECEIVERS {
         let at = |name: &str| read.replace('X', name);
         rows.push((
@@ -394,7 +394,7 @@ fn g20_a_receiver_in_a_refused_header() {
         ));
         let private = spelled("class C:\n", "__x", "for _C__x in z:", &at("__x"));
         rows.push((read.to_owned(), private));
-        rows.push((read.to_owned(), spelled("", "x", "for x in z:", &at("x"))));
+        certified.push((read.to_owned(), spelled("", "x", "for x in z:", &at("x"))));
         rows.push((
             read.to_owned(),
             spelled("", "x", "if c:", &format!("lambda: {}", at("x"))),
@@ -405,6 +405,8 @@ fn g20_a_receiver_in_a_refused_header() {
         }
     }
     expect(["incomplete"; 2], rows);
+    // One spelling and a certified graph: the target stores on every route (#1085 S4.3).
+    expect(["killed"; 2], certified);
 }
 
 /// A receiver in a header that is read as code of the owner keeps its label.
