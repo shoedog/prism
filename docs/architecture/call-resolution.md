@@ -312,14 +312,23 @@ type under a version path is not followed; `x := &T[A]{}` has no type and keeps 
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
 
-A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has every method of the repository whose
-type satisfies the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
+A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
+finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
 element, a zero value, a generic or `reflect`. A set has no size limit. A target in a file of another build
-stays, since it is right in that build. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it. A type that has only some methods of the interface itself and the others by
-embedding is missed on the usual route (`go_visible_s4_implementers_with_memo` leaves promoted methods out);
-the route of a proven interface owner (`go_proven_interface_consult`) counts them.
+stays, since that build may have it. An implementer in a `_test.go` file is a target only for a call in a
+`_test.go` file that can see it. Not targets: a type that declares a method the interface asks for more than
+once (one per platform), a generic type, and a type that gets some or all of the methods by embedding on the
+usual route (`go_visible_s4_implementers_with_memo` leaves promoted methods out; the route of a proven
+interface owner, `go_proven_interface_consult`, counts them).
+
+A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
+nor a struct that embeds it can have all of them (`src/resolution/go/asserted_operand.rs`). The type of `x` is
+the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
+set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
+receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
+target stays when its type was not read in full: it embeds a type of another module, or is defined by a named
+type.
 
 A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
 declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is

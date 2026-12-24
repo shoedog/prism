@@ -7,6 +7,7 @@
 mod defaults;
 pub(crate) use defaults::GoFileDefaults;
 
+use super::asserted_operand::{asserted_operand, may_be_asserted, GoAssertedOperands};
 use super::import_index::GoImportIndex;
 use super::type_switch::declaring_byte;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
@@ -76,6 +77,9 @@ pub(crate) struct GoFileImports {
     /// The same for the base `b` of `b.f.F(..)`: `Local`, or `Unresolved` for any other binding
     /// that was read.
     pub(crate) bases: BTreeMap<(usize, usize), GoSiteBinding>,
+    /// The same for the first name of `x` in the assertion `x.(T)` of a call `x.(T).F(..)`, by
+    /// the span of the assertion.
+    pub(crate) operands: BTreeMap<(usize, usize), GoSiteBinding>,
     /// The call sites `F(..)` whose name `F` is a local.
     pub(crate) local_callees: BTreeSet<(usize, usize)>,
     /// Computed from the specs and the index on first use.
@@ -88,6 +92,8 @@ pub(crate) struct GoFileImports {
 pub(crate) struct GoImportFacts {
     pub(crate) index: GoImportIndex,
     pub(crate) files: BTreeMap<String, GoFileImports>,
+    /// Written by the receiver pass, which follows the facts above.
+    pub(crate) asserted: GoAssertedOperands,
 }
 
 /// What the import facts read besides the files of the graph.
@@ -110,6 +116,7 @@ impl GoImportFacts {
         Self {
             index: GoImportIndex::build(files, all_files, inputs.scope_inputs),
             files: compute_file_imports(files, calls),
+            asserted: GoAssertedOperands::new(),
         }
     }
 
@@ -146,6 +153,16 @@ fn chain_base(operand: Node<'_>) -> Option<Node<'_>> {
     (node.kind() == "identifier").then_some(node)
 }
 
+/// The call expression of `site`; `path` holds the nodes at the site's first byte.
+fn call_at<'f>(path: &[Node<'f>], site: &CallSite) -> Option<Node<'f>> {
+    let call = path.iter().rev().find(|node| {
+        node.kind() == "call_expression"
+            && node.start_byte() == site.start_byte
+            && node.end_byte() == site.end_byte
+    });
+    call.copied()
+}
+
 /// The byte of `q` in a `q.F(..)`, `q.f.F(..)` or `q(..)` site: the start of the name, found by the
 /// call expression's syntax node, so comments between the operand and the dot are allowed.
 /// `path` holds the nodes at the site's first byte. `None` when the site's bytes are no call
@@ -157,14 +174,10 @@ fn qualifier_byte(
     site: &CallSite,
     q: &str,
 ) -> Option<usize> {
-    let call = path.iter().rev().find(|node| {
-        node.kind() == "call_expression"
-            && node.start_byte() == site.start_byte
-            && node.end_byte() == site.end_byte
-    })?;
+    let call = call_at(path, site)?;
     let base = chain_base(match site.qualifier {
-        Some(_) => parsed.call_function_qualifier(call)?,
-        None => parsed.call_function_node(call)?,
+        Some(_) => parsed.call_function_qualifier(&call)?,
+        None => parsed.call_function_node(&call)?,
     })?;
     (parsed.node_text(&base) == q).then_some(base.start_byte())
 }
@@ -210,7 +223,10 @@ pub(crate) fn compute_file_imports(
                 continue;
             }
             let name = site.qualifier.as_deref().unwrap_or(&site.callee_name);
-            let base = name.split('.').next().filter(|q| is_bare_identifier(q));
+            // `(x).(T).F(..)`: the name is read from the syntax.
+            let name = name.trim_start_matches('(');
+            let first = name.split(['.', ')']).next();
+            let base = first.filter(|q| is_bare_identifier(q));
             if let Some(q) = base {
                 by_file.entry(&caller.file).or_default().push((site, q));
             }
@@ -234,8 +250,18 @@ pub(crate) fn compute_file_imports(
             // No scope lies between a call and its operand: the nodes at the call's first
             // byte hold every scope of `q`.
             let nodes = descent.path(site.start_byte);
-            let Some(byte) = qualifier_byte(parsed, nodes, site, q) else {
-                continue;
+            let asserted = may_be_asserted(site)
+                .then(|| asserted_operand(parsed, call_at(nodes, site)?))
+                .flatten();
+            let (q, byte) = match asserted {
+                Some((operand, _)) => match chain_base(operand) {
+                    Some(base) => (parsed.node_text(&base), base.start_byte()),
+                    None => continue,
+                },
+                None => match qualifier_byte(parsed, nodes, site, q) {
+                    Some(byte) => (q, byte),
+                    None => continue,
+                },
             };
             let mut binding = bindings.binding(q, byte, nodes);
             if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
@@ -244,6 +270,10 @@ pub(crate) fn compute_file_imports(
                 binding.decl = at.map(|at| at..at);
             }
             let binding = stored_binding(binding, &file.specs, q);
+            if let Some((_, span)) = asserted {
+                file.operands.insert(span, binding);
+                continue;
+            }
             let local = matches!(binding, GoSiteBinding::Local(..));
             match site.qualifier.as_deref() {
                 None if local => {

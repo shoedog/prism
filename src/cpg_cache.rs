@@ -399,7 +399,7 @@ mod stream;
 ///   concrete type it lists (#1088 PR 4b-1); resolved Go edges and their argument, return and callback flow change. Same layout.
 /// - v230: a call on a Go interface value goes to each implementer found, constructed or not (#1155); resolved Go
 ///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
-///   the counters of their choice, so its layout changes.
+///   the counters of their choice and gains the types of asserted operands, so its layout changes.
 const CACHE_VERSION: u32 = 230;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;

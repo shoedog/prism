@@ -787,15 +787,7 @@ fn interface_dispatch_manifest_inner(
                 } else {
                     kept
                 };
-                kept.into_iter()
-                    .filter(|target| {
-                        crate::resolution::arity_admits(
-                            site.arg_count,
-                            site.arg_spread,
-                            cg.method_arity.get(*target),
-                        )
-                    })
-                    .collect()
+                cg.go_admitted_implementers(site, kept)
             };
             if let Some(current_outcome) = p16_current_outcome
                 .as_ref()

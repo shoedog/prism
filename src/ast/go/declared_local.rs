@@ -72,6 +72,26 @@ impl ParsedFile {
         GoDeclaredLocal::default()
     }
 
+    /// The `T` of `x := v.(T)` and `x, ok := v.(T)`, for the `x` that starts at byte `at`.
+    pub(crate) fn go_asserted_type(&self, at: usize) -> Option<String> {
+        let name = self.tree.root_node().descendant_for_byte_range(at, at)?;
+        let names = name.parent().filter(|up| up.kind() == "expression_list")?;
+        let declaration = names.parent()?;
+        let (left, right) = match declaration.kind() {
+            "short_var_declaration" => (
+                declaration.child_by_field_name("left")?,
+                declaration.child_by_field_name("right")?,
+            ),
+            _ => return None,
+        };
+        let value = right
+            .named_child(0)
+            .filter(|_| right.named_child_count() == 1)?;
+        let asserted = left.start_byte() == at && value.kind() == "type_assertion_expression";
+        let ty = value.child_by_field_name("type").filter(|_| asserted)?;
+        names_a_type(ty).then(|| self.node_text(&ty).to_string())
+    }
+
     fn go_declared_var(&self, spec: Node<'_>) -> GoDeclaredLocal {
         let mut cursor = spec.walk();
         let one = spec.children_by_field_name("name", &mut cursor).count() == 1;

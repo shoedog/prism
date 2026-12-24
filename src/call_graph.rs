@@ -3814,7 +3814,7 @@ impl CallGraph {
             crate::resolution::GoFieldTarget,
         >,
     ) {
-        let updates = {
+        let (updates, asserted) = {
             let facts = go::receiver_index::GoReceiverFacts {
                 return_types: &self.go_return_types,
                 package_vars: &self.go_package_vars,
@@ -3824,8 +3824,12 @@ impl CallGraph {
                 declaration_kinds: &self.go_declaration_kind_index,
                 dot_import_files: &self.go_dot_import_files,
             };
-            self.compute_go_receiver_updates(files, &facts, receiver_config)
+            (
+                self.compute_go_receiver_updates(files, &facts, receiver_config),
+                self.go_asserted_operands(files, &facts, receiver_config),
+            )
         };
+        self.go_import_facts.asserted = asserted;
         for (caller, old_site, classification, evidence, prereq_drop) in updates {
             if let Some(reason) = prereq_drop {
                 *self

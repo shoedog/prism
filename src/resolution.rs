@@ -1510,18 +1510,7 @@ impl CallGraph {
                 ResolutionTelemetry::with_go_owner_partition(evidence, 1),
             );
         }
-        let kept: Vec<&FunctionId> = visible
-            .value
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|target| {
-                arity_admits(
-                    site.arg_count,
-                    site.arg_spread,
-                    self.method_arity.get(*target),
-                )
-            })
-            .collect();
+        let kept = self.go_admitted_implementers(site, visible.value.unwrap_or_default());
         if kept.is_empty() {
             ResolutionOutcome::dropped_with_telemetry(
                 DropReason::ExternalReceiver,
@@ -2577,18 +2566,10 @@ impl CallGraph {
                                             ),
                                         );
                                     }
-                                    let kept: Vec<&FunctionId> = visible
-                                        .value
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .filter(|target| {
-                                            arity_admits(
-                                                site.arg_count,
-                                                site.arg_spread,
-                                                self.method_arity.get(*target),
-                                            )
-                                        })
-                                        .collect();
+                                    let kept = self.go_admitted_implementers(
+                                        site,
+                                        visible.value.unwrap_or_default(),
+                                    );
                                     return if kept.is_empty() {
                                         ResolutionOutcome::dropped_with_telemetry(
                                             DropReason::ExternalReceiver,
@@ -2808,18 +2789,10 @@ impl CallGraph {
                                             ),
                                         );
                                     }
-                                    let kept: Vec<&FunctionId> = visible
-                                        .value
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .filter(|target| {
-                                            arity_admits(
-                                                site.arg_count,
-                                                site.arg_spread,
-                                                self.method_arity.get(*target),
-                                            )
-                                        })
-                                        .collect();
+                                    let kept = self.go_admitted_implementers(
+                                        site,
+                                        visible.value.unwrap_or_default(),
+                                    );
                                     return if kept.is_empty() {
                                         ResolutionOutcome::dropped_with_telemetry(
                                             DropReason::ExternalReceiver,

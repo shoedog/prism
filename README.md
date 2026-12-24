@@ -900,8 +900,9 @@ dispatch during call graph construction. Without type information, a call to
 `animal.speak()` could resolve to any `speak()` function in the codebase.
 With type information, Prism narrows this to concrete implementations using
 Rapid Type Analysis (RTA). Go is the exception: it converts to an interface
-implicitly, so a call on an interface value goes to every type that satisfies the
-interface, whether or not a construction of it is seen.
+implicitly, so a call on an interface value goes to every implementer Prism finds,
+whether or not a construction of it is seen. Which ones it does not find is in
+[docs/architecture/call-resolution.md](docs/architecture/call-resolution.md).
 
 | Language   | Provider          | Dispatch Resolution                    |
 |------------|-------------------|----------------------------------------|

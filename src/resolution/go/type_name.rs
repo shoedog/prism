@@ -220,15 +220,15 @@ impl<'a> GoTypeNames<'a> {
         imports.is_some_and(|imports| imports.local_callees.contains(&rhs.span))
     }
 
-    /// The binding of the first name of the receiver in the call at `span`; `None` when the
-    /// binder gave no answer.
+    /// The binding of the first name of the receiver in the call at `span`, or of the operand in
+    /// the assertion there; `None` when the binder gave no answer.
     pub(crate) fn receiver_binding(
         self,
         file: &str,
         span: (usize, usize),
     ) -> Option<&'a GoSiteBinding> {
         let imports = self.import_facts.files.get(file)?;
-        let sites = [&imports.sites, &imports.bases];
+        let sites = [&imports.sites, &imports.bases, &imports.operands];
         let binding = sites.into_iter().find_map(|bindings| bindings.get(&span));
         binding.filter(|binding| !matches!(binding, GoSiteBinding::Unknown { .. }))
     }

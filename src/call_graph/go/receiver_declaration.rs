@@ -24,7 +24,7 @@ pub(super) type GoClassified = (
     GoReceiverPrereqOrigin,
 );
 
-fn typed(
+pub(super) fn typed(
     static_type: String,
     owner_identity: Option<crate::resolution::GoOwnerIdentity>,
     recovery: ReceiverRecovery,

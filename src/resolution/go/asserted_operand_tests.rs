@@ -2,7 +2,9 @@
 //! compiles for linux and for windows; go/types gives the methods marked `// target` for an
 //! operand of type `api.Peer`, and those marked `// no Close` too for any other one.
 
-use super::tests::load_graph;
+use super::route_review_tests::{diff, repo};
+use super::tests::{load_graph, write_files};
+use crate::api::{build_context, load_review_inputs, ReviewOptions};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -64,5 +66,40 @@ fn an_operand_without_a_known_type_leaves_every_implementer() {
     assert_eq!(open.len(), 5);
     for (caller, got) in open {
         assert_eq!(*got, all, "{caller}");
+    }
+}
+
+/// The declaration that types the operand is in another file than the call, which a warm build
+/// takes from the cache.
+#[test]
+fn a_cached_caller_follows_the_type_of_its_operand() {
+    let lib = |result: &str| {
+        format!(
+            "package lib\n\ntype Peer interface{{ Close() error }}\n\ntype Named interface{{ Name() string }}\n\n\
+             func New() {result} {{ return nil }}\n"
+        )
+    };
+    let app = "package app\n\nimport \"example.test/m/lib\"\n\nfunc A() {\n\tp := lib.New()\n\
+               \tp.(lib.Named).Name()\n}\n\ntype both struct{}\n\nfunc (both) Close() error { return nil }\n\
+               func (both) Name() string { return \"\" }\n\ntype bare struct{}\n\n\
+               func (bare) Name() string { return \"\" }\n";
+    let temp = repo(&[("lib/x.go", &lib("Peer")), ("app/app.go", app)]);
+    let cache = tempfile::tempdir().unwrap();
+    let targets = |cached: bool| -> Vec<usize> {
+        let mut opts = ReviewOptions::new(temp.path());
+        opts.cache_dir = cached.then(|| cache.path().to_path_buf());
+        let inputs = load_review_inputs(&opts, &diff(&["app/app.go", "lib/x.go"])).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        let graph = &built.ctx.cpg.call_graph;
+        let mut sites = graph.calls.values().flatten();
+        let site = sites.find(|site| site.callee_name == "Name").unwrap();
+        let hits = graph.resolve_call_site_full(site).resolved;
+        hits.iter().map(|hit| hit.target.start_line).collect()
+    };
+    for (result, want) in [("Peer", &[13][..]), ("Named", &[13, 17]), ("Peer", &[13])] {
+        write_files(temp.path(), &[("lib/x.go", &lib(result))]);
+        assert_eq!(targets(false), want, "cold, {result}");
+        assert_eq!(targets(true), want, "changed, {result}");
+        assert_eq!(targets(true), want, "warm, {result}");
     }
 }

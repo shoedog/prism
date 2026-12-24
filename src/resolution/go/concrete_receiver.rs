@@ -15,6 +15,26 @@ pub(crate) enum GoTypeDeclarationForm {
     Alias { target: String },
 }
 
+impl GoTypeDeclarationForm {
+    /// Defined by a type literal that is no struct, or by a predeclared type.
+    fn is_fieldless(&self) -> bool {
+        let Self::Defined { target } = self else {
+            return false;
+        };
+        let literal = ["[", "map[", "func(", "chan ", "<-chan "];
+        literal.iter().any(|start| target.starts_with(start))
+            || matches!(
+                target.as_str(),
+                "bool" | "string" | "byte" | "rune" | "uintptr"
+            )
+            || ["int", "uint", "float", "complex"].iter().any(|number| {
+                target
+                    .strip_prefix(number)
+                    .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct GoTypeDeclaration {
     pub defining_file: String,
@@ -47,6 +67,9 @@ pub struct GoDeclarationKindEntry {
     pub kind: GoDeclarationKind,
     #[serde(default)]
     pub underlying_func: bool,
+    /// A type defined by a type without fields: it has no methods but the declared ones.
+    #[serde(default)]
+    pub fieldless: bool,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -128,12 +151,17 @@ pub(crate) fn declaration_kind_index(
                     package_basenames,
                     file_profiles,
                 );
+            let fieldless = declaring_file.is_some()
+                && owner_declarations
+                    .iter()
+                    .all(|declaration| declaration.form.is_fieldless());
             (
                 owner.clone(),
                 GoDeclarationKindEntry {
                     declaring_file,
                     kind,
                     underlying_func,
+                    fieldless,
                 },
             )
         })
