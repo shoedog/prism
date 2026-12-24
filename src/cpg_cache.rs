@@ -401,7 +401,7 @@ mod stream;
 ///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
 ///   the counters of their choice and gains the types of asserted operands, so its layout changes.
 /// - v232: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
-///   flows change, and the Go selector snapshot records whether unread embeds alone limit the method set.
+///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
 const CACHE_VERSION: u32 = 232;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
