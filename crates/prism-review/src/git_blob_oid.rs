@@ -125,11 +125,17 @@ mod tests {
             git_blob_oid_hex(b"x = 2\n", 40).as_deref(),
             Some("407de3068e7b5950585d5abed9776d104235a85d")
         );
-        // Multi-block payload (> 64 bytes) crossing padding boundary (`56..64`).
-        let long = vec![b'a'; 121];
-        let oid40 = git_blob_oid_hex(&long, 40).unwrap();
-        assert_eq!(oid40.len(), 40);
-        assert!(matches_git_blob_oid(&long, &oid40.to_ascii_uppercase()));
+        // Exact padding-boundary vectors (`(header_len + body_len) % 64` == 55, 56, 63, and 2).
+        for (len, expected) in [
+            (47usize, "5e3bf7e629b4908cce461530c17a64365cb47303"),
+            (48usize, "12d42395b020f44bb7710113b31f688d0ebeda7c"),
+            (55usize, "d1985ddc2983785702b9a90effd5aff2f7cfdca4"),
+            (121usize, "0c525b7b26223743d7365218e1dafcd901767a08"),
+        ] {
+            let body = vec![b'a'; len];
+            assert_eq!(git_blob_oid_hex(&body, 40).as_deref(), Some(expected));
+            assert!(matches_git_blob_oid(&body, &expected.to_ascii_uppercase()));
+        }
 
         assert_eq!(
             git_blob_oid_hex(b"", 64).as_deref(),

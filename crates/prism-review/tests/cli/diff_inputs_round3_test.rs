@@ -73,9 +73,9 @@ fn worktree_diff_rejects_mismatched_disk_bytes_when_git_and_loader_diverge() {
             "--algorithm",
             "absence",
         ]);
-        cmd.assert()
-            .failure()
-            .stderr(predicate::str::contains("changed on disk"));
+        cmd.assert().failure().stderr(predicate::str::contains(
+            "do not match Git's diff target OID",
+        ));
     }
 }
 
@@ -93,7 +93,7 @@ fn symmetric_three_dot_across_unrelated_histories_fails_with_no_merge_base() {
     )
     .unwrap();
     run_git(repo, &["add", "service.py"]);
-    run_git(repo, &["commit", "-m", "orphan root"]);
+    run_git(repo, &["commit", "-m", "orphan root ^@"]);
     let orphan_sha = run_git(repo, &["rev-parse", "HEAD"]);
 
     // Two-dot `base..orphan` on the matching `orphan` checkout succeeds as a valid control.
@@ -119,21 +119,25 @@ fn symmetric_three_dot_across_unrelated_histories_fails_with_no_merge_base() {
     let control_doc: Value = serde_json::from_slice(&control.stdout).unwrap();
     assert!(!control_doc["findings"].as_array().unwrap().is_empty());
 
-    // Three-dot `base...orphan` has NO merge base and must fail with Git's error rather than
-    // silently misclassifying `(2, 0)` as a `^@` merge-parent comparison.
-    let three_dot = format!("{base_sha}...{orphan_sha}");
-    prism_cmd()
-        .args([
-            "--repo",
-            repo.to_str().unwrap(),
-            "--git",
-            &three_dot,
-            "--algorithm",
-            "absence",
-        ])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("no merge base"));
+    // Three-dot `base...orphan` (and search expressions ending in literal `^@`) have NO merge base
+    // and must fail with Git's error rather than misclassifying `(2, 0)` as a `^@` parent range.
+    for three_dot in [
+        format!("{base_sha}...{orphan_sha}"),
+        format!("{base_sha}...:/orphan root \\^@"),
+    ] {
+        prism_cmd()
+            .args([
+                "--repo",
+                repo.to_str().unwrap(),
+                "--git",
+                &three_dot,
+                "--algorithm",
+                "absence",
+            ])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no merge base"));
+    }
 }
 
 #[test]
@@ -210,4 +214,52 @@ fn no_prefix_rename_from_a_to_b_binds_to_real_b_directory_and_rejects_appended_c
         .assert()
         .failure()
         .stderr(predicate::str::contains("Combined merge diffs"));
+
+    // Standard `git diff --no-index -- old.py service.py` emits `--- a/old.py` and `+++ b/service.py`
+    // without `rename to` and must still strip the synthetic `b/` prefix (even with `b/service.py` on disk).
+    fs::write(repo.join("old_clean.py"), "def old():\n    return 0\n").unwrap();
+    fs::write(
+        repo.join("service.py"),
+        "def target_leak():\n    f = open('noindex.txt')\n    return f\n",
+    )
+    .unwrap();
+    let no_index_out = StdCommand::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["diff", "--no-index", "--", "old_clean.py", "service.py"])
+        .output()
+        .unwrap();
+    assert_eq!(no_index_out.status.code(), Some(1));
+    let no_index_patch = String::from_utf8(no_index_out.stdout).unwrap();
+    assert!(
+        no_index_patch.contains("--- a/old_clean.py")
+            && no_index_patch.contains("+++ b/service.py")
+            && !no_index_patch.contains("rename to")
+    );
+
+    let no_index_res = prism_cmd()
+        .args([
+            "--repo",
+            repo.to_str().unwrap(),
+            "--diff",
+            "-",
+            "--files",
+            "service.py",
+            "--algorithm",
+            "absence",
+            "--format",
+            "json",
+        ])
+        .write_stdin(no_index_patch)
+        .output()
+        .unwrap();
+    assert!(
+        no_index_res.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&no_index_res.stderr)
+    );
+    let no_index_doc: Value = serde_json::from_slice(&no_index_res.stdout).unwrap();
+    let no_index_findings = no_index_doc["findings"].as_array().unwrap();
+    assert!(!no_index_findings.is_empty());
+    assert!(no_index_findings.iter().all(|f| f["file"] == "service.py"));
 }

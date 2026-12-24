@@ -125,41 +125,6 @@ fn resolve_git_diff_plan(repo: &Path, rev: Option<&str>, staged: bool) -> Result
                 target_label,
             })
         }
-        (2, 0) if raw_rev.ends_with("^@") => {
-            if staged {
-                anyhow::bail!(
-                    "--staged cannot be combined with a commit range ('--git {}')",
-                    raw_rev
-                );
-            }
-            let mut it = pos.into_iter();
-            let left_sha = it.next().unwrap();
-            let right_sha = it.next().unwrap();
-            let target_label = display_range_target(raw_rev, &right_sha);
-            Ok(GitDiffPlan::Range {
-                left_sha,
-                right_sha,
-                raw_rev: raw_rev.to_owned(),
-                target_label,
-            })
-        }
-        (2, 0) => {
-            // `A...B` across unrelated histories (or shallow history with no reachable merge-base)
-            // emits `[B, A]` with zero negative commits; pass `raw_rev` through to `git diff` so
-            // Git reports its native `no merge base` error rather than diffing `B -> A`.
-            if staged {
-                anyhow::bail!(
-                    "--staged cannot be combined with a commit range ('--git {}')",
-                    raw_rev
-                );
-            }
-            let right_sha = pos.into_iter().next().unwrap();
-            let target_label = display_range_target(raw_rev, &right_sha);
-            Ok(GitDiffPlan::SymmetricMultiBase {
-                raw_rev: raw_rev.to_owned(),
-                target_label,
-            })
-        }
         (2, 1) => {
             // `git rev-parse --revs-only A...B` emits `B`, `A`, `^merge_base(A, B)`.
             if staged {
@@ -179,14 +144,19 @@ fn resolve_git_diff_plan(repo: &Path, rev: Option<&str>, staged: bool) -> Result
             })
         }
         (2, _) => {
+            // Covers two-parent `M^@` (`neg == 0`), unrelated/shallow `A...B` (`neg == 0`,
+            // including search expressions ending in literal `^@`), and criss-cross `A...B`
+            // with multiple merge bases (`neg >= 2`). Passing `raw_rev` directly to `git diff`
+            // lets Git compute `M^@` natively while reporting `no merge base` on disjoint `A...B`.
             if staged {
                 anyhow::bail!(
                     "--staged cannot be combined with a commit range ('--git {}')",
                     raw_rev
                 );
             }
-            let right_sha = pos.into_iter().next().unwrap();
-            let target_label = display_range_target(raw_rev, &right_sha);
+            let right_idx = usize::from(!raw_rev.contains("...") && raw_rev.ends_with("^@"));
+            let right_sha = &pos[right_idx];
+            let target_label = display_range_target(raw_rev, right_sha);
             Ok(GitDiffPlan::SymmetricMultiBase {
                 raw_rev: raw_rev.to_owned(),
                 target_label,
@@ -453,7 +423,15 @@ fn verify_git_targets_against_disk(
             }
         }
         if !mismatched.is_empty() {
-            return bail_snapshot_mismatch(snapshot_kind, &mismatched);
+            let sample = mismatched
+                .iter()
+                .copied()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::bail!(
+                "Cannot analyze --git diff because working-tree file(s) ({sample}) under --repo do not match Git's diff target OID (file changed during diff capture, or Git's worktree/filter differs from --repo)"
+            );
         }
         return Ok(digests);
     }

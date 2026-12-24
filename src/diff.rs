@@ -256,10 +256,9 @@ fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Op
     let strip_b = match &meta.minus_header {
         Some((minus_path, minus_had_ts)) => {
             if meta.in_git_section {
-                minus_path
-                    .strip_prefix("a/")
-                    .is_some_and(|after_a| Some(after_a) == decoded.strip_prefix("b/"))
-                    || (minus_path.as_ref() == "/dev/null" && meta.git_has_ab_prefix)
+                meta.git_has_ab_prefix
+                    && (minus_path.starts_with("a/") || minus_path.as_ref() == "/dev/null")
+                    && decoded.starts_with("b/")
             } else {
                 !minus_had_ts
                     && !plus_had_ts
