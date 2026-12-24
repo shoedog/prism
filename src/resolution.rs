@@ -1027,8 +1027,7 @@ fn is_simple_ident(s: &str) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoProvenInterfaceRoute {
-    LiveHit,
-    FallbackHit,
+    Hit,
     InvalidDrop,
     WalkDrop,
     ArityDrop,
@@ -1037,8 +1036,7 @@ pub(crate) enum GoProvenInterfaceRoute {
 impl GoProvenInterfaceRoute {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
-            Self::LiveHit => "live_hit",
-            Self::FallbackHit => "fallback_hit",
+            Self::Hit => "hit",
             Self::InvalidDrop => "invalid_drop",
             Self::WalkDrop => "walk_drop",
             Self::ArityDrop => "arity_drop",
@@ -1059,7 +1057,6 @@ pub(crate) struct GoProvenInterfaceConsult<'a> {
     pub route: GoProvenInterfaceRoute,
     pub selection: go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>>,
     pub all_satisfiers: usize,
-    pub live_satisfiers: usize,
     pub final_satisfiers: usize,
     pub promoted: GoProvenPromotedSupplyTelemetry,
 }
@@ -1351,57 +1348,6 @@ impl CallGraph {
         }
     }
 
-    fn go_choose_live_satisfiers<'a>(
-        &'a self,
-        satisfiers: GoCallerScopedSatisfiers<'a>,
-    ) -> (
-        go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>>,
-        usize,
-        usize,
-        bool,
-        GoProvenPromotedSupplyTelemetry,
-    ) {
-        let mut evidence = satisfiers.selection.evidence;
-        let Some(all_satisfiers) = satisfiers.selection.value else {
-            return (
-                go::owner_partition::GoPartitionSelection {
-                    value: None,
-                    evidence,
-                },
-                0,
-                0,
-                false,
-                satisfiers.promoted,
-            );
-        };
-        let all_ids: BTreeSet<&FunctionId> =
-            all_satisfiers.iter().map(|(_, target)| *target).collect();
-        let live_ids: BTreeSet<&FunctionId> = all_satisfiers
-            .iter()
-            .filter(|(key, _)| self.go_interface_live_types.contains(key))
-            .map(|(_, target)| *target)
-            .collect();
-        let all_count = all_ids.len();
-        let live_count = live_ids.len();
-        let fallback_fired = all_count > 0 && live_count == 0;
-        let chosen = if !live_ids.is_empty() {
-            live_ids
-        } else {
-            all_ids
-        };
-        evidence.distinct_visible_values = chosen.len();
-        (
-            go::owner_partition::GoPartitionSelection {
-                value: Some(chosen.into_iter().collect()),
-                evidence,
-            },
-            all_count,
-            live_count,
-            fallback_fired,
-            satisfiers.promoted,
-        )
-    }
-
     pub(crate) fn go_visible_s4_implementers<'a>(
         &'a self,
         recv_ty: &str,
@@ -1439,14 +1385,8 @@ impl CallGraph {
             package_clause: receiver_owner.package_clause,
             name: interface_name.to_string(),
         };
-        self.go_choose_live_satisfiers(self.go_caller_scoped_satisfiers(
-            &interface_owner,
-            method_name,
-            caller_file,
-            false,
-            memo,
-        ))
-        .0
+        self.go_caller_scoped_satisfiers(&interface_owner, method_name, caller_file, false, memo)
+            .selection
     }
 
     pub(crate) fn go_proven_interface_consult<'a>(
@@ -1468,10 +1408,12 @@ impl CallGraph {
         arg_count: Option<usize>,
         arg_spread: bool,
     ) -> GoProvenInterfaceConsult<'a> {
-        let interface_selected = satisfiers.interface_selected;
-        let (mut selection, all_satisfiers, live_satisfiers, fallback_fired, promoted) =
-            self.go_choose_live_satisfiers(satisfiers);
-        let before_arity = selection.value.as_ref().map_or(0, Vec::len);
+        let GoCallerScopedSatisfiers {
+            interface_selected,
+            mut selection,
+            promoted,
+        } = satisfiers;
+        let all_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
         if let Some(targets) = selection.value.as_mut() {
             targets.retain(|target| {
                 arity_admits(arg_count, arg_spread, self.method_arity.get(*target))
@@ -1480,20 +1422,17 @@ impl CallGraph {
         let final_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
         let route = if !interface_selected {
             GoProvenInterfaceRoute::InvalidDrop
-        } else if selection.value.is_none() || before_arity == 0 {
+        } else if all_satisfiers == 0 {
             GoProvenInterfaceRoute::WalkDrop
         } else if final_satisfiers == 0 {
             GoProvenInterfaceRoute::ArityDrop
-        } else if fallback_fired {
-            GoProvenInterfaceRoute::FallbackHit
         } else {
-            GoProvenInterfaceRoute::LiveHit
+            GoProvenInterfaceRoute::Hit
         };
         GoProvenInterfaceConsult {
             route,
             selection,
             all_satisfiers,
-            live_satisfiers,
             final_satisfiers,
             promoted,
         }

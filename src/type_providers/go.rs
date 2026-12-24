@@ -37,19 +37,9 @@ pub enum GoDispatchGap {
     AliasUnresolved,       // visible alias variants cannot be expanded exactly
 }
 
-/// Admitted over-approximation — the Exact edge IS minted; a precision counter (spec §15).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GoDispatchOverApprox {
-    CrossPackageBareName, // legacy telemetry variant; qualified signatures are now import-aware
-    NonLocalConstructionFallback, // empty-live fallback fired: full satisfier set
-}
-
 pub struct InterfaceDispatchTable {
     pub impls: BTreeMap<(String, String), Vec<FunctionId>>,
     pub gaps: Vec<GoDispatchGap>,
-    pub overapprox: Vec<GoDispatchOverApprox>,
-    pub fanout: BTreeMap<(String, String), usize>,
-    pub fallback_fired: BTreeMap<(String, String), bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -172,8 +162,6 @@ pub struct GoTypeData {
     sat_keys: BTreeMap<(String, String), Vec<(String, FunctionId)>>,
     /// Fail-closed dispatch gaps observed during canonical satisfaction.
     dispatch_gaps: Vec<GoDispatchGap>,
-    /// Over-approximations admitted during canonical satisfaction.
-    dispatch_overapprox: Vec<GoDispatchOverApprox>,
     alias_expanded: usize,
     alias_unresolved: BTreeMap<String, usize>,
     /// P5 S1: every package-scoped struct identity extracted, regardless of
@@ -517,7 +505,6 @@ impl GoTypeProvider {
             satisfaction: BTreeMap::new(),
             sat_keys: BTreeMap::new(),
             dispatch_gaps: Vec::new(),
-            dispatch_overapprox: Vec::new(),
             alias_expanded: 0,
             alias_unresolved: BTreeMap::new(),
             struct_identities: BTreeSet::new(),
@@ -727,51 +714,20 @@ impl GoTypeProvider {
             .collect()
     }
 
-    /// Compute named in-repo interface dispatch, RTA-pruned to `live` (admission keys),
-    /// receiver-kind-aware, with the empty-live fallback kept Exact (spec §5/§7/§8).
-    pub fn compute_interface_dispatch(&self, live: &BTreeSet<String>) -> InterfaceDispatchTable {
-        let mut t = InterfaceDispatchTable {
-            impls: BTreeMap::new(),
-            gaps: self.data.dispatch_gaps.clone(),
-            overapprox: self.data.dispatch_overapprox.clone(), // CrossPackageBareName seeded in Task 4
-            fanout: BTreeMap::new(),
-            fallback_fired: BTreeMap::new(),
+    /// The methods each named interface of the repository dispatches to: those of every type that
+    /// satisfies it. Go converts to an interface implicitly, so a type whose construction is not
+    /// seen stays (#1155).
+    pub fn compute_interface_dispatch(&self) -> InterfaceDispatchTable {
+        // A type whose value satisfies the interface is listed as `T` and as `*T`.
+        let targets = |satisfiers: &Vec<(String, FunctionId)>| -> Vec<FunctionId> {
+            let once: BTreeSet<&FunctionId> = satisfiers.iter().map(|(_, id)| id).collect();
+            once.into_iter().cloned().collect()
         };
-        // sat_keys: (iface, method) -> Vec<(admission_key, FunctionId)>  (Task 4)
-        for ((iface, method), sats) in &self.data.sat_keys {
-            if sats.is_empty() {
-                continue;
-            }
-            let live_hits: Vec<&FunctionId> = sats
-                .iter()
-                .filter(|(k, _)| live.contains(k))
-                .map(|(_, fid)| fid)
-                .collect();
-            let (chosen, fired): (Vec<FunctionId>, bool) = if live_hits.is_empty() {
-                // receiver-kind-aware-empty fallback: full satisfier set, kept Exact.
-                (sats.iter().map(|(_, fid)| fid.clone()).collect(), true)
-            } else {
-                (live_hits.into_iter().cloned().collect(), false)
-            };
-            // de-dup FunctionIds (a value+pointer satisfier may appear twice).
-            let mut uniq: Vec<FunctionId> = Vec::new();
-            for fid in chosen {
-                if !uniq.contains(&fid) {
-                    uniq.push(fid);
-                }
-            }
-            let key = (iface.clone(), method.clone());
-            t.fanout.insert(key.clone(), uniq.len());
-            t.fallback_fired.insert(key.clone(), fired);
-            if fired {
-                t.overapprox
-                    .push(GoDispatchOverApprox::NonLocalConstructionFallback);
-            }
-            if !uniq.is_empty() {
-                t.impls.insert(key, uniq);
-            }
+        let keys = self.data.sat_keys.iter();
+        InterfaceDispatchTable {
+            impls: keys.map(|(key, ids)| (key.clone(), targets(ids))).collect(),
+            gaps: self.data.dispatch_gaps.clone(),
         }
-        t
     }
 
     pub(crate) fn alias_telemetry(&self) -> type_alias::GoAliasTelemetry {
@@ -992,14 +948,13 @@ impl GoTypeProvider {
     ) {
         let generic = Self::has_generic_syntax(declaration_node)
             || Self::interface_type_has_type_set(type_node, parsed);
-        let (methods, embedded, overapprox) = Self::extract_interface_methods(
+        let (methods, embedded) = Self::extract_interface_methods(
             type_node,
             parsed,
             path,
             signature_imports,
             alias_resolver,
         );
-        data.dispatch_overapprox.extend(overapprox);
         let (profile, _) = build_profile::extract_go_file_profile(path, parsed);
         if !profile.package_clause.trim().is_empty() {
             let owner = crate::resolution::GoOwnerIdentity {
@@ -1419,14 +1374,9 @@ impl GoTypeProvider {
         path: &str,
         signature_imports: &FileSignatureImports<'_>,
         alias_resolver: &type_alias::GoAliasResolver,
-    ) -> (
-        BTreeMap<String, Result<String, GoDispatchGap>>,
-        Vec<String>,
-        Vec<GoDispatchOverApprox>,
-    ) {
+    ) -> (BTreeMap<String, Result<String, GoDispatchGap>>, Vec<String>) {
         let mut methods = BTreeMap::new();
         let mut embedded = Vec::new();
-        let mut overapprox = Vec::new();
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -1438,11 +1388,10 @@ impl GoTypeProvider {
                 alias_resolver,
                 &mut methods,
                 &mut embedded,
-                &mut overapprox,
             );
         }
 
-        (methods, embedded, overapprox)
+        (methods, embedded)
     }
 
     fn walk_interface_body(
@@ -1453,7 +1402,6 @@ impl GoTypeProvider {
         alias_resolver: &type_alias::GoAliasResolver,
         methods: &mut BTreeMap<String, Result<String, GoDispatchGap>>,
         embedded: &mut Vec<String>,
-        overapprox: &mut Vec<GoDispatchOverApprox>,
     ) {
         match node.kind() {
             "method_spec" | "method_elem" => {
@@ -1492,7 +1440,6 @@ impl GoTypeProvider {
                         alias_resolver,
                         methods,
                         embedded,
-                        overapprox,
                     );
                 }
             }
@@ -2736,7 +2683,7 @@ impl DispatchProvider for GoTypeProvider {
         &self,
         receiver_type: &str,
         method: &str,
-        live_types: &BTreeSet<String>,
+        _live_types: &BTreeSet<String>,
     ) -> Vec<FunctionId> {
         // If receiver_type is a concrete type, resolve directly.
         if let Some(type_methods) = self.data.methods.get(receiver_type) {
@@ -2754,29 +2701,10 @@ impl DispatchProvider for GoTypeProvider {
 
         // If receiver_type is an interface, find all satisfying types that have this method.
         if let Some(satisfying) = self.data.satisfaction.get(receiver_type) {
-            let candidates: BTreeSet<&String> = if live_types.is_empty() {
-                satisfying.iter().collect()
-            } else {
-                satisfying.intersection(live_types).collect()
-            };
-
-            // If RTA filtering eliminates all targets, fall back to full set.
-            let fallback_to_full_set = candidates.is_empty() && !live_types.is_empty();
-            let targets = if fallback_to_full_set {
-                satisfying.iter().collect::<Vec<_>>()
-            } else {
-                candidates.into_iter().collect::<Vec<_>>()
-            };
-
-            // NOTE: interface dispatch for Phase-IP flows through the CallGraph-internal
-            // `compute_interface_dispatch` + the resolution seam, NOT this DispatchProvider
-            // path. `resolve_dispatch` keeps its original bare-name contract: `live_types`
-            // here is a bare-name set, so it must NOT be filtered against admission-keyed
-            // `sat_keys` (`*T` would never match a bare `T`). Stay on `data.satisfaction`.
+            // Every one, whatever types the caller saw constructed (`compute_interface_dispatch`).
             let mut results = Vec::new();
-            let target_types: BTreeSet<String> = targets.into_iter().cloned().collect();
-            for type_name in target_types {
-                results.extend(self.resolve_dispatch(&type_name, method, &BTreeSet::new()));
+            for type_name in satisfying {
+                results.extend(self.resolve_dispatch(type_name, method, &BTreeSet::new()));
             }
             return results;
         }
@@ -2834,28 +2762,11 @@ mod dispatch_tests {
         type Slow struct{}\nfunc (s Slow) Do() {}\n";
 
     #[test]
-    fn rta_prunes_to_live() {
-        let p = provider(SRC);
-        let live: BTreeSet<String> = ["Fast".to_string()].into_iter().collect();
-        let t = p.compute_interface_dispatch(&live);
-        let ids = t.impls.get(&("I".to_string(), "Do".to_string())).unwrap();
-        assert_eq!(ids.len(), 1, "only live Fast");
-        assert_eq!(ids[0].name, "Do");
-        assert_eq!(ids[0].file, "t.go");
-        assert!(!t.fallback_fired[&("I".to_string(), "Do".to_string())]);
-    }
-
-    #[test]
-    fn empty_live_fires_fallback_full_set() {
-        let p = provider(SRC);
-        let live: BTreeSet<String> = BTreeSet::new();
-        let t = p.compute_interface_dispatch(&live);
-        let ids = t.impls.get(&("I".to_string(), "Do".to_string())).unwrap();
-        assert_eq!(ids.len(), 2, "fallback -> all satisfiers");
-        assert!(t.fallback_fired[&("I".to_string(), "Do".to_string())]);
-        assert!(t
-            .overapprox
-            .contains(&GoDispatchOverApprox::NonLocalConstructionFallback));
+    fn the_table_holds_every_satisfier_once() {
+        let table = provider(SRC).compute_interface_dispatch();
+        let targets = &table.impls[&("I".to_string(), "Do".to_string())];
+        let lines: Vec<_> = targets.iter().map(|target| target.start_line).collect();
+        assert_eq!(lines, [4, 6]);
     }
 }
 

@@ -1,8 +1,7 @@
 {
-  "lane": "Go dispatch round 2 recovery live sets selector ranges",
+  "lane": "Go dispatch round 2 recovery selector ranges",
   "lib_test_prefixes": [
     "call_graph::go::callback::recovery::tests::",
-    "live_types::go_parallel::tests::",
     "type_providers::go::selector_fields::tests::"
   ],
   "mutations": {
@@ -35,24 +34,6 @@
       "parsed.language == Language::Go",
       "parsed.language != Language::Go",
       "call_graph::go::callback::recovery::tests::recovery_facts_match_recursive_reference_and_do_not_rescan"
-    ],
-    "GDR-no-live-scan": [
-      "src/live_types/go_parallel.rs",
-      "scan_go(parsed, &mut live);",
-      "let _ = parsed;",
-      "live_types::go_parallel::tests::ordered_go_scans_match_serial_with_pointer_and_negative_cases"
-    ],
-    "GDR-live-filter": [
-      "src/live_types/go_parallel.rs",
-      ".filter(|parsed| parsed.language == Language::Go)",
-      ".filter(|parsed| parsed.language != Language::Go)",
-      "live_types::go_parallel::tests::ordered_go_scans_match_serial_with_pointer_and_negative_cases"
-    ],
-    "GDR-live-order": [
-      "src/live_types/go_parallel.rs",
-      "crate::build_pool::per_item(jobs)",
-      "crate::build_pool::per_item(jobs.into_iter().rev().collect::<Vec<_>>())",
-      "live_types::go_parallel::tests::ordered_go_scans_match_serial_with_pointer_and_negative_cases"
     ],
     "GDR-owner-end": [
       "src/type_providers/go/selector_fields.rs",

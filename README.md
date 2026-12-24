@@ -899,7 +899,9 @@ Prism includes a multi-language type system for resolving virtual/dynamic
 dispatch during call graph construction. Without type information, a call to
 `animal.speak()` could resolve to any `speak()` function in the codebase.
 With type information, Prism narrows this to concrete implementations using
-Rapid Type Analysis (RTA).
+Rapid Type Analysis (RTA). Go is the exception: it converts to an interface
+implicitly, so a call on an interface value goes to every type that satisfies the
+interface, whether or not a construction of it is seen.
 
 | Language   | Provider          | Dispatch Resolution                    |
 |------------|-------------------|----------------------------------------|

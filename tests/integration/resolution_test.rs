@@ -241,7 +241,7 @@ fn interface_manifest_excludes_non_go_caller() {
 #[test]
 fn interface_manifest_fanout_value() {
     use prism::languages::Language::Go;
-    // Two implementers Fast + Slow of Runner, both constructed (live). `var r Runner`
+    // Two implementers Fast + Slow of Runner. `var r Runner`
     // is an interface receiver -> iface_key("Runner") -> (Runner, Go) -> 2 impls.
     let (cg, _) = build(&[(
         "main.go",
@@ -262,7 +262,7 @@ fn interface_manifest_fanout_value() {
     assert_eq!(
         dispatch_site["fanout"].as_u64(),
         Some(2),
-        "Runner has 2 live in-repo implementers (Fast + Slow)"
+        "Runner has 2 in-repo implementers (Fast + Slow)"
     );
 
     // Concrete receiver: `var r Fast` is a concrete struct type, so iface_key("Fast")
@@ -692,7 +692,7 @@ fn callgraph_exposes_interface_impls() {
          func run(r Runner) { r.Go() }\n",
         Go,
     )]);
-    // Fast is constructed -> live -> interface_impls has (Runner, Go) -> [Fast.Go].
+    // Fast satisfies Runner -> interface_impls has (Runner, Go) -> [Fast.Go].
     let ids = cg
         .interface_impls
         .get(&("Runner".to_string(), "Go".to_string()))
@@ -734,7 +734,7 @@ fn removing_implementer_drops_interface_edge_no_phantom() {
     let cg = CallGraph::build(&files);
     assert!(
         cg.interface_impls.contains_key(&key),
-        "constructed Fast should populate Runner.Go"
+        "Fast should populate Runner.Go"
     );
 
     files.remove("fast.go");
@@ -1342,9 +1342,9 @@ fn interface_fallback_no_construction_full_set_exact() {
 }
 
 #[test]
-fn interface_rta_prunes_uninstantiated() {
+fn interface_dispatch_keeps_a_type_not_seen_constructed() {
     use prism::languages::Language::Go;
-    // only Fast constructed -> Slow pruned.
+    // Only a construction of Fast is seen; Slow satisfies Runner all the same (#1155).
     let (cg, _) = build(&[(
         "main.go",
         "package main\n\
@@ -1355,10 +1355,9 @@ fn interface_rta_prunes_uninstantiated() {
          func run(r Runner) { r.Go() }\n",
         Go,
     )]);
-    let site = site_in(&cg, "run", "Go");
-    let r = cg.resolve_call_site(&site);
-    assert_eq!(r.len(), 1);
-    assert_eq!(r[0].target.name, "Go");
+    let r = cg.resolve_call_site(&site_in(&cg, "run", "Go"));
+    let lines: Vec<_> = r.iter().map(|r| r.target.start_line).collect();
+    assert_eq!(lines, [4, 6]);
 }
 
 #[test]

@@ -249,21 +249,14 @@ mod p16_census_tests {
     #[test]
     fn p16_census_route_partition_wire_strings_are_exhaustive() {
         let routes = [
-            GoProvenInterfaceRoute::LiveHit,
-            GoProvenInterfaceRoute::FallbackHit,
+            GoProvenInterfaceRoute::Hit,
             GoProvenInterfaceRoute::InvalidDrop,
             GoProvenInterfaceRoute::WalkDrop,
             GoProvenInterfaceRoute::ArityDrop,
         ];
         assert_eq!(
             routes.map(GoProvenInterfaceRoute::as_str),
-            [
-                "live_hit",
-                "fallback_hit",
-                "invalid_drop",
-                "walk_drop",
-                "arity_drop",
-            ]
+            ["hit", "invalid_drop", "walk_drop", "arity_drop",]
         );
     }
 
@@ -280,20 +273,10 @@ mod p16_census_tests {
             .expect("I owner")
             .clone();
 
-        cg.go_interface_live_types.insert("T".to_string());
         assert_eq!(
             cg.go_proven_interface_consult(&interface_owner, "M", "pkg/types.go", Some(1), false,)
                 .route,
-            GoProvenInterfaceRoute::LiveHit
-        );
-
-        let mut fallback = cg.clone();
-        fallback.go_interface_live_types.clear();
-        assert_eq!(
-            fallback
-                .go_proven_interface_consult(&interface_owner, "M", "pkg/types.go", Some(1), false,)
-                .route,
-            GoProvenInterfaceRoute::FallbackHit
+            GoProvenInterfaceRoute::Hit
         );
 
         let invalid_owner = GoOwnerIdentity {
@@ -335,13 +318,11 @@ mod p16_census_tests {
             .find(|owner| owner.name == "I")
             .expect("I owner")
             .clone();
-        cg.go_interface_live_types.insert("T".to_string());
 
         let promoted =
             cg.go_proven_interface_consult(&interface_owner, "M", "pkg/types.go", Some(1), false);
-        assert_eq!(promoted.route, GoProvenInterfaceRoute::LiveHit);
+        assert_eq!(promoted.route, GoProvenInterfaceRoute::Hit);
         assert_eq!(promoted.all_satisfiers, 1);
-        assert_eq!(promoted.live_satisfiers, 1);
         assert_eq!(promoted.final_satisfiers, 1);
         assert_eq!(promoted.promoted, Default::default());
         let target = promoted.selection.value.expect("promoted target")[0];
@@ -370,7 +351,7 @@ mod p16_census_tests {
     }
 
     #[test]
-    fn p16_consult_filters_uncertain_owner_before_live_selection() {
+    fn p16_consult_filters_uncertain_owner() {
         let mut cg = build_go(&[
             ("pkg/interface.go", "package p\ntype I interface{ M() }\n"),
             (
@@ -389,7 +370,6 @@ mod p16_census_tests {
             .expect("I owner")
             .clone();
         cg.go_file_profiles.remove("pkg/bad.go");
-        cg.go_interface_live_types.insert("Bad".to_string());
 
         let consult = cg.go_proven_interface_consult(
             &interface_owner,
@@ -398,14 +378,13 @@ mod p16_census_tests {
             Some(0),
             false,
         );
-        assert_eq!(consult.route, GoProvenInterfaceRoute::FallbackHit);
+        assert_eq!(consult.route, GoProvenInterfaceRoute::Hit);
         assert_eq!(consult.all_satisfiers, 1);
-        assert_eq!(consult.live_satisfiers, 0);
         assert_eq!(consult.final_satisfiers, 1);
         assert!(consult.selection.evidence.recovered);
         assert!(!consult.selection.evidence.conflict);
         assert!(!consult.selection.evidence.uncertain);
-        let target = consult.selection.value.expect("fallback target")[0];
+        let target = consult.selection.value.expect("target")[0];
         assert_eq!(target.file, "pkg/good.go");
     }
 
@@ -542,7 +521,7 @@ mod p16_census_tests {
 /// method appears on some known Go interface (`cg.interface_method_names`). Each
 /// in-scope site is keyed by its byte-span (`file:start_byte:end_byte`) and stratified
 /// by receiver class. `implementers` (Slice E) is the sorted, deduped set of implementer
-/// owner *type names* prism mints for that (interface, method) — the RTA-pruned live set;
+/// owner *type names* prism mints for that (interface, method) — every type that satisfies it;
 /// `fanout` is its cardinality (0 / `[]` for a concrete owner-resolved receiver). The
 /// Slice-E gopls oracle (`eval/tools/dispatch_oracle.py`) compares this set per site to
 /// gopls's `textDocument/implementation` satisfier set to decide sound vs over-approx.
@@ -889,7 +868,6 @@ fn interface_dispatch_manifest_inner(
                     "manifest_legacy_bare": legacy_bare,
                     "route": route,
                     "all_satisfiers": consult.all_satisfiers,
-                    "live_satisfiers": consult.live_satisfiers,
                     "final_satisfiers": consult.final_satisfiers,
                     "partition_evidence": {
                         "visible_declarations": evidence.visible_declarations,

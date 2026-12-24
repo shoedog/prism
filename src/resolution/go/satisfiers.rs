@@ -15,7 +15,7 @@ mod tests;
 pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
     pub(in crate::resolution) interface_selected: bool,
     pub(in crate::resolution) selection:
-        super::owner_partition::GoPartitionSelection<Vec<(String, &'a FunctionId)>>,
+        super::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>>,
     pub(in crate::resolution) promoted: GoProvenPromotedSupplyTelemetry,
 }
 

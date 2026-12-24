@@ -1,6 +1,6 @@
 // Tests for multi-language live type collection (Phase 7 of E12).
 //
-// Covers: Java, Go, TypeScript, JavaScript, Rust, Python, and C++ instantiation
+// Covers: Java, TypeScript, JavaScript, Rust, Python, and C++ instantiation
 // pattern detection, cross-language collection, CpgContext integration, and
 // edge cases.
 
@@ -74,48 +74,14 @@ public interface Repository {
 }
 
 // ---------------------------------------------------------------------------
-// Go: StructName{...}
+// Go: none is collected (its dispatch takes no such set, #1155)
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_go_composite_literal() {
-    let source = r#"
-package main
-
-func main() {
-    p := Point{X: 1, Y: 2}
-    s := &Server{Port: 8080}
-    c := Config{}
-}
-"#;
+fn go_constructions_are_not_collected() {
+    let source = "package main\nfunc f() { _ = Point{}; _ = &pkg.Server{}; _ = new(Config) }\n";
     let files = parse_file("main.go", source, Language::Go);
-    let live = collect_live_types(&files, &BTreeSet::new());
-
-    assert!(live.contains("Point"), "Expected Point in {:?}", live);
-    assert!(live.contains("Server"), "Expected Server in {:?}", live);
-    assert!(live.contains("Config"), "Expected Config in {:?}", live);
-}
-
-#[test]
-fn test_go_ignores_lowercase() {
-    // Go types start with uppercase; lowercase composite literals are
-    // likely map/slice literals, not struct instantiations.
-    let source = r#"
-package main
-
-func main() {
-    m := map[string]int{"a": 1}
-}
-"#;
-    let files = parse_file("main.go", source, Language::Go);
-    let live = collect_live_types(&files, &BTreeSet::new());
-
-    // map literal shouldn't produce a live type.
-    assert!(
-        !live.iter().any(|t| t == "map"),
-        "map should not be a live type: {:?}",
-        live
-    );
+    assert!(collect_live_types(&files, &BTreeSet::new()).is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -317,18 +283,12 @@ fn test_cross_language_collection() {
             "class Main { void f() { new ArrayList(); } }",
             Language::Java,
         ),
-        (
-            "main.go",
-            "package main\nfunc f() { p := Point{} }",
-            Language::Go,
-        ),
         ("app.ts", "const s = new Service();", Language::TypeScript),
     ];
     let files = parse_files(sources);
     let live = collect_live_types(&files, &BTreeSet::new());
 
     assert!(live.contains("ArrayList"), "Java: {:?}", live);
-    assert!(live.contains("Point"), "Go: {:?}", live);
     assert!(live.contains("Service"), "TS: {:?}", live);
 }
 
@@ -347,30 +307,16 @@ public class App {
     }
 }
 "#;
-    let go_source = r#"
-package main
-
-func main() {
-    cfg := Config{Port: 8080}
-}
-"#;
     let java_parsed = ParsedFile::parse("App.java", java_source, Language::Java).unwrap();
-    let go_parsed = ParsedFile::parse("main.go", go_source, Language::Go).unwrap();
 
     let mut files = BTreeMap::new();
     files.insert("App.java".to_string(), java_parsed);
-    files.insert("main.go".to_string(), go_parsed);
 
     let ctx = CpgContext::build(&files, None);
 
     assert!(
         ctx.live_types.contains("UserService"),
         "Java live type: {:?}",
-        ctx.live_types
-    );
-    assert!(
-        ctx.live_types.contains("Config"),
-        "Go live type: {:?}",
         ctx.live_types
     );
 }
@@ -530,27 +476,6 @@ int main() {
 }
 
 // ---------------------------------------------------------------------------
-// Go qualified struct literal (pkg.StructName{})
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_go_qualified_struct_literal() {
-    let source = r#"
-package main
-
-import "net/http"
-
-func main() {
-    srv := http.Server{Addr: ":8080"}
-}
-"#;
-    let files = parse_file("srv.go", source, Language::Go);
-    let live = collect_live_types(&files, &BTreeSet::new());
-
-    assert!(live.contains("Server"), "Qualified Go struct: {:?}", live);
-}
-
-// ---------------------------------------------------------------------------
 // Multiple instantiations in one file (dedup)
 // ---------------------------------------------------------------------------
 
@@ -692,16 +617,16 @@ fn test_registry_empty_collect_live_types() {
 
     let registry = TypeRegistry::empty();
     let files = parse_file(
-        "main.go",
-        "package main\nfunc f() { p := Point{} }",
-        Language::Go,
+        "Main.java",
+        "class Main { void f() { new Point(); } }",
+        Language::Java,
     );
     let live = registry.collect_live_types(&files);
 
-    // Go doesn't need known_classes, so it should still find Point.
+    // Java doesn't need known_classes, so it should still find Point.
     assert!(
         live.contains("Point"),
-        "Go should work without providers: {:?}",
+        "Java should work without providers: {:?}",
         live
     );
 }

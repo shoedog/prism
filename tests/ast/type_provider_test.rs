@@ -366,7 +366,7 @@ func (h *AdminHandler) Handle(req string) string {
 }
 
 #[test]
-fn test_go_dispatch_rta_filtering() {
+fn test_go_dispatch_takes_every_satisfier() {
     use prism::type_provider::DispatchProvider;
 
     let source = r#"
@@ -391,16 +391,12 @@ func (t *Triangle) Area() float64 { return 0 }
     let files = parse_go("shapes.go", source);
     let provider = GoTypeProvider::from_parsed_files(&files);
 
-    // Without RTA: all 3 types
-    let all = provider.resolve_dispatch("Shape", "Area", &BTreeSet::new());
-    assert_eq!(all.len(), 3);
-
-    // With RTA: only Circle and Square are live
-    let mut live = BTreeSet::new();
-    live.insert("Circle".to_string());
-    live.insert("Square".to_string());
-    let filtered = provider.resolve_dispatch("Shape", "Area", &live);
-    assert_eq!(filtered.len(), 2);
+    // Every satisfier, whatever types are seen constructed (#1155).
+    let live = BTreeSet::from(["Circle".to_string(), "Square".to_string()]);
+    for live in [BTreeSet::new(), live] {
+        let targets = provider.resolve_dispatch("Shape", "Area", &live);
+        assert_eq!(targets.len(), 3);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -650,33 +646,6 @@ func (c *Concrete) Method() {}
         "Every type satisfies empty interface, got: {:?}",
         subtypes
     );
-}
-
-// ---------------------------------------------------------------------------
-// Dispatch RTA fallback
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_go_dispatch_rta_fallback() {
-    let source = r#"
-package main
-
-type Worker interface {
-    Work()
-}
-
-type FastWorker struct{}
-func (f *FastWorker) Work() {}
-"#;
-    let files = parse_go("worker.go", source);
-    let provider = GoTypeProvider::from_parsed_files(&files);
-
-    // RTA with no matching live types should fall back to full set.
-    let mut live = BTreeSet::new();
-    live.insert("UnrelatedType".to_string());
-
-    let results = provider.resolve_dispatch("Worker", "Work", &live);
-    assert_eq!(results.len(), 1, "Should fall back to full set");
 }
 
 // ---------------------------------------------------------------------------

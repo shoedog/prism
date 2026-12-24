@@ -35,7 +35,7 @@ impl CallGraph {
         let requires_interface_namespace = required
             .keys()
             .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
-        let mut all_satisfiers: Vec<(String, &'a FunctionId)> = Vec::new();
+        let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
         let mut concrete_owners: BTreeSet<&GoOwnerIdentity> =
@@ -98,7 +98,7 @@ impl CallGraph {
                 conflicting_owners += 1;
                 continue;
             }
-            let mut supplied: BTreeMap<&str, (bool, &'a FunctionId)> = BTreeMap::new();
+            let mut supplied: BTreeMap<&str, &'a FunctionId> = BTreeMap::new();
             for (name, signature) in &required {
                 if let Some(method) = visible_methods
                     .get(name.as_str())
@@ -107,7 +107,7 @@ impl CallGraph {
                     if !method.generic
                         && self.go_method_supplies(method, interface_owner, signature)
                     {
-                        supplied.insert(name, (!method.is_pointer_receiver, &method.function_id));
+                        supplied.insert(name, &method.function_id);
                     }
                     // An own method shadows a promoted method even when its
                     // signature does not satisfy this interface.
@@ -124,10 +124,7 @@ impl CallGraph {
                 ) {
                     GoPromotedSnapshotMethodConsult::Hit(hit) => {
                         if self.go_method_supplies(hit.declaration, interface_owner, signature) {
-                            supplied.insert(
-                                name,
-                                (hit.promoted.value_method_set, &hit.promoted.target),
-                            );
+                            supplied.insert(name, &hit.promoted.target);
                         } else {
                             promoted_telemetry.signature_drop += 1;
                         }
@@ -144,19 +141,11 @@ impl CallGraph {
                     GoPromotedSnapshotMethodConsult::Miss => {}
                 }
             }
-            let value_matches = required
-                .keys()
-                .all(|name| supplied.get(name.as_str()).is_some_and(|(value, _)| *value));
-            let pointer_matches = required
+            let satisfies = required
                 .keys()
                 .all(|name| supplied.contains_key(name.as_str()));
-            let Some((_, target)) = supplied.get(method_name) else {
-                continue;
-            };
-            if value_matches {
-                all_satisfiers.push((concrete_owner.name.clone(), *target));
-            } else if pointer_matches {
-                all_satisfiers.push((admission_key(&concrete_owner.name, true), *target));
+            if let Some(target) = supplied.get(method_name).filter(|_| satisfies) {
+                all_satisfiers.insert(target);
             }
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
@@ -172,10 +161,11 @@ impl CallGraph {
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
+        evidence.distinct_visible_values = all_satisfiers.len();
         GoCallerScopedSatisfiers {
             interface_selected: true,
             selection: crate::resolution::go::owner_partition::GoPartitionSelection {
-                value: Some(all_satisfiers),
+                value: Some(all_satisfiers.into_iter().collect()),
                 evidence,
             },
             promoted: promoted_telemetry,

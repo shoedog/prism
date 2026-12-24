@@ -16,7 +16,7 @@ app/pr_rows.go	29	h.fm.M	STAY	name_only/r6_single_owner app/pr_rows.go:8	funcval
 app/pr_rows.go	30	h.fm.M	STAY	drop ExternalReceiver	funcval
 app/pr_rows.go	33	h.ie.Do	STAY	name_only/r6_single_owner app/pr_rows.go:9	app/pr_rows.go:9,app/types.go:20,app/types.go:32,lib/lib.go:19,lib/lib.go:23
 app/pr_rows.go	34	h.ie.Do	STAY	drop ConcreteReceiverNoSelector	app/pr_rows.go:9,app/types.go:20,app/types.go:32,lib/lib.go:19,lib/lib.go:23
-app/pr_rows.go	37	t.M	STAY	exact/interface_dispatch lib/lib.go:12	app/pr_rows.go:8,app/rb_rows.go:8,app/types.go:107,app/types.go:130,app/types.go:42,lib/lib.go:12,lib/lib.go:6,q/q.go:6
+app/pr_rows.go	37	t.M	STAY	exact/interface_dispatch app/pr_rows.go:8;exact/interface_dispatch app/rb_rows.go:8;exact/interface_dispatch app/types.go:107;exact/interface_dispatch app/types.go:130;exact/interface_dispatch app/types.go:42;exact/interface_dispatch lib/lib.go:12;exact/interface_dispatch lib/lib.go:6;exact/interface_dispatch q/q.go:6	app/pr_rows.go:8,app/rb_rows.go:8,app/types.go:107,app/types.go:130,app/types.go:42,lib/lib.go:12,lib/lib.go:6,q/q.go:6
 app/pr_rows.go	38	t.M	STAY	exact/embedded_promotion app/types.go:42	app/types.go:107
 app/pr_rows.go	39	t.M	STAY	exact/embedded_promotion app/types.go:42	q/q.go:6
 app/pr_rows.go	42	t.M	STAY	exact/embedded_promotion app/types.go:42	app/types.go:42
