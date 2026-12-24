@@ -108,6 +108,88 @@ fn one_imported_array_constant_can_supply_a_promoted_method() {
     check(&graph, "UseLabel", "Label", &["LabeledWrapper"]);
 }
 
+fn check_alias_array_promotion(caller: &str, method: &str, matches: bool) {
+    let graph = load_graph(&fixture("array_alias"));
+    check(
+        &graph,
+        caller,
+        method,
+        if matches { &["Base"] } else { &[] },
+    );
+    check(&graph, caller, "Do", if matches { &["W"] } else { &[] });
+}
+
+#[test]
+fn alias_array_promotion_foreign() {
+    check_alias_array_promotion("UseForeign", "Sum", false);
+}
+
+#[test]
+fn alias_array_promotion_foreign_method_set() {
+    check(
+        &load_graph(&fixture("array_alias")),
+        "UseForeign",
+        "Do",
+        &[],
+    );
+}
+
+#[test]
+fn alias_array_promotion_local() {
+    check_alias_array_promotion("UseLocal", "Local", false);
+}
+
+#[test]
+fn alias_array_promotion_chain() {
+    check_alias_array_promotion("UseChain", "Chain", false);
+}
+
+#[test]
+fn alias_array_promotion_slice_parameter() {
+    check_alias_array_promotion("UseSlice", "Slice", false);
+}
+
+#[test]
+fn alias_array_promotion_map_parameter() {
+    check_alias_array_promotion("UseMap", "Map", false);
+}
+
+#[test]
+fn alias_array_promotion_literal() {
+    check_alias_array_promotion("UseLiteral", "Literal", true);
+}
+
+#[test]
+fn alias_array_promotion_same_alias() {
+    check_alias_array_promotion("UseSame", "Sum", false);
+}
+
+#[test]
+fn alias_array_promotion_required_alias() {
+    let graph = load_graph(&fixture("array_alias"));
+    check(&graph, "UseRequiredAlias", "Written", &[]);
+    check(&graph, "UseRequiredAlias", "Do", &[]);
+}
+
+#[test]
+fn alias_array_promotion_written_length() {
+    let graph = load_graph(&fixture("array_alias"));
+    check(&graph, "UseWritten", "Written", &["WrittenBase"]);
+    check(&graph, "UseWritten", "Do", &["WrittenWrapper"]);
+}
+
+#[test]
+fn alias_array_promotion_declared_method_still_matches() {
+    let graph = load_graph(&fixture("array_alias"));
+    check(&graph, "UseDeclared", "Same", &["Declared"]);
+}
+
+#[test]
+fn alias_array_promotion_embedded_interface() {
+    let graph = load_graph(&fixture("array_alias"));
+    check(&graph, "UsePeer", "PeerTag", &[]);
+}
+
 fn check_dispatch(caller: &str, route: &str, expected: &[&str], shadowed: bool) {
     let graph = load_graph(&fixture("dispatch"));
     let (site, targets) = check(&graph, caller, "Name", expected);

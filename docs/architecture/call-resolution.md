@@ -356,6 +356,10 @@ The remaining embedding cases are tracked in #1179.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
+- A promoted signature or its interface requirement with a nonliteral array length introduced by
+  an alias is withheld, even when both signatures use the same alias.
+- An array length written as an expression with a decimal point, such as `[1.0 + 31]byte`, does
+  not match in a promoted signature.
 - A recursive pointer embed can prevent use of an otherwise valid promotion.
 
 Return flow for a call with several targets is tracked in #1172.

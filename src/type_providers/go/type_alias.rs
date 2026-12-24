@@ -6,8 +6,9 @@ use crate::resolution::go::build_profile::{
     build_profile_implies, GoBuildImplication, GoBuildProfile,
 };
 use crate::resolution::go::owner_partition::{exact_declaration_visibility, GoOwnerReferenceMode};
+use crate::resolution::go::satisfiers::is_length_literal;
 use crate::resolution::{dir_of, GoOwnerIdentity};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod canon;
@@ -73,6 +74,7 @@ pub(crate) struct GoAliasResolver {
     profiles: BTreeMap<String, GoBuildProfile>,
     packages_by_import_path: BTreeMap<String, BTreeSet<(String, String)>>,
     telemetry: RefCell<GoAliasTelemetry>,
+    alias_array_length: Cell<bool>,
 }
 
 impl GoAliasResolver {
@@ -136,6 +138,7 @@ impl GoAliasResolver {
             profiles: profiles.clone(),
             packages_by_import_path: BTreeMap::new(),
             telemetry: RefCell::new(GoAliasTelemetry::default()),
+            alias_array_length: Cell::default(),
         };
         for (path, profile) in profiles {
             if profile.is_test_file || profile.package_clause.is_empty() {
@@ -175,11 +178,16 @@ impl GoAliasResolver {
             profiles: BTreeMap::new(),
             packages_by_import_path: BTreeMap::new(),
             telemetry: RefCell::new(GoAliasTelemetry::default()),
+            alias_array_length: Cell::default(),
         }
     }
 
     pub(crate) fn telemetry(&self) -> GoAliasTelemetry {
         self.telemetry.borrow().clone()
+    }
+
+    pub(super) fn take_alias_array_length(&self) -> bool {
+        self.alias_array_length.take()
     }
 
     /// Resolve an embedded field's declared type to the concrete owner it names.
@@ -286,7 +294,13 @@ impl GoAliasResolver {
         let params = BTreeSet::new();
         let expr = parse_expr(node, parsed, imports, caller_file, profile, &params)?;
         match self.expand_expr(expr, caller_file, &mut BTreeSet::new()) {
-            Ok(expanded) => Ok(expanded.render(false)),
+            Ok(mut expanded) => {
+                if !self.alias_array_length.get() {
+                    self.alias_array_length
+                        .set(has_alias_array_length(&mut expanded));
+                }
+                Ok(expanded.render(false))
+            }
             Err(reason) => {
                 *self
                     .telemetry
@@ -431,9 +445,10 @@ impl GoAliasResolver {
                 caller_file,
                 visiting,
             )?))),
-            AliasExpr::Array(length, inner) => Ok(AliasExpr::Array(
+            AliasExpr::Array(length, inner, from_alias) => Ok(AliasExpr::Array(
                 length,
                 Box::new(self.expand_expr(*inner, caller_file, visiting)?),
+                from_alias,
             )),
             AliasExpr::Map(key, value) => Ok(AliasExpr::Map(
                 Box::new(self.expand_expr(*key, caller_file, visiting)?),
@@ -580,7 +595,7 @@ impl GoAliasResolver {
                 let rhs = rhs.clone()?.substitute(&bindings)?;
                 expanded.push(self.expand_expr(rhs, &declaration.defining_file, visiting)?);
             }
-            let first = expanded
+            let mut first = expanded
                 .first()
                 .cloned()
                 .ok_or(AliasUnresolvedReason::Unresolvable)?;
@@ -590,12 +605,25 @@ impl GoAliasResolver {
             {
                 return Err(AliasUnresolvedReason::ProfileUncertain);
             }
+            if expanded.iter_mut().skip(1).any(has_alias_array_length) {
+                // All variants have the same type text. Preserve its first spelling
+                // and withhold promotion if any variant introduced a nonliteral length.
+                first.visit_array_lengths(&mut |_, from_alias| *from_alias = true);
+            }
             self.telemetry.borrow_mut().expanded += 1;
             Ok(Some(first))
         })();
         visiting.remove(&owner);
         result
     }
+}
+
+fn has_alias_array_length(expr: &mut AliasExpr) -> bool {
+    let mut found = false;
+    expr.visit_array_lengths(&mut |length, from_alias| {
+        found |= *from_alias && !is_length_literal(length);
+    });
+    found
 }
 
 #[cfg(test)]

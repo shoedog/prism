@@ -112,7 +112,7 @@ impl CallGraph {
                         self.go_promoted_supply(
                             concrete_owner,
                             interface_owner,
-                            (name, signature, &defining_files[name.as_str()]),
+                            (name, signature, defining_files[name.as_str()].as_ref()),
                             &mut path_is_visible,
                             &mut promoted_telemetry,
                         )

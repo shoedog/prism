@@ -15,8 +15,11 @@ impl CallGraph {
         written: &str,
         written_file: &str,
         required: &str,
-        required_files: &BTreeSet<&str>,
+        required_files: Option<&BTreeSet<&str>>,
     ) -> bool {
+        let Some(required_files) = required_files else {
+            return false;
+        };
         if !written.contains('[') && !required.contains('[') {
             return GoTypeProvider::canon_signatures_match(written, required);
         }
@@ -134,7 +137,7 @@ fn is_name(text: &str) -> bool {
         && chars.all(|ch| ch == '_' || ch.is_alphanumeric())
 }
 
-fn is_length_literal(text: &str) -> bool {
+pub(crate) fn is_length_literal(text: &str) -> bool {
     // Go permits integer-valued floating-point and rune constants as array lengths too.
     static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(

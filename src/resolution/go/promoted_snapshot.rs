@@ -105,6 +105,7 @@ pub struct GoEmbeddedInterfaceMethod {
     pub defining_file: String,
     pub signature: String,
     pub(super) required_profiles: BTreeSet<String>,
+    pub(super) alias_array_length: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -277,6 +278,7 @@ struct RawProfile {
     unresolved: bool,
     unread_selectors: BTreeSet<String>,
     kind: RawProfileKind,
+    alias_array_methods: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +397,7 @@ pub(crate) fn build(
                 unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
                 kind: RawProfileKind::Struct,
+                alias_array_methods: BTreeSet::new(),
             });
         }
     }
@@ -454,6 +457,7 @@ pub(crate) fn build(
                 },
                 unresolved: methods_uncertain,
                 unread_selectors: BTreeSet::new(),
+                alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
                         .get(owner)

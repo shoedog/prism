@@ -63,7 +63,7 @@ pub(super) enum AliasExpr {
     Named(NamedType),
     Pointer(Box<Self>),
     Slice(Box<Self>),
-    Array(String, Box<Self>),
+    Array(String, Box<Self>, bool),
     Map(Box<Self>, Box<Self>),
     Channel(String, Box<Self>),
     Variadic(Box<Self>),
@@ -88,7 +88,7 @@ impl AliasExpr {
             },
             Self::Pointer(inner) => format!("*{}", inner.render(normalize_path_marker)),
             Self::Slice(inner) => format!("[]{}", inner.render(normalize_path_marker)),
-            Self::Array(length, inner) => {
+            Self::Array(length, inner, _) => {
                 format!("[{length}]{}", inner.render(normalize_path_marker))
             }
             Self::Map(key, value) => format!(
@@ -113,6 +113,35 @@ impl AliasExpr {
         }
     }
 
+    pub(super) fn visit_array_lengths(&mut self, visit: &mut impl FnMut(&str, &mut bool)) {
+        match self {
+            Self::Atom(_) | Self::Param(_) | Self::Named(_) => {}
+            Self::Pointer(inner)
+            | Self::Slice(inner)
+            | Self::Channel(_, inner)
+            | Self::Variadic(inner) => inner.visit_array_lengths(visit),
+            Self::Array(length, inner, from_alias) => {
+                visit(length, from_alias);
+                inner.visit_array_lengths(visit);
+            }
+            Self::Map(key, value) => {
+                key.visit_array_lengths(visit);
+                value.visit_array_lengths(visit);
+            }
+            Self::Function(params, results) => {
+                for value in params.iter_mut().chain(results) {
+                    value.visit_array_lengths(visit);
+                }
+            }
+            Self::Generic(base, args) => {
+                base.visit_array_lengths(visit);
+                for arg in args {
+                    arg.visit_array_lengths(visit);
+                }
+            }
+        }
+    }
+
     pub(super) fn substitute(
         &self,
         bindings: &BTreeMap<String, AliasExpr>,
@@ -125,9 +154,12 @@ impl AliasExpr {
             Self::Atom(_) | Self::Named(_) => Ok(self.clone()),
             Self::Pointer(inner) => Ok(Self::Pointer(Box::new(inner.substitute(bindings)?))),
             Self::Slice(inner) => Ok(Self::Slice(Box::new(inner.substitute(bindings)?))),
-            Self::Array(length, inner) => Ok(Self::Array(
+            // This array was written on the alias RHS. Type arguments substituted at
+            // Param keep their original provenance.
+            Self::Array(length, inner, _) => Ok(Self::Array(
                 length.clone(),
                 Box::new(inner.substitute(bindings)?),
+                true,
             )),
             Self::Map(key, value) => Ok(Self::Map(
                 Box::new(key.substitute(bindings)?),

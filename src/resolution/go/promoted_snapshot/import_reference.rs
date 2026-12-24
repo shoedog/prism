@@ -113,6 +113,7 @@ pub(super) fn build_reference(
                 unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
                 kind: RawProfileKind::Struct,
+                alias_array_methods: BTreeSet::new(),
             });
         }
     }
@@ -173,6 +174,7 @@ pub(super) fn build_reference(
                 },
                 unresolved: methods_uncertain,
                 unread_selectors: BTreeSet::new(),
+                alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
                         .get(owner)
@@ -246,6 +248,7 @@ fn extend_interfaces(
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
+                alias_array_methods: declaration.alias_array_methods.clone(),
                 unresolved: declaration.generic
                     || declaration.method_signatures.len() != declaration.methods.len()
                     || !unresolved_embedded_fields.is_empty()
