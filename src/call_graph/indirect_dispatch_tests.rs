@@ -1,226 +1,272 @@
-//! Level 2 (dispatch tables): which callees are read as a C table, and where the search for
-//! its initializer ends (#1174).
+//! Level 2 dispatch-table targets are checked at each source call span.
 
 use super::*;
 use crate::languages::Language;
 
-/// The functions Level 2 and the other indirect levels name for calls inside `run`.
-fn run_targets(lang: Language, path: &str, src: &str) -> Vec<String> {
-    let mut files = BTreeMap::new();
-    files.insert(
-        path.to_string(),
-        ParsedFile::parse(path, src, lang).unwrap(),
-    );
-    let cg = CallGraph::build(&files);
-    let mut out: Vec<String> = cg
-        .calls
-        .iter()
-        .filter(|(id, _)| id.name == "run")
-        .flat_map(|(_, sites)| sites.iter())
-        .filter(|s| s.origin == CallSiteOrigin::IndirectResolution)
-        .map(|s| s.callee_name.clone())
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
 const PREAMBLE: &str = "typedef void (*fn_t)(int);\n\
 void h1(int x) {}\nvoid h2(int x) {}\nvoid helper(void) {}\n";
+const BOTH: &[&str] = &["h1", "h2"];
+const ONE: &[&str] = &["h1"];
+const TWO: &[&str] = &["h2"];
+const NONE: &[&str] = &[];
 
-fn c_targets(body: &str) -> Vec<String> {
-    run_targets(Language::C, "a.c", &format!("{PREAMBLE}{body}"))
+fn check(lang: Language, source: &str, expected: &[(&str, &[&str])]) -> Vec<String> {
+    let path = match lang {
+        Language::C => "a.c",
+        Language::Cpp => "a.cc",
+        Language::Go => "a.go",
+        Language::Python => "a.py",
+        _ => "a.ts",
+    };
+    let files = BTreeMap::from([(
+        path.to_owned(),
+        ParsedFile::parse(path, source, lang).unwrap(),
+    )]);
+    let graph = CallGraph::build(&files);
+    let mut cursor = 0;
+    let mut wrong = Vec::new();
+    for &(call, want) in expected {
+        let start = cursor + source[cursor..].find(call).expect(call);
+        cursor = start + call.len();
+        let sites = graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.start_byte == start && site.end_byte == cursor);
+        let mut saw_source = false;
+        let mut got = BTreeSet::new();
+        for site in sites {
+            match site.origin {
+                CallSiteOrigin::Source => saw_source = true,
+                CallSiteOrigin::IndirectResolution => {
+                    got.insert(site.callee_name.as_str());
+                }
+                _ => {}
+            }
+        }
+        if !saw_source || got.iter().copied().collect::<Vec<_>>() != want {
+            wrong.push(format!(
+                "{call} at {start}, source={saw_source}, want {want:?}, got {got:?}"
+            ));
+        }
+    }
+    wrong
 }
 
-/// Every row that does not give `want`, so that one run names them all.
-fn assert_rows(rows: &[(&str, &str)], want: &[&str]) {
-    let wrong: Vec<_> = rows
-        .iter()
-        .map(|(row, body)| (*row, c_targets(body)))
-        .filter(|(_, got)| got != want)
-        .collect();
-    assert!(wrong.is_empty(), "want {want:?}: {wrong:#?}");
-}
+type Row = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static [&'static str])],
+);
 
-#[test]
-fn level2_reads_every_table_form_that_holds_an_initializer() {
-    let rows = [
-        (
-            "many lines, comments and an address",
-            "static fn_t t[] = {\n    h1, /* one */\n    &h2, // two\n};\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "brace on the next line",
-            "static fn_t t[] =\n{\n    h1, h2,\n};\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "designated entries",
-            "static const fn_t t[2] = {\n    [0] = h1,\n    [1] = h2,\n};\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "function pointer array declarator called through the pointer",
-            "void (*t[])(int) = { h1, h2 };\nvoid run(int i) {\n    (*t[i])(1);\n}\n",
-        ),
-        (
-            "the element in parentheses",
-            "static fn_t t[] = { h1, h2 };\nvoid run(int i) {\n    (t[i])(1);\n}\n",
-        ),
-        (
-            "const pointers, a sized array and an attribute",
-            "void (*const t[sizeof(int[2])])(int) __attribute__((unused)) = { h1, h2 };\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "rows of a struct array",
-            "struct row { const char *n; fn_t proc[1]; };\nstatic struct row t[] = {\n    {\"a[0] = {\", {h1}},\n    {\"b\", {h2}},\n};\nvoid run(int i) {\n    t[i].proc[0](1);\n}\n",
-        ),
-        (
-            "preprocessor lines inside the table",
-            "static fn_t t[] = {\n#ifdef ONE\n    h1,\n#endif\n    h2,\n};\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "table in another function of the file",
-            "void setup(void) {\n    static fn_t t[] = { h1, h2 };\n}\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "compound literal stored in a member",
-            "struct s { fn_t *ops; };\nvoid run(struct s *p, int i) {\n    p->ops = (fn_t[]){ h1, h2 };\n    p->ops[i](1);\n}\n",
-        ),
-        (
-            "compound literal stored in a pointer",
-            "void run(int i) {\n    fn_t *t = (fn_t[]){ h1, h2 };\n    t[i](1);\n}\n",
-        ),
-    ];
-    assert_rows(&rows, &["h1", "h2"]);
-}
-
-#[test]
-fn level2_reads_cpp_static_member_and_new_tables() {
-    let src = format!(
-        "{PREAMBLE}struct C {{ static fn_t t[]; void go(int i); }};\nfn_t C::t[] = {{ h1, h2 }};\n\
-         void run(int i) {{\n    t[i](1);\n    C::t[i](1);\n}}\n"
-    );
-    assert_eq!(run_targets(Language::Cpp, "a.cc", &src), ["h1", "h2"]);
-
-    let src = format!(
-        "{PREAMBLE}void run(int i) {{\n    fn_t *t = new fn_t[2]{{ h1, h2 }};\n    t[i](1);\n}}\n"
-    );
-    assert_eq!(run_targets(Language::Cpp, "a.cc", &src), ["h1", "h2"]);
+fn check_rows(lang: Language, rows: &[Row]) {
+    let mut wrong = Vec::new();
+    for &(row, body, expected) in rows {
+        let source = format!("{PREAMBLE}{body}");
+        wrong.extend(
+            check(lang, &source, expected)
+                .into_iter()
+                .map(|s| format!("{row}: {s}")),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
-fn level2_opens_nothing_without_an_initializer_of_that_name() {
-    let rows = [
-        (
-            "the call line itself",
-            "void run(fn_t *cleanups, int i) {\n    int pending[4];\n    pending[i] = cleanups[i]();\n    if (pending[i]) {\n        helper();\n    }\n}\n",
-        ),
-        (
-            "declared and not initialised, assigned later",
-            "void run(int i) {\n    fn_t t[2];\n    t[0] = h1;\n    helper();\n    t[i](1);\n}\n",
-        ),
-        (
-            "a comparison",
-            "void run(fn_t *t, int i) {\n    if (t[i] == h1) {\n        helper();\n    }\n    t[i](1);\n}\n",
-        ),
-        (
-            "a longer name that holds the table's name",
-            "static fn_t my_t[] = { h1 };\nstatic fn_t t2[] = { h2 };\nvoid run(fn_t *t, int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "a member of the same name",
-            "struct s { fn_t *t; };\nvoid setup(struct s *p) {\n    p->t = (fn_t[]){ h1 };\n}\nvoid run(fn_t *t, int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "a string that looks like a table",
-            "void run(fn_t *t, int i) {\n    puts(\"t[] = { h1\");\n    helper();\n    t[i](1);\n}\n",
-        ),
-        (
-            "a comment that looks like a table",
-            "/* fn_t t[] = { h1 }; */\n// t[] = { h2 };\nvoid run(fn_t *t, int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "a bracket inside a string in the callee",
-            "void run(int i) {\n    pick(\"t[0] = {\")(1);\n    helper();\n}\n",
-        ),
-        (
-            "an element given a call's result",
-            "void run(fn_t *t, int i) {\n    t[0] = make(h1);\n    helper();\n    t[i](1);\n}\n",
-        ),
-        (
-            "an element given a call on a compound literal, in parentheses",
-            "void run(fn_t *t, int i) {\n    t[0] = (pick((struct arg){ h1 }));\n    t[i](1);\n}\n",
-        ),
-        (
-            "braces that do not balance, an opening brace in each #if arm",
-            "void run(int i) {\n    t[i](1);\n}\nstatic struct row t[] = {\n#ifdef FAST\n    { h1, {\n#else\n    { h2, {\n#endif\n    0 } },\n};\n",
-        ),
-    ];
-    assert_rows(&rows, &[]);
+fn level2_c_table_values() {
+    check_rows(Language::C, &[
+        ("multiline braces, comments and address",
+         "static fn_t t[] =\n{\n h1, /* one */\n &h2, // two\n};\nvoid run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("designated indices",
+         "static const fn_t t[2] = { [0] = h1, [1] = h2 }; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("function-pointer declarator and callee wrappers",
+         "void (*t[])(int) = { h1, h2 }; void run(int i) { (*t[i])(1); (t[i])(1); }",
+         &[("(*t[i])(1)", BOTH), ("(t[i])(1)", BOTH)]),
+        ("space in the declarator",
+         "void ( *t[])(int) = { h1, h2 }; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("comment in the declarator",
+         "void (/* cb */ *t[])(int) = { h1, h2 }; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("const pointers, an array bound and an attribute",
+         "void (*const t[sizeof(int[2])])(int) __attribute__((unused)) = { h1, h2 }; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("nested rows",
+         "struct row { const char *n; fn_t proc[1]; }; static struct row t[] = {{\"a[0] = {\", {h1}}, {\"b\", {h2}}}; void run(int i) { t[i].proc[0](1); }",
+         &[("t[i].proc[0](1)", BOTH)]),
+        ("only the selected designator, including field after subscript",
+         "struct row { fn_t other, cb; }; struct row t[] = {{.other=h2, .cb=h1}, {.other=h2}}; void run(int i) { t[i].cb(1); t[i].other(1); }",
+         &[("t[i].cb(1)", ONE), ("t[i].other(1)", TWO)]),
+        ("literal braces and another declarator",
+         "struct { char c; fn_t f; } t[] = {{'{', h1}}, u[] = {{'}', h2}}; void run(int i) { t[i].f(1); u[i].f(1); }",
+         &[("t[i].f(1)", ONE), ("u[i].f(1)", TWO)]),
+        ("brace in a comment and code after the initializer",
+         "void run(int i) { fn_t t[] = { /* } */ h1 }; helper(); h2(1); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("wrapped compound literal and cast",
+         "void run(int i) { fn_t *t = ((fn_t[]){ (fn_t)h1, &h2 }); t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("pointer to an array compound literal",
+         "void run(int i) { fn_t (*const t)[2] = &(fn_t[2]){h1, h2}; (*t)[i](1); }",
+         &[("(*t)[i](1)", BOTH)]),
+        ("second subscript",
+         "fn_t t[][2] = {{ h1, h2 }}; void run(int i, int j) { t[i][j](1); }",
+         &[("t[i][j](1)", BOTH)]),
+    ]);
 }
 
 #[test]
-fn level2_search_ends_where_the_initializer_ends() {
-    let rows = [
-        (
-            "a brace in a string",
-            "static const struct { const char *n; fn_t f; } t[] = {\n    {\"{\", h1},\n};\nvoid run(int i) {\n    t[i](1);\n    helper();\n}\n",
-        ),
-        (
-            "a brace in a comment",
-            "static fn_t t[] = {\n    /* } */\n    h1,\n    // {\n};\nvoid run(int i) {\n    t[i](1);\n    helper();\n}\n",
-        ),
-        (
-            "a brace in a character literal",
-            "static const struct { char c; fn_t f; } t[] = {\n    {'{', h1},\n};\nvoid run(int i) {\n    t[i](1);\n    helper();\n}\n",
-        ),
-        (
-            "a second initializer of another name on the line",
-            "static fn_t t[] = { h1 }, u[] = { h2 };\nvoid run(int i) {\n    t[i](1);\n}\n",
-        ),
-        (
-            "code after the closing brace on the same line",
-            "void run(int i) {\n    fn_t t[] = { h1 }; helper(); h2(1);\n    t[i](1);\n}\n",
-        ),
-    ];
-    assert_rows(&rows, &["h1"]);
+fn level2_binds_the_visible_declaration() {
+    check_rows(Language::C, &[
+        ("parameter shadows global",
+         "fn_t t[] = {h1}; void run(fn_t *t, int i) { (t[i])(1); }",
+         &[("(t[i])(1)", NONE)]),
+        ("before, during and after a block shadow on the same line",
+         "fn_t t[] = {h1}; void run(int i) { t[i](1); { fn_t t[1]; t[i](1); } t[i](1); }",
+         &[("t[i](1)", ONE), ("t[i](1)", NONE), ("t[i](1)", ONE)]),
+        ("a later declarator is invisible to the earlier initializer",
+         "fn_t t[] = {h1}; void run(int i) { int x = (t[i](1), 0), *t = &x; (void)t; }",
+         &[("t[i](1)", ONE)]),
+        ("for initializer shadows the global",
+         "fn_t t[] = {h1}; void run(int i) { for (fn_t t[] = {h2}; i; --i) t[0](1); t[0](1); }",
+         &[("t[0](1)", TWO), ("t[0](1)", ONE)]),
+        ("table in another function and a later global",
+         "void setup(void) { static fn_t t[] = {h1}; } void run(fn_t *t, int i) { t[i](1); } fn_t t[] = {h2};",
+         &[("t[i](1)", NONE)]),
+        ("unrelated struct with a bracket on its initializer line",
+         "struct holder { int x; fn_t f; }; void make(int a[]) { struct holder t = { a[0], h1 }; } void run(fn_t *t, int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("receiver member assignment",
+         "struct s { fn_t *ops; }; void run(struct s *p, int i) { p->ops = (fn_t[]){h1,h2}; p->ops[i](1); }",
+         &[("p->ops[i](1)", NONE)]),
+        ("other spellings and member with the same name",
+         "fn_t my_t[] = {h1}, t2[] = {h2}; struct s {fn_t *t;}; void setup(struct s *p) { p->t = (fn_t[]){h1}; } void run(fn_t *t, int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("element writes and comparison",
+         "void run(int i) { fn_t t[2]; t[0] = h1; if (t[i] == h1) helper(); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("pointer table replaced after its initializer",
+         "void run(int i) { fn_t *t = (fn_t[]){h1}; t = (fn_t[]){h2}; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("assignment after declaration",
+         "void run(int i) { fn_t *t; t = (fn_t[]){h1}; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("typedef pointer to array parsed as an assignment expression",
+         "void run(int i) { fn_t (*t)[2] = &(fn_t[2]){h1, h2}; (*t)[i](1); }",
+         &[("(*t)[i](1)", NONE)]),
+    ]);
+}
+
+#[test]
+fn level2_ignores_non_values_and_opaque_source() {
+    check_rows(Language::C, &[
+        ("call line itself",
+         "void run(fn_t *cleanups, int i) { int pending[4]; pending[i] = (cleanups[i](1), 1); if (pending[i]) helper(); }",
+         &[("cleanups[i](1)", NONE)]),
+        ("initializer is a call result and contains no direct function value",
+         "fn_t choose(fn_t cb) { return h2; } void run(int i) { fn_t t[] = {choose(h1), h2}; (t[i])(1); }",
+         &[("(t[i])(1)", TWO)]),
+        ("conditional and comma operator",
+         "void run(int i) { fn_t t[] = {i ? h1 : h2, (helper(), h1)}; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("same-spelled pointer is a variable",
+         "void run(int i) { fn_t h1 = h2; fn_t t[] = {h1}; t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("directive replacement text, comment and string",
+         "#define MSG \"t[] = { h1 }\"\n#define COMMENT 1 // t[] = { h2 }\n#define DECL fn_t t[] = { h1 }\n/* fn_t t[] = {h1}; */\nvoid run(fn_t *t, int i) { (void)\"t[] = {h2}\"; (t[i])(1); }",
+         &[("(t[i])(1)", NONE)]),
+        ("inactive table",
+         "void run(fn_t *t, int i) {\n#if 0\n t = (fn_t[]){h1};\n { fn_t t[] = {h2}; t[i](1); }\n#endif\n (t[i])(1);\n}",
+         &[("t[i](1)", NONE), ("(t[i])(1)", NONE)]),
+        ("preprocessor inside initializer recovers with a parse error",
+         "static fn_t t[] = {\n#ifdef ONE\n h1,\n#endif\n h2,\n};\nvoid run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("branch-dependent braces recover with a parse error",
+         "struct row { fn_t cb[1]; }; struct row t[] = {\n#ifdef FAST\n { {h1,\n#else\n { {h2,\n#endif\n } },\n};\nvoid run(int i) { (t[i].cb[0])(1); }",
+         &[("(t[i].cb[0])(1)", NONE)]),
+        ("bracket in an argument to a function returning a function pointer",
+         "fn_t pick(const char *s) { return h2; } void run(void) { pick(\"t[0] = {\")(1); }",
+         &[("pick(\"t[0] = {\")(1)", NONE)]),
+        ("non-value argument to call on a compound literal",
+         "struct arg {fn_t cb;}; fn_t pick(struct arg a) {return a.cb;} void run(fn_t *t, int i) { t[0] = pick((struct arg){h1}); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+    ]);
+}
+
+#[test]
+fn level2_cpp_tables_and_class_scope() {
+    check_rows(Language::Cpp, &[
+        ("qualified alone",
+         "struct C { static fn_t t[]; }; fn_t C::t[] = {h1,h2}; void run(int i) { C :: t[i](1); }",
+         &[("C :: t[i](1)", BOTH)]),
+        ("class selected before a same-spelled global, with parameter shadowing",
+         "fn_t t[] = {h2}; struct C { static fn_t t[]; void run(int); void shadow(fn_t*, int); void in(int i) { t[i](1); } }; fn_t C::t[] = {h1}; void C::run(int i) { t[i](1); } void C::shadow(fn_t *t, int i) { t[i](1); }",
+         &[("t[i](1)", ONE), ("t[i](1)", ONE), ("t[i](1)", NONE)]),
+        ("static table defined in the class",
+         "struct C { inline static fn_t t[] = {h1}; void run(int i) { t[i](1); } }; void run(int i) { C::t[i](1); }",
+         &[("t[i](1)", ONE), ("C::t[i](1)", ONE)]),
+        ("another class",
+         "struct Other { static fn_t t[]; }; fn_t Other::t[] = {h1}; void run(fn_t *t, int i) { (t[i])(1); }",
+         &[("(t[i])(1)", NONE)]),
+        ("new and global new arrays",
+         "void run(int i) { fn_t *t = new fn_t[2]{h1,h2}; fn_t *u = (::new fn_t[1]{h2}); t[i](1); u[i](1); }",
+         &[("t[i](1)", BOTH), ("u[i](1)", TWO)]),
+        ("scalar new is a constructor call",
+         "struct Opts { fn_t cb; int n; }; struct Worker { Worker(Opts); void operator()(int); }; void run(Worker **t, int i) { t[0] = new Worker({h1, 3}); (*t[i])(1); Worker *u = new Worker({h2, 3}); u[0](1); }",
+         &[("(*t[i])(1)", NONE), ("u[0](1)", NONE)]),
+        ("lambda body and static cast",
+         "void run(int i) { fn_t t[] = {[](int x) { h1(x); }, static_cast<fn_t>(h2)}; t[i](1); }",
+         &[("t[i](1)", TWO)]),
+    ]);
 }
 
 #[test]
 fn level2_is_not_applied_outside_c_and_cpp() {
     let rows = [
-        (
-            Language::Python,
-            "a.py",
-            "def echo(m=None): return m\ndef color(): return 1\n\ndef run(gen):\n    i = cast(\"Callable[[], list]\", gen)()\n    echo(i)\n    color()\n",
-        ),
-        // A registry filled by decorators: no table literal to read.
-        (
-            Language::Python,
-            "a.py",
-            "def run(app):\n    @app.template_filter()\n    def my_reverse(s): return s[::-1]\n    assert app.filters[\"my_reverse\"] == my_reverse\n    assert app.filters[\"my_reverse\"](\"ab\") == \"ba\"\n    app.add_template_filter(my_reverse, \"r\")\n",
-        ),
-        // A dict literal called by key. No target today; a later rule may resolve it.
-        (
-            Language::Python,
-            "a.py",
-            "def color(c): return c\n\ndef run(a, v):\n    CONVERTED: dict[str, object] = {\n        \"color\": partial(color, command=\"c\"),\n    }\n    return CONVERTED[a](v)\n",
-        ),
-        // A literal array called by index. No target today; a later rule may resolve it.
-        (
-            Language::TypeScript,
-            "a.ts",
-            "function run() {\n    const fail = (): never => { throw new Error(); };\n    const f = [fail];\n    fail();\n    f[0]();\n}\n",
-        ),
-        (
-            Language::Go,
-            "a.go",
-            "package p\nfunc h1() {}\nfunc run(i int) {\n\tt := []func(){h1}\n\tt[i]()\n}\n",
-        ),
+        (Language::Python, "def echo(m=None): return m\ndef color(): return 1\ndef run(gen):\n    i = cast(\"Callable[[], list]\", gen)()\n    echo(i)\n    color()\n", "cast(\"Callable[[], list]\", gen)()"),
+        (Language::Python, "def run(app):\n    @app.template_filter()\n    def my_reverse(s): return s[::-1]\n    assert app.filters[\"my_reverse\"] == my_reverse\n    assert app.filters[\"my_reverse\"](\"ab\") == \"ba\"\n    app.add_template_filter(my_reverse, \"r\")\n", "app.filters[\"my_reverse\"](\"ab\")"),
+        (Language::Python, "def color(c): return c\ndef run(a, v):\n    CONVERTED: dict[str, object] = {\n        \"color\": partial(color, command=\"c\"),\n    }\n    return CONVERTED[a](v)\n", "CONVERTED[a](v)"),
+        (Language::TypeScript, "function run() {\n    const fail = (): never => { throw new Error(); };\n    const f = [fail];\n    fail();\n    f[0]();\n}\n", "f[0]()"),
+        (Language::Go, "package p\nfunc h1() {}\nfunc run(i int) {\n\tt := []func(){h1}\n\tt[i]()\n}\n", "t[i]()"),
     ];
     let wrong: Vec<_> = rows
         .iter()
-        .map(|(lang, path, src)| (*lang, run_targets(*lang, path, src)))
-        .filter(|(_, got)| !got.is_empty())
+        .flat_map(|(lang, src, site)| check(*lang, src, &[(site, NONE)]))
         .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn level2_indexes_one_long_line_with_many_calls() {
+    const CALL: &str = "t[i](1)";
+    const SITES: usize = 3_000;
+    let prefix = format!(
+        "{PREAMBLE}fn_t t[] = {{h1}}; void run(int i) {{ {}",
+        "(void)t[0];".repeat(8_000)
+    );
+    let source = format!("{prefix}{} }}", format!("{CALL};").repeat(SITES));
+    let files = BTreeMap::from([(
+        "a.c".to_owned(),
+        ParsedFile::parse("a.c", &source, Language::C).unwrap(),
+    )]);
+    let graph = CallGraph::build(&files);
+    let got: Vec<_> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| site.origin == CallSiteOrigin::IndirectResolution)
+        .map(|site| (site.start_byte, site.end_byte, site.callee_name.as_str()))
+        .collect();
+    let want: Vec<_> = (0..SITES)
+        .map(|i| {
+            let start = prefix.len() + i * (CALL.len() + 1);
+            (start, start + CALL.len(), "h1")
+        })
+        .collect();
+    assert_eq!(got.len(), SITES);
+    for (got, want) in got.into_iter().zip(want) {
+        assert_eq!(got, want);
+    }
 }

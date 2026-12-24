@@ -357,21 +357,30 @@ Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `sr
 
 ## Dispatch Tables (C and C++)
 
-A callee such as `t[i]` or `(*s->ops[i])` names no function. Level 2 of the indirect resolution
-(`src/call_graph/indirect.rs`, `src/ast/fptr_text.rs`) adds one call record for every known function
-named in the initializer of `t`, and each record resolves as a call by that name (#1174).
+Level 2 of indirect call resolution adds a call record for each known function value in a C or C++
+dispatch table's initializer (#1174). The index in `src/call_graph/c_dispatch_table.rs` walks the
+parsed file once and keys the result by the source call's byte span.
 
-- C and C++ only. No other language has a dispatch-table rule.
-- The text before the first `[`, without `(` and `*`, is a name or a member path (`t`, `p->ops`,
-  `C::t`), compared as a whole name.
-- Only a braced initializer of that name is read: `type t[..] = {..}`, `type (*t[])(..) = {..}`,
-  `t = (type[]){..}`, `new type[n]{..}`. The name, a `[` and the `=` share a line; the `{` may follow.
-  The read ends at the closing brace. Comments and literals are blanked first. An array that is
-  declared, or filled element by element, gives nothing.
-- The caller's own lines are read first, then the whole file. A table in another file is not found.
-- Known limits: a local table of the same name in another function of the file is read when the
-  caller holds none; every known function named anywhere in the initializer is a target, also one
-  named in another field of a row or inside a C++ lambda.
+- The callee reads a subscript, optionally through parentheses or dereference. Additional dimensions
+  keep the same base. Supported bases are a plain name and a simple qualified name such as `C::t`.
+  A call can also select a field from a subscripted row, as in `t[i].cb(x)` or `t[i].cb[j](x)`.
+- Lookup follows declaration order and scope, including block and `for` declarations and function
+  parameters. A parameter or a declaration without a supported initializer shadows any outer table.
+  Ordinary C++ member functions can use a same-file static table of their class by its plain name.
+- The index reads braced array declarations, array compound literals (including an address taken
+  for a pointer to an array), and braced C++ array allocations. It reads nested lists and values
+  selected by designators. A plain known function name, its address, or a cast of it contributes a
+  target. Expressions such as calls, lambdas and conditionals contribute none. A field selection uses
+  matching designators in designated rows. Positional rows still contribute their function values.
+- A callee or declaration with a parse error contributes nothing. Macro replacement text is opaque.
+  Conditional source depends on the grammar's tree, and a list recovered with errors contributes
+  nothing. The index skips a parsed `#if 0` arm. Grammar ambiguities can also leave valid declarations
+  unrecognized, such as `fn_t (*t)[2] = &(fn_t[2]){f}` in the C grammar.
+- The rule is same-file and declaration-based. Member paths such as `p->ops`, assignment-built and
+  element-filled tables, template and namespace lookup, inherited lookup and complex C++ scopes are
+  outside its proof. A directly visible write to a plain table binding can invalidate its initializer
+  evidence. Target sets describe initializers across all numeric slots. General mutation is outside
+  the rule's scope.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 
