@@ -1,6 +1,7 @@
 //! Declaration-backed routing for recovered Go receiver types.
 
 use super::owner_partition::{GoPartitionEvidence, GoPartitionSelection};
+use super::type_name::GoTypePackage;
 use crate::call_graph::CallGraph;
 use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
@@ -417,6 +418,11 @@ impl CallGraph {
         let Some((qualifier, _)) = recv_ty.rsplit_once('.') else {
             return false;
         };
+        match self.go_type_names().package_of(caller_file, qualifier) {
+            GoTypePackage::External => return true,
+            GoTypePackage::Package { .. } | GoTypePackage::Refused => return false,
+            GoTypePackage::Unread => {}
+        }
         let Some(import_path) = self
             .imports
             .get(caller_file)

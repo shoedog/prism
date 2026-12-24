@@ -193,6 +193,11 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
             fallback: false,
             why,
             snippet: None,
+            resolution_confidence: Some(if reasons.max_score >= 1.0 {
+                ResolutionConfidence::Exact
+            } else {
+                ResolutionConfidence::NameOnly
+            }),
         });
     }
 
@@ -222,6 +227,7 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
                     })
                     .collect(),
                 snippet: None,
+                resolution_confidence: Some(ResolutionConfidence::Exact),
             });
         }
         for module in &deps.external {
@@ -241,6 +247,7 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
                     module: module.clone(),
                 }],
                 snippet: None,
+                resolution_confidence: None,
             });
         }
         if !deps.external.is_empty() {
@@ -275,6 +282,7 @@ pub fn module_deps(s: &NavigationSession, file: &str) -> Evidence {
                     module: (*module).clone(),
                 }],
                 snippet: None,
+                resolution_confidence: None,
             });
         }
         if !modules.is_empty() {

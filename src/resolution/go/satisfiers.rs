@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod compute;
 #[cfg(test)]
 mod reference;
+mod supply;
 #[cfg(test)]
 mod tests;
 

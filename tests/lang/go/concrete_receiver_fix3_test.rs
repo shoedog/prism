@@ -135,18 +135,21 @@ fn same_scope_multi_name_short_declarations_reuse_the_receiver_binding() {
     }
 }
 
+/// `nestedShadow` and `ifInitializerShadow` declare another `x`, which has the type of its own
+/// right side. `differentType` assigns to the parameter (Go rejects the type): it keeps `*q.C`.
 #[test]
-fn ownerless_changed_type_and_nested_shadow_drop_at_terminal_owner_predicate() {
+fn a_shadowing_local_has_the_type_of_its_own_declaration() {
     let cg = fixture();
     for caller in ["differentType", "nestedShadow", "ifInitializerShadow"] {
         let call = site(&cg, caller);
         let outcome = cg.resolve_call_site_full(call);
-        assert!(call.receiver_local_type_shadowed, "{caller}: {call:?}");
-        assert!(call.receiver_owner_identity.is_none(), "{caller}: {call:?}");
-        assert_eq!(outcome.telemetry.go_concrete_receiver_direct, 0);
-        assert!(outcome.resolved.is_empty(), "{caller}: {outcome:?}");
-        assert_eq!(outcome.drop, Some(DropReason::ExternalReceiver));
-        assert!(!manifest_has_site(&cg, call));
+        assert!(!call.receiver_local_type_shadowed, "{caller}: {call:?}");
+        let owner = call.receiver_owner_identity.as_ref().expect(caller);
+        assert_eq!((&*owner.package_dir, &*owner.name), ("q", "C"), "{caller}");
+        let found = outcome.resolved.iter();
+        let found = found.map(|edge| (&*edge.target.file, edge.target.start_line));
+        assert_eq!(found.collect::<Vec<_>>(), [("q/types.go", 3)], "{caller}");
+        assert_eq!(manifest_route(&cg, call), "concrete_direct");
     }
 }
 
@@ -185,12 +188,14 @@ fn unrelated_sibling_scope_does_not_poison_a_function_literal_parameter() {
 }
 
 #[test]
-fn same_scope_reuse_only_revives_a_proven_concrete_direct_route() {
+fn a_reused_interface_parameter_keeps_its_interface() {
     let cg = fixture();
     let call = site_named(&cg, "interfaceReuse", "N");
     let outcome = cg.resolve_call_site_full(call);
-    assert!(call.receiver_local_type_shadowed, "{call:?}");
+    assert!(!call.receiver_local_type_shadowed, "{call:?}");
+    assert_eq!(call.receiver_type.as_deref(), Some("LocalI"), "{call:?}");
     assert_eq!(outcome.telemetry.go_concrete_receiver_direct, 0);
+    assert_eq!(outcome.resolved.len(), 1, "{outcome:?}");
     assert!(
         outcome
             .resolved

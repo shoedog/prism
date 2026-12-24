@@ -1,6 +1,7 @@
 //! Go parts of `ParsedFile`.
 
 pub(crate) mod boundary_cert;
+pub(crate) mod declared_local;
 pub(crate) mod import_specs;
 mod imports;
 pub(crate) mod qualifier_scope;

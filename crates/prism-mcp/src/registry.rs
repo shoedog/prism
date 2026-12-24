@@ -21,6 +21,8 @@ pub struct ToolContext<'a> {
     /// existing call sites (the live env default is `omit-default-path` since 2026-07-03; the
     /// wire default is decided only by `ConnectionSettings::from_env` in `settings.rs`).
     pub structured_content_mode: StructuredContentMode,
+    /// Bytes reserved against `view.max_view_bytes` for post-handler stale freshness prose.
+    pub(crate) view_text_reserve: usize,
 }
 
 impl<'a> ToolContext<'a> {
@@ -35,7 +37,13 @@ impl<'a> ToolContext<'a> {
             cap,
             concise_shape_mode,
             structured_content_mode,
+            view_text_reserve: 0,
         }
+    }
+
+    pub(crate) fn with_view_text_reserve(mut self, view_text_reserve: usize) -> Self {
+        self.view_text_reserve = view_text_reserve;
+        self
     }
 
     #[cfg(test)]
@@ -45,6 +53,7 @@ impl<'a> ToolContext<'a> {
             cap: crate::output::resolve_cap(),
             concise_shape_mode: ConciseShapeMode::default(),
             structured_content_mode: StructuredContentMode::default(),
+            view_text_reserve: 0,
         }
     }
 }

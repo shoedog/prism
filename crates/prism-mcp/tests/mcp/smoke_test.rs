@@ -76,15 +76,44 @@ fn prism_mcp_protocol_smoke() {
     let tools_call = response_with_id(&responses, 3);
     let result = &tools_call["result"];
     assert_eq!(result["isError"], false, "tools/call should succeed");
-    assert!(
-        result.get("structuredContent").is_none(),
-        "default path omits structuredContent under the live default (omit-default-path); \
-         content[0].text is the canonical carrier: {result}"
+    assert_eq!(
+        result["_meta"]["prism/content_text_format"], "agent_markdown",
+        "default nav tools/call renders agent_markdown"
     );
-    let evidence: Value = result["content"][0]["text"]
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("# Prism Evidence"),
+        "default content text must be agent_markdown: {result}"
+    );
+    let default_evidence = result
+        .get("structuredContent")
+        .cloned()
+        .expect("default agent_markdown view keeps canonical structuredContent");
+    let default_items = default_evidence["items"]
+        .as_array()
+        .expect("default structuredContent Evidence items");
+    let default_cross_file = default_items
+        .iter()
+        .find(|item| cross_file_function_item(item))
+        .expect("expected cross-file callee in structuredContent");
+    assert!(
+        !default_cross_file["why"].as_array().unwrap().is_empty(),
+        "default structuredContent preserves why reasons: {default_cross_file}"
+    );
+
+    let canonical_call = response_with_id(&responses, 5);
+    let canonical_result = &canonical_call["result"];
+    assert_eq!(canonical_result["isError"], false);
+    assert!(
+        canonical_result.get("structuredContent").is_none(),
+        "explicit canonical_json omits structuredContent under omit-default-path: {canonical_result}"
+    );
+    let evidence: Value = canonical_result["content"][0]["text"]
         .as_str()
         .map(|text| serde_json::from_str(text).expect("content text JSON"))
-        .expect("tools/call content text Evidence");
+        .expect("canonical_json tools/call content text Evidence");
     let items = evidence["items"].as_array().expect("Evidence items array");
     let cross_file = items
         .iter()
@@ -92,8 +121,9 @@ fn prism_mcp_protocol_smoke() {
         .expect("expected cross-file callee for file-qualified run seed");
     assert!(
         cross_file["symbol"]["Function"].get("start_byte").is_none()
-            && cross_file["symbol"]["Function"].get("ordinal").is_none(),
-        "default Concise items use the slim shape (no byte offsets/ordinal): {cross_file}"
+            && cross_file["symbol"]["Function"].get("ordinal").is_none()
+            && !cross_file["why"].as_array().unwrap().is_empty(),
+        "Concise canonical_json items use the slim shape while preserving why: {cross_file}"
     );
 
     let agent_tools_call = response_with_id(&responses, 4);
@@ -294,15 +324,15 @@ fn initialize_message() -> String {
 }
 
 fn eager_instructions() -> String {
-    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. Optional LLM views are opt-in: set format to agent_markdown or agent_json. Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
 }
 
 fn background_instructions() -> String {
-    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Optional LLM views are opt-in: set format to agent_markdown or agent_json. Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "The repository snapshot is loaded by a background build started at server startup or by the first tool call after an idle unload; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
 }
 
 fn lazy_instructions() -> String {
-    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Optional LLM views are opt-in: set format to agent_markdown or agent_json. Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
+    "The repository snapshot is loaded by a background build started by the first tool call; until it completes, tool calls return an `index warming` result — retry shortly. Freshness warnings compare the working tree against the most recently completed build or refresh snapshot. Navigation tools default to format=agent_markdown (set format to canonical_json for raw Evidence JSON or agent_json for structured view JSON). Agent views change only content text and view metadata; structuredContent remains canonical Evidence. agent_json includes normalized locations, canonical symbol_ref handles, deterministic reasons, group summaries, and parser-valid next_queries.".to_string()
 }
 
 fn lifecycle_messages() -> String {
@@ -312,6 +342,7 @@ fn lifecycle_messages() -> String {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"}}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"agent_json","profile":"dependencies"}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nav_callees","arguments":{"seed":{"kind":"symbol","name":"run","file":"main.py"},"format":"canonical_json"}}}"#,
     ]
     .join("\n")
         + "\n"
