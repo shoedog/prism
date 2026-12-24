@@ -948,7 +948,7 @@ impl GoTypeProvider {
     ) {
         let generic = Self::has_generic_syntax(declaration_node)
             || Self::interface_type_has_type_set(type_node, parsed);
-        let (methods, embedded) = Self::extract_interface_methods(
+        let (methods, embedded, alias_array_methods) = Self::extract_interface_methods(
             type_node,
             parsed,
             path,
@@ -978,6 +978,7 @@ impl GoTypeProvider {
                         })
                         .collect(),
                     embedded_types: embedded.iter().cloned().collect(),
+                    alias_array_methods,
                     generic,
                     dispatchable: !generic && methods.values().all(Result::is_ok),
                 });
@@ -1374,9 +1375,14 @@ impl GoTypeProvider {
         path: &str,
         signature_imports: &FileSignatureImports<'_>,
         alias_resolver: &type_alias::GoAliasResolver,
-    ) -> (BTreeMap<String, Result<String, GoDispatchGap>>, Vec<String>) {
+    ) -> (
+        BTreeMap<String, Result<String, GoDispatchGap>>,
+        Vec<String>,
+        BTreeSet<String>,
+    ) {
         let mut methods = BTreeMap::new();
         let mut embedded = Vec::new();
+        let mut alias_array_methods = BTreeSet::new();
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -1386,12 +1392,12 @@ impl GoTypeProvider {
                 path,
                 signature_imports,
                 alias_resolver,
-                &mut methods,
+                (&mut methods, &mut alias_array_methods),
                 &mut embedded,
             );
         }
 
-        (methods, embedded)
+        (methods, embedded, alias_array_methods)
     }
 
     fn walk_interface_body(
@@ -1400,7 +1406,10 @@ impl GoTypeProvider {
         path: &str,
         signature_imports: &FileSignatureImports<'_>,
         alias_resolver: &type_alias::GoAliasResolver,
-        methods: &mut BTreeMap<String, Result<String, GoDispatchGap>>,
+        (methods, alias_array_methods): (
+            &mut BTreeMap<String, Result<String, GoDispatchGap>>,
+            &mut BTreeSet<String>,
+        ),
         embedded: &mut Vec<String>,
     ) {
         match node.kind() {
@@ -1413,13 +1422,16 @@ impl GoTypeProvider {
                     }
                 }
                 if !name.is_empty() {
-                    let sig = Self::extract_method_signature(
+                    let (sig, alias_array_length) = Self::extract_method_signature(
                         node,
                         parsed,
                         path,
                         signature_imports,
                         alias_resolver,
                     );
+                    if alias_array_length {
+                        alias_array_methods.insert(name.clone());
+                    }
                     methods.insert(name, sig);
                 }
             }
@@ -1438,7 +1450,7 @@ impl GoTypeProvider {
                         path,
                         signature_imports,
                         alias_resolver,
-                        methods,
+                        (methods, alias_array_methods),
                         embedded,
                     );
                 }
@@ -1453,15 +1465,16 @@ impl GoTypeProvider {
         path: &str,
         signature_imports: &FileSignatureImports<'_>,
         alias_resolver: &type_alias::GoAliasResolver,
-    ) -> Result<String, GoDispatchGap> {
-        Self::canon_sig(
+    ) -> (Result<String, GoDispatchGap>, bool) {
+        let sig = Self::canon_sig(
             node.child_by_field_name("parameters").as_ref(),
             node.child_by_field_name("result").as_ref(),
             parsed,
             path,
             signature_imports,
             alias_resolver,
-        )
+        );
+        (sig, alias_resolver.take_alias_array_length())
     }
 
     /// Canonical type string, recursive. Qualified leaves use their resolved import path so
@@ -1748,8 +1761,8 @@ impl GoTypeProvider {
             None => return,
         };
 
-        let sig =
-            Self::extract_func_signature(node, parsed, path, signature_imports, alias_resolver);
+        let (sig, alias_array_length) =
+            Self::extract_method_signature(node, parsed, path, signature_imports, alias_resolver);
         let generic = Self::signature_has_generic_syntax(node);
         let start_line = node.start_position().row + 1;
         let end_line = node.end_position().row + 1;
@@ -1768,6 +1781,7 @@ impl GoTypeProvider {
                     defining_file: path.to_string(),
                     method_name: name.clone(),
                     signature: sig.clone().ok(),
+                    alias_array_length,
                     generic,
                     is_pointer_receiver: is_pointer,
                     function_id: FunctionId {
@@ -1845,24 +1859,6 @@ impl GoTypeProvider {
             }
         }
         None
-    }
-
-    /// Extract function signature (parameters + return) for interface matching.
-    fn extract_func_signature(
-        node: &tree_sitter::Node,
-        parsed: &ParsedFile,
-        path: &str,
-        signature_imports: &FileSignatureImports<'_>,
-        alias_resolver: &type_alias::GoAliasResolver,
-    ) -> Result<String, GoDispatchGap> {
-        Self::canon_sig(
-            node.child_by_field_name("parameters").as_ref(),
-            node.child_by_field_name("result").as_ref(),
-            parsed,
-            path,
-            signature_imports,
-            alias_resolver,
-        )
     }
 
     // -----------------------------------------------------------------------

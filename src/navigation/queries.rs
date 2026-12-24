@@ -649,7 +649,8 @@ fn interface_dispatch_manifest_inner(
                     ..
                 } => {
                     dispatch_route = "embedded_interface_dispatch";
-                    visibility_interface = Some((Some(owner.clone()), interface_name.clone()));
+                    visibility_interface =
+                        Some((Some(owner.clone()), interface_name.clone(), false));
                     impls = cg
                         .interface_impls
                         .get(&(interface_name.clone(), site.callee_name.clone()))
@@ -669,7 +670,8 @@ fn interface_dispatch_manifest_inner(
                     interface_name,
                 } => {
                     dispatch_route = "interface_dispatch";
-                    visibility_interface = Some((Some(owner.clone()), interface_name.clone()));
+                    visibility_interface =
+                        Some((Some(owner.clone()), interface_name.clone(), true));
                     impls = cg
                         .interface_impls
                         .get(&(interface_name.clone(), site.callee_name.clone()))
@@ -713,8 +715,11 @@ fn interface_dispatch_manifest_inner(
                         .cloned();
                     if let Some(interface_name) = s4_route.value {
                         dispatch_route = "embedded_interface_dispatch";
-                        visibility_interface =
-                            Some((site.receiver_owner_identity.clone(), interface_name.clone()));
+                        visibility_interface = Some((
+                            site.receiver_owner_identity.clone(),
+                            interface_name.clone(),
+                            false,
+                        ));
                         impls = cg
                             .interface_impls
                             .get(&(interface_name, site.callee_name.clone()))
@@ -732,7 +737,7 @@ fn interface_dispatch_manifest_inner(
                             .map(Vec::as_slice)
                             .unwrap_or(&[]);
                         visibility_interface =
-                            Some((site.receiver_owner_identity.clone(), interface_name));
+                            Some((site.receiver_owner_identity.clone(), interface_name, true));
                     } else {
                         let owner = site.receiver_owner_identity.as_ref().expect(
                             "terminal Go receiver predicate admitted an owner-bearing site",
@@ -773,21 +778,26 @@ fn interface_dispatch_manifest_inner(
                     site.arg_spread,
                     &cg.method_arity,
                 );
-                let kept = if let Some((owner, interface_name)) = visibility_interface.as_ref() {
+                let kept = if let Some((owner, interface_name, include_promoted)) =
+                    visibility_interface.as_ref()
+                {
                     cg.go_visible_s4_implementers(
                         recv_ty,
                         owner.as_ref(),
                         interface_name,
                         &site.callee_name,
                         &site.caller.file,
-                        kept,
+                        *include_promoted,
                     )
                     .value
                     .unwrap_or_default()
                 } else {
                     kept
                 };
-                cg.go_admitted_implementers(site, kept)
+                let asserted = visibility_interface
+                    .as_ref()
+                    .and_then(|(owner, _, promoted)| promoted.then_some(owner.as_ref()).flatten());
+                cg.go_admitted_implementers(site, asserted, kept)
             };
             if let Some(current_outcome) = p16_current_outcome
                 .as_ref()
@@ -903,11 +913,8 @@ fn interface_dispatch_manifest_inner(
                 })
                 .collect();
             let implementers: Vec<String> = implementers.into_iter().collect();
-            // #14 slice 1: preserve the legacy owner-name wire field above, and add
-            // enough target evidence for the oracle to distinguish same-named Go
-            // implementers across packages, clauses, and build-tagged files. This
-            // intentionally dedupes only identical full target tuples: two methods
-            // named Impl in different build-tag files are distinct Exact-edge targets.
+            // The manifest and the dispatch oracle identify the method body, so a
+            // promoted target carries the name of the type that declares that body.
             let implementer_identities = interface_manifest_target_identity_values(
                 &interface_manifest_target_identities(cg, kept.iter().copied()),
             );

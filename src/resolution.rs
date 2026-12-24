@@ -1355,7 +1355,7 @@ impl CallGraph {
         interface_name: &str,
         method_name: &str,
         caller_file: &str,
-        _candidates: Vec<&'a FunctionId>,
+        include_promoted: bool,
     ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
         self.go_visible_s4_implementers_with_memo(
             recv_ty,
@@ -1363,30 +1363,8 @@ impl CallGraph {
             interface_name,
             method_name,
             caller_file,
-            None,
+            (include_promoted, None),
         )
-    }
-
-    fn go_visible_s4_implementers_with_memo<'a>(
-        &'a self,
-        recv_ty: &str,
-        proven_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        method_name: &str,
-        caller_file: &str,
-        memo: Option<&GoSatisfierMemo<'a>>,
-    ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
-        let Some(receiver_owner) = self.go_receiver_owner(recv_ty, caller_file, proven_owner)
-        else {
-            return go::owner_partition::GoPartitionSelection::default();
-        };
-        let interface_owner = GoOwnerIdentity {
-            package_dir: receiver_owner.package_dir,
-            package_clause: receiver_owner.package_clause,
-            name: interface_name.to_string(),
-        };
-        self.go_caller_scoped_satisfiers(&interface_owner, method_name, caller_file, false, memo)
-            .selection
     }
 
     pub(crate) fn go_proven_interface_consult<'a>(
@@ -1492,7 +1470,7 @@ impl CallGraph {
         interface_name: &str,
         site: &CallSite,
         memo: Option<&GoSatisfierMemo<'a>>,
-        mut evidence: go::owner_partition::GoPartitionEvidence,
+        (include_promoted, mut evidence): (bool, go::owner_partition::GoPartitionEvidence),
     ) -> ResolutionOutcome<'a> {
         let method_name = site.callee_name.as_str();
         let visible = self.go_visible_s4_implementers_with_memo(
@@ -1501,7 +1479,7 @@ impl CallGraph {
             interface_name,
             method_name,
             &site.caller.file,
-            memo,
+            (include_promoted, memo),
         );
         evidence.merge(visible.evidence);
         if evidence.uncertain || evidence.conflict {
@@ -1510,7 +1488,8 @@ impl CallGraph {
                 ResolutionTelemetry::with_go_owner_partition(evidence, 1),
             );
         }
-        let kept = self.go_admitted_implementers(site, visible.value.unwrap_or_default());
+        let asserted = include_promoted.then_some(receiver_owner);
+        let kept = self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default());
         if kept.is_empty() {
             ResolutionOutcome::dropped_with_telemetry(
                 DropReason::ExternalReceiver,
@@ -2392,7 +2371,7 @@ impl CallGraph {
                                     interface_name,
                                     site,
                                     memo,
-                                    *evidence,
+                                    (false, *evidence),
                                 );
                             }
                             GoConcreteReceiverRoute::FuncValueField { owner } => {
@@ -2422,7 +2401,7 @@ impl CallGraph {
                                     interface_name,
                                     site,
                                     memo,
-                                    go::owner_partition::GoPartitionEvidence::default(),
+                                    (true, go::owner_partition::GoPartitionEvidence::default()),
                                 );
                             }
                             GoConcreteReceiverRoute::R2OnDemandNameCollisionBail => {
@@ -2548,45 +2527,14 @@ impl CallGraph {
                                     );
                                 }
                                 if interface_presence.value == Some(true) {
-                                    let visible = self.go_visible_s4_implementers_with_memo(
+                                    return self.go_interface_dispatch_outcome(
                                         recv_ty,
-                                        Some(interface_owner),
+                                        interface_owner,
                                         &interface_owner.name,
-                                        name,
-                                        &site.caller.file,
-                                        memo,
-                                    );
-                                    let mut evidence = interface_presence.evidence;
-                                    evidence.merge(visible.evidence);
-                                    if evidence.uncertain || evidence.conflict {
-                                        return ResolutionOutcome::dropped_with_telemetry(
-                                            DropReason::ExternalReceiver,
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence, 1,
-                                            ),
-                                        );
-                                    }
-                                    let kept = self.go_admitted_implementers(
                                         site,
-                                        visible.value.unwrap_or_default(),
+                                        memo,
+                                        (true, interface_presence.evidence),
                                     );
-                                    return if kept.is_empty() {
-                                        ResolutionOutcome::dropped_with_telemetry(
-                                            DropReason::ExternalReceiver,
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence, 0,
-                                            ),
-                                        )
-                                    } else {
-                                        let affected_edges = kept.len();
-                                        ResolutionOutcome::hit_with_telemetry(
-                                            exact(kept, ResolutionKind::InterfaceDispatch),
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence,
-                                                affected_edges,
-                                            ),
-                                        )
-                                    };
                                 }
                             }
                         }
@@ -2777,7 +2725,7 @@ impl CallGraph {
                                         &iface_name,
                                         name,
                                         &site.caller.file,
-                                        memo,
+                                        (false, memo),
                                     );
                                     route_telemetry.merge(visible.evidence);
                                     if route_telemetry.uncertain || route_telemetry.conflict {
@@ -2791,6 +2739,7 @@ impl CallGraph {
                                     }
                                     let kept = self.go_admitted_implementers(
                                         site,
+                                        None,
                                         visible.value.unwrap_or_default(),
                                     );
                                     return if kept.is_empty() {

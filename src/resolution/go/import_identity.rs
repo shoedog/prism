@@ -590,6 +590,9 @@ mod type_name_tests;
 #[path = "asserted_operand_tests.rs"]
 mod asserted_operand_tests;
 #[cfg(test)]
+#[path = "embedded_implementer_tests.rs"]
+mod embedded_implementer_tests;
+#[cfg(test)]
 #[path = "interface_dispatch_tests.rs"]
 mod interface_dispatch_tests;
 #[cfg(test)]

@@ -1,4 +1,6 @@
-use super::{ComparisonKey, GoPromotedEmbeddedField, GoPromotedProfileSnapshot, RawProfile};
+use super::{
+    ComparisonKey, GoPromotedEmbeddedField, GoPromotedProfileSnapshot, RawProfile, RawProfileKind,
+};
 use crate::resolution::go::owner_partition::{GoInterfaceDeclarations, GoStructDeclarations};
 use crate::resolution::GoOwnerIdentity;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,13 +55,17 @@ pub(super) fn extend(
                     own_method_shapes: BTreeSet::new(),
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison,
+                alias_array_methods: declaration.alias_array_methods.clone(),
                 unresolved: declaration.generic
                     || declaration.method_signatures.len() != declaration.methods.len()
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
+                unread_selectors: BTreeSet::new(),
+                kind: RawProfileKind::Interface,
             });
         }
     }

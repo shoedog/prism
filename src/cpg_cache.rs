@@ -403,7 +403,9 @@ mod stream;
 /// - v234: comment trivia occupies no argument or parameter position (#1181); call and flow edges change.
 /// - v236: a dispatch table is read in C and C++ only, from its braced initializer (#1174); indirect call edges
 ///   and their argument and return flow change. Same layout.
-const CACHE_VERSION: u32 = 236;
+/// - v237: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
+///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
+const CACHE_VERSION: u32 = 237;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -937,7 +939,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 236);
+        assert_eq!(super::CACHE_VERSION, 237);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

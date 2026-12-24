@@ -15,6 +15,7 @@ impl CallGraph {
     pub(crate) fn go_admitted_implementers<'a>(
         &'a self,
         site: &CallSite,
+        asserted: Option<&GoOwnerIdentity>,
         mut targets: Vec<&'a FunctionId>,
     ) -> Vec<&'a FunctionId> {
         targets.retain(|target| {
@@ -24,29 +25,33 @@ impl CallGraph {
         let file = self.go_import_facts.asserted.get(&site.caller.file);
         let operand = file.and_then(|calls| calls.get(&(site.start_byte, site.end_byte)));
         if let Some(operand) = operand {
-            self.retain_of_operand(operand, &site.caller.file, &mut targets);
+            self.retain_of_operand(operand, asserted, &site.caller.file, &mut targets);
         }
         targets
     }
 
-    /// Drops a target when neither its type nor one that embeds it can have every method of the
-    /// `operand`.
+    /// The same type must be able to hold the operand and supply the asserted interface.
     fn retain_of_operand(
         &self,
         operand: &GoOwnerIdentity,
+        asserted: Option<&GoOwnerIdentity>,
         caller_file: &str,
         targets: &mut Vec<&FunctionId>,
     ) {
-        let interface = select_interface_signatures_with_mode(
-            operand,
-            caller_file,
-            self.go_owner_reference_mode(operand, caller_file),
-            &self.go_interface_declarations,
-            &self.go_file_profiles,
-        );
-        let Some(required) = interface.value else {
+        let signatures = |owner| {
+            select_interface_signatures_with_mode(
+                owner,
+                caller_file,
+                self.go_owner_reference_mode(owner, caller_file),
+                &self.go_interface_declarations,
+                &self.go_file_profiles,
+            )
+            .value
+        };
+        let Some(operand_methods) = signatures(operand) else {
             return;
         };
+        let asserted_methods = asserted.and_then(signatures);
         let mut embedders = None;
         targets.retain(|target| {
             let Some(owner) = self.go_declaring_type(target) else {
@@ -55,7 +60,11 @@ impl CallGraph {
             let (mut seen, mut open) = (BTreeSet::from([owner]), vec![owner]);
             while let Some(owner) = open.pop() {
                 let may_have = |method| self.go_may_have(owner, method, &mut BTreeSet::new());
-                if required.keys().all(may_have) {
+                if operand_methods
+                    .keys()
+                    .chain(asserted_methods.iter().flat_map(|methods| methods.keys()))
+                    .all(may_have)
+                {
                     return true;
                 }
                 let embedders = embedders.get_or_insert_with(|| self.go_embedders());

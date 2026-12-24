@@ -101,6 +101,7 @@ pub(super) fn parse_expr(
                     profile,
                     type_params,
                 )?),
+                false,
             ))
         }
         "map_type" => {
