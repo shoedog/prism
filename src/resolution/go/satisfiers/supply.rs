@@ -9,8 +9,8 @@ use crate::resolution::go::promoted_snapshot::{
 use crate::resolution::{dir_of, GoOwnerIdentity, GoProvenPromotedSupplyTelemetry};
 use crate::type_providers::go::GoTypeProvider;
 
-/// How a type has a method by an embed.
-pub(super) enum PromotedSupply<'a> {
+/// How a type has a method of an interface.
+pub(super) enum Supply<'a> {
     Method(&'a FunctionId),
     /// By an embedded interface: the method that runs is not known.
     Interface,
@@ -38,7 +38,7 @@ impl CallGraph {
         (name, required): (&str, &str),
         caller_file: &str,
         telemetry: &mut GoProvenPromotedSupplyTelemetry,
-    ) -> Option<PromotedSupply<'a>> {
+    ) -> Option<Supply<'a>> {
         let snapshot = self.go_promoted_selector_snapshot();
         let of_package = |file: &str| {
             let clause = self.go_file_profiles.get(file).map(|p| &p.package_clause);
@@ -55,7 +55,7 @@ impl CallGraph {
                     telemetry.signature_drop += 1;
                     return None;
                 }
-                PromotedSupply::Method(&hit.promoted.target)
+                Supply::Method(&hit.promoted.target)
             }
             GoPromotedSnapshotMethodConsult::Interface(declared) => {
                 let supplies = declared.iter().any(|declared| {
@@ -67,7 +67,7 @@ impl CallGraph {
                 if !supplies {
                     return None;
                 }
-                PromotedSupply::Interface
+                Supply::Interface
             }
             GoPromotedSnapshotMethodConsult::ConflictDrop => {
                 telemetry.conflict_drop += 1;

@@ -1,5 +1,5 @@
 //! Caller-dependent selection, unchanged from the pre-memo implementation.
-use super::supply::PromotedSupply;
+use super::supply::Supply;
 use super::*;
 
 impl CallGraph {
@@ -38,12 +38,13 @@ impl CallGraph {
         let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
-        let mut concrete_owners: BTreeSet<&GoOwnerIdentity> =
-            self.go_method_declarations.keys().collect();
-        if include_promoted {
-            concrete_owners.extend(self.go_promoted_selector_snapshot().owners.keys());
-        }
-        for concrete_owner in concrete_owners {
+        let methods = &self.go_method_declarations;
+        let promoted_owners = include_promoted
+            .then(|| self.go_promoted_selector_snapshot().owners.keys())
+            .into_iter()
+            .flatten()
+            .filter(|owner| !methods.contains_key(*owner));
+        for concrete_owner in methods.keys().chain(promoted_owners) {
             if requires_interface_namespace
                 && (concrete_owner.package_dir != interface_owner.package_dir
                     || concrete_owner.package_clause != interface_owner.package_clause)
@@ -103,43 +104,34 @@ impl CallGraph {
                 conflicting_owners += 1;
                 continue;
             }
-            let mut supplied: BTreeMap<&str, &'a FunctionId> = BTreeMap::new();
-            let mut by_interface: BTreeSet<&str> = BTreeSet::new();
-            for (name, signature) in &required {
+            let mut target = None;
+            let satisfies = required.iter().all(|(name, signature)| {
                 let own = visible_methods.get(name.as_str());
                 let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
-                if let Some(method) = own.filter(|_| of_package).and_then(|own| own.first()) {
-                    if !method.generic
-                        && self.go_method_supplies(method, interface_owner, signature)
-                    {
-                        supplied.insert(name, &method.function_id);
-                    }
-                    // An own method shadows a promoted method even when its
-                    // signature does not satisfy this interface.
-                    continue;
+                let supply =
+                    if let Some(method) = own.filter(|_| of_package).and_then(|own| own.first()) {
+                        // An own method shadows a promoted method even when its
+                        // signature does not satisfy this interface.
+                        let supplies = !method.generic
+                            && self.go_method_supplies(method, interface_owner, signature);
+                        supplies.then_some(Supply::Method(&method.function_id))
+                    } else if include_promoted {
+                        self.go_promoted_supply(
+                            concrete_owner,
+                            interface_owner,
+                            (name, signature),
+                            caller_file,
+                            &mut promoted_telemetry,
+                        )
+                    } else {
+                        None
+                    };
+                if let (Some(Supply::Method(method)), true) = (&supply, name == method_name) {
+                    target = Some(*method);
                 }
-                if !include_promoted {
-                    continue;
-                }
-                let wanted = (name.as_str(), signature.as_str());
-                match self.go_promoted_supply(
-                    concrete_owner,
-                    interface_owner,
-                    wanted,
-                    caller_file,
-                    &mut promoted_telemetry,
-                ) {
-                    Some(PromotedSupply::Method(target)) => drop(supplied.insert(name, target)),
-                    Some(PromotedSupply::Interface) => drop(by_interface.insert(name)),
-                    None => {}
-                }
-            }
-            let satisfies = required.keys().all(|name| {
-                supplied.contains_key(name.as_str()) || by_interface.contains(name.as_str())
+                supply.is_some()
             });
-            if let Some(target) = supplied.get(method_name).filter(|_| satisfies) {
-                all_satisfiers.insert(target);
-            }
+            all_satisfiers.extend(target.filter(|_| satisfies));
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;

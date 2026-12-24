@@ -79,7 +79,7 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
             wrong.insert(format!("extra {interface} {edge}"));
         }
     }
-    assert_eq!(calls, 39);
+    assert_eq!(calls, 43);
     let wrong: Vec<String> = wrong.into_iter().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -88,7 +88,7 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
 fn a_type_implements_with_the_methods_it_embeds() {
     assert_cases(
         |case| !case.starts_with("no_") && !case.contains("platform"),
-        19,
+        20,
     );
 }
 
@@ -98,7 +98,7 @@ fn a_type_implements_with_the_methods_it_embeds() {
 fn an_embed_that_does_not_supply_the_method_makes_no_implementer() {
     assert_cases(
         |case| case.starts_with("no_") && case != "no_platform_mix",
-        14,
+        16,
     );
 }
 

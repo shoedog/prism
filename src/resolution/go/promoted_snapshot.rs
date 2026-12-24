@@ -143,7 +143,14 @@ pub(crate) fn consult_promoted_snapshot<'a>(
 ) -> GoPromotedSnapshotConsult<'a> {
     match consult_promoted_snapshot_method(snapshot, methods, owner, method) {
         GoPromotedSnapshotMethodConsult::Hit(hit) => {
-            GoPromotedSnapshotConsult::Hit(&hit.promoted.target)
+            let target = &hit.promoted.target;
+            let mut others = methods
+                .iter()
+                .filter(|(owner, _)| **owner != hit.promoted.target_owner);
+            if others.any(|(_, own)| own.iter().any(|own| own.function_id == *target)) {
+                return GoPromotedSnapshotConsult::VariantDrop;
+            }
+            GoPromotedSnapshotConsult::Hit(target)
         }
         GoPromotedSnapshotMethodConsult::Miss | GoPromotedSnapshotMethodConsult::Interface(_) => {
             GoPromotedSnapshotConsult::Miss
@@ -192,8 +199,9 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     }
     let mut matching_declarations = methods
-        .values()
-        .flat_map(|declarations| declarations.iter())
+        .get(&promoted.target_owner)
+        .into_iter()
+        .flatten()
         .filter(|declaration| declaration.function_id == promoted.target);
     let Some(method_declaration) = matching_declarations.next() else {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
