@@ -146,9 +146,24 @@ pub(super) fn capture(
     let added_hop = |edge: &FlowEdge| added_hops.contains(&(edge.from.clone(), edge.to.clone()));
     let (walked, synthetic) = paths.split_at(original_len);
     let synthetic_edges = synthetic.iter().flat_map(|path| &path.edges);
-    let population = walked.iter().flat_map(|path| &path.edges);
+    // Import admission must see the same roots and crossings as the ordinary run.
+    let ordinary = |path: &&FlowPath| {
+        path.edges.first().is_none_or(|edge| {
+            evidence
+                .get(&(edge.from.clone(), edge.to.clone()))
+                .is_none_or(|path| path.go_return_notes.is_empty())
+        })
+    };
+    let population = walked.iter().filter(ordinary).flat_map(|path| &path.edges);
     let ambiguous = ambiguous_pairs(population.chain(synthetic_edges.filter(|e| !added_hop(e))));
-    let frontiers = index_frontiers(walked, evidence, &ambiguous, |_, _| true);
+    let frontiers = index_frontiers(
+        walked
+            .iter()
+            .filter(|path| !scope.is_united() || ordinary(path)),
+        evidence,
+        &ambiguous,
+        |_, _| true,
+    );
     for (seed, origin) in seeds {
         // Include isolated source uses: legacy FlowPath drops empty frontiers.
         let locations = ctx
@@ -171,8 +186,8 @@ pub(super) fn capture(
             TaintRootOrigin::Framework,
             locations,
             // A seed takes the walk's evidence for a hop of the same stage only.
-            &index_frontiers(added, evidence, &ambiguous, |edge, path| {
-                path.added == added_hop(edge)
+            &index_frontiers(added.iter(), evidence, &ambiguous, |edge, path| {
+                path.go_return_notes.is_empty() && path.added == added_hop(edge)
             }),
         );
     }
@@ -229,14 +244,14 @@ fn ambiguous_pairs<'a>(edges: impl Iterator<Item = &'a FlowEdge>) -> AmbiguousPa
     ambiguous
 }
 
-fn index_frontiers(
-    paths: &[FlowPath],
+fn index_frontiers<'a>(
+    paths: impl IntoIterator<Item = &'a FlowPath>,
     evidence: &FlowEvidence,
     ambiguous: &AmbiguousPairs,
     shown: impl Fn(&FlowEdge, &EvidencePath) -> bool,
 ) -> Frontiers {
     let mut frontiers = Frontiers::new();
-    for edge in paths.iter().flat_map(|path| &path.edges) {
+    for edge in paths.into_iter().flat_map(|path| &path.edges) {
         let pair = (edge.from.clone(), edge.to.clone());
         frontiers
             .entry(occurrence_key(&edge.from))

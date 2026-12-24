@@ -38,6 +38,7 @@ pub enum ReasoningWarning {
     Cleansed {
         source_function: String,
     },
+    GoInterfaceReturn,
     UnmodeledConstruct {
         language: String,
         construct: String,

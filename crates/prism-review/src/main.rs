@@ -255,6 +255,18 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
         let all_evidence = run.evidence;
         let min_confidence = run.min_confidence;
         let resolution = run.resolution;
+        let annotated_findings = || {
+            all_findings
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(index, mut finding)| {
+                    if let Some(evidence) = all_evidence.get(index).and_then(Option::as_ref) {
+                        output::review::append_go_return_notes(&mut finding.description, evidence);
+                    }
+                    finding
+                })
+        };
 
         match cli.format.as_str() {
             "review" => {
@@ -279,10 +291,8 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
                     })
                     .collect();
                 let findings_below_floor = output::count_below_floor(&all_findings, min_rank);
-                let mut filtered_all_findings: Vec<_> = all_findings
-                    .iter()
+                let mut filtered_all_findings: Vec<_> = annotated_findings()
                     .filter(|f| output::severity_rank(&f.severity) >= min_rank)
-                    .cloned()
                     .collect();
                 if cli.review_no_diagrams {
                     // Second copy (spec-review delta 1): all_findings is built
@@ -330,7 +340,7 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
                     version: "1.0".to_string(),
                     algorithms_run,
                     results: review_results,
-                    all_findings,
+                    all_findings: annotated_findings().collect(),
                     errors: all_errors,
                     warnings,
                     parse_quality: inputs.parse_quality.clone(),

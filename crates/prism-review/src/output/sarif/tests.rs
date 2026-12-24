@@ -184,3 +184,20 @@ fn build_warnings_become_warning_notifications() {
         "a non-fatal build condition is not an execution failure"
     );
 }
+
+#[test]
+fn go_return_note_does_not_change_sarif_fingerprint() {
+    let finding = finding("taint", "app.go", 13);
+    let mut path = EvidencePath::unlabeled_for("taint");
+    let note = "Go interface return via `A.M` from app.go:8 into app.go:12";
+    path.go_return_notes.push(note.to_owned());
+    let plain = doc_of(finding.clone());
+    let with_note = to_sarif(&SarifInputs::new(&[finding]).evidence(&[Some(path)]));
+    let plain = &plain["runs"][0]["results"][0];
+    let with_note = &with_note["runs"][0]["results"][0];
+    assert_eq!(
+        with_note["partialFingerprints"],
+        plain["partialFingerprints"]
+    );
+    assert_eq!(with_note["message"]["text"], format!("d. {note}"));
+}

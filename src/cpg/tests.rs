@@ -2784,14 +2784,14 @@ fn return_flow_nameonly_trait_callee_is_fail_closed() {
 }
 
 #[test]
-fn return_flow_multi_exact_interface_dispatch_is_fail_closed() {
+fn return_flow_multi_exact_interface_dispatch_models_both_targets() {
     let cpg = return_flow_fixture(
         "app.go",
         "package main\ntype I interface { F(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) F(x string) string { return x }\nfunc (B) F(x string) string { return x }\nfunc run(i I, user string) {\n    value := i.F(user)\n    sink(value)\n}\n",
         Language::Go,
     );
-    assert_eq!(edge_kind_count(&cpg, "ReturnFlow"), 0);
-    assert_eq!(cpg.return_flow_stats.return_flow_skipped_multi, 1);
+    assert_eq!(edge_kind_count(&cpg, "ReturnFlow"), 2);
+    assert_eq!(cpg.return_flow_stats.return_flow_skipped_multi, 0);
 }
 
 #[test]

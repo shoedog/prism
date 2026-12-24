@@ -171,6 +171,29 @@ pub(crate) fn taint_line_annotations(
     (source_lines, sink_lines)
 }
 
+#[doc(hidden)]
+pub fn append_go_return_notes(
+    description: &mut String,
+    evidence: &prism::finding_confidence::EvidencePath,
+) {
+    for note in &evidence.go_return_notes {
+        description.push_str(". ");
+        description.push_str(note);
+    }
+}
+
+pub(super) fn finding_with_go_return_notes(
+    result: &SliceResult,
+    index: usize,
+    finding: &SliceFinding,
+) -> SliceFinding {
+    let mut finding = finding.clone();
+    if let Some(evidence) = result.evidence.get(index).and_then(Option::as_ref) {
+        append_go_return_notes(&mut finding.description, evidence);
+    }
+    finding
+}
+
 /// Convert a SliceResult into a ReviewOutput.
 pub fn to_review_output(result: &SliceResult, sources: &BTreeMap<String, String>) -> ReviewOutput {
     let slices = result
@@ -187,7 +210,12 @@ pub fn to_review_output(result: &SliceResult, sources: &BTreeMap<String, String>
     ReviewOutput {
         algorithm: result.algorithm.name().to_string(),
         slices,
-        findings: result.findings.clone(),
+        findings: result
+            .findings
+            .iter()
+            .enumerate()
+            .map(|(index, finding)| finding_with_go_return_notes(result, index, finding))
+            .collect(),
         warnings: result.warnings.clone(),
         parse_quality: BTreeMap::new(),
         diagrams: result.diagrams.clone(),

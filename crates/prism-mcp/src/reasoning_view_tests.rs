@@ -244,3 +244,18 @@ fn markdown_keeps_query_truncation_boundary_reason_and_variable_owner() {
     assert!(text.contains("query truncated"), "{text}");
     assert!(!text.contains("verbosity="), "{text}");
 }
+
+#[test]
+fn markdown_keeps_go_return_locations() {
+    let session = crate::tools::test_support::session(&[]);
+    let ctx = ToolContext::for_test(&session);
+    let mut evidence = witness();
+    let message = "Go interface return on the recorded paths to app.go:12, app.go:13";
+    evidence.warnings.push(Warning {
+        kind: WarningKind::Reasoning(ReasoningWarning::GoInterfaceReturn),
+        message: message.to_owned(),
+        location: None,
+    });
+    let text = shape(&ctx, evidence, 100, 32_000, Verbosity::Concise).content_text;
+    assert!(text.contains(message), "{text}");
+}

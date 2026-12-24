@@ -17,23 +17,17 @@ pub(super) fn relations(
     included: &BTreeSet<usize>,
     original: &BTreeSet<String>,
     context: &BTreeSet<String>,
-) -> Relations {
-    let mut relations = Relations::default();
+) -> [Relations; 2] {
+    let mut relations = [Relations::default(), Relations::default()];
     for sink in &attribution.sinks {
         if !included.contains(&sink.finding_index) {
             continue;
         }
         for license in &sink.licensed {
             let key = (license.file.clone(), license.line);
+            let go_return = !license.evidence.go_return_notes.is_empty();
+            let relations = &mut relations[usize::from(go_return)];
             keep_best_evidence(&mut relations.evidence, key, license.evidence.clone());
-        }
-    }
-    for sink in attribution
-        .sinks
-        .iter()
-        .filter(|sink| included.contains(&sink.finding_index))
-    {
-        for license in &sink.licensed {
             if sink.file == license.file || !allowed(&sink.file, original, context) {
                 continue;
             }

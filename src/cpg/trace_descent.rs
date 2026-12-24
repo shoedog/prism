@@ -401,7 +401,11 @@ impl CodePropertyGraph {
                 || (site.start_byte <= source_start_byte && source_end_byte <= site.end_byte))
     }
 
-    fn return_flow_ascent(&self, from: NodeIndex, to: NodeIndex) -> Result<(), LossReason> {
+    pub(super) fn return_flow_ascent(
+        &self,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> Result<(), LossReason> {
         let owner = self.node_file_fn(from).ok_or(LossReason::NoMatchingSite)?;
         let mut candidate = false;
         for site in self.return_sites(to) {

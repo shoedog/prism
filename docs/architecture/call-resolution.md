@@ -261,8 +261,9 @@ receiver rungs are unchanged, and so are those of a qualifier the receiver scan 
 a parse error. A class whose premises are not all proved (below) makes nothing Exact and removes nothing: its
 edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
-(`BoundaryExited`, `not_exact`): a site demoted from `Exact` therefore also loses its return-flow edges and
-its level-3 callback edges, which need an `Exact` call.
+(`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
+requires a single `Exact` target or a Go interface pool of two to five distinct `Exact` dispatch
+targets. A pool with mixed grades omits the entire return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the

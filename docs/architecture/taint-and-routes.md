@@ -9,7 +9,35 @@
 
   With return flow enabled, the taint walk uses call frames by default. It cuts a certified return into a different call of the callee the walk entered. The framed-walk summary and diagnostic counters are printed only when `PRISM_TAINT_WALK_PROOFS_REAL` explicitly selects `return_flow`. Set it to `off` or an empty value for the node-keyed walk with all real rules off. Every explicit value takes precedence. When the variable is unset, compare mode or a filed switch enabling `return_flow` keeps the node-keyed walk and emits one stderr line. The primary and sanitizer-bypass walks share this setting. Default diff review uses the legacy flat walk. A root whose framed projection drops a node is walked again node-keyed. That walk keeps the return vetoes every arrival of the framed pass agreed on: a certified return into a call no arrival entered is a `return_not_entered_site` cut. A return some arrival matched or could not decide stays eligible for the ordinary gates. A vetoed return gets no `depth_cap` boundary, so `BoundaryExited` sink verdicts and boundary warnings on a fallback root can disappear. A replay with a vetoed return lets a later arrival with fewer, but at least one, crossings expand a node again and a later depth-zero arrival expand it in a lane of its own under the depth-zero CFG gate. It publishes one witness expansion per node, with that expansion's cuts, boundaries and crossing-ledger lines, and drops a node whose witness chain would exceed the cap or cross that gate, so such a root can also reach a node the plain node-keyed walk loses to first insertion, or lose a read that a positive arrival reached past the gate. Known limit (#1113, constructed): publication chooses each node's witness lane before it validates the chains, so a sink whose only published parent hangs off a hop the depth-zero gate prunes can be dropped although the walk recorded a valid depth-zero route to it, and a retained boundary or ledger refusal can describe a different route from the published witness (immaterial); the 17 corpus walk runs showed no instance (`known_limit_replay_lane_publication_drops_recorded_sink`, `known_limit_retained_refusal_route`). With explicit `return_flow` such a root also prints `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after the replay.
 
-  The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertain or mixed stacks, name-only or multiple-target entry sites, recursion across a frame, and returns without a certificate to the ordinary gates. There are no dedicated counters for these cases or for stacks above two frames, which the crossing cap prevents.
+  The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertified singleton returns to the ordinary gates. The crossing cap permits at most two frames.
+
+  Go interface returns (#1172) use calls with two to five distinct, exact interface-dispatch
+  targets and byte-matched result definitions. A sole call can supply the tuple. A call among
+  several right-hand values supplies its corresponding slot. Step 5c uses the same operands as
+  for a singleton, including its usual CFG rules and Go blank slots. Call statistics count
+  sites above the limit, mixed pools, and partial return sets.
+
+  The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
+  singleton projections for methods the root reached. A projected return can leave a method
+  where the source started or go back to the exact call the value entered. The step keeps
+  complete paths to additional nodes while preserving the ordinary walk's reachability,
+  boundaries and diagnostics. A projection narrows dispatch at recorded interface calls whose
+  pool contains the kept method and an alternate from the selected pool. Concrete and free
+  calls retain their bindings, including calls to an alternate method. The caller or root
+  can be an alternate target. Calls through interface-typed receiver fields await ordinary
+  call resolution in #1180.
+  An added path takes no second return. Propagation up through a helper, out of a helper
+  called by the target, and across two interface layers remains open. The limits for
+  assignment into a variable written by a function literal and an earlier read on the
+  assignment's line also remain open. A boundary warning can accompany a reached sink
+  when the ordinary route hits its crossing cap.
+  To descend into another Go call after the return, the added path requires a proved concrete
+  or free-function binding. A sanitizer bypass must pass the same exclusions. Parsed files
+  are required to certify the extra paths. Frontier and sink queries show each recorded return
+  note once. The notes identify the method, call, return and result slot. The location summary
+  lists up to five affected lines with a count of any remaining lines. Review uses the extra
+  paths after the existing wrapped-assignment and exit stages. JSON, review and SARIF include
+  the notes. The target projection reports the finding description without the witness note.
 
   Set `PRISM_TAINT_CROSSING_TRACE=1` to write accepted crossings, return-value inputs and refusals to stderr. The walk records snake_case loss reasons and local cuts. Navigation and sanitizer-bypass re-walks print `site=`, `slot=` and `grades=`. The grades describe resolver candidates of any grade and are the binding grades the walk decides by: a cross-file JS `free_single` call prints `Exact` there although navigation reports it NameOnly (#891). The empty form `site=- slot=- grades=[]` means “not established”. Review mode (`--format review`, either return-flow setting) prints the reason and `edge_grade` and omits site fields.
 
