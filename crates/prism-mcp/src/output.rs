@@ -251,6 +251,22 @@ pub fn shape_result(
     terminal_over_cap_result()
 }
 
+/// Build an agent-view `structuredContent` carrier retaining exactly `count` canonical items/nodes
+/// (with placeholder `content_text` cleared so the caller can compose and measure the exact wire
+/// payload including JSON string escaping and view `_meta` fields).
+pub(crate) fn build_agent_carrier_with_count(
+    ev: &Evidence,
+    count: usize,
+    total: usize,
+    max_results_clipped: bool,
+    verbosity: Verbosity,
+    cap: usize,
+) -> McpToolResult {
+    let mut candidate = build_result(ev, count, total, max_results_clipped, verbosity, cap);
+    candidate.content_text.clear();
+    candidate
+}
+
 /// Shape the canonical `structuredContent` carrier for an agent-view response
 /// (`agent_markdown` / `agent_json`) without double-charging discarded pretty
 /// `canonical_json` text against `cap`.

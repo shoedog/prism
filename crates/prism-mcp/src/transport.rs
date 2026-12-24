@@ -12,7 +12,8 @@ type StdioTransport<R, W> = LineTransport<R, W>;
 #[cfg(test)]
 use super::concise_shape::ConciseShapeMode;
 use super::freshness::{
-    apply_freshness_report, FreshnessProbe, FreshnessReport, FRESHNESS_RESERVE_BYTES,
+    apply_freshness_report, view_text_reserve, FreshnessProbe, FreshnessReport,
+    FRESHNESS_RESERVE_BYTES,
 };
 use super::lazy::{LazySessionProvider, Readiness};
 #[cfg(test)]
@@ -740,12 +741,14 @@ pub(super) fn dispatch_tool_read(
     } else {
         settings.result_cap
     };
+    let view_reserve = report.as_ref().map_or(0, view_text_reserve);
     let ctx = ToolContext::new(
         view.session(),
         cap,
         settings.concise_shape,
         settings.structured_content,
-    );
+    )
+    .with_view_text_reserve(view_reserve);
     let mut result = (call.tool.handler)(&ctx, &call.arguments);
     if stale && !result.is_error && result.structured.is_some() {
         if let Some(report) = &report {
@@ -785,12 +788,14 @@ pub(super) fn dispatch_tool_auto_refresh(
                 } else {
                     0
                 };
+            let view_reserve = stale_after_refresh.as_ref().map_or(0, view_text_reserve);
             let ctx = ToolContext::new(
                 provider.session(),
                 cap_after_reserve(original_cap, reserve),
                 settings.concise_shape,
                 mode,
-            );
+            )
+            .with_view_text_reserve(view_reserve);
             let mut result = handler(&ctx, &call.arguments);
             if result.is_error {
                 return respond(result);
@@ -809,12 +814,14 @@ pub(super) fn dispatch_tool_auto_refresh(
         }
         Err(error) => {
             let reserve = AUTO_REFRESH_RESERVE_BYTES + FRESHNESS_RESERVE_BYTES;
+            let view_reserve = initial_report.as_ref().map_or(0, view_text_reserve);
             let ctx = ToolContext::new(
                 provider.session(),
                 cap_after_reserve(original_cap, reserve),
                 settings.concise_shape,
                 mode,
-            );
+            )
+            .with_view_text_reserve(view_reserve);
             let mut result = handler(&ctx, &call.arguments);
             if result.is_error {
                 return respond(result);

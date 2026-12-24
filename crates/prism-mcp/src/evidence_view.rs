@@ -3,7 +3,8 @@ use super::input::{
     SnippetPolicy, ViewFormat, ViewOptions,
 };
 use super::output::{
-    shape_agent_carrier, shape_result, McpToolResult, StructuredContentMode, Verbosity,
+    build_agent_carrier_with_count, shape_agent_carrier, shape_result, McpToolResult,
+    StructuredContentMode, Verbosity,
 };
 use prism::navigation::code_context::{classify_file, CodeRole};
 use prism::navigation::render::clean_variable_path;
@@ -213,6 +214,39 @@ pub fn shape_navigation_result(
     concise_shape_mode: super::concise_shape::ConciseShapeMode,
     structured_content_mode: StructuredContentMode,
 ) -> McpToolResult {
+    shape_navigation_result_with_reserve(
+        session,
+        full,
+        canonical,
+        total,
+        total_edges,
+        max_results_clipped,
+        verbosity,
+        cap,
+        view,
+        kind,
+        concise_shape_mode,
+        structured_content_mode,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_navigation_result_with_reserve(
+    session: &NavigationSession,
+    full: &Evidence,
+    canonical: Evidence,
+    total: usize,
+    total_edges: usize,
+    max_results_clipped: bool,
+    verbosity: Verbosity,
+    cap: usize,
+    view: ViewOptions,
+    kind: NavigationViewKind,
+    concise_shape_mode: super::concise_shape::ConciseShapeMode,
+    structured_content_mode: StructuredContentMode,
+    view_text_reserve: usize,
+) -> McpToolResult {
     if !view.agent_requested() {
         let canonical_result = shape_result(
             canonical,
@@ -236,59 +270,72 @@ pub fn shape_navigation_result(
     }
 
     let budget = super::transport::payload_budget(cap);
+    let effective_max_view_bytes = view.max_view_bytes.saturating_sub(view_text_reserve);
     let max_items = view_count(full);
+    let full_carrier_items = structured_count(&canonical_result);
+    let compose_for = |mid: usize, carrier_count: usize| -> McpToolResult {
+        let carrier = if carrier_count == full_carrier_items {
+            canonical_result.clone_like()
+        } else {
+            build_agent_carrier_with_count(
+                &canonical,
+                carrier_count,
+                total,
+                max_results_clipped,
+                verbosity,
+                cap,
+            )
+        };
+        compose_view_result(
+            session,
+            full,
+            carrier,
+            view,
+            &kind,
+            mid,
+            total,
+            total_edges,
+            max_results_clipped,
+            carrier_count,
+            mid < max_items,
+        )
+    };
+    let fits = |res: &McpToolResult| -> bool {
+        res.content_text.len() <= effective_max_view_bytes
+            && res.wire_len(StructuredContentMode::Always) <= budget
+    };
     let try_mid = |mid: usize| -> Option<McpToolResult> {
-        let preview = compose_view_result(
-            session,
-            full,
-            canonical_result.clone_like(),
-            view,
-            &kind,
-            mid,
-            total,
-            total_edges,
-            max_results_clipped,
-            structured_count(&canonical_result),
-            mid < max_items,
-        );
-        if preview.content_text.len() > view.max_view_bytes {
+        if mid > full_carrier_items {
             return None;
         }
-        if mid <= structured_count(&canonical_result)
-            && preview.wire_len(StructuredContentMode::Always) <= budget
-        {
-            return Some(preview);
-        }
-        // `structuredContent` at full count crowded out `preview.content_text` under `budget`;
-        // trim the carrier while reserving room for `preview.content_text` (plus `structured_items` line slack).
-        let trimmed_carrier = shape_agent_carrier(
-            &canonical,
-            total,
-            max_results_clipped,
-            verbosity,
-            cap,
-            preview.content_text.len().saturating_add(32),
-        );
-        if trimmed_carrier.is_error || mid > structured_count(&trimmed_carrier) {
+        let with_full_carrier = compose_for(mid, full_carrier_items);
+        if with_full_carrier.content_text.len() > effective_max_view_bytes {
             return None;
         }
-        let trimmed_items = structured_count(&trimmed_carrier);
-        let candidate = compose_view_result(
-            session,
-            full,
-            trimmed_carrier,
-            view,
-            &kind,
-            mid,
-            total,
-            total_edges,
-            max_results_clipped,
-            trimmed_items,
-            mid < max_items,
-        );
-        (candidate.content_text.len() <= view.max_view_bytes
-            && candidate.wire_len(StructuredContentMode::Always) <= budget)
-            .then_some(candidate)
+        if fits(&with_full_carrier) {
+            return Some(with_full_carrier);
+        }
+        // `structuredContent` at `full_carrier_items` pushed the composed JSON-escaped wire frame
+        // past `budget`; test `carrier_count = mid` directly on the real composed frame, and if it
+        // fits, binary-search the largest `carrier_count` in `mid..full_carrier_items`.
+        let min_carrier = compose_for(mid, mid);
+        if !fits(&min_carrier) {
+            return None;
+        }
+        let mut best_carrier = min_carrier;
+        let mut c_lo = mid + 1;
+        let mut c_hi = full_carrier_items.saturating_sub(1);
+        while c_lo <= c_hi {
+            let c_mid = c_lo + (c_hi - c_lo) / 2;
+            let candidate = compose_for(mid, c_mid);
+            if fits(&candidate) {
+                best_carrier = candidate;
+                c_lo = c_mid + 1;
+            } else {
+                c_hi = c_mid - 1;
+            }
+        }
+        Some(best_carrier)
     };
 
     let mut best = None;
@@ -1738,3 +1785,7 @@ mod tests {
         assert_eq!(queries.len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "evidence_view_cap_tests.rs"]
+mod cap_tests;

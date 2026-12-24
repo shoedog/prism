@@ -285,6 +285,17 @@ pub(crate) fn stale_warning(report: &FreshnessReport) -> Warning {
     }
 }
 
+/// Upper bound on bytes added to `content_text` by [`apply_freshness_report`] for
+/// `agent_markdown` or `agent_json`, subtracted from `view.max_view_bytes` when stale.
+pub(crate) fn view_text_reserve(report: &FreshnessReport) -> usize {
+    if !report.stale {
+        return 0;
+    }
+    serde_json::to_string_pretty(&stale_warning(report))
+        .map(|s| s.len() + 96)
+        .unwrap_or(640)
+}
+
 fn stale_message(report: &FreshnessReport) -> String {
     let mut message = format!(
         "MCP index may be stale; {} tracked {} changed since the current MCP snapshot was loaded",

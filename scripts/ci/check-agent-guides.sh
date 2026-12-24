@@ -65,4 +65,15 @@ if ! strip_code "$claude_file" | grep -Eq '^[[:space:]]*@AGENTS\.md([[:space:]]|
   exit 1
 fi
 
+extra_claude_imports="$(
+  strip_code "$claude_file" \
+    | awk '!removed && /^[[:space:]]*@AGENTS\.md([[:space:]]|$)/ { sub(/^[[:space:]]*@AGENTS\.md/, ""); removed = 1 } { print }' \
+    | grep -En '(^|[[:space:]])@[A-Za-z0-9_./-]+' || true
+)"
+if [ -n "$extra_claude_imports" ]; then
+  echo "error: CLAUDE.md must not contain additional @file imports beyond '@AGENTS.md':" >&2
+  echo "$extra_claude_imports" >&2
+  exit 1
+fi
+
 echo "ok: AGENTS.md=$agents_bytes/$max_agents_bytes bytes ($((max_agents_bytes - agents_bytes)) B headroom); CLAUDE.md=$claude_bytes/$max_claude_bytes bytes (@AGENTS.md verified)"

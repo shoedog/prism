@@ -73,6 +73,16 @@ printf '# AGENTS\n' > "$tmpdir/fat-claude/AGENTS.md"
 } > "$tmpdir/fat-claude/CLAUDE.md"
 expect_fail "oversized CLAUDE.md" "$tmpdir/fat-claude" "limit 2048 bytes"
 
+# 6. CLAUDE.md with a second @file import alongside @AGENTS.md (next line or same line) fails.
+mkdir -p "$tmpdir/two-imports" "$tmpdir/same-line-import"
+printf '# AGENTS\n' > "$tmpdir/two-imports/AGENTS.md"
+printf '@AGENTS.md\n@docs/architecture/cpg-and-dfg.md\n' > "$tmpdir/two-imports/CLAUDE.md"
+expect_fail "CLAUDE.md with extra @file import" "$tmpdir/two-imports" "additional @file imports"
+
+printf '# AGENTS\n' > "$tmpdir/same-line-import/AGENTS.md"
+printf '@AGENTS.md @OTHER.md\n' > "$tmpdir/same-line-import/CLAUDE.md"
+expect_fail "CLAUDE.md with same-line extra @file import" "$tmpdir/same-line-import" "additional @file imports"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"
   exit 1

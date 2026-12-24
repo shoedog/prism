@@ -1,5 +1,5 @@
 use super::error::query_error_result;
-use super::evidence_view::{shape_navigation_result, NavigationViewKind};
+use super::evidence_view::{shape_navigation_result_with_reserve, NavigationViewKind};
 use super::input::{
     parse_callees, parse_callers, parse_ego, parse_module_deps, parse_nodes_at, parse_repo_map,
     parse_symbol_spans, SeedInput, Verbosity as InputVerbosity,
@@ -99,7 +99,7 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
     let evidence = queries::nodes_at(ctx.session, &input.file, input.line);
     let total = evidence.items.len();
     let view_basis = evidence.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         evidence,
@@ -112,6 +112,7 @@ fn nav_nodes_at(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         NavigationViewKind::NodesAt,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -145,7 +146,7 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         };
     let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
     let view_basis = canonical.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         canonical,
@@ -158,6 +159,7 @@ fn nav_callers(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         NavigationViewKind::Callers,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -178,7 +180,7 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         };
     let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
     let view_basis = canonical.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         canonical,
@@ -191,6 +193,7 @@ fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResult
         view_kind,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -215,7 +218,7 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
     let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
     let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
     let view_basis = canonical.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         canonical,
@@ -228,6 +231,7 @@ fn nav_ego_graph(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         NavigationViewKind::EgoGraph,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -239,7 +243,7 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
     let evidence = module_graph::module_deps(ctx.session, &input.file);
     let (canonical, total, max_results_clipped) = clip_flat(evidence, input.max_results);
     let view_basis = canonical.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         canonical,
@@ -254,6 +258,7 @@ fn nav_module_deps(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolRe
         },
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
@@ -266,7 +271,7 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
     let total_edges = evidence.graph.as_ref().map(|g| g.edges.len()).unwrap_or(0);
     let (canonical, total, max_results_clipped) = clip_graph(evidence, input.max_results);
     let view_basis = canonical.clone();
-    shape_navigation_result(
+    shape_navigation_result_with_reserve(
         ctx.session,
         &view_basis,
         canonical,
@@ -279,6 +284,7 @@ fn nav_repo_map(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResul
         NavigationViewKind::RepoMap,
         ctx.concise_shape_mode,
         ctx.structured_content_mode,
+        ctx.view_text_reserve,
     )
 }
 
