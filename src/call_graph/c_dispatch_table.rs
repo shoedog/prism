@@ -73,10 +73,19 @@ impl<'a> DispatchTables<'a> {
             {
                 continue;
             }
+            let called: HashSet<_> = sites
+                .iter()
+                .map(|&(_, selection)| selection)
+                .filter(|selection| selection.is_some() == layout.is_some())
+                .collect();
+            if called.is_empty() {
+                continue;
+            }
             let Some(targets) = Targets::read(
                 source,
                 list,
                 layout,
+                &called,
                 |target| known.contains(target) && !census.nonfunctions.contains(target),
                 |name| census.types.has_alias(name) && !is_macro(name),
             ) else {
@@ -87,7 +96,9 @@ impl<'a> DispatchTables<'a> {
             result
                 .calls
                 .extend(sites.into_iter().filter_map(|(span, selection)| {
-                    (selection.is_some() == layout.is_some()).then_some((span, (id, selection)))
+                    called
+                        .contains(&selection)
+                        .then_some((span, (id, selection)))
                 }));
         }
         result

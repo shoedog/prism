@@ -379,8 +379,8 @@ fn level2_c_certificate_reads() {
         ("reads passed by value and field names in their own namespace",
          "struct Row { char name[8]; fn_t f; }; struct Row t[] = {{\"cm\" \"d\", h1}}; struct Other { fn_t t; }; void pass(struct Row, const char *); void run(int i) { struct Row copy = t[i]; struct Other x = {.t=h2}; pass(t[i], t[i].name); (void)x.t; t[i].f(1); }",
          &[("t[i].f(1)", ONE)]),
-        ("cast, address, null and compound literals",
-         "#define NULL ((void *)0)\nfn_t t[] = {(fn_t)(&h1), &h2, NULL, 0, (struct {fn_t f;}){h1}.f}; void run(int i) { t[i](1); }",
+        ("cast, address and null literals",
+         "#define NULL ((void *)0)\nfn_t t[] = {(fn_t)(&h1), &h2, NULL, 0}; void run(int i) { t[i](1); }",
          &[("t[i](1)", BOTH)]),
         ("named function declarators",
          "void h1(int); void run(int i) { extern void h1(int); } fn_t t[] = {h1}; void call(int i) { t[i](1); }",
@@ -453,13 +453,13 @@ fn level2_c_certificate_refuses_uses() {
          &[("(*t)[i](1)", NONE), ("t[i](1)", NONE)]),
         ("nonfunction declaration of an initializer name, even outside the call",
          "fn_t t[] = {h1,h2}; void shadow(fn_t h1) { h1(1); } void run(int i) { t[i](1); }",
-         &[("t[i](1)", TWO)]),
+         &[("t[i](1)", NONE)]),
         ("function syntax in a parameter declares a pointer",
          "fn_t t[] = {h1,h2}; void shadow(void h1(int)) { h1(1); } void run(int i) { t[i](1); }",
-         &[("t[i](1)", TWO)]),
+         &[("t[i](1)", NONE)]),
         ("initializer macro shadows a known function name",
          "#define h1 h2\nfn_t t[] = {h1,h2}; void run(int i) { t[i](1); }",
-         &[("t[i](1)", TWO)]),
+         &[("t[i](1)", NONE)]),
     ]);
 }
 
@@ -726,4 +726,74 @@ fn level2_closing_certificate_rows() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn pr1178_designated_callback_types() {
+    check_rows(Language::C, &[
+        ("header typedef on called field",
+         "#include \"header.h\"\nstruct Row { callback_t cb; }; struct Row t[] = {{.cb=h1}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("header typedef on both fields",
+         "#include \"header.h\"\nstruct Row { callback_t cb, other; }; struct Row t[] = {{.other=h2, .cb=h1}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("nonfunction value on a designated header-typed sibling",
+         "#include \"header.h\"\nstruct Row { callback_t cb; flags_t flags; }; struct Row t[] = {{.flags=1, .cb=h1}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("designated aggregate sibling with elided braces",
+         "struct Inner { fn_t f; }; struct Row { struct Inner inner; fn_t cb; }; struct Row t[] = {{.inner=h2, .cb=\n h1}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+        ("same-file callback typedef",
+         "typedef fn_t callback_t; struct Row { callback_t cb; }; struct Row t[] = {{.cb=h1}}; void run(int i) { t[i].cb(1); }",
+         &[("t[i].cb(1)", ONE)]),
+    ]);
+}
+
+#[test]
+fn pr1178_incomplete_initializers_refuse_certification() {
+    let known = BTreeSet::from(["h1".to_owned(), "h2".to_owned()]);
+    let mut wrong = Vec::new();
+    for (row, body, call, certified) in [
+        ("braced nonzero callback", "struct Row { fn_t cb; }; struct Row t[] = {{h1}, {{h2}}};", "t[i].cb(1)", false),
+        ("compound literal field expression", "fn_t t[] = {h1, (struct {fn_t cb;}){h2}.cb};", "t[i](1)", false),
+        ("function spelled but absent from the index", "void external(int); fn_t t[] = {h1, external};", "t[i](1)", false),
+        ("designated header-typed callback with an unresolved symbol", "#include \"header.h\"\nvoid external(int); struct Row { callback_t cb; }; struct Row t[] = {{.cb=h1}, {.cb=external}};", "t[i].cb(1)", false),
+        ("braced positional header type", "#include \"header.h\"\nstruct Row { flags_t flags; fn_t cb; }; struct Row t[] = {{{1}, h1}};", "t[i].cb(1)", false),
+        ("omitted and zero callback slots", "#define NULL ((void *)0)\nstruct Row { fn_t cb; int flag; }; struct Row t[] = {{.cb=h1}, {.flag=1}, {}, {.cb=(fn_t)0}, {.cb=NULL}, {.cb={0}}};", "t[i].cb(1)", true),
+    ] {
+        let source = format!("{PREAMBLE}{body} void run(int i) {{ {call}; }}");
+        let parsed = ParsedFile::parse("a.c", &source, Language::C).unwrap();
+        assert!(!parsed.tree.root_node().has_error(), "{row}");
+        let tables = DispatchTables::new(parsed.tree.root_node(), &source, &known);
+        let start = source.find(call).unwrap();
+        let got = tables.certifies((start, start + call.len()));
+        if got != certified {
+            wrong.push(format!("{row}: want certified={certified}, got {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn pr1178_macro_rows() {
+    check_rows(Language::C, &[
+        ("parenthesized registration in a count macro",
+         "void reg(fn_t *p, unsigned long n) { if (n) p[0] = h2; }\n#define REGISTER(x) (reg)((x), sizeof(x) / sizeof((x)[0]))\nfn_t t[] = {h1}; void run(int i) { REGISTER(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("count cast to a C type word",
+         "#define COUNT(x) (int)(sizeof(x) / sizeof((x)[0]))\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("count cast to a type ending in _t",
+         "#include <stddef.h>\n#define COUNT(x) (size_t)(sizeof(x) / sizeof((x)[0]))\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("LF splice between macro name and parameters",
+         "#define WRITE\\\n(x) ((x)=h2)\nfn_t t[] = {h1}; void run(int i) { WRITE(t[0]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("CRLF splice between macro name and parameters",
+         "#define WRITE\\\r\n(x) ((x)=h2)\nfn_t t[] = {h1}; void run(int i) { WRITE(t[0]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("space after splice leaves an object-like macro",
+         "void read_slot(fn_t);\n#define READ\\\n (read_slot)\nfn_t t[] = {h1}; void run(int i) { READ(t[0]); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+    ]);
 }

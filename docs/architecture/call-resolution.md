@@ -370,7 +370,9 @@ calls by their byte spans.
   disqualifies the table. An `asm` output writes its operand. Access through a proved pointer
   field reads that field. A count-like call must have a bare callee with no same-file declaration
   and no known repository function. A same-file counting macro must contain `sizeof` and be
-  free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. A subscript read
+  free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. For the check on
+  counting macros, `(name)(` is treated as a call unless the name is a C type word or ends
+  in `_t`. A subscript read
   passed to a same-file function-like macro requires a body free of `=`, `++`, `--`, `&` and
   calls other than `sizeof`. Comments and literals are ignored when checking replacement tokens.
 - Array slots are all positional or all distinct `[X] =` designators. A decimal integer
@@ -379,17 +381,21 @@ calls by their byte spans.
   the file must establish the field layout. Same-file typedef chains can identify row and
   field types. A same-file macro matching the row tag, a row typedef or any field disqualifies
   the table. Each row uses positional entries or unique `.field =` designators. A designator
-  can name a field of unknown type. Aggregate fields consume one braced entry, and a string
+  can name a field of unknown type and supplies its value directly. Positional entries
+  require a known field type. Aggregate fields consume one braced entry, and a string
   literal consumes one one-dimensional array of `char`, `signed char` or `unsigned char`.
 - Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
   the callee. Each selected slot across the initializer contributes a known function name
   or its address, optionally parenthesized or cast. A nonfunction declarator of the same
-  name anywhere in the file rules out that target. Other initializer expressions contribute
-  no target. A certified site uses the certificate as its sole source of indirect targets.
+  name anywhere in the file disqualifies the table when that name initializes a selected
+  slot. Empty slots, `0` and `NULL` contribute no target. Any other selected initializer
+  that cannot be resolved to a known function disqualifies the table. A certified site uses
+  the certificate as its sole source of indirect targets.
 
 Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
 same slot. The certificate trusts a callee absent from the file's macro definitions for a
 subscript argument and trusts an otherwise eligible count-like call without a same-file macro.
+It does not track macros that forward an argument as an lvalue, as in `SLOT(t[0]) = h2`.
 Whole-array typedefs, nested subscripts and mutations outside the file are beyond this proof.
 The certificate compares names as spelled, so line splices within names, `\u` escapes,
 `##`, header macros and linker names are outside its model, and it names both definitions

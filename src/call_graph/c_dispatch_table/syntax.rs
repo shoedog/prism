@@ -24,8 +24,9 @@ pub(super) fn single_argument(node: Node<'_>) -> bool {
 
 fn macro_tokens(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
     static TOKENS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // Once a comment or literal opens, consume it through its close or EOF.
         regex::Regex::new(
-            r#"(?s)/\*.*?\*/|//[^\r\n]*|\\\r?\n|(?:u8|[uUL])?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|[\p{L}\p{N}_$]+|\+\+|--|\n|\S"#,
+            r#"(?s)/\*.*?(?:\*/|\z)|//[^\r\n]*|\\\r?\n|(?:u8|[uUL])?(?:"(?:\\.|[^"\\])*(?:"|\\?\z)|'(?:\\.|[^'\\])*(?:'|\\?\z))|[\p{L}\p{N}_$]+|\+\+|--|\n|\S"#,
         ).unwrap()
     });
     TOKENS.find_iter(text).filter(|m| {
@@ -38,29 +39,43 @@ pub(super) fn macro_definition<'a>(
     text: &'a str,
     mut used: impl FnMut(&'a str),
 ) -> Option<(&'a str, (bool, bool))> {
-    let mut tokens = macro_tokens(text.strip_prefix('#')?)
+    let text = text.strip_prefix('#')?;
+    let mut tokens = macro_tokens(text)
         .take_while(|m| m.as_str() != "\n")
         .peekable();
     if tokens.next()?.as_str() != "define" {
         return None;
     }
     let name = tokens.next()?;
-    let function = tokens
-        .peek()
-        .is_some_and(|m| m.as_str() == "(" && name.end() == m.start());
+    let function = tokens.peek().is_some_and(|m| {
+        if m.as_str() != "(" {
+            return false;
+        }
+        let mut gap = &text[name.end()..m.start()];
+        while let Some(rest) = gap
+            .strip_prefix("\\\n")
+            .or_else(|| gap.strip_prefix("\\\r\n"))
+        {
+            gap = rest;
+        }
+        gap.is_empty()
+    });
     if function {
         tokens.find(|m| m.as_str() == ")")?;
     }
-    let (mut prior, mut read, mut sizeof, mut count) = ("", true, false, true);
+    let (mut prior, mut read, mut sizeof, mut count) = ([""; 3], true, false, true);
     for token in tokens.map(|m| m.as_str()) {
         if identifier(token) {
             used(token);
         }
         read &= !matches!(token, "=" | "++" | "--" | "&")
-            && !(token == "(" && prior != "sizeof" && identifier(prior));
+            && !(token == "(" && prior[2] != "sizeof" && identifier(prior[2]));
         sizeof |= token == "sizeof";
         count &= !matches!(token, "{" | ";");
-        prior = token;
+        if let (["(", name, ")"], "(") = (prior, token) {
+            count &= !identifier(name) || cast_type_word(name);
+        }
+        prior = [prior[1], prior[2], token];
     }
     let safe = (!function || read, function && read && count && sizeof);
     Some((name.as_str(), safe))
@@ -68,6 +83,29 @@ pub(super) fn macro_definition<'a>(
 
 fn identifier(token: &str) -> bool {
     token.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+}
+
+fn cast_type_word(token: &str) -> bool {
+    token.ends_with("_t")
+        || matches!(
+            token,
+            "void"
+                | "char"
+                | "short"
+                | "int"
+                | "long"
+                | "float"
+                | "double"
+                | "signed"
+                | "unsigned"
+                | "_Bool"
+                | "bool"
+                | "_Complex"
+                | "_Imaginary"
+                | "_Decimal32"
+                | "_Decimal64"
+                | "_Decimal128"
+        )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -327,6 +365,7 @@ impl<'a> Targets<'a> {
         source: &'a str,
         list: Node<'a>,
         layout: Option<&Layout<'a>>,
+        called: &HashSet<Option<&'a str>>,
         known: impl Fn(&str) -> bool,
         is_typedef: impl Fn(&str) -> bool,
     ) -> Option<Self> {
@@ -345,12 +384,21 @@ impl<'a> Targets<'a> {
         let mut indices = HashSet::new();
         let mut targets = Self::default();
         let mut seen = HashSet::new();
-        let mut add = |field, value| {
-            if let Some(name) = function_value(source, value, &is_typedef)
-                .filter(|name| known(name) && seen.insert((field, *name)))
-            {
+        let mut add = |field, value, scalar: bool| {
+            if !called.contains(&field) {
+                return Some(());
+            }
+            let Some(name) = scalar
+                .then(|| function_value(source, value, &is_typedef))
+                .flatten()
+                .filter(|name| known(name))
+            else {
+                return empty_value(source, value).then_some(());
+            };
+            if seen.insert((field, name)) {
                 targets.0.entry(field).or_default().push(name);
             }
+            Some(())
         };
         for entry in children(list) {
             let (_, value) = slot(entry, &mut indexed, "subscript_designator", |index| {
@@ -368,7 +416,7 @@ impl<'a> Targets<'a> {
                 .then_some(())
             })?;
             match layout {
-                None if value.kind() != "initializer_list" => add(None, value),
+                None if value.kind() != "initializer_list" => add(None, value, true)?,
                 Some(layout) if value.kind() == "initializer_list" => {
                     let mut fields = HashSet::new();
                     let mut designated = None;
@@ -381,13 +429,14 @@ impl<'a> Targets<'a> {
                                     .then_some((name, *layout.fields.get(name)?))
                             })?;
                         let (name, storage) = selected.or_else(|| layout.slots.get(i).copied())?;
-                        match (storage, value.kind()) {
-                            (Storage::Scalar | Storage::Pointer, _) => add(Some(name), value),
-                            (Storage::CharArray, "string_literal" | "concatenated_string")
-                            | (_, "initializer_list") => {}
-                            (Storage::Unknown, _) if selected.is_some() => {}
+                        let scalar = match (selected.is_some(), storage, value.kind()) {
+                            (true, _, _) | (_, Storage::Scalar | Storage::Pointer, _) => true,
+                            (_, Storage::Unknown, _) => return None,
+                            (_, Storage::CharArray, "string_literal" | "concatenated_string")
+                            | (_, _, "initializer_list") => false,
                             _ => return None,
-                        }
+                        };
+                        add(Some(name), value, scalar)?;
                     }
                 }
                 _ => return None,
@@ -420,6 +469,34 @@ fn slot<'a, T>(
         Some(key(children(designator).next()?)?),
         field(entry, "value")?,
     ))
+}
+
+fn empty_value(source: &str, mut node: Node<'_>) -> bool {
+    while let Some(value) = unparen(node) {
+        node = match value.kind() {
+            "identifier" | "number_literal" | "null" => {
+                return matches!(&source[value.byte_range()], "0" | "NULL");
+            }
+            "cast_expression" => {
+                let Some(inner) = field(value, "value") else {
+                    return false;
+                };
+                inner
+            }
+            "initializer_list" => {
+                let mut entries = children(value);
+                let Some(inner) = entries.next() else {
+                    return true;
+                };
+                if entries.next().is_some() {
+                    return false;
+                }
+                inner
+            }
+            _ => return false,
+        };
+    }
+    false
 }
 
 fn function_value<'a>(
@@ -456,5 +533,28 @@ fn function_value<'a>(
             }
             _ => return None,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pr1178_unterminated_macro_tokens_consume_the_suffix() {
+        let mut wrong = Vec::new();
+        for (row, tail) in [
+            ("comment", "/* ".repeat(8_000)),
+            ("string", format!("\"{}\\", "name ".repeat(4_800))),
+            ("character", format!("'{}", "name ".repeat(4_800))),
+        ] {
+            let source = format!("define M {tail}");
+            let got = macro_tokens(&source).count();
+            let want = if row == "comment" { 2 } else { 3 };
+            if got != want {
+                wrong.push(format!("{row} token count: want {want}, got {got}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
