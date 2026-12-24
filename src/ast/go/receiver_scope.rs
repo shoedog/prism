@@ -1,5 +1,6 @@
 //! Go receiver scope rules: short variable declarations, type parameters, local type shadowing.
 
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::{go_calls, go_receiver_walk, ParsedFile};
 use crate::languages::Language;
 use anyhow::Result;
@@ -220,7 +221,7 @@ impl ParsedFile {
         receiver: &str,
         call_line: usize,
         call_start_byte: usize,
-    ) -> Option<String> {
+    ) -> Option<GoCallRhs> {
         if let Some(answer) =
             go_receiver_walk::rhs(self, *func_node, receiver, call_line, call_start_byte)
         {
@@ -233,7 +234,7 @@ impl ParsedFile {
             receiver: &str,
             call_line: usize,
             call_start_byte: usize,
-        ) -> Option<String> {
+        ) -> Option<GoCallRhs> {
             if node.start_position().row + 1 > call_line {
                 return None;
             }
@@ -263,16 +264,8 @@ impl ParsedFile {
                         .map(|n| this.node_text(n).trim() == receiver)
                         .unwrap_or(false)
                     {
-                        let mut rcur = right.walk();
-                        let rhs: Vec<Node> = right.named_children(&mut rcur).collect();
-                        if rhs.len() == 1 && rhs[0].kind() == "call_expression" {
-                            if let Some(func) = this.call_function_node(&rhs[0]) {
-                                if matches!(func.kind(), "identifier" | "selector_expression") {
-                                    return Some(this.node_text(&func).trim().to_string());
-                                }
-                            }
-                        }
-                        return None; // receiver IS first, but RHS doesn't qualify.
+                        // The receiver is first; the right side may not qualify.
+                        return this.go_call_rhs(right);
                     }
                 }
             }
@@ -293,7 +286,7 @@ impl ParsedFile {
         func_node: &Node<'_>,
         receiver: &str,
         call_start_byte: usize,
-    ) -> Result<Vec<String>, ()> {
+    ) -> Result<Vec<GoCallRhs>, ()> {
         if let Some(answer) = go_receiver_walk::reuses(self, *func_node, receiver, call_start_byte)
         {
             return answer;
@@ -305,7 +298,7 @@ impl ParsedFile {
             func_node: &Node<'_>,
             receiver: &str,
             call_start_byte: usize,
-            out: &mut Vec<String>,
+            out: &mut Vec<GoCallRhs>,
         ) -> Result<(), ()> {
             if node.start_byte() >= call_start_byte {
                 return Ok(());
@@ -329,16 +322,7 @@ impl ParsedFile {
                     return Err(());
                 }
                 let right = node.child_by_field_name("right").ok_or(())?;
-                let mut rcur = right.walk();
-                let rhs: Vec<Node> = right.named_children(&mut rcur).collect();
-                if rhs.len() != 1 || rhs[0].kind() != "call_expression" {
-                    return Err(());
-                }
-                let func = this.call_function_node(&rhs[0]).ok_or(())?;
-                if !matches!(func.kind(), "identifier" | "selector_expression") {
-                    return Err(());
-                }
-                out.push(this.node_text(&func).trim().to_string());
+                out.push(this.go_call_rhs(right).ok_or(())?);
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {

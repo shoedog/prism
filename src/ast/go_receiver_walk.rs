@@ -31,6 +31,7 @@
 //! seeds, events, segment-tree nodes and checkpoints. Only returned evidence
 //! owns String copies; retained payload bytes follow distinct type text.
 use super::ParsedFile;
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::languages::Language;
 use crate::resolution::ReceiverRecovery;
 use std::cell::{OnceCell, RefCell};
@@ -58,10 +59,10 @@ struct SpanValue<T> {
 struct NameFacts {
     seed: timeline::Summary,
     events: Vec<timeline::Event>,
-    reuses: Vec<SpanValue<Result<String, ()>>>,
-    rhs: Vec<SpanValue<String>>,
-    reuse_index: intervals::Intervals<Result<String, ()>>,
-    rhs_index: intervals::Intervals<String>,
+    reuses: Vec<SpanValue<Result<GoCallRhs, ()>>>,
+    rhs: Vec<SpanValue<GoCallRhs>>,
+    reuse_index: intervals::Intervals<Result<GoCallRhs, ()>>,
+    rhs_index: intervals::Intervals<GoCallRhs>,
     timelines: [OnceCell<timeline::Timeline>; 4],
 }
 struct Facts {
@@ -177,7 +178,7 @@ pub(super) fn reuses(
     function: Node<'_>,
     name: &str,
     byte: usize,
-) -> Option<Result<Vec<String>, ()>> {
+) -> Option<Result<Vec<GoCallRhs>, ()>> {
     with_facts(p, function, |rows| {
         let mut result = Ok(Vec::new());
         if let Some(row) = rows.names.get(name) {
@@ -202,7 +203,7 @@ pub(super) fn rhs(
     name: &str,
     line: usize,
     byte: usize,
-) -> Option<Option<String>> {
+) -> Option<Option<GoCallRhs>> {
     if !consistent_line(p, line, byte) {
         return None;
     }

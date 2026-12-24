@@ -386,7 +386,7 @@ fn alias_function_variadic_shape_never_matches_nonvariadic() {
 }
 
 #[test]
-fn bare_to_bare_without_module_keeps_the_name_rule() {
+fn bare_to_bare_without_module_is_two_types_when_both_declare_the_name() {
     let cg = build_go(
         &[
             (
@@ -400,5 +400,5 @@ fn bare_to_bare_without_module_keeps_the_name_rule() {
         ],
         None,
     );
-    assert_target_files(&cg, "api/api.go", "invoke", "Use", &["worker/impl.go"]);
+    assert_target_files(&cg, "api/api.go", "invoke", "Use", &[]);
 }

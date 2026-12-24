@@ -1,0 +1,114 @@
+//! What the declaration of a Go local says about its type.
+
+use crate::ast::ParsedFile;
+use crate::resolution::ReceiverRecovery;
+use tree_sitter::Node;
+
+/// The call on the right side of `x := q.F(..)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoCallRhs {
+    /// The callee as written (`newDemux` or `pkg.New`).
+    pub(crate) callee: String,
+    /// `(start_byte, end_byte)` of the call expression: the key of its call site.
+    pub(crate) span: (usize, usize),
+}
+
+/// The type a declaration writes, and the call whose first result the name takes. Neither: the
+/// declaration (a range variable, a received value, a constant, ..) gives the name no type here.
+#[derive(Debug, Default)]
+pub(crate) struct GoDeclaredLocal {
+    pub(crate) written: Option<(String, ReceiverRecovery)>,
+    pub(crate) call: Option<GoCallRhs>,
+}
+
+impl ParsedFile {
+    /// Reads the declaration whose name starts at byte `at` (`binding_at`).
+    pub(crate) fn go_declared_local(&self, at: usize) -> GoDeclaredLocal {
+        let mut node = self.tree.root_node().descendant_for_byte_range(at, at);
+        while let Some(declaration) = node {
+            match declaration.kind() {
+                "parameter_declaration" => {
+                    let ty = declaration.child_by_field_name("type");
+                    return GoDeclaredLocal {
+                        written: ty.map(|ty| {
+                            let text = self.node_text(&ty).to_string();
+                            (text, ReceiverRecovery::TypedParam)
+                        }),
+                        call: None,
+                    };
+                }
+                "var_spec" => return self.go_declared_var(declaration),
+                "short_var_declaration" => return self.go_declared_short_var(declaration, at),
+                "identifier" | "expression_list" => node = declaration.parent(),
+                _ => break,
+            }
+        }
+        GoDeclaredLocal::default()
+    }
+
+    fn go_declared_var(&self, spec: Node<'_>) -> GoDeclaredLocal {
+        let mut cursor = spec.walk();
+        let one = spec.children_by_field_name("name", &mut cursor).count() == 1;
+        let written = match spec.child_by_field_name("type") {
+            Some(ty) => Some(self.node_text(&ty).to_string()),
+            None => spec
+                .child_by_field_name("value")
+                .filter(|_| one)
+                .and_then(|value| self.go_written_type(value)),
+        };
+        GoDeclaredLocal {
+            written: written.map(|ty| (ty, ReceiverRecovery::VarDecl)),
+            call: None,
+        }
+    }
+
+    fn go_declared_short_var(&self, declaration: Node<'_>, at: usize) -> GoDeclaredLocal {
+        let names = declaration.child_by_field_name("left");
+        let right = declaration.child_by_field_name("right");
+        let (Some(names), Some(right)) = (names, right) else {
+            return GoDeclaredLocal::default();
+        };
+        if names.start_byte() != at {
+            return GoDeclaredLocal::default();
+        }
+        let written = (names.named_child_count() == 1)
+            .then(|| self.go_written_type(right))
+            .flatten();
+        GoDeclaredLocal {
+            written: written.map(|ty| (ty, ReceiverRecovery::ConstructorLocal)),
+            call: self.go_call_rhs(right),
+        }
+    }
+
+    /// The type a value names: `T{}`, `&T{}` or, by its spelling, `NewT()`.
+    fn go_written_type(&self, values: Node<'_>) -> Option<String> {
+        let value = values.named_child(0)?;
+        let literal = value.child_by_field_name("operand").filter(|operand| {
+            value.kind() == "unary_expression"
+                && self.node_text(&value).starts_with('&')
+                && operand.kind() == "composite_literal"
+        });
+        match literal {
+            // A generic `&T[A]{}` gives no type: its owner is not read, and the lookup by the
+            // method's name stays open.
+            Some(literal) => self
+                .constructor_type(&literal)
+                .filter(|ty| !ty.contains('['))
+                .map(|ty| format!("*{ty}")),
+            None => self.constructor_type(&value),
+        }
+    }
+
+    /// The one call on a right side, when its callee is a name or a selector.
+    pub(crate) fn go_call_rhs(&self, right: Node<'_>) -> Option<GoCallRhs> {
+        let call = right.named_child(0)?;
+        if right.named_child_count() != 1 || call.kind() != "call_expression" {
+            return None;
+        }
+        let func = self.call_function_node(&call)?;
+        matches!(func.kind(), "identifier" | "selector_expression").then(|| GoCallRhs {
+            callee: self.node_text(&func).trim().to_string(),
+            span: (call.start_byte(), call.end_byte()),
+        })
+    }
+}

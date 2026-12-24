@@ -391,7 +391,10 @@ mod stream;
 /// - v223: a Go function declared once per build constraint is a set of `build_alternative` candidates; inventory files keep their build profile (#1088 1g).
 /// - v225: a certified Python pair of a function without a loop takes its own graph's label (#1085 S4.2). Labels only, same layout.
 /// - v226: a Python property read or write goes to the accessor of the receiver's class (#1133 step 2).
-const CACHE_VERSION: u32 = 226;
+/// - v227: a Go receiver has the type of its own declaration and a type name `q.T` the package of its import
+///   (#1088 PR 1d), a local is no type of its name (#1157); resolved Go edges and their argument, return and
+///   callback flow change, and `CallGraph`'s Go import facts change their layout.
+const CACHE_VERSION: u32 = 227;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -925,7 +928,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 226);
+        assert_eq!(super::CACHE_VERSION, 227);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

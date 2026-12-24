@@ -105,11 +105,7 @@ impl CallGraph {
                     .and_then(|methods| methods.first())
                 {
                     if !method.generic
-                        && method.signature.as_ref().is_some_and(|candidate| {
-                            crate::type_providers::go::GoTypeProvider::canon_signatures_match(
-                                candidate, signature,
-                            )
-                        })
+                        && self.go_method_supplies(method, interface_owner, signature)
                     {
                         supplied.insert(name, (!method.is_pointer_receiver, &method.function_id));
                     }
@@ -127,11 +123,7 @@ impl CallGraph {
                     name,
                 ) {
                     GoPromotedSnapshotMethodConsult::Hit(hit) => {
-                        if hit.declaration.signature.as_ref().is_some_and(|candidate| {
-                            crate::type_providers::go::GoTypeProvider::canon_signatures_match(
-                                candidate, signature,
-                            )
-                        }) {
+                        if self.go_method_supplies(hit.declaration, interface_owner, signature) {
                             supplied.insert(
                                 name,
                                 (hit.promoted.value_method_set, &hit.promoted.target),

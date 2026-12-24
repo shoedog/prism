@@ -6,7 +6,7 @@
 //! (`serde_json::Map` is a `BTreeMap` here, so emitted keys are alphabetical).
 //! Determinism therefore comes from the array ordering in `sarif.rs`, not from
 //! this file. Split out of `sarif.rs` to keep both files under the repo's
-//! 600-line limit (CLAUDE.md §7); the module is private to `output`, so none
+//! 600-line limit (AGENTS.md §7); the module is private to `output`, so none
 //! of these types appears in a public signature.
 
 use prism::finding_confidence::{FindingConfidence, FindingTier};

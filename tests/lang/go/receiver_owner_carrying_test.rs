@@ -440,11 +440,18 @@ fn receiver_owner_carrying_ignores_ended_block_var_declaration() {
 }
 
 #[test]
-fn receiver_owner_carrying_keeps_an_active_inner_shadow_unproven() {
+fn an_active_inner_shadow_has_its_own_type() {
     let cg = ended_scope_shadow_fixture();
     let call = site(&cg, "app/types.go", "activeShadow", "M");
-    assert!(call.receiver_local_type_shadowed, "{call:?}");
-    assert_eq!(call.receiver_owner_identity, None, "{call:?}");
+    assert!(!call.receiver_local_type_shadowed, "{call:?}");
+    assert_eq!(
+        call.receiver_owner_identity.as_ref(),
+        Some(&owner("app", "app", "Inner")),
+        "{call:?}"
+    );
+    let outcome = cg.resolve_call_site_full(call);
+    let found = outcome.resolved.iter().map(|edge| edge.target.start_line);
+    assert_eq!(found.collect::<Vec<_>>(), [7], "{outcome:?}");
 }
 
 fn tagged_name_collision_fixture(include_independent: bool) -> CallGraph {

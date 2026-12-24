@@ -8,7 +8,7 @@
 //! merged:
 //!
 //! - S1 `go_return_types`: clause-bearing function identity -> declared return type
-//!   for free functions/methods whose `result` is a single type or a
+//!   for functions whose `result` is a single type or a
 //!   `(T, error)` pair. Feeds `d := newDemux(...)` call-RHS recovery.
 //! - S3 `go_package_vars`: `(package_dir, var_name) -> declared type` for
 //!   package-scope `var` declarations. Feeds a receiver whose qualifier has
@@ -27,9 +27,9 @@
 //! per-file recovery would create (docs/superpowers/pipeline-lessons.md
 //! doctrine 5).
 
-use super::receiver_index_visibility::{
-    resolve_go_return_type_call, unique_visible_package_var_type,
-};
+use super::import_sites::GoSiteBinding;
+use super::receiver_declaration::{classify_declared_receiver, classify_package_var};
+use super::receiver_index_visibility::resolve_go_return_type_call;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::{
@@ -49,11 +49,10 @@ pub struct GoTypedFact {
 pub type GoReturnTypes = BTreeMap<crate::resolution::GoOwnerIdentity, BTreeSet<GoTypedFact>>;
 
 /// S1: extract a clause-bearing function identity -> declared return type for every
-/// Go `function_declaration`/`method_declaration` whose return shape is
-/// either a single type or a `(T, error)` pair. Ambiguous keys (two
-/// declarations that share one package namespace/function name — e.g. a free
-/// function and a same-named method — with DIFFERENT recorded types) drop
-/// entirely rather than pick one arbitrarily (favor drop over a guess).
+/// Go `function_declaration` whose return shape is either a single type or a
+/// `(T, error)` pair. A method is no function of the package: `F()` and `p.F()`
+/// never call it. Ambiguous keys (two declarations of one name, by build
+/// profile, with DIFFERENT recorded types) drop entirely rather than pick one.
 pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturnTypes {
     let mut multi = GoReturnTypes::new();
     for (path, parsed) in files {
@@ -68,7 +67,7 @@ pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturn
         let root = parsed.tree.root_node();
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
-            if matches!(child.kind(), "function_declaration" | "method_declaration") {
+            if child.kind() == "function_declaration" {
                 if let Some((name, ty)) = extract_one_return_type(&child, parsed) {
                     multi
                         .entry(crate::resolution::GoOwnerIdentity {
@@ -88,7 +87,7 @@ pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturn
     multi
 }
 
-/// Single function/method declaration -> `(name, raw return-type text)`, or
+/// Single function declaration -> `(name, raw return-type text)`, or
 /// `None` when the declaration doesn't qualify (drop cases below).
 fn extract_one_return_type(decl: &Node, parsed: &ParsedFile) -> Option<(String, String)> {
     // Generic decl (type params on the func itself) -> drop (spec: "Generic/
@@ -269,16 +268,14 @@ pub struct GoReceiverFacts<'a> {
     pub package_vars: &'a BTreeMap<(String, String), BTreeSet<GoTypedFact>>,
     pub field_types: &'a crate::resolution::go::owner_partition::GoStructDeclarations,
     pub field_targets: &'a BTreeMap<(GoOwnerIdentity, String), crate::resolution::GoFieldTarget>,
-    pub package_basenames: &'a BTreeMap<String, std::collections::BTreeSet<String>>,
-    pub imports: &'a BTreeMap<String, BTreeMap<String, String>>,
-    pub go_file_profiles:
-        &'a BTreeMap<String, crate::resolution::go::build_profile::GoBuildProfile>,
+    pub(crate) names: crate::resolution::go::type_name::GoTypeNames<'a>,
     pub declaration_kinds: &'a crate::resolution::go::concrete_receiver::GoDeclarationKindIndex,
     pub dot_import_files: &'a BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoReceiverPrereqOrigin {
+    #[default]
     CallerFile,
     CarriedOwner,
     CrossFileUncarried,
@@ -352,7 +349,7 @@ fn declaration_is_admissible(
         caller_file,
         mode,
         declaring_file,
-        facts.go_file_profiles,
+        facts.names.profiles,
     );
     if visible {
         evidence.visible_declarations = 1;
@@ -388,7 +385,8 @@ pub(crate) fn screen_go_receiver_prerequisites(
             );
         };
         let same_namespace = facts
-            .go_file_profiles
+            .names
+            .profiles
             .get(ctx.caller_file)
             .is_some_and(|profile| {
                 dir_of(ctx.caller_file) == owner.package_dir
@@ -430,13 +428,9 @@ pub(crate) fn screen_go_receiver_prerequisites(
     let bare_dot_import = mode
         == crate::resolution::go::owner_partition::GoOwnerReferenceMode::Bare
         && facts.dot_import_files.contains(ctx.caller_file);
-    let Some(owner) = resolve_go_receiver_owner_identity(
-        &static_type,
-        ctx.caller_file,
-        facts.imports,
-        facts.package_basenames,
-        facts.go_file_profiles,
-    ) else {
+    let Some(owner) =
+        resolve_go_receiver_owner_identity(&static_type, ctx.caller_file, facts.names)
+    else {
         let reason = if bare_dot_import {
             GoReceiverPrereqDrop::DotImportBareUnproven
         } else if mode == crate::resolution::go::owner_partition::GoOwnerReferenceMode::Qualified {
@@ -477,9 +471,32 @@ pub struct GoReceiverCtx<'a> {
     pub receiver_expr: Node<'a>,
     pub call_line: usize,
     pub call_start_byte: usize,
+    pub call_end_byte: usize,
     pub recv_var: Option<&'a str>,
     pub file_imports: Option<&'a BTreeMap<String, String>>,
     pub caller_file: &'a str,
+}
+
+impl GoReceiverCtx<'_> {
+    /// The key of the call site.
+    pub(super) fn span(&self) -> (usize, usize) {
+        (self.call_start_byte, self.call_end_byte)
+    }
+
+    /// Whether a `:=` of the same block assigns the receiver again, for a name the binder gave
+    /// no declaration of.
+    pub(crate) fn reuses_unread_local(&self, facts: &GoReceiverFacts<'_>) -> bool {
+        let binding = facts.names.receiver_binding(self.caller_file, self.span());
+        binding.is_none()
+            && self
+                .parsed
+                .go_same_scope_short_var_reuse_calls(
+                    &self.fn_node,
+                    self.qualifier,
+                    self.call_start_byte,
+                )
+                .is_ok_and(|calls| !calls.is_empty())
+    }
 }
 
 /// Recompute a Go call site's receiver classification with the full S1/S2/S3
@@ -489,6 +506,8 @@ pub struct GoReceiverCtx<'a> {
 /// keyword/receiver-var qualifier, or a genuinely unrecoverable local
 /// binding), and only diverges to a NEW recovery when:
 /// - the qualifier is a dotted 1-2 hop field-selector chain (S2), or
+/// - the binder names the declaration of a simple qualifier (`receiver_declaration.rs`), which
+///   decides alone; the rest is for a name it could not read, or
 /// - the qualifier has zero function-local bindings (S3 package var), or
 /// - the qualifier has exactly one local binding whose RHS is a single
 ///   first-position call whose declared result supplies a type the extraction-
@@ -522,6 +541,22 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
     crate::resolution::go::owner_partition::GoPartitionEvidence,
     GoReceiverPrereqOrigin,
 ) {
+    // The suppression gate of `classify_simple_ident`: a keyword receiver, the enclosing
+    // method's own receiver variable and an import name belong to other rungs. A proved local
+    // of such a name is a local.
+    let plain = is_simple_ident_text(ctx.qualifier);
+    let gated = !plain
+        || matches!(ctx.qualifier, "self" | "this" | "cls")
+        || ctx.recv_var == Some(ctx.qualifier)
+        || ctx
+            .file_imports
+            .is_some_and(|m| m.contains_key(ctx.qualifier));
+    let binding = facts.names.receiver_binding(ctx.caller_file, ctx.span());
+    if !gated || (plain && binding.is_some_and(GoSiteBinding::is_other_local)) {
+        if let Some(answer) = classify_declared_receiver(ctx, facts, var_local) {
+            return answer;
+        }
+    }
     let rctx = ReceiverCtx {
         receiver_expr: Some(ctx.receiver_expr),
         qualifier: Some(ctx.qualifier),
@@ -559,19 +594,17 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
                 .as_ref()
                 .is_some_and(|recovered| recovered.recovery == ReceiverRecovery::ConstructorLocal)
         {
-            if let Some(callee_text) = ctx.parsed.go_short_var_call_rhs(
+            if let Some(rhs) = ctx.parsed.go_short_var_call_rhs(
                 &ctx.fn_node,
                 ctx.qualifier,
                 ctx.call_line,
                 ctx.call_start_byte,
             ) {
                 let selection = resolve_go_return_type_call(
-                    &callee_text,
+                    &rhs,
                     ctx.caller_file,
-                    facts.imports,
-                    facts.package_basenames,
                     facts.return_types,
-                    facts.go_file_profiles,
+                    facts.names,
                 );
                 let evidence = selection.evidence;
                 if let Some(owner_identity) = selection.value {
@@ -579,9 +612,7 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
                         resolve_go_receiver_owner_identity(
                             &recovered.static_type,
                             ctx.caller_file,
-                            facts.imports,
-                            facts.package_basenames,
-                            facts.go_file_profiles,
+                            facts.names,
                         )
                     });
                     if heuristic_owner.as_ref() != Some(&owner_identity) {
@@ -626,23 +657,15 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
         let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
         let recovered = candidate.recovered.as_ref().expect("checked above");
         let original_owner = recovered.owner_identity.clone().or_else(|| {
-            resolve_go_receiver_owner_identity(
-                &recovered.static_type,
-                ctx.caller_file,
-                facts.imports,
-                facts.package_basenames,
-                facts.go_file_profiles,
-            )
+            resolve_go_receiver_owner_identity(&recovered.static_type, ctx.caller_file, facts.names)
         });
         let unchanged = match (original_owner, reuse_calls) {
-            (Some(original_owner), Ok(calls)) => calls.into_iter().all(|callee| {
+            (Some(original_owner), Ok(calls)) => calls.iter().all(|callee| {
                 let selection = resolve_go_return_type_call(
-                    &callee,
+                    callee,
                     ctx.caller_file,
-                    facts.imports,
-                    facts.package_basenames,
                     facts.return_types,
-                    facts.go_file_profiles,
+                    facts.names,
                 );
                 evidence.merge(selection.evidence);
                 selection.value.as_ref() == Some(&original_owner)
@@ -683,19 +706,7 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
         return (baseline, evidence, GoReceiverPrereqOrigin::CallerFile);
     }
 
-    // Same suppression gate `classify_simple_ident` applies (resolution.rs):
-    // a keyword receiver, the enclosing method's OWN receiver variable, or an
-    // import-qualified identifier are never candidates for local-binding
-    // receiver recovery — replicated here (not re-derived from a different
-    // rule) so a same-named package var/return-typed local can't shadow-steal
-    // what those rungs already own.
-    let is_kw = matches!(ctx.qualifier, "self" | "this" | "cls");
-    let is_recv = ctx.recv_var == Some(ctx.qualifier);
-    let is_import = ctx
-        .file_imports
-        .map(|m| m.contains_key(ctx.qualifier))
-        .unwrap_or(false);
-    if !is_simple_ident_text(ctx.qualifier) || is_kw || is_recv || is_import {
+    if gated {
         return (
             baseline,
             Default::default(),
@@ -751,78 +762,23 @@ pub(crate) fn classify_go_receiver_expanded_with_partition(
         );
     }
     if bindings == 0 {
-        // S3 is the package-scope generalization of the SAME `var`-decl
-        // recovery form `var_local` gates function-locally — respect the
-        // same config flag (a Legacy/`var_local: false` build should not
-        // trust a package-level `var` any more than a function-local one).
-        if var_local {
-            let key = (
-                dir_of(ctx.caller_file).to_string(),
-                ctx.qualifier.to_string(),
-            );
-            if let Some(entries) = facts.package_vars.get(&key) {
-                let selection = unique_visible_package_var_type(
-                    ctx.caller_file,
-                    entries,
-                    facts.imports,
-                    facts.package_basenames,
-                    facts.go_file_profiles,
-                );
-                let crate::resolution::go::owner_partition::GoPartitionSelection {
-                    value,
-                    evidence,
-                } = selection;
-                let Some(resolved) = value else {
-                    return (
-                        ReceiverClassification {
-                            recovered: None,
-                            materialized: true,
-                            proof_shadowed: false,
-                        },
-                        evidence,
-                        GoReceiverPrereqOrigin::CrossFileUncarried,
-                    );
-                };
-                let static_type = owner_key(&peel_type(&resolved.raw_type));
-                return (
-                    ReceiverClassification {
-                        recovered: Some(RecoveredReceiver {
-                            static_type,
-                            owner_identity: Some(resolved.owner),
-                            recovery: ReceiverRecovery::VarDecl,
-                            go_field_target: None,
-                        }),
-                        materialized: true,
-                        proof_shadowed: false,
-                    },
-                    evidence,
-                    GoReceiverPrereqOrigin::CarriedOwner,
-                );
-            }
-        }
-        return (
+        return classify_package_var(ctx, facts, var_local).unwrap_or((
             baseline,
             Default::default(),
             GoReceiverPrereqOrigin::CallerFile,
-        );
+        ));
     }
     // bindings == 1 && found.is_none(): exactly one qualifying local
     // statement bound this name but its type wasn't recoverable via the
     // composite-literal/`New`-prefix heuristics — try the call-RHS retry.
-    if let Some(callee_text) = ctx.parsed.go_short_var_call_rhs(
+    if let Some(rhs) = ctx.parsed.go_short_var_call_rhs(
         &ctx.fn_node,
         ctx.qualifier,
         ctx.call_line,
         ctx.call_start_byte,
     ) {
-        let selection = resolve_go_return_type_call(
-            &callee_text,
-            ctx.caller_file,
-            facts.imports,
-            facts.package_basenames,
-            facts.return_types,
-            facts.go_file_profiles,
-        );
+        let selection =
+            resolve_go_return_type_call(&rhs, ctx.caller_file, facts.return_types, facts.names);
         if let Some(owner_identity) = selection.value {
             let static_type = owner_identity.name.clone();
             return (
@@ -896,6 +852,7 @@ fn classify_nested_selector(
         receiver_expr: base_node,
         call_line: ctx.call_line,
         call_start_byte: ctx.call_start_byte,
+        call_end_byte: ctx.call_end_byte,
         recv_var: ctx.recv_var,
         file_imports: ctx.file_imports,
         caller_file: ctx.caller_file,
@@ -909,8 +866,7 @@ fn classify_nested_selector(
     let Some(base_recovered) = base_classification.recovered else {
         return (None, evidence, base_materialized);
     };
-    if base_origin == GoReceiverPrereqOrigin::CrossFileUncarried
-        && base_recovered.owner_identity.is_none()
+    if base_origin != GoReceiverPrereqOrigin::CallerFile && base_recovered.owner_identity.is_none()
     {
         return (None, evidence, true);
     }
@@ -921,9 +877,7 @@ fn classify_nested_selector(
             let Some(owner) = resolve_go_receiver_owner_identity(
                 &base_recovered.static_type,
                 ctx.caller_file,
-                facts.imports,
-                facts.package_basenames,
-                facts.go_file_profiles,
+                facts.names,
             ) else {
                 return (None, evidence, true);
             };
@@ -937,7 +891,8 @@ fn classify_nested_selector(
             return (None, evidence, true);
         };
         let same_namespace = facts
-            .go_file_profiles
+            .names
+            .profiles
             .get(ctx.caller_file)
             .is_some_and(|profile| {
                 crate::resolution::dir_of(ctx.caller_file) == current_owner.package_dir
@@ -954,9 +909,7 @@ fn classify_nested_selector(
             mode,
             &seg,
             declarations,
-            facts.imports,
-            facts.package_basenames,
-            facts.go_file_profiles,
+            facts.names,
         );
         evidence.merge(selection.evidence);
         let Some(field) = selection.value else {

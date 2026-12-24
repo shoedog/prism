@@ -106,6 +106,18 @@ impl ViewOptions {
         }
     }
 
+    pub fn default_markdown(default_profile: EvidenceProfile) -> Self {
+        Self {
+            format: ViewFormat::AgentMarkdown,
+            profile: default_profile,
+            snippets: SnippetPolicy::None,
+            group_by: GroupPolicy::None,
+            group_by_explicit: false,
+            max_view_bytes: MAX_VIEW_BYTES_DEFAULT,
+            requested: true,
+        }
+    }
+
     pub fn agent_requested(self) -> bool {
         self.requested && self.format.is_agent()
     }
@@ -505,7 +517,7 @@ fn parse_view_options(
         || obj.contains_key("group_by")
         || obj.contains_key("max_view_bytes");
     if !requested {
-        return Ok(ViewOptions::canonical(default_profile));
+        return Ok(ViewOptions::default_markdown(default_profile));
     }
 
     let format = parse_view_format(obj.get("format"))?;
@@ -549,7 +561,7 @@ fn parse_view_options(
 
 fn parse_view_format(value: Option<&Value>) -> Result<ViewFormat, ToolError> {
     match value {
-        None => Ok(ViewFormat::CanonicalJson),
+        None => Ok(ViewFormat::AgentMarkdown),
         Some(Value::String(s)) if s == "canonical_json" => Ok(ViewFormat::CanonicalJson),
         Some(Value::String(s)) if s == "agent_markdown" => Ok(ViewFormat::AgentMarkdown),
         Some(Value::String(s)) if s == "agent_json" => Ok(ViewFormat::AgentJson),
@@ -743,8 +755,17 @@ mod tests {
 
     #[test]
     fn view_options_require_agent_format_and_allowed_profile() {
+        let implicit = parse_callers(&json!({
+            "seed":{"kind":"symbol","name":"f"},
+            "snippets":"line"
+        }))
+        .unwrap();
+        assert!(implicit.view.agent_requested());
+        assert_eq!(implicit.view.format, ViewFormat::AgentMarkdown);
+
         assert!(parse_callers(&json!({
             "seed":{"kind":"symbol","name":"f"},
+            "format":"canonical_json",
             "snippets":"line"
         }))
         .is_err());

@@ -12,7 +12,7 @@ use std::io::Write;
 /// feature flag -- but `parse_file_line_spec` itself is the single
 /// implementation MCP's loc-seed parser also calls into, so `./app.py:2` and
 /// line `0` are handled identically on both paths (F3, P6bc review). See
-/// CLAUDE.md's MCP Adapter section.
+/// `AGENTS.md` and `docs/architecture/mcp-and-navigation.md`.
 /// The projection of the label statistics nested under `dfg_labels` in `nav call-stats` (bare
 /// `nav dfg-stats` prints the struct itself, which keeps declaration order): the `dfg_element_recall_*` counters (lane 10) are flat keys
 /// beside the others, and omitted when every one is zero (`prism::cpg::ElementLedger`).
