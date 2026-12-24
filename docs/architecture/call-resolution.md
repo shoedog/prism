@@ -330,7 +330,8 @@ the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/g
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
 target stays when its type was not read in full: it embeds a type of another module, or is defined by a named
-type. Not seen (#1175): a wrapper that forwards to the target through an embedded interface, and an embedder that
+type (but a name like `string` is always read as the predeclared type, also where the package declares its own).
+Not seen (#1175): a wrapper that forwards to the target through an embedded interface, and an embedder that
 is anonymous, local, a defined type of a struct or an instance of a generic one; such a target can go although
 it runs.
 
