@@ -100,7 +100,8 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
     ] {
         let transcript = |shared: bool| {
             let repo = tempfile::tempdir().expect("a repository");
-            write_fixture(repo.path());
+            let root = repo.path().join("fixture-repo");
+            write_fixture(&root);
             let cache = tempfile::tempdir().expect("a cache");
             let base = tempfile::Builder::new()
                 .prefix("s5a")
@@ -109,7 +110,7 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
             let mut command = Command::new(env!("CARGO_BIN_EXE_prism-mcp"));
             command
                 .arg("--repo")
-                .arg(repo.path())
+                .arg(&root)
                 .arg("--cache-dir")
                 .arg(cache.path())
                 .args(["--first-call-wait", "60"])
@@ -131,10 +132,10 @@ fn a_scripted_session_through_a_shim_matches_the_standalone_server_byte_for_byte
                 command.env(name, value);
             }
             let label = if shared { "shared" } else { "standalone" };
-            let output = drive(command, label, repo.path(), &script(), RESPONSE_TIMEOUT);
+            let output = drive(command, label, &root, &script(), RESPONSE_TIMEOUT);
             // The daemon of a shared run is ended with its runtime directory.
             let key = {
-                let mut cfg = prism_mcp::ServerConfig::new(repo.path().to_path_buf());
+                let mut cfg = prism_mcp::ServerConfig::new(root);
                 cfg.cache = prism_mcp::CacheMode::Dir(cache.path().to_path_buf());
                 prism_mcp::shared::identity::DaemonIdentity::resolve(&cfg)
                     .expect("an identity")

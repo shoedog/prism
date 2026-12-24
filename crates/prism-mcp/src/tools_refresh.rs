@@ -47,6 +47,7 @@ pub fn refresh_result(summary: &RefreshSummary) -> McpToolResult {
         content_text,
         structured: Some(structured),
         is_error: false,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta,
     }
 }
@@ -71,6 +72,7 @@ fn error_result(message: &str) -> McpToolResult {
         content_text: message.to_string(),
         structured: None,
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta: base_meta(),
     }
 }

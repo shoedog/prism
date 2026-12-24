@@ -11,6 +11,7 @@ fn call(repo: &std::path::Path, sources: Value, sink_line: usize) -> Value {
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"prc","version":"0"}}}),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"taint_reaches","arguments":{
+            "format": "canonical_json",
             "sources": sources,
             "sinks": [{"kind":"loc","file":"h.js","line":sink_line}]
         }}}),

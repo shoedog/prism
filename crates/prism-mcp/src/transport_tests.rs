@@ -908,7 +908,7 @@ const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"p
 const INITED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 
 #[test]
-fn tools_list_leaves_room_for_onboarding() {
+fn tools_list_fits_byte_budget() {
     let (_repo, mut provider) = provider(&[("a.py", "def f():\n    return 1\n")]);
     let responses = run_provider(
         &mut provider,
@@ -921,9 +921,9 @@ fn tools_list_leaves_room_for_onboarding() {
     );
     let response = &responses[1];
     let bytes = serde_json::to_vec(response).unwrap().len();
-    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
     eprintln!("tools/list: {bytes} bytes");
-    assert!(bytes <= 16_140, "tools/list response uses {bytes} bytes");
+    assert!(bytes <= 17_040, "tools/list response uses {bytes} bytes");
 }
 
 fn eager_initialize_wire_fixture() -> String {
@@ -1007,11 +1007,15 @@ fn initialize_instructions_are_exact_for_eager_and_lazy_startup() {
             instructions.len()
         );
         assert!(instructions.len() <= 850);
-        for tool in ["nav_symbol_spans", "taint_reaches", "refresh_index"] {
+        for tool in [
+            "nav_symbol_spans",
+            "nav_onboard",
+            "taint_reaches",
+            "refresh_index",
+        ] {
             assert!(instructions.contains(tool), "{instructions}");
         }
         assert!(!instructions.contains("agent_json"));
-        assert!(!instructions.contains("nav_onboard"));
     }
 }
 
@@ -1106,7 +1110,7 @@ fn lifecycle_list_and_call() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nav_nodes_at","arguments":{"file":"a.py","line":1}}}"#,
     ]);
     assert_eq!(o[0]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(o[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(o[1]["result"]["tools"].as_array().unwrap().len(), 8);
     assert!(o[2]["result"]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -1426,11 +1430,9 @@ fn taint_reaches_receives_stale_warning() {
     );
     let result = &o[1]["result"];
     assert_eq!(result["_meta"]["prism/index_freshness"], "stale");
-    assert!(evidence_of(&result)["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|warning| warning["kind"] == "StaleIndex"));
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Verdict: Reached"), "{text}");
+    assert!(text.contains("\n## Freshness\n"), "{text}");
 }
 
 #[test]
@@ -2293,7 +2295,7 @@ fn id_bearing_initialized_notification_transitions_not_deadlocks() {
         "tools/list after an id-bearing initialized notification must succeed (no deadlock): {}",
         o[1]
     );
-    assert_eq!(o[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(o[1]["result"]["tools"].as_array().unwrap().len(), 8);
 }
 
 #[test]
@@ -2455,7 +2457,7 @@ fn oversized_frame_is_recoverable_parse_error() {
     let o = run_bytes(input.into_bytes());
     assert_eq!(o[0]["error"]["code"], -32700);
     assert_eq!(o[1]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(o[2]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(o[2]["result"]["tools"].as_array().unwrap().len(), 8);
 }
 
 #[test]
@@ -2474,7 +2476,7 @@ fn bad_utf8_frame_is_recoverable_parse_error() {
     let o = run_bytes(input);
     assert_eq!(o[0]["error"]["code"], -32700);
     assert_eq!(o[1]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(o[2]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(o[2]["result"]["tools"].as_array().unwrap().len(), 8);
 }
 
 #[test]

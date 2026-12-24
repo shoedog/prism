@@ -20,6 +20,14 @@ const MAX_RESULT_KEY: &str = "anthropic/maxResultSizeChars";
 const AGENT_JSON_FORMAT: &str = "agent_json";
 const AGENT_MARKDOWN_FORMAT: &str = "agent_markdown";
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum FreshnessShape {
+    #[default]
+    Evidence,
+    ProjectOverview,
+    MetadataOnly,
+}
+
 #[derive(Debug)]
 pub struct FreshnessProbe {
     root: PathBuf,
@@ -219,7 +227,6 @@ pub(crate) fn apply_freshness_report(
     }
 
     let warning = stale_warning(report);
-    let warning_value = serde_json::to_value(&warning).expect("warning serializes");
 
     result
         .meta
@@ -244,6 +251,11 @@ pub(crate) fn apply_freshness_report(
         Value::Number(serde_json::Number::from(original_cap)),
     );
 
+    let warning_value = match result.freshness_shape {
+        FreshnessShape::Evidence => serde_json::to_value(&warning).expect("warning serializes"),
+        FreshnessShape::ProjectOverview => Value::String(warning.message.clone()),
+        FreshnessShape::MetadataOnly => return,
+    };
     if let Some(structured) = &mut result.structured {
         upsert_stale_warning(structured, &warning_value);
     }
@@ -351,9 +363,20 @@ fn apply_agent_markdown_text(content: &str, message: &str) -> String {
     let view = match content.rfind(MARKDOWN_NOTICE_START) {
         // The message is one line, and the last one of the text.
         Some(start) if content[start..].trim_end().lines().count() == 4 => &content[..start],
+        _ if content.starts_with(MARKDOWN_NOTICE_START.trim_start_matches('\n'))
+            && content.trim_end().lines().count() == 3 =>
+        {
+            ""
+        }
         _ => content,
     };
-    let separator = if view.ends_with('\n') { "\n" } else { "\n\n" };
+    let separator = if view.is_empty() {
+        ""
+    } else if view.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
     format!("{view}{separator}## Freshness\n\n{message}\n")
 }
 
@@ -362,10 +385,15 @@ fn upsert_stale_warning(value: &mut Value, warning: &Value) -> usize {
         return 0;
     };
     let warnings = warnings_array(obj);
-    if let Some(existing) = warnings
-        .iter_mut()
-        .find(|candidate| is_stale_warning(candidate))
-    {
+    if let Some(existing) = warnings.iter_mut().find(|candidate| {
+        if warning.is_string() {
+            candidate
+                .as_str()
+                .is_some_and(|message| message.starts_with("MCP index may be stale; "))
+        } else {
+            is_stale_warning(candidate)
+        }
+    }) {
         *existing = warning.clone();
     } else {
         warnings.push(warning.clone());
@@ -459,6 +487,7 @@ mod tests {
             content_text: serde_json::to_string_pretty(&structured).unwrap(),
             structured: Some(structured),
             is_error: false,
+            freshness_shape: crate::freshness::FreshnessShape::Evidence,
             meta: [
                 (
                     "prism/schema_version".into(),

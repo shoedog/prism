@@ -34,7 +34,7 @@ fn every_property_has_a_one_line_description() {
             }
         });
     }
-    assert!(count >= 90, "nested properties must be visited: {count}");
+    assert_eq!(count, 96, "include nested properties");
     assert!(missing.is_empty(), "missing descriptions: {missing:?}");
 }
 
@@ -105,10 +105,17 @@ fn parser_defaults(tool: &str) -> Value {
             let input = parse_repo_map(&json!({})).unwrap();
             with_view_defaults(input.view, json!({"max_results":input.max_results}))
         }
+        "nav_onboard" => {
+            let view = parse_onboard(&json!({})).unwrap();
+            json!({"format":view.format.as_str(), "max_view_bytes":view.max_view_bytes})
+        }
         "taint_reaches" => {
             let input = parse_taint_reaches(&json!({"sources":[seed]})).unwrap();
             assert!(input.sinks.is_none());
-            json!({"max_results":input.max_results, "verbosity":verbosity(input.verbosity)})
+            json!({
+                "max_results":input.max_results, "verbosity":verbosity(input.verbosity),
+                "format":input.view.format.as_str(), "max_view_bytes":input.view.max_view_bytes
+            })
         }
         "nav_symbol_spans" | "refresh_index" => json!({}),
         _ => panic!("add parser coverage for {tool}"),

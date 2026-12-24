@@ -1,13 +1,14 @@
+mod projection;
+
+use crate::freshness::FreshnessShape;
 use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, Warning, WarningKind};
 use prism::reasoning::types::SourceWarningKey;
+pub(crate) use projection::project_evidence;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The result-size cap is measured in **serialized UTF-8 wire bytes** (what the shaper compares via
-/// `String::len()`), not Unicode scalar values. For the common ASCII JSON case bytes == chars; the
-/// `_CHARS`/`Chars` names below (and the `PRISM_MCP_MAX_RESULT_CHARS` env var / `maxResultSizeChars`
-/// meta key) are kept for experimental-v1 wire-contract stability. A separate pre-serialization
-/// character limit is a documented follow-up (holistic re-review MINOR).
+/// The result cap counts serialized UTF-8 bytes. The environment and metadata names retain
+/// their historical spelling.
 pub const MAX_RESULT_CHARS: usize = 80_000;
 pub const MAX_RESULT_CHARS_FLOOR: usize = 12_000;
 // S2: navigation symbols/locations carry byte ranges (additive).
@@ -83,6 +84,7 @@ pub struct McpToolResult {
     pub content_text: String,
     pub structured: Option<serde_json::Value>,
     pub is_error: bool,
+    pub(crate) freshness_shape: FreshnessShape,
     pub meta: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -150,14 +152,7 @@ pub fn shape_result(
     cap: usize,
     mode: StructuredContentMode,
 ) -> McpToolResult {
-    // The transport wraps `to_call_tool_result_value()` in a JSON-RPC success envelope
-    // (`{"jsonrpc","id","result":…}`) before writing, so the wire bytes exceed the McpToolResult's
-    // own length. The transport owns the envelope reserve (it builds the envelope) and exposes the net
-    // payload budget, so the *wire* response stays under `cap` (holistic re-review MAJOR). `cap` is the
-    // wire ceiling, reported verbatim in `_meta`. Production caps are floored at construction
-    // (`resolve_cap_from` >= `MAX_RESULT_CHARS_FLOOR`); a sub-floor `cap` (only from tests) degrades
-    // safely to the terminal `is_error` path rather than misbehaving. Enforcing the floor via a cap
-    // newtype is a documented follow-up (holistic re-review MINOR).
+    // Transport reserves the JSON-RPC envelope before measuring the result.
     let budget = super::transport::payload_budget(cap);
     let n = retained_count(&ev);
     let full = build_result(&ev, n, total, max_results_clipped, verbosity, cap);
@@ -269,6 +264,7 @@ pub(crate) fn shape_structured_value(
         content_text,
         structured: Some(structured),
         is_error: false,
+        freshness_shape: FreshnessShape::Evidence,
         meta: result_meta(cap),
     };
     if result.wire_len(mode) <= super::transport::payload_budget(cap) {
@@ -396,77 +392,22 @@ fn build_result_with_options(
     source_retained: Option<usize>,
     force_compact_reasoning: bool,
 ) -> McpToolResult {
-    let original_n = retained_count(ev);
-    let mut shaped = ev.clone();
-    shaped.items.truncate(retained);
-
-    let mut source_clipped = false;
-    if shaped
-        .reasoning
-        .as_ref()
-        .is_some_and(|reasoning| !reasoning.per_sink.is_empty())
-    {
-        if let Some(reasoning) = &mut shaped.reasoning {
-            reasoning.truncate_sinks(retained);
-            let source_limit =
-                source_retained.or_else(|| (retained < original_n).then_some(retained.max(1)));
-            if let Some(source_limit) = source_limit {
-                source_clipped = reasoning
-                    .per_sink
-                    .iter()
-                    .any(|sink| source_limit < sink.sources.len());
-                reasoning.truncate_sources(source_limit);
-            }
-            if matches!(verbosity, Verbosity::Concise) || force_compact_reasoning || source_clipped
-            {
-                reasoning.compact_non_verdict_detail();
-            }
-        }
-        if source_clipped {
-            retain_visible_source_warnings(&mut shaped);
-        }
-        if matches!(verbosity, Verbosity::Concise) || force_compact_reasoning || source_clipped {
-            shaped.graph = None;
-        } else {
-            prune_graph_to_reasoning(&mut shaped);
-        }
-    } else if let Some(graph) = &mut shaped.graph {
-        let kept = retained.min(graph.nodes.len());
-        graph.nodes.truncate(kept);
-        graph.edges = graph
-            .edges
-            .iter()
-            .filter_map(|edge| retain_edge(edge, kept))
-            .collect();
-        if let Some(reasoning) = &mut shaped.reasoning {
-            reasoning.repair_after_clip(kept);
-        }
-    }
-
-    let adapter_clipped =
-        max_results_clipped || retained < original_n || source_clipped || force_compact_reasoning;
-    // Compose with the query's own truncation rather than clobbering it (round-6 MAJOR): a future nav
-    // query may set truncated/ResultTruncated itself; don't reset it to false or drop its warning.
-    shaped.truncated = ev.truncated || adapter_clipped;
-    if adapter_clipped {
-        // The adapter's own clip is authoritative (carries retained/total/detail state); replace
-        // earlier adapter ResultTruncated warnings so max_results and byte-cap passes cannot emit
-        // conflicting "showing N of M" counts.
-        shaped
-            .warnings
-            .retain(|warning| warning.kind != WarningKind::ResultTruncated);
-        shaped
-            .warnings
-            .push(result_truncated_warning(retained, total, source_clipped));
-    }
-    // else: leave the query's own warnings (including any ResultTruncated) intact.
-
+    let shaped = project_evidence(
+        ev,
+        retained,
+        total,
+        max_results_clipped,
+        verbosity,
+        source_retained,
+        force_compact_reasoning,
+    );
     let content_text = prism::navigation::render::render(&shaped, "json");
     let structured = Some(serde_json::to_value(&shaped).unwrap_or_else(|_| serde_json::json!({})));
     McpToolResult {
         content_text,
         structured,
         is_error: false,
+        freshness_shape: FreshnessShape::Evidence,
         meta: result_meta(cap),
     }
 }
@@ -604,7 +545,7 @@ fn result_truncated_warning(retained: usize, total: usize, source_clipped: bool)
     }
 }
 
-fn result_meta(cap: usize) -> Map<String, Value> {
+pub(crate) fn result_meta(cap: usize) -> Map<String, Value> {
     let mut meta = Map::new();
     meta.insert(
         "prism/schema_version".into(),
@@ -627,6 +568,7 @@ pub(crate) fn terminal_over_cap_result() -> McpToolResult {
         content_text: "result exceeds size cap even at 1 item; narrow the query - e.g. lower depth/hops or a more specific seed".into(),
         structured: None,
         is_error: true,
+        freshness_shape: FreshnessShape::MetadataOnly,
         meta,
     }
 }

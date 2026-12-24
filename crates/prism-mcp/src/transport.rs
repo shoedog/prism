@@ -950,6 +950,7 @@ fn unknown_tool_result(name: &str, registry: &ToolRegistry) -> McpToolResult {
         content_text: format!("unknown tool '{name}'; available [{available}]"),
         structured: None,
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta,
     }
 }
@@ -999,6 +1000,7 @@ fn retryable_status_result(status: Value, index_state: &'static str) -> McpToolR
         content_text,
         structured: Some(status),
         is_error: true,
+        freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
         meta,
     }
 }

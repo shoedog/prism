@@ -195,8 +195,59 @@ pub struct RepoMapInput {
     pub view: ViewOptions,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwoViewFormat {
+    AgentMarkdown,
+    CanonicalJson,
+}
+
+#[cfg(test)]
+impl TwoViewFormat {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::AgentMarkdown => "agent_markdown",
+            Self::CanonicalJson => "canonical_json",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwoViewOptions {
+    pub format: TwoViewFormat,
+    pub max_view_bytes: usize,
+}
+
+pub fn parse_onboard(args: &Value) -> Result<TwoViewOptions, ToolError> {
+    parse_two_view(object(args, "nav_onboard", &["format", "max_view_bytes"])?)
+}
+
+fn parse_two_view(obj: &Map<String, Value>) -> Result<TwoViewOptions, ToolError> {
+    let format = match parse_view_format(obj.get("format"))? {
+        ViewFormat::AgentMarkdown => TwoViewFormat::AgentMarkdown,
+        ViewFormat::CanonicalJson => TwoViewFormat::CanonicalJson,
+        ViewFormat::AgentJson => {
+            return bad_args("argument `format` must be `canonical_json` or `agent_markdown`");
+        }
+    };
+    if format == TwoViewFormat::CanonicalJson && obj.contains_key("max_view_bytes") {
+        return bad_args("argument `max_view_bytes` requires Markdown");
+    }
+    let max_view_bytes = optional_usize(
+        obj,
+        "max_view_bytes",
+        MAX_VIEW_BYTES_DEFAULT,
+        1,
+        MAX_VIEW_BYTES_CAP,
+    )?;
+    Ok(TwoViewOptions {
+        format,
+        max_view_bytes,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaintReachesInput {
+    pub view: TwoViewOptions,
     pub sources: Vec<SeedInput>,
     pub sinks: Option<Vec<SeedInput>>,
     pub max_results: usize,
@@ -412,9 +463,17 @@ pub fn parse_taint_reaches(args: &Value) -> Result<TaintReachesInput, ToolError>
     let obj = object(
         args,
         "taint_reaches",
-        &["sources", "sinks", "max_results", "verbosity"],
+        &[
+            "sources",
+            "sinks",
+            "max_results",
+            "verbosity",
+            "format",
+            "max_view_bytes",
+        ],
     )?;
     Ok(TaintReachesInput {
+        view: parse_two_view(obj)?,
         sources: parse_seed_array(required_value(obj, "sources")?, "sources")?,
         sinks: match obj.get("sinks") {
             Some(value) => Some(parse_seed_array(value, "sinks")?),

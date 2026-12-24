@@ -362,6 +362,7 @@ mod tests {
             content_text: "boom".into(),
             structured: None,
             is_error: true,
+            freshness_shape: crate::freshness::FreshnessShape::MetadataOnly,
             meta,
         };
         let after =

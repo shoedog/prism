@@ -354,7 +354,7 @@ fn a_poisoned_provider_slot_ends_the_connection_with_an_error_and_handshakes_go_
     let (mut b, b_worker) = connect(&state, client_settings(600));
     b.handshake();
     let listed = b.request(LIST);
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(9));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(10));
     close(b, b_worker);
     assert_eq!(
         log.events(),

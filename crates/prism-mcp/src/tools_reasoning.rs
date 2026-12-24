@@ -1,21 +1,18 @@
 use super::error::query_error_result;
-use super::input::{parse_taint_reaches, SeedInput, Verbosity as InputVerbosity};
+use super::input::{parse_taint_reaches, SeedInput, TwoViewFormat, Verbosity as InputVerbosity};
 use super::output::{shape_result, McpToolResult, Verbosity};
 use super::registry::{ToolAnnotations, ToolContext, ToolDescriptor, ToolRegistry};
 use super::tool_schemas::taint_reaches_schema;
 use prism::navigation::types::{Evidence, Warning, WarningKind};
 use prism::reasoning::seeds::SeedSpec;
 
-// S1: see `crate::tools`'s notice consts — the full snapshot notice now lives once in
-// `initialize`'s `instructions`; `taint_reaches` (no `format` argument, so the view notice never
-// applied here) keeps only a short hedge.
 const SNAPSHOT_HEDGE: &str = "Snapshot details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "taint_reaches",
         "Taint Reaches",
-        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. A sanitizer elsewhere in the function yields a Cleansed warning. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
+        "Traces taint to a frontier or to per-sink Reached, BoundaryExited, Sanitized, or NotReached verdicts. Sanitized means the witness passes through a recognized sanitizer. A sanitizer elsewhere in the function only yields a Cleansed warning; the verdict stays Reached. Do NOT use for call hierarchy or module dependencies. Example: {\"sources\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":2}],\"sinks\":[{\"kind\":\"loc\",\"file\":\"app.py\",\"line\":4}]}.",
         taint_reaches_schema(),
         Box::new(taint_reaches),
     ));
@@ -60,11 +57,17 @@ fn taint_reaches(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         Ok(evidence) => evidence,
         Err(error) => return query_error_result(error),
     };
-    let (evidence, total, max_results_clipped) = clip_taint_reaches(evidence, input.max_results);
     let verbosity = output_verbosity(input.verbosity);
-    // F1: taint_reaches has no agent-view branch, so this result IS always the final default-path
-    // response — size it in the connection's mode so the
-    // omit-default-path item-retention win applies here too.
+    if input.view.format == TwoViewFormat::AgentMarkdown {
+        return crate::reasoning_view::shape(
+            ctx,
+            evidence,
+            input.max_results,
+            input.view.max_view_bytes,
+            verbosity,
+        );
+    }
+    let (evidence, total, max_results_clipped) = clip_taint_reaches(evidence, input.max_results);
     let result = shape_result(
         evidence,
         total,
@@ -73,8 +76,6 @@ fn taint_reaches(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
         ctx.cap,
         ctx.structured_content_mode,
     );
-    // S3: taint_reaches has no agent-view branch (no `format` argument), so this IS always the
-    // final default-path return — safe to apply the Concise item-slimming transform directly.
     super::concise_shape::apply_concise_shape(result, verbosity, ctx.concise_shape_mode)
 }
 
@@ -91,7 +92,10 @@ fn seed_spec(seed: &SeedInput) -> SeedSpec {
     }
 }
 
-fn clip_taint_reaches(mut evidence: Evidence, max_results: usize) -> (Evidence, usize, bool) {
+pub(crate) fn clip_taint_reaches(
+    mut evidence: Evidence,
+    max_results: usize,
+) -> (Evidence, usize, bool) {
     if evidence
         .reasoning
         .as_ref()
@@ -145,9 +149,6 @@ mod tests {
 
     #[test]
     fn taint_reaches_description_hedges_to_instructions_not_full_notice() {
-        // S1: the full snapshot notice moved to `initialize`'s `instructions`; the tool
-        // description keeps only a short hedge (taint_reaches has no agent-view notice, unlike
-        // the nav tools, since it never accepts a `format` argument).
         let registry = ToolRegistry::all_v1();
         let desc = &registry.get("taint_reaches").unwrap().description;
         assert!(
@@ -171,6 +172,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -193,6 +195,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -228,6 +231,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":5}],
                 "sinks":[{"kind":"loc","file":"app.py","line":2}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -261,6 +265,7 @@ mod tests {
             &json!({
                 "sources":[{"kind":"loc","file":"app.py","line":2}],
                 "sinks":[{"kind":"loc","file":"app.py","line":4}],
+                "format":"canonical_json",
                 "verbosity":"detailed"
             }),
         );
@@ -275,9 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn taint_reaches_default_verbosity_slim_mode_slims_frontier_items() {
-        // S3: taint_reaches has no `format`/agent-view branch, so its default-path (Concise)
-        // result is always the terminal response — safe to apply the slim transform directly.
+    fn taint_reaches_canonical_concise_slims_frontier_items() {
         let s = crate::tools::test_support::session(&[(
             "app.py",
             "def f():\n    user = input()\n    a = user\n    b = a\n",
@@ -290,7 +293,7 @@ mod tests {
         );
         let out = (ToolRegistry::all_v1().get("taint_reaches").unwrap().handler)(
             &ctx,
-            &json!({"sources":[{"kind":"loc","file":"app.py","line":2}]}),
+            &json!({"format":"canonical_json","sources":[{"kind":"loc","file":"app.py","line":2}]}),
         );
         assert!(!out.is_error);
         let value: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
@@ -308,7 +311,7 @@ mod tests {
         )]);
         let out = (ToolRegistry::all_v1().get("taint_reaches").unwrap().handler)(
             &ToolContext::for_test(&s),
-            &json!({"sources":[{"kind":"loc","file":"app.py","line":2}],"max_results":1}),
+            &json!({"format":"canonical_json","sources":[{"kind":"loc","file":"app.py","line":2}],"max_results":1}),
         );
         assert!(!out.is_error);
         let value: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();

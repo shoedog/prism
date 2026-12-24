@@ -22,7 +22,7 @@ use prism::navigation::{module_graph, queries};
 // unverified (codex MAJOR) — the hedge preserves discoverability even for a client that never
 // surfaces it.
 pub(crate) const SNAPSHOT_NOTICE: &str = "Results reflect the repository snapshot loaded when prism-mcp started or last refreshed. If indexed files change during the server session, Prism marks tool results with stale-index metadata and warnings; restart/re-add the MCP server or use CLI nav for a fresh snapshot.";
-pub(crate) const VIEW_NOTICE: &str = "The six navigation evidence tools default to Markdown. Use format=canonical_json for Evidence JSON. nav_symbol_spans, taint_reaches, and refresh_index return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
+pub(crate) const VIEW_NOTICE: &str = "The six navigation evidence tools, nav_onboard, and taint_reaches default to Markdown. Use format=canonical_json for JSON. nav_symbol_spans and refresh_index always return JSON. Set PRISM_MCP_STRUCTURED_CONTENT=always to also send structuredContent. Suggested queries may include symbol_ref handles.";
 const SNAPSHOT_VIEW_HEDGE: &str = "Snapshot/view details: see server instructions.";
 
 pub fn register_all(r: &mut ToolRegistry) {

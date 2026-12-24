@@ -87,7 +87,7 @@ fn max_view_bytes_schema() -> Value {
         1,
         MAX_VIEW_BYTES_CAP,
         MAX_VIEW_BYTES_DEFAULT,
-        "Leave out unless an answer says that it was clipped.",
+        "Leave out unless an answer tells you to set it.",
     )
 }
 
@@ -230,6 +230,17 @@ pub(crate) fn repo_map_schema() -> Value {
     })
 }
 
+pub(crate) fn onboard_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "format": format_schema(),
+            "max_view_bytes": max_view_bytes_schema()
+        }
+    })
+}
+
 pub(crate) fn taint_reaches_schema() -> Value {
     json!({
         "type": "object",
@@ -246,7 +257,9 @@ pub(crate) fn taint_reaches_schema() -> Value {
                 "items": seed_schema("Function parameters or variables at a line.")
             },
             "max_results": max_results_schema("Max sinks or frontier items before byte cap."),
-            "verbosity": verbosity_schema("Detailed adds witness graphs and item metadata.")
+            "verbosity": verbosity_schema("Detailed adds witness edges and item metadata."),
+            "format": format_schema(),
+            "max_view_bytes": max_view_bytes_schema()
         },
         "required": ["sources"]
     })

@@ -150,7 +150,7 @@ fn the_handshake_listing_and_ping_are_answered_while_the_build_is_blocked() {
     );
     b.send(INITED);
     let listed = b.request(LIST);
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(9));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(10));
     assert_eq!(b.request(PING)["result"], json!({}));
     let unknown = b.request(NO_SUCH_TOOL);
     assert_eq!(unknown["result"]["isError"], true, "{unknown}");

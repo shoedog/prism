@@ -148,7 +148,7 @@ fn handle_control_serves_the_handshake_and_listing_with_no_index() {
         StartupMode::Background,
         &settings,
     ));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 10);
 
     let ping = response_of(control(
         &registry,
