@@ -111,24 +111,30 @@ impl Facts {
             sites: Sites::collect(p, root),
             ..Facts::default()
         };
+        let mut packages = BTreeMap::new();
         walk(root, &mut |node| match node.kind() {
-            "import_statement" => facts.import(p, node),
+            "import_statement" => facts.import(p, node, &mut packages),
             "import_from_statement" => facts.import_from(p, node),
             _ => {}
         });
+        facts.web = facts.web || super::py_output::names_web_module(p, root, &packages);
         facts
     }
 
-    fn import(&mut self, p: Src<'_>, node: Node<'_>) {
+    /// `packages` takes what each name stands for: `a` for `a` in `import a.b`, `b` for `a.b` in
+    /// `import a.b as b`.
+    fn import(&mut self, p: Src<'_>, node: Node<'_>, packages: &mut BTreeMap<String, String>) {
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             let (module, local) = module_and_local(p, child);
             self.web |= super::py_output::is_web_module(module);
-            let local = if module == local {
-                local.split('.').next().unwrap_or(local)
+            let (local, package) = if module == local {
+                let top = local.split('.').next().unwrap_or(local);
+                (top, top)
             } else {
-                local
+                (local, module)
             };
+            packages.insert(local.to_string(), package.to_string());
             self.modules.insert(local.to_string(), module.to_string());
         }
     }
