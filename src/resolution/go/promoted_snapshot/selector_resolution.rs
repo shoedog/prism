@@ -26,6 +26,7 @@ enum Supplier {
     Interface {
         defining_file: String,
         signature: String,
+        alias_array_length: bool,
     },
 }
 
@@ -262,11 +263,13 @@ pub(super) fn promoted_for_profile(
                             Supplier::Interface {
                                 defining_file,
                                 signature,
+                                alias_array_length,
                             } => {
                                 declared.insert(GoEmbeddedInterfaceMethod {
                                     defining_file: defining_file.clone(),
                                     signature: signature.clone(),
                                     required_profiles: candidate.required_profiles.clone(),
+                                    alias_array_length: *alias_array_length,
                                 });
                             }
                         }
@@ -515,6 +518,7 @@ fn interface_methods(
             supplier: Supplier::Interface {
                 defining_file: file.clone(),
                 signature: signature.clone(),
+                alias_array_length: profile.alias_array_methods.contains(method),
             },
             target_owner: outer.clone(),
             depth,

@@ -462,13 +462,13 @@ fn argument_comments_preserve_member_and_base_supplementation() {
 }
 
 #[test]
-fn argument_comments_leave_non_js_argument_contract_unchanged() {
-    let source = "fn run() { target(first, /* legacy */ second); }";
+fn argument_comments_do_not_occupy_rust_argument_positions() {
+    let source = "fn run() { target(first, /* note */ second); }";
     let parsed = ParsedFile::parse("comments.rs", source, Language::Rust).unwrap();
     assert_eq!(parsed.parse_error_count, 0);
     assert_eq!(
         parsed.call_argument_texts_at(source.find("target(").unwrap(), "target"),
-        vec!["first", "/* legacy */", "second"]
+        vec!["first", "second"]
     );
 }
 

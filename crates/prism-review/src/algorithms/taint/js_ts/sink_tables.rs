@@ -1,5 +1,6 @@
 //! JS/TS structured sink tables and their text-level semantic checks.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::js_ts::bindings::{
     js_ts_identifier_binds_imported_member_at_call, js_ts_identifier_binds_module_at_call,
 };
@@ -10,44 +11,8 @@ use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
 use tree_sitter::Node;
 
 fn js_spawn_uses_shell_true(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .is_ok_and(|text| text.contains("shell") && text.contains("true"))
-}
-
-fn js_yaml_load_uses_unsafe_schema(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .map_or(true, |text| !js_yaml_load_text_uses_safe_schema(text))
-}
-
-fn js_yaml_load_text_uses_safe_schema(text: &str) -> bool {
-    let yaml_receiver = js_yaml_load_receiver(text);
-    js_text_top_level_call_args(text)
-        .get(1)
-        .is_some_and(|arg| js_yaml_schema_arg_is_safe(arg, yaml_receiver))
-}
-
-fn js_yaml_load_receiver(text: &str) -> Option<&str> {
-    let callee = text.split_once('(')?.0.trim();
-    callee.strip_suffix(".load")
-}
-
-fn js_yaml_schema_arg_is_safe(arg: &str, yaml_receiver: Option<&str>) -> bool {
-    let arg = arg.trim();
-    js_yaml_schema_expr_is_exact_safe(arg, yaml_receiver)
-        || js_trusted_object_property_value_text(arg, "schema")
-            .is_some_and(|value| js_yaml_schema_expr_is_exact_safe(value, yaml_receiver))
-}
-
-fn js_yaml_schema_expr_is_exact_safe(expr: &str, yaml_receiver: Option<&str>) -> bool {
-    let expr = expr.trim().trim_end_matches(';').trim();
-    let Some(yaml_receiver) = yaml_receiver else {
-        return false;
-    };
-    ["SAFE_SCHEMA", "FAILSAFE_SCHEMA", "JSON_SCHEMA"]
-        .iter()
-        .any(|schema| expr == format!("{yaml_receiver}.{schema}"))
+    let text = node_text_without_comments(&call.call_node, call.source);
+    text.contains("shell") && text.contains("true")
 }
 
 pub(in crate::algorithms::taint) fn js_yaml_load_call_uses_unsafe_schema(
@@ -58,9 +23,9 @@ pub(in crate::algorithms::taint) fn js_yaml_load_call_uses_unsafe_schema(
 }
 
 fn js_yaml_schema_arg_node_is_safe(parsed: &ParsedFile, call: &Node<'_>, arg: &Node<'_>) -> bool {
-    let text = parsed.node_text(arg).trim();
-    js_yaml_schema_expr_text_is_safe(parsed, call, text)
-        || js_trusted_object_property_value_text(text, "schema")
+    let text = node_text_without_comments(arg, &parsed.source);
+    js_yaml_schema_expr_text_is_safe(parsed, call, &text)
+        || js_trusted_object_property_value_text(&text, "schema")
             .is_some_and(|value| js_yaml_schema_expr_text_is_safe(parsed, call, value))
 }
 
@@ -72,7 +37,11 @@ fn js_yaml_schema_expr_text_is_safe(parsed: &ParsedFile, call: &Node<'_>, expr: 
         {
             return true;
         }
-        if let Some(receiver) = expr.strip_suffix(schema).and_then(|p| p.strip_suffix('.')) {
+        if let Some(receiver) = expr
+            .strip_suffix(schema)
+            .and_then(|prefix| prefix.trim_end().strip_suffix('.'))
+            .map(str::trim_end)
+        {
             if !receiver.is_empty()
                 && js_ts_identifier_binds_module_at_call(parsed, call, receiver, "js-yaml")
             {
@@ -110,46 +79,6 @@ fn js_trusted_object_property_value_text<'a>(object_text: &'a str, key: &str) ->
         }
     }
     value
-}
-
-fn js_text_top_level_call_args(text: &str) -> Vec<&str> {
-    let Some(open) = text.find('(') else {
-        return Vec::new();
-    };
-    let body = &text[open + 1..];
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut quote = None;
-    let mut escape = false;
-    let mut args = Vec::new();
-
-    for (idx, ch) in body.char_indices() {
-        if let Some(q) = quote {
-            if escape {
-                escape = false;
-            } else if ch == '\\' {
-                escape = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' | '`' => quote = Some(ch),
-            '(' | '[' | '{' => depth += 1,
-            ')' if depth == 0 => {
-                args.push(body[start..idx].trim());
-                return args;
-            }
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(body[start..idx].trim());
-                start = idx + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    args
 }
 
 pub(super) fn js_split_top_level_commas(text: &str) -> Vec<&str> {
@@ -212,11 +141,8 @@ pub(super) fn js_find_top_level_colon(text: &str) -> Option<usize> {
 }
 
 fn js_sql_call_is_not_parametrized(call: &CallSite) -> bool {
-    call.call_node
-        .utf8_text(call.source.as_bytes())
-        .map_or(true, |text| {
-            !(text.contains("bind") || text.contains("parameters"))
-        })
+    let text = node_text_without_comments(&call.call_node, call.source);
+    !(text.contains("bind") || text.contains("parameters"))
 }
 
 pub const JS_CWE79_SINKS: &[SinkPattern] = &[
@@ -325,17 +251,18 @@ pub const JS_CWE502_SINKS: &[SinkPattern] = &[
         tainted_arg_indices: &[0],
         semantic_check: None,
     },
+    // call_passes_sink_semantics checks both load forms with the parsed file's bindings.
     SinkPattern {
         call_path: "yaml.load",
         category: SanitizerCategory::Deserialization,
         tainted_arg_indices: &[0],
-        semantic_check: Some(js_yaml_load_uses_unsafe_schema),
+        semantic_check: None,
     },
     SinkPattern {
         call_path: "load",
         category: SanitizerCategory::Deserialization,
         tainted_arg_indices: &[0],
-        semantic_check: Some(js_yaml_load_uses_unsafe_schema),
+        semantic_check: None,
     },
     SinkPattern {
         call_path: "deserialize",

@@ -534,3 +534,25 @@ fn generic_concrete_receiver_keeps_the_existing_drop() {
         Some(prism::resolution::DropReason::ExternalReceiver)
     );
 }
+
+#[test]
+fn comment_round1_go_result_list_preserves_exact_method_target() {
+    let cg = build_go(&[(
+        "q/types.go",
+        "package q\n\
+         type T struct{}\n\
+         func (*T) M(value string) {}\n\
+         func noted() ( // results\n\
+             *T, /* the value */\n\
+             error,\n\
+         ) { return &T{}, nil }\n\
+         func useNoted(y string) { b, _ := noted(); b.M(y) }\n",
+    )]);
+    assert_direct(
+        &cg,
+        "useNoted",
+        "T",
+        ReceiverRecovery::ReturnTyped,
+        ResolutionKind::ReturnTyped,
+    );
+}

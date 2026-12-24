@@ -16,9 +16,7 @@ use crate::algorithms::taint::python::clients::{
 use crate::algorithms::taint::python::sinks::python_sink_outcome;
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, collect_calls_on_line, is_js_ts_language,
-};
+use prism::ast::tree_helpers::{call_path_matches, collect_calls_on_line, is_js_ts_language};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
@@ -66,7 +64,7 @@ pub(super) fn call_literal_arg(
     call: &Node<'_>,
     arg_idx: usize,
 ) -> Option<String> {
-    let arg = call_arg_node(call, arg_idx)?;
+    let arg = parsed.language.call_argument(call, arg_idx)?;
     let text = parsed.node_text(&arg).trim();
     if matches!(
         arg.kind(),
@@ -134,7 +132,7 @@ pub(super) fn arg_is_tainted_in_path(
     arg_idx: usize,
     path: &FlowPath,
 ) -> bool {
-    let arg_node = match call_arg_node(call, arg_idx) {
+    let arg_node = match parsed.language.call_argument(call, arg_idx) {
         Some(n) => n,
         None => return false,
     };
@@ -261,7 +259,11 @@ pub(super) fn sink_call_uses_var_in_tainted_arg(
         None => return false,
     };
     let mut cursor = arguments.walk();
-    for (idx, arg) in arguments.named_children(&mut cursor).enumerate() {
+    for (idx, arg) in arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .enumerate()
+    {
         if sink_pat.tainted_arg_indices.contains(&idx)
             && node_contains_identifier(parsed, &arg, var_name)
         {

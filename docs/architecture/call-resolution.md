@@ -340,6 +340,11 @@ declarations along its recorded path, and the file declaring the method. The sna
 declaration files of aliases resolved along that path. If a selector outcome varies across builds
 considered by the owner walk, or an embedded interface is missing a part in one of those builds, the
 owner supplies no embedded methods. Methods the owner declares itself still count.
+For a promoted method, array lengths in its signature must match as literals, as expressions
+bound in the same package, or as references to the same imported constant. Prism uses the
+signature declaration files and their imports for this comparison without evaluating constants.
+A constant from a package outside the repository matches only when the import explicitly names the
+package, so `[sha256.Size]byte` with a plain `import "crypto/sha256"` does not match (#1179).
 
 The remaining embedding cases are tracked in #1179.
 
@@ -354,6 +359,10 @@ The remaining embedding cases are tracked in #1179.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
+- A promoted signature or its interface requirement with a nonliteral array length introduced by
+  an alias is withheld, even when both signatures use the same alias.
+- An array length written as an expression with a decimal point, such as `[1.0 + 31]byte`, does
+  not match in a promoted signature.
 - A recursive pointer embed can prevent use of an otherwise valid promotion.
 
 Return flow for a call with several targets is tracked in #1172.
@@ -390,6 +399,59 @@ A Go bare call `f(..)` binds a function of the caller's own package or nothing (
 ## Go Import Specs & Site-Local Binding
 
 Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.
+
+## Dispatch Tables (C and C++)
+
+Level 2 adds targets from certified C array initializers (#1174). C++ gets no targets from
+this rule. The index accounts for uses of the table name across the parsed file and keys
+calls by their byte spans.
+
+- A one-dimensional file-scope array needs exactly one braced initializer. File-scope
+  declarations of the same array without an initializer may accompany it. The declaration,
+  initializer and containing function must parse cleanly. Preprocessor nodes around the
+  declaration or inside the initializer disqualify the table.
+- Other uses of the table name must be subscript reads, uses in `sizeof`, or a sole argument
+  to a count-like call. A local declaration, macro use of the spelling, write or address taken
+  disqualifies the table. An `asm` output writes its operand. Access through a proved pointer
+  field reads that field. A count-like call must have a bare callee with no same-file declaration
+  and no known repository function. A same-file counting macro must contain `sizeof` and be
+  free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. For the check on
+  counting macros, `(name)(` is treated as a call unless the name is a C type word or ends
+  in `_t`. A subscript read passed to a same-file function-like macro requires a body free of
+  assignments, `++`, `--`, `&` and calls other than `sizeof`. Comparisons and `&&` are read tokens.
+  An object-like macro whose body is a single macro name inherits that macro's read check.
+  Cycles and conflicting alias definitions disqualify the table. Comments and literals are ignored
+  when checking replacement tokens.
+- Array slots are all positional or all distinct `[X] =` designators. A decimal integer
+  spelling or a plain identifier can be used, and plain ASCII character literals can be used
+  in tables that use character designators throughout. For rows, a struct defined once in
+  the file must establish the field layout. Same-file typedef chains can identify row and
+  field types. A same-file macro matching the row tag, a typedef used by the layout or any field
+  name disqualifies the table. Each row uses positional entries or unique `.field =` designators.
+  A designator can name a field of unknown type and supplies its value directly. Positional entries
+  require a known field type. Standard scalar typedef spellings such as `size_t`, `uint32_t`
+  and `bool` count as scalar when the file has no definition for them. Aggregate fields consume
+  one braced entry, and a string literal consumes one one-dimensional array of `char`, `signed char`
+  or `unsigned char`. A row containing only a positional integer zero or `NULL` contributes no targets.
+- Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
+  the callee. Each selected slot across the initializer contributes a known function name
+  or its address, optionally parenthesized or cast. A scalar row field can wrap its initializer
+  in a single pair of braces. A nonfunction declarator of the same name anywhere in the file
+  disqualifies the table when that name initializes a selected slot. Empty slots, integer zero
+  (including spellings such as `0L`, `0UL` and `0x0`), and `NULL` contribute no target. Any other
+  selected initializer that cannot be resolved to a known function disqualifies the table.
+  A certified site uses the certificate as its sole source of indirect targets. Level 4's
+  field-name fallback also skips other calls in the same caller on a line with a Level 1 or
+  Level 2 target.
+
+Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
+same slot. The certificate trusts a callee absent from the file's macro definitions for a
+subscript argument and trusts an otherwise eligible count-like call without a same-file macro.
+It does not track macros that forward an argument as an lvalue, as in `SLOT(t[0]) = h2`.
+Whole-array typedefs, nested subscripts and mutations outside the file are beyond this proof.
+The certificate compares names as spelled, so line splices within names, `\u` escapes,
+`##`, header macros and linker names are outside its model, and it names both definitions
+of a function under `#if` as it would for a direct call.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 

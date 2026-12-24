@@ -10,6 +10,7 @@ use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
+use prism::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -447,8 +448,11 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
                 None => continue,
             };
             let mut cursor = arguments.walk();
-            let mut idx = 0usize;
-            for arg in arguments.named_children(&mut cursor) {
+            for (idx, arg) in arguments
+                .named_children(&mut cursor)
+                .filter(Language::is_positional_list_child)
+                .enumerate()
+            {
                 if pat.tainted_arg_indices.contains(&idx)
                     && subtree_has_call_in(parsed, &arg, &source_paths)
                 {
@@ -456,7 +460,6 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
                     old_visits::selected_call(parsed, call, pat);
                     return Some(pat);
                 }
-                idx += 1;
             }
         }
     }
@@ -536,4 +539,17 @@ pub(in crate::algorithms::taint) fn go_sink_outcome(
     } else {
         SinkMatchOutcome::NoMatch
     }
+}
+
+#[cfg(test)]
+#[test]
+fn comment_round1_go_inline_source() {
+    let source = "package p\nimport \"github.com/gin-gonic/gin\"\n\
+                  func handler(c *gin.Context) {\n c.File(/* c */ c.Param(\"file\"))\n}\n";
+    let parsed = ParsedFile::parse("app.go", source, Language::Go).unwrap();
+    assert_eq!(
+        find_sink_with_inline_framework_source(&parsed, 4).map(|pat| pat.category),
+        Some(SanitizerCategory::PathTraversal),
+        "the inline request value is the first argument to c.File"
+    );
 }

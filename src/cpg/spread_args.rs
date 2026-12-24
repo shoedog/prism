@@ -201,15 +201,13 @@ mod tests {
 
     #[test]
     fn python_slots_count_expression_arguments_only() {
-        // Comments, keywords and `**x` take no slot; an expression keeps its own.
+        // Comments are filtered before offset calculation. Keywords and `**x` remain
+        // in the argument list without taking positional slots.
         assert_eq!(
             python_slots("f(a,  # note\n  b, c=1, **kw)").0,
-            [Some(0), None, Some(1), None, None]
+            [Some(0), Some(1), None, None]
         );
-        assert_eq!(
-            python_slots("f(  # first\n  a, b)").0,
-            [None, Some(0), Some(1)]
-        );
+        assert_eq!(python_slots("f(  # first\n  a, b)").0, [Some(0), Some(1)]);
         assert_eq!(
             python_slots("f(a == b, (c), g(d), lambda q: q, e if x else y)").0,
             [Some(0), Some(1), Some(2), Some(3), Some(4)]

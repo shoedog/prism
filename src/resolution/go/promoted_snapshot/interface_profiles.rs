@@ -58,6 +58,7 @@ pub(super) fn extend(
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
+                alias_array_methods: declaration.alias_array_methods.clone(),
                 unresolved: declaration.generic
                     || declaration.method_signatures.len() != declaration.methods.len()
                     || !unresolved_embedded_fields.is_empty()

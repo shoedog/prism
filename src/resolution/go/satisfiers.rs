@@ -4,12 +4,51 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod array_lengths;
+pub(crate) use array_lengths::is_length_literal;
 mod compute;
 #[cfg(test)]
 mod reference;
 mod supply;
 #[cfg(test)]
 mod tests;
+
+// None means one of the visible declarations introduced a nonliteral length
+// through an alias, so its signature cannot establish promoted supply.
+type PromotedRequirementFiles<'a> = BTreeMap<&'a str, Option<BTreeSet<&'a str>>>;
+
+impl CallGraph {
+    fn go_satisfier_requirements<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        caller_file: &str,
+        include_promoted: bool,
+    ) -> (
+        go::owner_partition::GoPartitionSelection<BTreeMap<String, String>>,
+        PromotedRequirementFiles<'a>,
+    ) {
+        let mut files = PromotedRequirementFiles::new();
+        let selection = go::owner_partition_s4::select_interface_signatures_recording_files(
+            owner,
+            caller_file,
+            self.go_owner_reference_mode(owner, caller_file),
+            &self.go_interface_declarations,
+            &self.go_file_profiles,
+            |method, file, alias_array_length| {
+                if include_promoted {
+                    let defining_files =
+                        files.entry(method).or_insert_with(|| Some(BTreeSet::new()));
+                    if alias_array_length {
+                        *defining_files = None;
+                    } else if let Some(defining_files) = defining_files {
+                        defining_files.insert(file);
+                    }
+                }
+            },
+        );
+        (selection, files)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
