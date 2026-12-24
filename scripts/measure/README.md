@@ -2,6 +2,7 @@
 
 Run from `scripts/` with Python 3.9 or later. The kit uses the Python
 standard library, Git for Git-backed pins, and the repository memory guard.
+Fetching requires Git 2.31 or later.
 
 ```sh
 python3 -m measure corpora list
@@ -17,7 +18,8 @@ lookup tries each `--corpora-root` in order, then `PRISM_MEASURE_CORPORA`
 (a path list separated by the host's path separator), then the kit checkout.
 Within each location the registry supplies ordered checkout paths and a query
 root. The first existing query root must pass admission. Git pins require the
-registered commit, a clean query root and a match to the raw pinned blobs.
+registered commit and index, a clean query root and a match to the raw pinned
+blobs and their executable bits.
 Filter-converted bytes, hard links and links that escape the root,
 enter `.git` or form cycles are refused. A Git submodule pointer (gitlink) is an
 opaque entry: the digest binds its path and commit id and the kit never reads
@@ -32,12 +34,16 @@ Prism checkout when given their common parent as a corpus root. Use
 provenance, routes and JSX study copies. Those registrations also record the
 relative locations of the original study checkouts, including nested copies.
 
-`corpora fetch KEY... --corpora-root DIR` checks existing candidates and
-publishes a verified depth-one, detached checkout at `DIR/<folder>` for a
-missing copy. The folder is the basename of the first registered local path.
-Replace `KEY...` with `--all` to select the entire manifest.
-Fetch uses public HTTPS and leaves existing copies in place. Disposable copies
-can be deleted and fetched again. `history` describes a measurement input
+`corpora fetch KEY... --corpora-root DIR` uses the same lookup as `verify`
+and follows a linked checkout to its target. When lookup finds no query root,
+fetch publishes a verified depth-one, detached checkout at `DIR/<first local path>`
+and refuses an occupied destination. Replace `KEY...` with `--all` to select
+Git entries with fetchable HTTPS addresses.
+Fetch exits 0 on success, 2 for usage or manifest errors, 3 if any entry is
+refused, and 130 on keyboard interrupt. A hard kill or termination can leave a
+`.measure-fetch-*` staging directory, which may be deleted after fetch has stopped.
+The HTTPS transport can still read `~/.netrc`.
+Disposable copies can be deleted and fetched again. `history` describes a measurement input
 expectation, and fetch always retrieves a single pinned revision. Make an
 archive when a cloud session needs the snapshot or the upstream address may
 vanish. Record a whole-tree asset only when the snapshot can be verified by

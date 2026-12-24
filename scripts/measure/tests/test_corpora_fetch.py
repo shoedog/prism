@@ -1,6 +1,8 @@
+import json
 from contextlib import redirect_stdout
 from io import StringIO
 import os
+from pathlib import PurePosixPath
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -8,7 +10,7 @@ from urllib.parse import urlsplit
 from measure.cli import main
 from measure.corpora import DEFAULT_MANIFEST, load_manifest, verify
 from measure.corpora_fetch import fetch_checkout, fetch_one, publish
-from measure.inputs import PinError
+from measure.inputs import PinError, git
 
 from .helpers import Workbench, executable
 
@@ -18,7 +20,7 @@ class FetchTests(Workbench):
         super().setUp()
         self.base = self.work / "copies"
         self.destination = self.base / "pinned"
-        self.entry.update(url="https://example.invalid/project", local=["bench-repos/pinned"])
+        self.entry.update(url="https://example.invalid/project", local=["pinned"])
         self.bare = self.work / "source.git"
         self.write_manifest()
         for override in (patch.dict(os.environ, self.env, clear=True),
@@ -38,6 +40,8 @@ class FetchTests(Workbench):
         return fetch_one(self.key, self.entry, self.base)
 
     def test_fetches_only_older_pin_detached_and_verifies(self):
+        self.entry["local"] = ["bench-repos/pinned"]
+        self.destination = self.base / self.entry["local"][0]
         self.commit_files({".gitmodules": '[submodule "nested"]\n\tpath = nested\n'
                            '\turl = https://example.invalid/nested\n'})
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},nested")
@@ -57,7 +61,69 @@ class FetchTests(Workbench):
         self.assertFalse((self.destination / "nested/.git").exists())
         self.assertEqual(verify(self.key, self.entry, [self.base]).pin_check, "git-clean")
         self.assertEqual(self.fetch(), "existing git-clean")
-        self.assertEqual(list(self.base.iterdir()), [self.destination])
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_fetch_skips_candidates_without_the_query_root(self):
+        (self.source / "src").mkdir()
+        self.entry.update(local=["pinned", self.source.name], root="src",
+                          commit=self.commit_files({"src/a.ts": "pinned\n"}))
+        self.base = self.work
+        occupied = self.base / "pinned"
+        occupied.mkdir()
+        self.assertEqual(verify(self.key, self.entry, [self.base]).root, self.source / "src")
+        self.assertEqual(self.fetch(), "existing git-clean")
+        self.entry["local"].pop()
+        with self.assertRaisesRegex(PinError, "occupied"):
+            self.fetch()
+        self.assertEqual(list(occupied.iterdir()), [])
+
+    def test_fetch_uses_first_path_and_normal_permissions(self):
+        self.bare_with_new_tip()
+        previous = os.umask(0o027)
+        try:
+            self.assertEqual(self.fetch(), "fetched git-clean")
+        finally:
+            os.umask(previous)
+        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o750)
+
+    def test_fetch_resolves_a_linked_parent_of_the_destination(self):
+        self.bare_with_new_tip()
+        self.base.mkdir()
+        (self.base / "group").symlink_to(self.work, target_is_directory=True)
+        self.entry["local"] = ["group/pinned"]
+        self.assertEqual(self.fetch(), "fetched git-clean")
+        self.assertEqual(verify(self.key, self.entry, [self.base]).root, self.work / "pinned")
+
+    def test_fetch_refuses_staged_gitlink_without_entering_nested_repo(self):
+        self.entry["local"] = [self.source.name]
+        self.base = self.work
+        self.git("clone", "--no-checkout", ".", "nested")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},nested")
+        trace = self.work / "trace.jsonl"
+
+        def traced_git(checkout, *args, env=None):
+            return git(checkout, *args, env=dict(env, GIT_TRACE2_EVENT=str(trace)))
+
+        with patch("measure.corpora.git", side_effect=traced_git):
+            with self.assertRaises(PinError):
+                self.fetch()
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        self.assertFalse(any(event["event"] == "child_start" and "status" in event.get("argv", [])
+                             for event in events))
+
+    def test_all_skips_entries_without_an_eligible_fetch(self):
+        self.bare_with_new_tip()
+        self.write_manifest({
+            self.key: self.entry,
+            "T": dict(self.entry, kind="tree"),
+            "NoURL": dict(self.entry, url=None),
+            "LocalURL": dict(self.entry, url=self.bare.as_uri()),
+        })
+        output = StringIO()
+        with redirect_stdout(output):
+            code = main(["--manifest", str(self.manifest), "corpora", "fetch", "--all",
+                         "--corpora-root", str(self.base)])
+        self.assertEqual((code, output.getvalue()), (0, "Z\tok\tfetched git-clean\n"))
 
     def test_existing_dirty_or_wrong_commit_is_not_replaced(self):
         self.entry["local"] = ["pinned", self.source.name]
@@ -136,6 +202,14 @@ class FetchTests(Workbench):
 
 
 class PublishedManifestsTests(unittest.TestCase):
+    def test_no_local_path_names_two_commits_across_both_manifests(self):
+        commits = {}
+        for manifest in (DEFAULT_MANIFEST, DEFAULT_MANIFEST.with_name("corpora-studies.json")):
+            for key, entry in load_manifest(manifest).items():
+                with self.subTest(manifest=manifest.name, key=key):
+                    for path in map(PurePosixPath, entry["local"]):
+                        self.assertEqual(commits.setdefault(path, entry["commit"]), entry["commit"])
+
     def test_public_pins_are_unique_across_manifests_except_ripgrep_alias(self):
         seen = {}
         for manifest in (DEFAULT_MANIFEST, DEFAULT_MANIFEST.with_name("corpora-studies.json")):

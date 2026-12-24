@@ -913,7 +913,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "excalidraw",
+        "jsx-census-excalidraw",
         "prism-jsx-census-corpora/excalidraw"
       ],
       "manifest_sha256": null,
@@ -1138,7 +1138,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "apache-answer",
+        "provenance-apache-answer",
         "prism-provenance-corpora/apache-answer"
       ],
       "manifest_sha256": null,
@@ -1153,7 +1153,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "apache-superset",
+        "provenance-apache-superset",
         "prism-provenance-corpora/apache-superset"
       ],
       "manifest_sha256": null,
@@ -1168,7 +1168,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "calcom-cal.com",
+        "provenance-calcom-cal.com",
         "prism-provenance-corpora/calcom-cal.com"
       ],
       "manifest_sha256": null,
@@ -1183,7 +1183,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "directus-directus",
+        "provenance-directus-directus",
         "prism-provenance-corpora/directus-directus"
       ],
       "manifest_sha256": null,
@@ -1213,7 +1213,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "guava",
+        "provenance-guava",
         "prism-provenance-corpora/guava"
       ],
       "manifest_sha256": null,
@@ -1228,7 +1228,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "leveldb",
+        "provenance-leveldb",
         "prism-provenance-corpora/leveldb"
       ],
       "manifest_sha256": null,
@@ -1243,7 +1243,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "miniflux-v2",
+        "provenance-miniflux-v2",
         "prism-provenance-corpora/miniflux-v2"
       ],
       "manifest_sha256": null,
@@ -1258,7 +1258,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "redis",
+        "provenance-redis",
         "prism-provenance-corpora/redis"
       ],
       "manifest_sha256": null,
@@ -1273,7 +1273,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "ripgrep",
+        "provenance-ripgrep",
         "prism-provenance-corpora/ripgrep"
       ],
       "manifest_sha256": null,
@@ -1288,7 +1288,7 @@
       "root": ".",
       "history": false,
       "local": [
-        "saleor-saleor",
+        "provenance-saleor-saleor",
         "prism-provenance-corpora/saleor-saleor"
       ],
       "manifest_sha256": null,

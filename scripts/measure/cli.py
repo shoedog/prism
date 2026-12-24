@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .corpora import DEFAULT_MANIFEST, list_corpora, load_manifest, verify_corpora
-from .corpora_fetch import fetch_corpora
+from .corpora_fetch import fetch_corpora, fetchable_keys
 from .diff_edges import compare_edges
 from .diff_stats import compare_stats, display_stats
 from .receipt import trace_settings
@@ -89,7 +89,7 @@ def main(argv=None, *, gate_sha256=None, gate_step_id=None, prediction_sha256=No
             if args.operation == "fetch":
                 if args.all == bool(args.keys):
                     fetch.error("specify keys or --all")
-                keys = sorted(entries) if args.all else list(dict.fromkeys(args.keys))
+                keys = fetchable_keys(entries) if args.all else list(dict.fromkeys(args.keys))
                 return fetch_corpora(entries, keys, args.corpora_root)
             keys = list(dict.fromkeys(args.keys)) or sorted(entries)
             if any(key not in entries for key in keys):

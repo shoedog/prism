@@ -112,6 +112,27 @@ class CorporaTests(Workbench):
         self.assertIn("Z\trefused\t", result.stdout)
         self.assertIn("other\trefused\t", result.stdout)
 
+    def test_lookup_uses_only_registered_paths_for_verify_and_run(self):
+        fallback = self.work / "fallback"
+        registered = fallback / "group" / self.source.name
+        registered.parent.mkdir(parents=True)
+        self.source.rename(registered)
+        self.source.mkdir()  # An unrelated basename in the earlier search root.
+        self.env["PRISM_MEASURE_CORPORA"] = str(fallback)
+        self.entry["local"] = [f"group/{self.source.name}"]
+        self.write_manifest()
+        self.assert_exit(self.verify(), 0)
+        self.assert_exit(self.run_kit(), 0)
+
+    def test_git_executable_bit_is_bound_even_when_filemode_is_disabled(self):
+        self.git("config", "core.filemode", "false")
+        self.git("update-index", "--assume-unchanged", "a.ts")
+        path = self.source / "a.ts"
+        path.chmod(0o744)
+        self.assert_exit(self.verify(), 3)
+        path.chmod(0o644)
+        self.assert_exit(self.verify(), 0)
+
     def test_strict_manifest(self):
         valid = self.manifest.read_text(encoding="utf-8")
         for contents in (valid.replace('"schema":', '"schema":null,"schema":', 1),

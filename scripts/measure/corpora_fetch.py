@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from .corpora import local_candidates, query_root, verify_checkout
+from .corpora import lookup, query_root, verify_checkout
 from .inputs import PinError, git, git_env
 
 
@@ -24,11 +24,9 @@ def isolated_git_env(protocol=""):
                 GIT_CONFIG_KEY_4="http.followRedirects", GIT_CONFIG_VALUE_4="false")
 
 
-def verify_local(key, entry, candidate):
-    checkout = candidate.resolve()
-    root = query_root(checkout, entry["root"])
+def verify_local(key, entry, checkout, root):
     if not root.is_dir():
-        raise PinError("existing candidate has no local query root")
+        raise PinError("no local query root")
     env = isolated_git_env()
     if os.path.lexists(checkout / ".git"):
         # An existing checkout can define its own clean or process filters.
@@ -65,14 +63,27 @@ def publish(checkout, destination):
         result = libc.renamex_np(source, target, 4)  # RENAME_EXCL
     elif sys.platform == "linux" and hasattr(libc, "renameat2"):
         result = libc.renameat2(-100, source, -100, target, 1)  # AT_FDCWD, RENAME_NOREPLACE
-    elif os.name == "nt":
-        checkout.rename(destination)
-        return
     else:
         raise PinError("atomic publication without replacement is unavailable on this platform")
     if result:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), destination)
+
+
+def public_https(address):
+    if not address:
+        return False
+    try:
+        url = urlsplit(address)
+        return url.scheme == "https" and bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
+
+
+def fetchable_keys(entries):
+    return sorted(key for key, entry in entries.items()
+                  if entry["kind"] == "git" and not key.startswith("SB.")
+                  and public_https(entry["url"]) and PurePosixPath(entry["local"][0]).parts)
 
 
 def fetch_one(key, entry, base):
@@ -81,31 +92,28 @@ def fetch_one(key, entry, base):
     if entry["kind"] != "git":
         raise PinError("tree entries cannot be fetched")
     address = entry["url"]
-    if address is not None:
-        url = urlsplit(address)
-        if url.scheme != "https" or not url.hostname or url.username is not None:
-            raise PinError("fetch requires an HTTPS address without credentials")
+    if address is not None and not public_https(address):
+        raise PinError("fetch requires an HTTPS address without credentials")
 
-    folder = PurePosixPath(entry["local"][0]).name
-    if not folder:
+    path = PurePosixPath(entry["local"][0])
+    if not path.parts:
         raise PinError("first local path must name a checkout folder")
-    base = base.resolve()
-    destination = base / folder
-    for candidate in local_candidates(entry, [base]):
-        if os.path.lexists(candidate):
-            return f"existing {verify_local(key, entry, candidate).pin_check}"
+    selected = lookup(entry, [base])
+    if selected is not None:
+        return f"existing {verify_local(key, entry, *selected).pin_check}"
+    destination = base.resolve() / path
+    if os.path.lexists(destination):
+        raise PinError(f"destination is occupied: {destination}")
     if address is None:
         raise PinError("fetch requires a registered HTTPS address")
 
-    base.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".measure-fetch-", dir=base) as temporary:
-        checkout = Path(temporary)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".measure-fetch-", dir=destination.parent) as temporary:
+        checkout = Path(temporary).resolve() / "checkout"
+        checkout.mkdir(mode=0o755)
         fetch_checkout(checkout, address, entry["commit"])
-        corpus = verify_local(key, entry, checkout)
-        try:
-            publish(checkout, destination)
-        except FileExistsError:
-            return f"existing {verify_local(key, entry, destination).pin_check}"
+        corpus = verify_local(key, entry, checkout, query_root(checkout, entry["root"]))
+        publish(checkout, destination)
     return f"fetched {corpus.pin_check}"
 
 
