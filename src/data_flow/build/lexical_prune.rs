@@ -455,7 +455,9 @@ impl<'a> LexicalFacts<'a> {
                 && occurrences.iter().all(|node| {
                     if go_name
                         && node.kind() == "identifier"
-                        && crate::languages::go::literal_assignment::is_target(*node)
+                        && self.nested_at(node.start_byte())
+                        && crate::languages::go::literal_assignment::write_statement(*node)
+                            .is_some()
                     {
                         return true;
                     }

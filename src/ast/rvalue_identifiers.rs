@@ -202,27 +202,17 @@ impl ParsedFile {
     }
 
     fn collect_identifier_spans_in_value_context(&self, node: Node<'_>, out: &mut Vec<PathSpan>) {
+        self.collect_value_spans(node, false, out);
+    }
+
+    fn collect_value_spans(&self, node: Node<'_>, write_target: bool, out: &mut Vec<PathSpan>) {
+        use crate::languages::go::literal_assignment::{plain_selector, write_field};
+
         let Some(node) = self.compat_value_node(node) else {
             return;
         };
         let kind = node.kind();
-        // Assignments nested in a Go value are literal-body statements. The
-        // assignment query visits them directly, with the same read roles as
-        // in a named function.
-        if self.language == Language::Go
-            && matches!(
-                kind,
-                "assignment_statement" | "short_var_declaration" | "var_declaration"
-            )
-        {
-            return;
-        }
-        if (self.language == Language::Python
-            && node
-                .parent()
-                .is_some_and(|p| p.kind() == "named_expression")
-            && self.is_python_non_read_name(node)
-            && in_python_lambda(node))
+        if write_target && kind == "identifier"
             || self.language == Language::Rust && rust_closure_let_binding(node)
         {
             return;
@@ -238,14 +228,14 @@ impl ParsedFile {
                 self.push_identifier_path_span(member.receiver, out);
                 return;
             }
-            let text = self.node_text(&node).to_string();
-            let line = node.start_position().row + 1;
-            out.push(PathSpan {
-                path: AccessPath::from_expr(&text),
-                line,
-                start_byte: node.start_byte(),
-                end_byte: node.end_byte(),
-            });
+            if !(write_target && kind == "selector_expression" && plain_selector(node)) {
+                out.push(PathSpan {
+                    path: AccessPath::from_expr(self.node_text(&node)),
+                    line: node.start_position().row + 1,
+                    start_byte: node.start_byte(),
+                    end_byte: node.end_byte(),
+                });
+            }
 
             if let Some(base) = self.leftmost_receiver_identifier(node) {
                 self.push_identifier_path_span(base, out);
@@ -257,8 +247,23 @@ impl ParsedFile {
             self.push_identifier_path_span(node, out);
         }
         let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.collect_identifier_spans_in_value_context(child, out);
+        // Go statements reached by a value walk belong to a function literal.
+        // The write role stops at the target, so its operands stay on the
+        // normal read path.
+        let field = if self.language == Language::Go {
+            write_field(node)
+        } else {
+            None
+        };
+        if cursor.goto_first_child() {
+            loop {
+                let target = write_target && kind == "expression_list"
+                    || field.is_some() && cursor.field_name() == field;
+                self.collect_value_spans(cursor.node(), target, out);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
         }
     }
 
@@ -694,17 +699,6 @@ pub(crate) fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
             "closure_expression" => return true,
             "function_item" => return false,
             _ => parent = ancestor,
-        }
-    }
-    false
-}
-
-fn in_python_lambda(mut node: Node<'_>) -> bool {
-    while let Some(parent) = node.parent() {
-        match parent.kind() {
-            "lambda" if parent.child_by_field_name("body") == Some(node) => return true,
-            "function_definition" | "class_definition" => return false,
-            _ => node = parent,
         }
     }
     false

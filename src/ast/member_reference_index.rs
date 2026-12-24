@@ -21,18 +21,27 @@ struct Index<'a> {
 }
 
 fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
-    if parsed.language == Language::Go {
-        // `x[i].f` normalizes to `x[]`. Index the receiver so that the element
-        // def can reach the store without treating the written selector as a read.
-        return match node.kind() {
-            "selector_expression" => !crate::languages::go::literal_assignment::is_target(node),
-            "index_expression" => {
-                crate::languages::go::literal_assignment::is_indexed_receiver(node)
-            }
-            _ => false,
-        };
+    use crate::languages::go::literal_assignment::{plain_selector, write_statement};
+
+    if !ParsedFile::is_field_access_node(node.kind()) {
+        return false;
     }
-    ParsedFile::is_field_access_node(node.kind())
+    if parsed.language == Language::Go
+        && node.kind() == "selector_expression"
+        && plain_selector(node)
+    {
+        let Some(mut statement) = write_statement(node) else {
+            return true;
+        };
+        while let Some(owner) = statement.parent() {
+            match owner.kind() {
+                "func_literal" => return false,
+                "function_declaration" | "method_declaration" => break,
+                _ => statement = owner,
+            }
+        }
+    }
+    true
 }
 
 impl<'a> Index<'a> {

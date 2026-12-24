@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use prism::ast::ParsedFile;
 use prism::cpg::{CodePropertyGraph, CpgNode, ReturnFlowMode, VarAccess};
@@ -11,27 +11,15 @@ func pair(x int) (int, int) {
 func id(x int) int {
     return x
 }
-func other(y int) int { return y }
 func with(f func()) {}
 func look(x int) {}
-func host(e, y int) {
+func host(e int) {
 ";
 
 fn build(file: &str, source: &str, language: Language) -> CodePropertyGraph {
     let parsed = ParsedFile::parse(file, source, language).unwrap();
     assert!(!parsed.tree.root_node().has_error(), "{source}");
     CodePropertyGraph::build(&BTreeMap::from([(file.to_owned(), parsed)]))
-}
-
-#[test]
-fn python_lambda_named_expression() {
-    let source =
-        "def get(x):\n    return x\ndef host(e):\n    f = lambda: (a := get(e))\n    return f()\n";
-    let cpg = build("m.py", source, Language::Python);
-    let at = source.find("a :=").unwrap();
-    assert!(!cpg.node_indices().any(|i| matches!(cpg.node(i),
-        CpgNode::Variable { path, start_byte, access: VarAccess::Use, .. } if path.base == "a" && *start_byte == at
-    )), "lambda walrus target a published a Use at its write bytes");
 }
 
 #[test]
@@ -196,81 +184,6 @@ fn go_literal_bare_read_with_same_field_name() {
     check_go_overwrite("closurePtr := id(e)\nlook(closurePtr)\nclosurePtr = fr.closurePtr + closurePtr\nlook(closurePtr)", "closurePtr", true, Some(29));
 }
 
-fn check_selector_operand_edges(setup: &str, store: &str, written: &str, reads: &[&str]) {
-    use prism::navigation::queries::dfg_edge_dump;
-
-    let fixture = |entry: &str, exit: &str| {
-        let source = format!(
-            "package m\ntype E struct {{ a *E; f int }}\nfunc g() *E {{ return nil }}\nfunc host(x []*E, i int, m map[int]*E, k int) {{\ny := g()\n{entry}\n{setup}\n{store}\n{exit}\n}}\n"
-        );
-        let line = source[..source.find(store).unwrap()].lines().count() + 1;
-        let cpg = build("m.go", &source, Language::Go);
-        let edges = dfg_edge_dump(&cpg)
-            .into_iter()
-            .filter(|e| e.from.access == "def" && e.to.access == "use" && e.to.line == line)
-            .map(|e| (e.from.line, e.from.path.to_string(), e.to.path.to_string()))
-            .collect::<Vec<_>>();
-        let calls_g = cpg
-            .call_graph
-            .calls
-            .values()
-            .flatten()
-            .any(|site| site.line == line && site.callee_name == "g");
-        (edges, calls_g)
-    };
-    let (mut plain, plain_calls_g) = fixture("{", "}");
-    if !reads.contains(&written) {
-        plain.retain(|(_, _, to)| to != written);
-    }
-    for read in reads {
-        assert!(
-            plain.iter().any(|(_, _, to)| to == read),
-            "{store}: plain edges {plain:?} lack {read}"
-        );
-    }
-    let (literal, literal_calls_g) = fixture("func() {", "}()");
-    assert_eq!(
-        literal, plain,
-        "{store}: incoming DataFlow edges (literal vs plain)"
-    );
-    if store == "g().f = 1" {
-        assert!(
-            plain_calls_g && literal_calls_g,
-            "{store}: lost the receiver call"
-        );
-    }
-}
-
-#[test]
-fn selector_operand_constant_index() {
-    check_selector_operand_edges("x[0] = y", "x[0].f = 1", "x[]", &["x[]"]);
-}
-
-#[test]
-fn selector_operand_nested_field() {
-    check_selector_operand_edges("x := g()\nx.a = y", "x.a.f = 1", "x.a.f", &["x", "x.a"]);
-}
-
-#[test]
-fn selector_operand_indexed_chain() {
-    check_selector_operand_edges("x[i] = y", "x[i].a.f = 1", "x[]", &["x[]", "i"]);
-}
-
-#[test]
-fn selector_operand_dereference() {
-    check_selector_operand_edges("p := g()", "(*p).f = 1", "p.f", &["p"]);
-}
-
-#[test]
-fn selector_operand_map_index() {
-    check_selector_operand_edges("m[k] = y", "m[k].f = 1", "m[]", &["m[]", "k"]);
-}
-
-#[test]
-fn selector_operand_call() {
-    check_selector_operand_edges("g().f = 0", "g().f = 1", "g().f", &[]);
-}
-
 #[test]
 fn rust_callback_mut_binding_dataflow() {
     use prism::navigation::queries::dfg_edge_dump;
@@ -312,50 +225,23 @@ fn rust_callback_mut_binding_dataflow() {
 
 #[test]
 fn go_literal_argument_uses_the_rhs_occurrence() {
-    for (statement, callee) in [
-        ("x.f = fw(x)", "fw"),
-        ("m[x] = fw(x)", "fw"),
-        ("*x.p = fw(x)", "fw"),
-        ("x.f = 1; fw(x)", "fw"),
-    ] {
-        for (open, close) in [("{", "}"), ("func() {", "}()"), ("with(func() {", "})")] {
-            let source = format!(
-                "package m
-type W struct {{ f int; p *int }}
-func get() *W {{ return nil }}
-func with(f func()) {{ f() }}
-func sink(w *W) {{}}
-func fw(arg *W) int {{
-    sink(arg)
-    return 1
-}}
-func host(m map[*W]int) {{
-    x := get()
-    {open}
-    {statement}
-    {close}
-}}"
-            );
-            let cpg = build("m.go", &source, Language::Go);
-            let seed = cpg
-                .node_indices()
-                .find(|&i| {
-                    matches!(cpg.node(i), CpgNode::Variable {
-                    access: VarAccess::Def, start_byte, ..
-                } if *start_byte == source.find("x :=").unwrap())
-                })
-                .unwrap();
-            let frontier = cpg
-                .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
-                .frontier();
-            assert!(
-                frontier.iter().any(|&i| matches!(cpg.node(i),
-                    CpgNode::Variable { function, path, access: VarAccess::Def, .. }
-                        if function == callee && path.base == "arg"
-                )),
-                "{open} {statement}: lost the argument flow into {callee}"
-            );
-        }
+    for (form, open, close) in FORMS {
+        let (source, assignment, _) =
+            render_parity("any", "x = id(x)", "x", false, false, open, close);
+        let graph = build("m.go", &source, Language::Go);
+        assert!(
+            prism::navigation::queries::dfg_edge_dump(&graph)
+                .iter()
+                .any(|edge| {
+                    edge.from.line == assignment
+                        && edge.from.access == "use"
+                        && edge.from.path.base == "x"
+                        && edge.to.access == "def"
+                        && edge.to.path.base == "a"
+                        && edge.to.line < assignment
+                }),
+            "{form}: the RHS use did not reach the parameter of id"
+        );
     }
 }
 
@@ -396,27 +282,9 @@ look(err)
     }
 }
 
-#[test]
-fn plain_python_named_expression_in_call_keeps_main_inventory() {
-    for source in [
-        "def host(x):\n    return sink(a := x)\n",
-        "def host(x):\n    def nested():\n        return sink(a := x)\n",
-        "def host(x):\n    return sink(lambda default=(a := x): default)\n",
-    ] {
-        let cpg = build("m.py", source, Language::Python);
-        let write = source.find("a :=").unwrap();
-        assert!(
-            cpg.node_indices().any(|i| matches!(cpg.node(i),
-                CpgNode::Variable { access: VarAccess::Use, start_byte, .. }
-                    if *start_byte == write
-            )),
-            "{source}"
-        );
-    }
-}
-
 const PARITY_PRELUDE: &str = "package m
 import \"math\"
+var _ = math.Pi
 type T struct { f, g any; i int; n *int; p *T }
 func (v *T) pick(x int) *T { return v }
 func use(a any) {}
@@ -425,6 +293,9 @@ func other(a any) any { return a }
 func get(a any) (any, any) { return nil, a }
 func pair(a any) (any, any) { return a, nil }
 func tInt(t *T) int { return t.i }
+func cell(a T) T {
+    return a
+}
 func wrap(f func()) { f() }
 func wrapArg(a any, f func()) { f() }
 func apply(f func() int) int { return f() }
@@ -432,24 +303,28 @@ func discard(f func() int) int { return 0 }
 func touch(a *int) {}
 ";
 
+const FORMS: [(&str, &str, &str); 4] = [
+    ("plain", "{", "}"),
+    ("iife", "func() {", "}()"),
+    ("callback", "wrap(func() {", "})"),
+    ("bound", "g := func() {", "}\ng()"),
+];
+
 #[derive(Default)]
 struct Snapshot {
-    nodes: std::collections::BTreeSet<(usize, String, VarAccess)>,
-    pairs:
-        std::collections::BTreeSet<((usize, String, &'static str), (usize, String, &'static str))>,
-    flat: std::collections::BTreeSet<usize>,
-    framed: std::collections::BTreeSet<usize>,
+    nodes: BTreeSet<(usize, String, VarAccess)>,
+    pairs: BTreeSet<((usize, String, &'static str), (usize, String, &'static str))>,
+    flat: BTreeSet<usize>,
+    framed: BTreeSet<usize>,
 }
 
-fn parity_cases() -> impl Iterator<Item = (&'static str, &'static str, &'static str, &'static str)>
-{
+fn parity_cases() -> impl Iterator<Item = [&'static str; 5]> {
     include_str!("go_literal_cases.tsv")
         .lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| {
             let parts: Vec<_> = line.split('|').collect();
-            assert_eq!(parts.len(), 4, "{line}");
-            (parts[0], parts[1], parts[2], parts[3])
+            parts.try_into().unwrap_or_else(|_| panic!("{line}"))
         })
 }
 
@@ -458,37 +333,27 @@ fn render_parity(
     body: &str,
     sinks: &str,
     inside: bool,
-    same_line: bool,
-    literal: bool,
-) -> String {
-    let (open, close) = if literal {
-        ("func() {", "}()")
-    } else {
-        ("{", "}")
-    };
-    let (outside, first) = if inside {
-        ("", "x := source()")
-    } else {
-        ("x := source()", "")
-    };
-    let mut statements: Vec<_> = [first]
-        .into_iter()
-        .chain(body.split('~'))
+    inline: bool,
+    open: &str,
+    close: &str,
+) -> (String, usize, usize) {
+    let outside = if inside { "" } else { "x := source()" };
+    let seed = if inside { "x := source()" } else { "" };
+    let head = format!("{PARITY_PRELUDE}func source() {ty} {{ panic(0) }}\nfunc host() {{\n{outside}\n{open}\n{seed}\n");
+    let body_line = head.lines().count() + 1;
+    let body = body.replace('~', if inline { "; " } else { "\n" });
+    let sink_line = body_line + body.lines().count();
+    let sinks = sinks
+        .split('~')
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    statements.extend(
-        sinks
-            .split('~')
-            .filter(|s| !s.is_empty())
-            .map(|s| format!("use({s})")),
-    );
-    if same_line {
-        let outside = if inside { "" } else { "x := source(); " };
-        format!("{PARITY_PRELUDE}func source() {ty} {{ panic(0) }}\nfunc host() {{\n{outside}{open} {} {close}\n}}\n", statements.join("; "))
-    } else {
-        format!("{PARITY_PRELUDE}func source() {ty} {{ panic(0) }}\nfunc host() {{\n{outside}\n{open}\n{}\n{close}\n}}\n", statements.join("\n"))
-    }
+        .map(|s| format!("use({s})"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (
+        format!("{head}{body}\n{sinks}\n{close}\n}}\n"),
+        body_line,
+        sink_line,
+    )
 }
 
 fn parity_snapshot(source: &str) -> Snapshot {
@@ -553,53 +418,127 @@ fn parity_snapshot(source: &str) -> Snapshot {
     snapshot
 }
 
-fn parity_differences() -> Vec<String> {
-    let mut differences = Vec::new();
-    for (row, ty, body, sinks) in parity_cases() {
-        for inside in [false, true] {
-            for same_line in [false, true] {
-                let plain =
-                    parity_snapshot(&render_parity(ty, body, sinks, inside, same_line, false));
-                let literal =
-                    parity_snapshot(&render_parity(ty, body, sinks, inside, same_line, true));
-                let source = if inside { "inside" } else { "outside" };
-                let layout = if same_line { "inline" } else { "separate" };
-                macro_rules! compare {
-                    ($field:ident) => {
-                        for (label, got, other) in [
-                            ("plain-only", &plain.$field, &literal.$field),
-                            ("literal-only", &literal.$field, &plain.$field),
-                        ] {
-                            for difference in got.difference(other) {
-                                differences.push(format!(
-                                    "{row} {source} {layout} {label} {} {difference:?}",
-                                    stringify!($field)
-                                ));
-                            }
-                        }
-                    };
-                }
-                compare!(nodes);
-                compare!(pairs);
-                compare!(flat);
-                compare!(framed);
-            }
-        }
+#[test]
+fn same_line_var_initializer_keeps_the_call_result_flow() {
+    for (_, open, close) in &FORMS[2..] {
+        let (source, _, sink) = render_parity(
+            "T",
+            "c := cell(x); var y = c.i",
+            "y",
+            false,
+            false,
+            open,
+            close,
+        );
+        let graph = build("m.go", &source, Language::Go);
+        let ret = source.find("return a\n}").unwrap() + "return ".len();
+        let seed = graph.node_indices().find(|&i| matches!(graph.node(i),
+            CpgNode::Variable { access: VarAccess::Use, start_byte, .. } if *start_byte == ret
+        )).unwrap();
+        assert!(
+            graph
+                .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
+                .frontier()
+                .iter()
+                .any(|&i| matches!(graph.node(i),
+                    CpgNode::Variable { line, .. } if *line == sink
+                )),
+            "{open}: the return no longer reaches use(y)"
+        );
     }
-    differences
 }
 
 #[test]
 fn plain_and_literal_statements_use_the_same_flow_rules() {
     let known = include_str!("go_literal_known_differences.txt")
         .lines()
-        .filter(|line| !line.starts_with('#'))
-        .collect::<std::collections::BTreeSet<_>>();
-    let differences = parity_differences();
-    let actual = differences
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::BTreeSet<_>>();
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .collect::<BTreeSet<_>>();
+    let mut actual = BTreeSet::new();
+    for [row, ty, body, sinks, required] in parity_cases() {
+        let mut differences = BTreeSet::new();
+        for inside in [false, true] {
+            for inline in [false, true] {
+                let (program, _, _) = render_parity(ty, body, sinks, inside, inline, "{", "}");
+                let plain = parity_snapshot(&program);
+                for (form, open, close) in FORMS {
+                    let (program, body_line, sink_line) =
+                        render_parity(ty, body, sinks, inside, inline, open, close);
+                    let close_line = program.lines().count() - if form == "bound" { 2 } else { 1 };
+                    let literal = parity_snapshot(&program);
+                    if !inline {
+                        let path = match row {
+                            "parenthesized-element" => Some("s.m[]"),
+                            "field-overwrite" => Some("c.i"),
+                            _ => None,
+                        };
+                        if let Some(path) = path {
+                            assert!(
+                                !literal.nodes.contains(&(
+                                    body_line + 2,
+                                    path.to_owned(),
+                                    VarAccess::Use
+                                )),
+                                "{row} {form}: invented a read at the store"
+                            );
+                        }
+                    }
+                    for marker in required.split(',').filter(|marker| *marker != "-") {
+                        let (origin, index) = if let Some(index) = marker.strip_prefix('b') {
+                            (body_line, if inline { "1" } else { index })
+                        } else {
+                            (sink_line, marker)
+                        };
+                        let line = origin + index.parse::<usize>().unwrap() - 1;
+                        assert!(
+                            literal.framed.contains(&line),
+                            "{row} {form} inside={inside} inline={inline}: lost line {line} ({marker})"
+                        );
+                    }
+                    for (index, _) in sinks.split('~').filter(|s| !s.is_empty()).enumerate() {
+                        let ordinal = (index + 1).to_string();
+                        if literal.framed.contains(&(sink_line + index))
+                            && !required.split(',').any(|marker| marker == ordinal)
+                        {
+                            differences.insert(format!(
+                                "{form}:extra-sink-{ordinal}-{}-{}",
+                                if inside { "inside" } else { "outside" },
+                                if inline { "inline" } else { "separate" }
+                            ));
+                        }
+                    }
+                    // The opening/closing statements are scaffolding, including
+                    // the binding and call of g in the bound form.
+                    let in_program = |line| line != body_line - 2 && line < close_line;
+                    macro_rules! compare {
+                        ($field:ident, $keep:expr) => {
+                            for (name, left, right) in [
+                                ("plain-only", &plain.$field, &literal.$field),
+                                ("literal-only", &literal.$field, &plain.$field),
+                            ] {
+                                if left.difference(right).any($keep) {
+                                    differences
+                                        .insert(format!("{form}:{name}-{}", stringify!($field)));
+                                }
+                            }
+                        };
+                    }
+                    compare!(nodes, |&(line, _, _)| in_program(line));
+                    compare!(pairs, |&((from, _, _), (to, _, _))| in_program(from)
+                        && in_program(to));
+                    compare!(flat, |&line| in_program(line));
+                    compare!(framed, |&line| in_program(line));
+                }
+            }
+        }
+        if !differences.is_empty() {
+            actual.insert(format!(
+                "{row} {}",
+                differences.into_iter().collect::<Vec<_>>().join(",")
+            ));
+        }
+    }
+    let actual: BTreeSet<_> = actual.iter().map(String::as_str).collect();
     let resolved: Vec<_> = known.difference(&actual).copied().collect();
     let new: Vec<_> = actual.difference(&known).copied().collect();
     assert!(

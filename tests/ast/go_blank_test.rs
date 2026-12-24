@@ -92,6 +92,7 @@ fn check(name: &str) {
                 failures.push(format!("blank {field}"));
             }
         }
+        // Explicit base-captured twins are the only additional allowed removals.
         // Match the full location value so a real def on the same line survives.
         let twins: Value =
             serde_json::from_str(include_str!("../fixtures/go_blank/twin_defs.json")).unwrap();
@@ -117,22 +118,6 @@ fn check(name: &str) {
                 .as_array_mut()
                 .unwrap()
                 .retain(|row| !twin_row(row));
-        }
-        // #1187 leaves each RHS read in its own assignment. The enclosing
-        // literal initializer no longer emits a second copy of those Uses.
-        let duplicate_uses: &[(&str, u64)] = match name {
-            "literal_body" => &[("x", 49), ("x", 55)],
-            "literal_parameter" => &[("y", 61), ("y", 67)],
-            _ => &[],
-        };
-        let uses = expected["uses"].as_array_mut().unwrap();
-        for &(base, start_byte) in duplicate_uses {
-            let index = uses
-                .iter()
-                .position(|row| row["path"]["base"] == base && row["start_byte"] == start_byte)
-                .unwrap();
-            assert_eq!(uses[index], uses[index + 1]);
-            uses.remove(index);
         }
         if filtered != expected {
             failures.push("nonblank population changed".to_owned());

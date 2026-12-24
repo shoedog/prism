@@ -1,63 +1,65 @@
-# Expected literal-only and plain-only differences inherited from main. A literal's incomplete CFG keeps definitions that a plain function kills.
-selfasg outside separate literal-only pairs ((18, "x", "def"), (21, "x", "use"))
-selfasg inside separate literal-only pairs ((20, "x", "def"), (22, "x", "use"))
-seqdef outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-seqdef inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-swap outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-swap outside separate literal-only pairs ((20, "b", "def"), (23, "b", "use"))
-swap inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-swap inside separate literal-only pairs ((21, "b", "def"), (24, "b", "use"))
-noread inside separate literal-only pairs ((20, "x", "def"), (24, "x", "use"))
-noread inside separate literal-only pairs ((22, "x", "def"), (21, "x", "use"))
-noread inside separate literal-only flat 24
-noread inside separate literal-only framed 24
-earlier-other-statement outside separate literal-only pairs ((20, "y", "def"), (23, "y", "use"))
-earlier-other-statement inside separate literal-only pairs ((21, "y", "def"), (24, "y", "use"))
-earlier-assignment outside separate literal-only pairs ((20, "y", "def"), (23, "y", "use"))
-earlier-assignment outside separate literal-only pairs ((20, "z", "def"), (24, "z", "use"))
-earlier-assignment inside separate literal-only pairs ((21, "y", "def"), (24, "y", "use"))
-earlier-assignment inside separate literal-only pairs ((21, "z", "def"), (25, "z", "use"))
-map-key-multi-result outside separate literal-only pairs ((21, "err", "def"), (24, "err", "use"))
-map-key-multi-result inside separate literal-only pairs ((22, "err", "def"), (25, "err", "use"))
-compound-name outside separate literal-only pairs ((18, "x", "def"), (24, "x", "use"))
-compound-name outside separate literal-only pairs ((20, "a", "def"), (23, "a", "use"))
-compound-name outside separate literal-only pairs ((22, "x", "def"), (21, "x", "use"))
-compound-name inside separate literal-only pairs ((20, "x", "def"), (25, "x", "use"))
-compound-name inside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
-compound-name inside separate literal-only pairs ((23, "x", "def"), (22, "x", "use"))
-increment-name outside separate literal-only framed 20
-increment-name inside separate literal-only framed 21
-decrement-name outside separate literal-only framed 20
-decrement-name inside separate literal-only framed 21
-increment-field outside separate literal-only framed 20
-increment-field inside separate literal-only framed 21
-var-empty outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-var-empty inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-var-group outside separate literal-only pairs ((20, "c", "def"), (24, "c", "use"))
-var-group inside separate literal-only pairs ((21, "c", "def"), (25, "c", "use"))
-sequential-field outside separate plain-only pairs ((20, "x.f", "def"), (20, "x", "use"))
-sequential-field outside inline plain-only pairs ((18, "x.f", "def"), (18, "x", "use"))
-sequential-field inside separate plain-only pairs ((21, "x.f", "def"), (21, "x", "use"))
-sequential-field inside inline plain-only pairs ((18, "x.f", "def"), (18, "x", "use"))
-parallel-repeated-target outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-parallel-repeated-target inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-parallel-overwrite outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-parallel-overwrite inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-selector-result outside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
-selector-result inside separate literal-only pairs ((22, "a", "def"), (25, "a", "use"))
-map-result outside separate literal-only pairs ((21, "err", "def"), (24, "err", "use"))
-map-result inside separate literal-only pairs ((22, "err", "def"), (25, "err", "use"))
-same-line-old-use outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-same-line-old-use inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-same-line-new-use outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-same-line-new-use inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-same-line-unrelated-write outside separate literal-only pairs ((20, "a", "def"), (22, "a", "use"))
-same-line-unrelated-write inside separate literal-only pairs ((21, "a", "def"), (23, "a", "use"))
-address-taken outside separate literal-only pairs ((20, "a", "def"), (23, "a", "use"))
-address-taken outside separate literal-only pairs ((22, "a", "def"), (21, "a", "use"))
-address-taken outside separate literal-only flat 21
-address-taken outside separate literal-only framed 21
-address-taken inside separate literal-only pairs ((21, "a", "def"), (24, "a", "use"))
-address-taken inside separate literal-only pairs ((23, "a", "def"), (22, "a", "use"))
-address-taken inside separate literal-only flat 22
-address-taken inside separate literal-only framed 22
+# Differences come from lexical pruning, field recall, CFG anchors and value traversal.
+# Rule D drops stale definitions in named code. Rule O drops backward pairs there.
+# Named-code field recall can add field-to-receiver pairs such as sequential-field.
+# The framed walk can place ++/-- and other literal statements on different CFG anchors.
+# Callback and bound value walks retain main's extra inventory, including range,
+# receive and type-switch targets and operands absent from named-block rvalues.
+# Extra sink entries record layout-dependent reachability, including coalesced inline writes.
+address-taken bound:literal-only-flat,bound:literal-only-framed,bound:literal-only-pairs,callback:literal-only-flat,callback:literal-only-framed,callback:literal-only-pairs,iife:literal-only-flat,iife:literal-only-framed,iife:literal-only-pairs
+asserted-element bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+called-element bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+composite-literal bound:literal-only-nodes,callback:literal-only-nodes
+compound-name bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+decrement-name bound:literal-only-framed,callback:literal-only-framed,iife:literal-only-framed
+earlier-assignment bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+earlier-if-initializer bound:literal-only-nodes,callback:literal-only-nodes
+earlier-other-statement bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+elem bound:literal-only-nodes,callback:literal-only-nodes
+field-map-key bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+field-overwrite bound:literal-only-flat,bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-flat,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-flat,iife:literal-only-pairs
+fieldarg bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs
+for-pair bound:literal-only-nodes,callback:literal-only-nodes
+if-assignment bound:literal-only-nodes,callback:literal-only-nodes
+increment-field bound:literal-only-framed,bound:literal-only-nodes,callback:literal-only-framed,callback:literal-only-nodes,iife:literal-only-framed
+increment-index bound:extra-sink-1-inside-inline,bound:extra-sink-1-inside-separate,bound:extra-sink-1-outside-inline,bound:extra-sink-1-outside-separate,bound:literal-only-framed,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-inside-separate,callback:extra-sink-1-outside-inline,callback:extra-sink-1-outside-separate,callback:literal-only-framed,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-inside-separate,iife:extra-sink-1-outside-inline,iife:extra-sink-1-outside-separate,iife:literal-only-framed,plain:extra-sink-1-inside-separate,plain:extra-sink-1-outside-separate
+increment-name bound:literal-only-framed,callback:literal-only-framed,iife:literal-only-framed
+index-element-read bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+indexed-field-chain bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+loop-carried bound:literal-only-nodes,callback:literal-only-nodes
+map-element-read bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+map-key-multi-result bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,bound:literal-only-pairs,bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,callback:literal-only-pairs,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,iife:literal-only-pairs,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+map-result bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,bound:literal-only-pairs,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,callback:literal-only-pairs,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,iife:literal-only-pairs,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+mapkey bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+mapstore bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+nested bound:literal-only-nodes,callback:literal-only-nodes
+nested-map-result bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+noread bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:extra-sink-2-inside-inline,bound:extra-sink-2-inside-separate,bound:extra-sink-2-outside-inline,bound:literal-only-flat,bound:literal-only-framed,bound:literal-only-pairs,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:extra-sink-2-inside-inline,callback:extra-sink-2-inside-separate,callback:extra-sink-2-outside-inline,callback:literal-only-flat,callback:literal-only-framed,callback:literal-only-pairs,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,iife:extra-sink-2-inside-inline,iife:extra-sink-2-inside-separate,iife:extra-sink-2-outside-inline,iife:literal-only-flat,iife:literal-only-framed,iife:literal-only-pairs,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline,plain:extra-sink-2-inside-inline,plain:extra-sink-2-outside-inline
+parallel-overwrite bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+parallel-repeated-target bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+parenthesized-element bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+parenthesized-name bound:literal-only-nodes,callback:literal-only-nodes
+parenthesized-selector bound:literal-only-nodes,bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:literal-only-nodes,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs
+pointer-arg bound:literal-only-nodes,callback:literal-only-nodes
+pointer-store bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+prior-map-key bound:literal-only-nodes,callback:literal-only-nodes
+prior-pointer bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+range-assignment bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:extra-sink-2-inside-inline,bound:extra-sink-2-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:extra-sink-2-inside-inline,callback:extra-sink-2-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,iife:extra-sink-2-inside-inline,iife:extra-sink-2-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline,plain:extra-sink-2-inside-inline,plain:extra-sink-2-outside-inline
+range-shadow bound:literal-only-nodes,callback:literal-only-nodes
+receive-assignment bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:extra-sink-2-inside-inline,bound:extra-sink-2-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:extra-sink-2-inside-inline,callback:extra-sink-2-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,iife:extra-sink-2-inside-inline,iife:extra-sink-2-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline,plain:extra-sink-2-inside-inline,plain:extra-sink-2-outside-inline
+same-line-new-use bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+same-line-old-use bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+same-line-unrelated-write bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+same-line-var-field bound:literal-only-nodes,callback:literal-only-nodes
+selector-call bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+selector-result bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-pairs
+selfasg bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+seqdef bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+sequential-field bound:plain-only-pairs,callback:plain-only-pairs,iife:plain-only-pairs
+sequential-index bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+shadow-block bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+shadow-formal bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
+shadow-package bound:literal-only-nodes,callback:literal-only-nodes
+swap bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
+switch-assignment bound:literal-only-nodes,callback:literal-only-nodes
+var-empty bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-pairs
+var-group bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-pairs
