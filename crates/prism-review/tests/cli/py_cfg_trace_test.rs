@@ -1,7 +1,7 @@
 //! `PRISM_PY_CFG_TRACE=1` (Refs #1085): the owner and pair certificates of Python functions and the
 //! solver inputs built from them, compared line by line with a second implementation's dump of the same
 //! fixtures (`tests/fixtures/py_cfg/expected.dump.jsonl`), and the labels the certificates give
-//! (`expected.labels.jsonl`). stdout is the same with the variable set.
+//! (`expected.labels.jsonl`). The rows of `s43_*.py` are in files of their own (`expected.*.s43.jsonl`). stdout is the same with the variable set.
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -10,6 +10,12 @@ use std::sync::OnceLock;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/py_cfg")
+}
+
+/// `expected.<name>.jsonl` and `expected.<name>.s43.jsonl`, as one text.
+fn expected(name: &str) -> String {
+    let read = |end| std::fs::read_to_string(fixtures().join(format!("expected.{name}{end}")));
+    read(".jsonl").unwrap() + &read(".s43.jsonl").unwrap()
 }
 
 /// stdout and stderr of `nav dfg-stats --edges` on the fixtures.
@@ -102,8 +108,7 @@ fn as_prism_has_it(want: &mut Dump) {
 
 #[test]
 fn the_dump_equals_the_second_implementations() {
-    let expected = std::fs::read_to_string(fixtures().join("expected.dump.jsonl")).unwrap();
-    let mut want = read(&expected);
+    let mut want = read(&expected("dump"));
     as_prism_has_it(&mut want);
     let mut got = dump().clone();
     got.retain(|key, _| !key.starts_with("\"s4_pair.py\" \"pd01\" "));
@@ -227,15 +232,14 @@ fn the_kelvin_sign_is_refused_by_its_spelling() {
 }
 
 /// Every edge of the fixtures from a definition to a read, and no other, with its label (the few edges from a read
-/// back to a definition carry none). In a function without a loop a certified pair has the label of the second
-/// implementation's graph (`expected.labels.jsonl`, column `why`: `graph`); every other label is the one
-/// from before, also in a function the solver refuses (`refused`).
+/// back to a definition carry none). A certified pair has the label of the second implementation's graph
+/// (`expected.labels.jsonl`, column `why`: `graph`); every other label is the line graph's, also in a function
+/// the solver refuses (`refused`).
 #[test]
-fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
-    let text = std::fs::read_to_string(fixtures().join("expected.labels.jsonl")).unwrap();
-    let rows: Vec<Value> = text
+fn a_certified_pair_takes_the_graphs_label() {
+    let rows: Vec<Value> = expected("labels")
         .lines()
-        .skip(1)
+        .filter(|line| line.starts_with('['))
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     let mut got = BTreeMap::<String, Vec<String>>::new();
@@ -306,12 +310,19 @@ fn a_certified_pair_without_a_loop_takes_the_graphs_label() {
     }
     let list = wrong.join("\n");
     assert!(wrong.is_empty(), "{} labels\n{list}", wrong.len());
-    assert_eq!(kinds.len(), 7, "control: every kind of move, {kinds:?}");
+    assert_eq!(kinds.len(), 8, "control: every kind of move, {kinds:?}");
     assert_eq!(moved, want);
-    assert_eq!(
-        lines,
-        BTreeSet::from(["ma02 killed@23 to killed@21".to_owned()])
-    );
+    let another_line = [
+        "fj04 killed@233 to killed@231",
+        "ke01 killed@409 to killed@414",
+        "ke02 killed@422 to killed@425",
+        "ke04 killed@440 to killed@445",
+        "ma02 killed@23 to killed@21",
+        "na16 killed@165 to killed@162",
+        "pg03 killed@280 to killed@278",
+        "rb01 killed@140 to killed@137",
+    ];
+    assert_eq!(lines, another_line.map(str::to_owned).into());
 }
 
 /// A `moved` row says what is stored. The import's own pair with the `return` is `exact` on the graph, but the
@@ -339,30 +350,68 @@ fn a_moved_row_has_the_stored_label() {
     assert!(!err.contains("\"moved\""), "{err}");
 }
 
-/// A `killed` label names the lowest line on which a statement that stores the name starts, of those on a route
-/// from the definition to the read.
+/// A `killed` label names the lowest line on which a statement that overwrites the value starts, of those that
+/// lead to the read. A store that runs only after the read is none.
 #[test]
 fn a_killed_label_names_the_line_of_the_store() {
-    let killed: BTreeSet<_> = run(None)
-        .0
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|edge| edge["doubt"] == "killed" && edge["from"]["file"] == "s42_hidden.py")
-        .map(|edge| {
-            [
-                &edge["from"]["line"],
-                &edge["to"]["line"],
-                &edge["kill_line"],
-            ]
-            .map(|l| l.as_u64())
-        })
-        .collect();
-    let row = |lines: [u64; 3]| lines.map(Some);
+    let (out, _) = run(None);
+    let killed = |file: &str| -> BTreeSet<[u64; 3]> {
+        let edges = out
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let killed = edges.filter(|e| e["doubt"] == "killed" && e["from"]["file"] == file);
+        let lines = killed
+            .map(|e| [&e["from"]["line"], &e["to"]["line"], &e["kill_line"]].map(Value::as_u64));
+        lines.map(|row| row.map(Option::unwrap)).collect()
+    };
     // The first is the refused `ha07`'s, the second `ha08`'s, which was `cfg_incomplete`.
-    assert_eq!(
-        killed,
-        BTreeSet::from([row([50, 56, 55]), row([60, 62, 61]), row([87, 89, 88])])
-    );
+    let without_a_loop = BTreeSet::from([[50, 56, 55], [60, 62, 61], [87, 89, 88]]);
+    assert_eq!(killed("s42_hidden.py"), without_a_loop);
+    // A `for` target stores on the line of its header (20, 52), also in a later turn (`hb06`).
+    let loops = BTreeSet::from([[19, 21, 20], [19, 25, 20], [29, 32, 31], [55, 53, 52]]);
+    assert_eq!(killed("s43_hidden.py"), loops);
+    // The value is overwritten at 414 and 425, before a turn comes back to the read's own store (409, 422) or to
+    // the arms (411, 413). In `ke04` it reaches two stores, and the lower one (443) is on an arm that returns.
+    // `ke03` has no certificate and keeps the line graph's search, which names the read's own store (430).
+    let own = [409, 422, 430, 440];
+    let mut rows = killed("s43_rows.py");
+    rows.retain(|[_, read, _]| own.contains(read));
+    let after = [
+        [411, 409, 414],
+        [413, 409, 414],
+        [424, 422, 425],
+        [432, 430, 430],
+        [441, 440, 445],
+    ];
+    assert_eq!(rows, BTreeSet::from(after));
+}
+
+/// `dfg_label_loop_carried` counts what is `exact` and read above its definition, by the final label.
+#[test]
+fn the_loop_counter_follows_the_graphs_label() {
+    let (out, _) = run(None);
+    let edges = out
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    // A definition and a read of one path: not an argument and its parameter.
+    let above = |e: &Value| {
+        let (from, to) = (&e["from"], &e["to"]);
+        let read = from["access"] == "def" && to["access"] == "use" && from["path"] == to["path"];
+        read && to["line"].as_u64() < from["line"].as_u64()
+    };
+    let counted = edges
+        .filter(|e| e["confidence"] == "exact" && above(e))
+        .count();
+    let stats = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--repo"])
+        .arg(fixtures())
+        .output()
+        .unwrap();
+    let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats["dfg_label_loop_carried"], json!(counted));
+    // 42 with the line graph's labels.
+    assert_eq!(counted, 48);
 }
 
 /// Labels that are wrong today, pinned with what CPython does; the slice that changes each is in the file.
@@ -392,18 +441,18 @@ fn the_rows_of_the_later_slices_have_todays_labels() {
         assert_eq!(*label, row["today"], "{row}");
         seen += 1;
     }
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 7);
 }
 
 /// A file that names a hidden reader counts every spelling as a read (`hidden_readers.rs`): the labels of
 /// a fixture must not depend on it.
 #[test]
-fn only_the_fixture_for_it_names_a_hidden_reader() {
+fn only_the_fixtures_for_it_name_a_hidden_reader() {
     let mut files = 0;
     for entry in std::fs::read_dir(fixtures()).unwrap() {
         let path = entry.unwrap().path();
-        // The rows of a file that does name them.
-        let hidden = path.ends_with("s42_hidden.py");
+        // The rows of the files that do name them.
+        let hidden = path.ends_with("s42_hidden.py") || path.ends_with("s43_hidden.py");
         if path.extension().is_some_and(|e| e == "py") {
             let text = std::fs::read_to_string(&path).unwrap();
             let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
@@ -413,5 +462,5 @@ fn only_the_fixture_for_it_names_a_hidden_reader() {
             files += 1;
         }
     }
-    assert_eq!(files, 16);
+    assert_eq!(files, 18);
 }

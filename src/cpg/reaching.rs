@@ -550,7 +550,7 @@ fn reaching_definitions_impl(
         &binding_facts,
         &line_index,
     );
-    // S4.2 (#1085): the owner's certified graph; `None` for every other owner.
+    // #1085: the owner's certified graph; `None` for every other owner.
     let mut py_labels = py_labels::PyLabels::solve(pass, parsed, *func_node, &defs, &binding_facts);
     let mut labels: BTreeMap<(VarLocation, VarLocation), FlowConfidence> = BTreeMap::new();
     let mut exact_labels = BTreeMap::new();
@@ -615,6 +615,8 @@ fn reaching_definitions_impl(
         );
         let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
+        py_labels::note(&mut py_labels, edge, label);
+        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         if label.is_exact()
             && edge.to.line < edge.from.line
             && (parsed.language != Language::Go || {
@@ -634,8 +636,6 @@ fn reaching_definitions_impl(
         {
             loop_carried_edges.insert(key.clone());
         }
-        py_labels::note(&mut py_labels, edge, label);
-        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         labels
             .entry(key)
             .and_modify(|stored| *stored = stored.worst(label))
@@ -692,6 +692,8 @@ fn reaching_definitions_impl(
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
             .or_insert(label);
     }
+    // Edges with the same ends share a label, the worst of theirs.
+    loop_carried_edges.retain(|key| labels[key].is_exact());
     py_labels::write_moves(py_labels, &labels);
 
     let recall = contribution::analyze(
