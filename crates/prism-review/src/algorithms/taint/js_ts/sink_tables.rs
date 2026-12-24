@@ -15,41 +15,6 @@ fn js_spawn_uses_shell_true(call: &CallSite) -> bool {
     text.contains("shell") && text.contains("true")
 }
 
-fn js_yaml_load_uses_unsafe_schema(call: &CallSite) -> bool {
-    let callee = call
-        .call_node
-        .child_by_field_name("function")
-        .map(|callee| node_text_without_comments(&callee, call.source));
-    let receiver = callee
-        .as_deref()
-        .and_then(|callee| callee.rsplit_once('.'))
-        .filter(|(_, method)| method.trim() == "load")
-        .map(|(receiver, _)| receiver.trim());
-    call_arg_node(&call.call_node, 1).is_none_or(|arg| {
-        let text = node_text_without_comments(&arg, call.source);
-        !js_yaml_schema_arg_is_safe(&text, receiver)
-    })
-}
-
-fn js_yaml_schema_arg_is_safe(arg: &str, yaml_receiver: Option<&str>) -> bool {
-    let arg = arg.trim();
-    js_yaml_schema_expr_is_exact_safe(arg, yaml_receiver)
-        || js_trusted_object_property_value_text(arg, "schema")
-            .is_some_and(|value| js_yaml_schema_expr_is_exact_safe(value, yaml_receiver))
-}
-
-fn js_yaml_schema_expr_is_exact_safe(expr: &str, yaml_receiver: Option<&str>) -> bool {
-    let expr = expr.trim().trim_end_matches(';').trim();
-    let Some((receiver, schema)) = expr.rsplit_once('.') else {
-        return false;
-    };
-    yaml_receiver == Some(receiver.trim())
-        && matches!(
-            schema.trim(),
-            "SAFE_SCHEMA" | "FAILSAFE_SCHEMA" | "JSON_SCHEMA"
-        )
-}
-
 pub(in crate::algorithms::taint) fn js_yaml_load_call_uses_unsafe_schema(
     parsed: &ParsedFile,
     call: &Node<'_>,
@@ -286,17 +251,18 @@ pub const JS_CWE502_SINKS: &[SinkPattern] = &[
         tainted_arg_indices: &[0],
         semantic_check: None,
     },
+    // call_passes_sink_semantics checks both load forms with the parsed file's bindings.
     SinkPattern {
         call_path: "yaml.load",
         category: SanitizerCategory::Deserialization,
         tainted_arg_indices: &[0],
-        semantic_check: Some(js_yaml_load_uses_unsafe_schema),
+        semantic_check: None,
     },
     SinkPattern {
         call_path: "load",
         category: SanitizerCategory::Deserialization,
         tainted_arg_indices: &[0],
-        semantic_check: Some(js_yaml_load_uses_unsafe_schema),
+        semantic_check: None,
     },
     SinkPattern {
         call_path: "deserialize",
