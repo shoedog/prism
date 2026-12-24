@@ -2,11 +2,13 @@
 use super::*;
 use crate::type_providers::go::type_alias::import_memo::reference::signature_imports_reference;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_reference(
     files: &BTreeMap<String, ParsedFile>,
     package_import_paths: &BTreeMap<String, String>,
     profiles: &BTreeMap<String, GoBuildProfile>,
     type_declarations: &BTreeMap<GoOwnerIdentity, BTreeSet<String>>,
+    declaration_kinds: &GoDeclarationKindIndex,
     structs: &GoStructDeclarations,
     interfaces: &GoInterfaceDeclarations,
     methods: &GoMethodDeclarations,
@@ -168,7 +170,11 @@ pub(super) fn build_reference(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
-                kind: RawProfileKind::Defined,
+                kind: RawProfileKind::Defined {
+                    fieldless: declaration_kinds
+                        .get(owner)
+                        .is_some_and(|kind| kind.fieldless),
+                },
             });
         }
     }
@@ -184,7 +190,7 @@ pub(super) fn build_reference(
             continue;
         }
         let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
-        let mut unread_embed = false;
+        let mut partial_method_set = false;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -197,7 +203,7 @@ pub(super) fn build_reference(
                 profiles,
             );
             hard_conflict |= selectors.conflict;
-            unread_embed |= selectors.unread_embed;
+            partial_method_set |= selectors.partial_method_set;
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
@@ -207,17 +213,17 @@ pub(super) fn build_reference(
         owners.insert(
             owner.clone(),
             GoPromotedOwnerSnapshot {
-                verdict: if hard_conflict || unread_embed {
+                verdict: if hard_conflict || partial_method_set {
                     GoPromotedSnapshotVerdict::ProfileConflict
                 } else {
                     GoPromotedSnapshotVerdict::ProfileUnique
                 },
                 declarations,
-                partial_method_set: unread_embed && !hard_conflict,
+                partial_method_set: partial_method_set && !hard_conflict,
             },
         );
     }
-    GoPromotedSelectorSnapshot { owners }
+    GoPromotedSelectorSnapshot::from_owners(owners)
 }
 
 fn extend_interfaces(

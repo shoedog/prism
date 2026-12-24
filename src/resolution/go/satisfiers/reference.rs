@@ -1,4 +1,4 @@
-//! Frozen pre-memo computation; keep independent of the production implementation.
+//! Pre-memo selection and visibility reference, with shared supplier checks.
 use super::supply::Supply;
 use super::*;
 
@@ -41,7 +41,7 @@ impl CallGraph {
         let mut concrete_owners: BTreeSet<&GoOwnerIdentity> =
             self.go_method_declarations.keys().collect();
         if include_promoted {
-            concrete_owners.extend(self.go_promoted_selector_snapshot().owners.keys());
+            concrete_owners.extend(&self.go_promoted_selector_snapshot().supply_owners);
         }
         for concrete_owner in concrete_owners {
             if requires_interface_namespace

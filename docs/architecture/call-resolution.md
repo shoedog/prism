@@ -325,22 +325,32 @@ the same name at a shallower depth hides a promotion, even if the method has a d
 Competing selectors at the same depth prevent promotion. An embedded interface supplies its methods
 at one depth, including methods it inherits from other interfaces. Its methods can complete the
 satisfier's method set, but the embedded value's dynamic type determines the body that runs.
+The interface manifest and dispatch oracle identify each target by its method body's declaring type and location.
 
 An unread named embed in a struct, such as one from the standard library or an unloaded module,
 can affect methods at its own depth and deeper. A promotion counts only if it lies strictly
 above every unread embed. The embed's written field name can still hide a promotion at the
-depth of the struct that declares the field. This proof also stops at a named type definition whose
-underlying shape is unknown. Existing build-profile conflicts and unclear embedded interface
-signatures still prevent using the promoted method set.
+depth of the struct that declares the field. An embedded defined type supplies its own methods if its
+underlying type cannot have fields or interface methods. Other defined types count as unread at the
+depth where they are embedded. A promotion requires one build that includes the caller, the type
+declarations along its recorded path, and the file declaring the method. The snapshot omits the
+declaration files of aliases resolved along that path. A selector whose outcome varies across builds
+is withheld from interface satisfaction by name.
 
-Limits include methods declared once per platform, methods that appear to satisfy only when combined
-across platforms, generic receivers and instantiated generic embeds, and recursive embed
-graphs. Aliases resolved to a known named type preserve its methods. Go retains the underlying fields
-of a defined struct type. Prism considers its own declared methods and omits those fields, so it can
-miss a promotion or a field that would hide another promotion. Satisfaction checks an unexported
-method supplier against the required method's package. Selector comparison by spelling can suppress
-promotions when different packages use the same unexported name. Return flow for a call with several
-targets is tracked in #1172.
+The remaining embedding cases are tracked in #1179.
+
+- Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
+- Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
+- Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
+- A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
+- Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
+- Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
+- An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
+- An embedded interface with an unread part can prevent use of otherwise readable methods.
+- An alias of an inline interface can leave its methods unread.
+- A recursive pointer embed can prevent use of an otherwise valid promotion.
+
+Return flow for a call with several targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names
@@ -349,8 +359,8 @@ that stay. The type of `x` is
 the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
-target stays when its type was not read in full: it embeds a type of another module, or is defined by a named
-type (but a name like `string` is always read as the predeclared type, also where the package declares its own).
+target stays when its type was not read in full, for example when it embeds a type of another module or
+is defined by a named type whose underlying shape is unknown.
 Not seen (#1175): a wrapper that forwards to the target through an embedded interface, and an embedder that
 is anonymous, local, a defined type of a struct or an instance of a generic one; such a target can go although
 it runs.

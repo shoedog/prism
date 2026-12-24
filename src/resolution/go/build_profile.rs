@@ -150,7 +150,7 @@ pub(crate) fn go_visible_with_package(
             diagnostics: GoBuildDiagnostics::default(),
         };
     }
-    let sat = build_sat(caller, candidate);
+    let sat = build_sat(&[caller, candidate]);
     GoBuildVisibility {
         visible: sat.compatible,
         certain: sat.certain,
@@ -163,7 +163,7 @@ pub(crate) fn go_visible_with_package(
 /// Whether some build (GOOS, GOARCH, tags) compiles both files, whatever their packages. A
 /// constraint that was not read, or that names too many tags, excludes nothing.
 pub(crate) fn go_builds_together(a: &GoBuildProfile, b: &GoBuildProfile) -> bool {
-    !a.is_constrained() || !b.is_constrained() || build_sat(a, b).compatible
+    !a.is_constrained() || !b.is_constrained() || build_sat(&[a, b]).compatible
 }
 
 pub fn visibility_allows_exact(
@@ -338,10 +338,16 @@ struct SatResult {
     diagnostics: GoBuildDiagnostics,
 }
 
-fn build_sat(a: &GoBuildProfile, b: &GoBuildProfile) -> SatResult {
+pub(super) fn profiles_share_build(profiles: &[&GoBuildProfile]) -> bool {
+    let result = build_sat(profiles);
+    result.compatible && result.certain
+}
+
+fn build_sat(profiles: &[&GoBuildProfile]) -> SatResult {
     let mut tags = BTreeSet::new();
-    collect_profile_tags(a, &mut tags);
-    collect_profile_tags(b, &mut tags);
+    for profile in profiles {
+        collect_profile_tags(profile, &mut tags);
+    }
     let free: Vec<String> = tags
         .iter()
         .filter(|t| !is_goos(t) && !is_goarch(t) && t.as_str() != "unix")
@@ -358,8 +364,9 @@ fn build_sat(a: &GoBuildProfile, b: &GoBuildProfile) -> SatResult {
     for goos in GOOS {
         for goarch in GOARCH {
             for mask in 0..free_count {
-                if profile_satisfied(a, goos, goarch, &free, mask)
-                    && profile_satisfied(b, goos, goarch, &free, mask)
+                if profiles
+                    .iter()
+                    .all(|profile| profile_satisfied(profile, goos, goarch, &free, mask))
                 {
                     return SatResult {
                         compatible: true,

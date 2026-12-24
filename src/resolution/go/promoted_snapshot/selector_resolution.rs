@@ -17,17 +17,20 @@ pub(super) struct PromotedSelectors {
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
     pub(super) conflict: bool,
-    pub(super) unread_embed: bool,
+    pub(super) partial_method_set: bool,
 }
 
 /// What an embedded field supplies: a method, or a method of an interface value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Supplier {
     Method(FunctionId),
-    Interface(GoEmbeddedInterfaceMethod),
+    Interface {
+        defining_file: String,
+        signature: String,
+    },
 }
 
-type Variants = BTreeMap<SelectionShape, BTreeSet<Supplier>>;
+type Variants<'a> = BTreeMap<SelectionShape, BTreeSet<&'a ProfiledCandidate>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ProfiledCandidate {
@@ -72,12 +75,14 @@ impl SelectionShape {
     fn into_snapshot(
         self,
         profile_variants: BTreeSet<FunctionId>,
+        profile_paths: BTreeSet<BTreeSet<String>>,
     ) -> Option<GoPromotedMethodSnapshot> {
         let target = profile_variants.iter().next()?.clone();
         Some(GoPromotedMethodSnapshot {
             method: self.method,
             target,
             profile_variants,
+            profile_paths,
             target_owner: self.target_owner,
             depth: self.depth,
             field_shadowed: self.field_shadowed,
@@ -95,15 +100,20 @@ enum OutcomeKind {
     Conflict,
 }
 
-struct WorldOutcome {
+struct WorldOutcome<'a> {
     kind: OutcomeKind,
-    variants: Variants,
+    variants: Variants<'a>,
 }
 
 struct WalkEvidence {
     uncertain: bool,
     unread_depth: usize,
-    defined_depth: usize,
+    interface_dependencies: Vec<InterfaceDependency>,
+}
+
+struct InterfaceDependency {
+    when_active: BTreeSet<String>,
+    declarations: BTreeSet<String>,
 }
 
 pub(super) fn promoted_for_profile(
@@ -127,7 +137,7 @@ pub(super) fn promoted_for_profile(
         } else {
             1
         },
-        defined_depth: usize::MAX,
+        interface_dependencies: Vec::new(),
     };
     let mut path = BTreeSet::from([outer.clone()]);
     for embedded in &outer_profile.snapshot.embedded_fields {
@@ -151,14 +161,9 @@ pub(super) fn promoted_for_profile(
         );
     }
 
-    let unread_embed = evidence.unread_depth != usize::MAX;
-    let proof_depth = if unread_embed {
-        evidence.unread_depth.min(evidence.defined_depth)
-    } else {
-        usize::MAX
-    };
+    let partial_method_set = evidence.unread_depth != usize::MAX;
     candidates.retain(|candidate| {
-        candidate.depth < proof_depth
+        candidate.depth < evidence.unread_depth
             && !outer_profile
                 .snapshot
                 .own_methods
@@ -171,7 +176,7 @@ pub(super) fn promoted_for_profile(
     if method_names.is_empty() {
         return PromotedSelectors {
             conflict: evidence.uncertain,
-            unread_embed,
+            partial_method_set,
             ..Default::default()
         };
     }
@@ -189,6 +194,18 @@ pub(super) fn promoted_for_profile(
                 .iter()
                 .flat_map(|alternative| alternative.iter().cloned()),
         )
+        .chain(
+            evidence
+                .interface_dependencies
+                .iter()
+                .flat_map(|dependency| {
+                    dependency
+                        .when_active
+                        .iter()
+                        .chain(&dependency.declarations)
+                        .cloned()
+                }),
+        )
         .collect::<BTreeSet<_>>();
     let Some(partitions) =
         crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
@@ -204,6 +221,11 @@ pub(super) fn promoted_for_profile(
             root_alternatives
                 .iter()
                 .any(|alternative| alternative.is_subset(active))
+                // If an interface is present, Go also requires each interface it embeds.
+                && evidence.interface_dependencies.iter().all(|dependency| {
+                    !dependency.when_active.is_subset(active)
+                        || !dependency.declarations.is_disjoint(active)
+                })
         })
         .collect::<Vec<_>>();
     if worlds.is_empty() {
@@ -215,7 +237,7 @@ pub(super) fn promoted_for_profile(
 
     let mut out = PromotedSelectors {
         conflict: evidence.uncertain,
-        unread_embed,
+        partial_method_set,
         ..Default::default()
     };
     for method in method_names {
@@ -232,7 +254,7 @@ pub(super) fn promoted_for_profile(
                 .as_ref()
                 .is_some_and(|prior: &OutcomeKind| prior != &outcome.kind)
             {
-                out.conflict = true;
+                out.partial_method_set = true;
                 expected = None;
                 break;
             }
@@ -248,17 +270,31 @@ pub(super) fn promoted_for_profile(
             Some(OutcomeKind::Selected(_)) | Some(OutcomeKind::Shadowed) => {
                 for (shape, suppliers) in variants {
                     let mut targets = BTreeSet::new();
+                    let mut profile_paths = BTreeSet::new();
                     let mut declared = BTreeSet::new();
-                    for supplier in suppliers {
-                        match supplier {
-                            Supplier::Method(target) => drop(targets.insert(target)),
-                            Supplier::Interface(method) => drop(declared.insert(method)),
+                    for candidate in suppliers {
+                        match &candidate.supplier {
+                            Supplier::Method(target) => {
+                                targets.insert(target.clone());
+                                profile_paths.insert(candidate.required_profiles.clone());
+                            }
+                            Supplier::Interface {
+                                defining_file,
+                                signature,
+                            } => {
+                                declared.insert(GoEmbeddedInterfaceMethod {
+                                    defining_file: defining_file.clone(),
+                                    signature: signature.clone(),
+                                    required_profiles: candidate.required_profiles.clone(),
+                                });
+                            }
                         }
                     }
                     if !declared.is_empty() && !shape.field_shadowed {
                         out.interface.insert(method.clone(), declared);
                     }
-                    out.promoted.extend(shape.into_snapshot(targets));
+                    out.promoted
+                        .extend(shape.into_snapshot(targets, profile_paths));
                 }
             }
             Some(OutcomeKind::Absent) | None => {}
@@ -268,12 +304,12 @@ pub(super) fn promoted_for_profile(
     out
 }
 
-fn select_in_world(
+fn select_in_world<'a>(
     method: &str,
     active: &BTreeSet<String>,
-    candidates: &BTreeSet<ProfiledCandidate>,
+    candidates: &'a BTreeSet<ProfiledCandidate>,
     fields: &BTreeSet<ProfiledField>,
-) -> WorldOutcome {
+) -> WorldOutcome<'a> {
     let active_candidates = candidates
         .iter()
         .filter(|candidate| {
@@ -332,13 +368,13 @@ fn outcome_for_shapes(
     candidates: Vec<&ProfiledCandidate>,
     field_shadowed: bool,
     kind: OutcomeKind,
-) -> WorldOutcome {
+) -> WorldOutcome<'_> {
     let mut variants = Variants::new();
     for candidate in candidates {
         variants
             .entry(SelectionShape::from_candidate(candidate, field_shadowed))
             .or_default()
-            .insert(candidate.supplier.clone());
+            .insert(candidate);
     }
     WorldOutcome { kind, variants }
 }
@@ -404,15 +440,14 @@ fn walk_target(
                 selector_path,
                 &next_required,
                 candidates,
-                &mut evidence.uncertain,
+                evidence,
             );
             continue;
         }
         record_fields(&target_profile.snapshot, depth, &next_required, fields);
-        if target_profile.kind == RawProfileKind::Defined {
-            // A named definition can retain underlying fields at this depth.
-            // The snapshot of its own methods does not account for those fields.
-            evidence.defined_depth = evidence.defined_depth.min(depth);
+        if target_profile.kind == (RawProfileKind::Defined { fieldless: false }) {
+            // The underlying shape can compete at this depth, even with no other unread embed.
+            evidence.unread_depth = evidence.unread_depth.min(depth);
         }
         if !target_profile
             .snapshot
@@ -483,17 +518,17 @@ fn interface_methods(
     selector_path: &[GoPromotedEmbeddedField],
     required_profiles: &BTreeSet<String>,
     candidates: &mut BTreeSet<ProfiledCandidate>,
-    uncertain: &mut bool,
+    evidence: &mut WalkEvidence,
 ) {
     let file = &profile.snapshot.defining_file;
     for (method, signature) in &profile.comparison.interface_method_signatures {
         candidates.insert(ProfiledCandidate {
             selector_path: selector_path.to_vec(),
             method: method.clone(),
-            supplier: Supplier::Interface(GoEmbeddedInterfaceMethod {
+            supplier: Supplier::Interface {
                 defining_file: file.clone(),
                 signature: signature.clone(),
-            }),
+            },
             target_owner: outer.clone(),
             depth,
             value_method_set: true,
@@ -505,12 +540,14 @@ fn interface_methods(
             continue;
         }
         let mode = reference_mode(file, &child.target, profiles);
+        let mut declarations = BTreeSet::new();
         for declared in raw.get(&child.target).into_iter().flatten() {
             let target_file = &declared.snapshot.defining_file;
             let (visible, exact) =
                 exact_declaration_visibility(&child.target, file, mode, target_file, profiles);
-            *uncertain |= visible && !exact;
+            evidence.uncertain |= visible && !exact;
             if exact {
+                declarations.insert(target_file.clone());
                 let mut required = required_profiles.clone();
                 required.insert(target_file.clone());
                 interface_methods(
@@ -523,10 +560,15 @@ fn interface_methods(
                     selector_path,
                     &required,
                     candidates,
-                    uncertain,
+                    evidence,
                 );
             }
         }
+        evidence.interface_dependencies.push(InterfaceDependency {
+            when_active: required_profiles.clone(),
+            declarations,
+        });
+        seen.remove(&child.target);
     }
 }
 

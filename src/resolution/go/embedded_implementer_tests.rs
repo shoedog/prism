@@ -87,7 +87,12 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
 #[test]
 fn a_type_implements_with_the_methods_it_embeds() {
     assert_cases(
-        |case| !case.starts_with("no_") && !case.contains("platform") && case != "unread",
+        |case| {
+            !case.starts_with("r1_")
+                && !case.starts_with("no_")
+                && !case.contains("platform")
+                && case != "unread"
+        },
         20,
     );
 }
@@ -118,4 +123,192 @@ fn a_type_declared_per_platform_implements_where_one_build_has_every_method() {
 #[ignore = "slice 2: per platform"]
 fn two_platforms_together_make_no_implementer() {
     assert_cases(|case| case == "no_platform_mix", 2);
+}
+
+fn assert_review_targets(
+    graph: &crate::call_graph::CallGraph,
+    file: &str,
+    caller: &str,
+    method: &str,
+    packages: &[&str],
+    expected: &[&str],
+) {
+    let sites: Vec<_> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| {
+            site.caller.file == file && site.caller.name == caller && site.callee_name == method
+        })
+        .collect();
+    assert_eq!(sites.len(), 1, "{file} {caller}.{method}");
+    let got: BTreeSet<_> = graph
+        .resolve_call_site_full(sites[0])
+        .resolved
+        .iter()
+        .filter(|hit| packages.contains(&hit.target.file.split('/').next().unwrap()))
+        .map(|hit| {
+            assert_eq!(format!("{:?}", hit.confidence), "Exact");
+            graph.method_owners[&hit.target].as_str()
+        })
+        .collect();
+    assert_eq!(
+        got,
+        expected.iter().copied().collect(),
+        "{file} {caller}.{method}"
+    );
+}
+
+#[test]
+fn defined_embeds_only_limit_the_proof_when_their_shape_is_unread() {
+    let graph = load_graph(&root());
+    let package = ["r1_defined"];
+    assert_review_targets(
+        &graph,
+        "r1_defined/a.go",
+        "Call",
+        "Do",
+        &package,
+        &["Fieldless"],
+    );
+    assert_review_targets(
+        &graph,
+        "r1_defined/a.go",
+        "Call",
+        "Name",
+        &package,
+        &["Tag"],
+    );
+}
+
+#[test]
+fn promotion_chain_must_share_a_build_with_the_caller() {
+    let graph = load_graph(&root());
+    let package = ["r1_build"];
+    for (method, linux) in [
+        ("Do", &["ByInterface", "ByMethod", "ByMid", "Stable"][..]),
+        ("Name", &["Leaf", "Platform", "Special"][..]),
+    ] {
+        assert_review_targets(
+            &graph,
+            "r1_build_call/call_linux.go",
+            "CallLinux",
+            method,
+            &package,
+            linux,
+        );
+        assert_review_targets(
+            &graph,
+            "r1_build_call/call_windows.go",
+            "CallWindows",
+            method,
+            &package,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn an_optional_embedded_method_does_not_hide_other_promotions() {
+    let graph = load_graph(&root());
+    let package = ["r1_vary"];
+    assert_review_targets(&graph, "r1_vary/a.go", "Call", "Name", &package, &["Base"]);
+    assert_review_targets(&graph, "r1_vary/a.go", "Call", "Do", &package, &["Wrapper"]);
+    assert_review_targets(
+        &graph,
+        "r1_vary/a.go",
+        "CallOptional",
+        "Fuzz",
+        &package,
+        &[],
+    );
+}
+
+#[test]
+fn an_embedded_interface_is_walked_in_each_build_variant() {
+    let graph = load_graph(&root());
+    assert_review_targets(
+        &graph,
+        "r1_variant_call/a.go",
+        "Call",
+        "Name",
+        &["r1_variants"],
+        &["Base"],
+    );
+}
+
+#[test]
+fn a_partial_method_set_is_not_consulted_for_a_concrete_call() {
+    use crate::resolution::go::promoted_snapshot::{
+        consult_promoted_snapshot, GoPromotedSnapshotConsult,
+    };
+    let graph = load_graph(&root());
+    let snapshot = graph.go_promoted_selector_snapshot();
+    let owner = snapshot
+        .owners
+        .keys()
+        .find(|owner| owner.package_dir == "unread" && owner.name == "Shallow")
+        .unwrap();
+    assert_eq!(
+        consult_promoted_snapshot(snapshot, &graph.go_method_declarations, owner, "Name"),
+        GoPromotedSnapshotConsult::ConflictDrop
+    );
+}
+
+#[test]
+fn a_private_embedded_interface_method_has_its_declaring_package() {
+    let graph = load_graph(&root());
+    assert_review_targets(
+        &graph,
+        "r1_supply/a.go",
+        "CallPrivate",
+        "Do",
+        &["r1_supply", "r1_foreign"],
+        &["GoodPrivate"],
+    );
+}
+
+#[test]
+fn embedded_interface_signatures_can_name_distinct_types() {
+    use crate::{ast::ParsedFile, call_graph::CallGraph, languages::Language};
+
+    // Without module identity in the analysis inputs, both Token names have the same
+    // canonical spelling. The declarations still prove they belong to different packages.
+    let files = ["r1_supply/a.go", "r1_foreign/a.go"]
+        .into_iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(root().join(file)).unwrap();
+            (
+                file.to_string(),
+                ParsedFile::parse(file, &source, Language::Go).unwrap(),
+            )
+        })
+        .collect();
+    let graph = CallGraph::build(&files);
+    assert_review_targets(
+        &graph,
+        "r1_supply/a.go",
+        "CallPublic",
+        "Do",
+        &["r1_supply", "r1_foreign"],
+        &["GoodPublic"],
+    );
+}
+
+#[test]
+fn unread_embeds_are_part_of_profile_comparison() {
+    use crate::resolution::go::promoted_snapshot::GoPromotedSnapshotVerdict;
+    let graph = load_graph(&root());
+    let snapshot = graph.go_promoted_selector_snapshot();
+    let branch = snapshot
+        .owners
+        .iter()
+        .find(|(owner, _)| owner.package_dir == "r1_profiles" && owner.name == "Branch")
+        .unwrap()
+        .1;
+    assert_eq!(branch.verdict, GoPromotedSnapshotVerdict::ProfileConflict);
+    assert!(
+        !branch.partial_method_set,
+        "different unread embeds must conflict"
+    );
 }

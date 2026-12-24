@@ -17,20 +17,26 @@ pub(crate) enum GoTypeDeclarationForm {
 
 impl GoTypeDeclarationForm {
     /// Defined by a type literal that is no struct, or by a predeclared type.
-    fn is_fieldless(&self) -> bool {
+    fn is_fieldless(&self, owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
         let Self::Defined { target } = self else {
             return false;
         };
-        let literal = ["[", "map[", "func(", "chan ", "<-chan "];
-        literal.iter().any(|start| target.starts_with(start))
-            || matches!(
-                target.as_str(),
-                "bool" | "string" | "byte" | "rune" | "uintptr"
-            )
-            || ["int", "uint", "float", "complex"].iter().any(|number| {
-                target
-                    .strip_prefix(number)
-                    .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
+        let literal = ["[", "map[", "func(", "chan ", "chan<-", "<-chan "];
+        if literal.iter().any(|start| target.starts_with(start)) {
+            return true;
+        }
+        let basic = matches!(
+            target.as_str(),
+            "bool" | "string" | "byte" | "rune" | "uintptr"
+        ) || ["int", "uint", "float", "complex"].iter().any(|number| {
+            target
+                .strip_prefix(number)
+                .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
+        });
+        basic
+            && !declarations.contains_key(&GoOwnerIdentity {
+                name: target.clone(),
+                ..owner.clone()
             })
     }
 }
@@ -154,7 +160,7 @@ pub(crate) fn declaration_kind_index(
             let fieldless = declaring_file.is_some()
                 && owner_declarations
                     .iter()
-                    .all(|declaration| declaration.form.is_fieldless());
+                    .all(|declaration| declaration.form.is_fieldless(owner, declarations));
             (
                 owner.clone(),
                 GoDeclarationKindEntry {

@@ -3369,12 +3369,12 @@ impl CallGraph {
         self.go_interface_declarations = provider.go_interface_declarations();
         self.go_method_declarations = provider.go_method_declarations();
         self.go_embedded_interface_methods = provider.embedded_interface_method_routes();
-        let go_type_declaration_files = provider.go_type_declaration_files();
         self.go_promoted_selector_snapshot = crate::resolution::go::promoted_snapshot::build(
             files,
             &package_import_paths.paths,
             &self.go_file_profiles,
-            &go_type_declaration_files,
+            &provider.go_type_declaration_files(),
+            &self.go_declaration_kind_index,
             &self.go_field_types,
             &self.go_interface_declarations,
             &self.go_method_declarations,

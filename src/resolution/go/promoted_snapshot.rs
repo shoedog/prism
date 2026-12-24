@@ -4,6 +4,7 @@
 //! that the existing promotion indexes defer.
 
 use super::build_profile::GoBuildProfile;
+use super::concrete_receiver::GoDeclarationKindIndex;
 use super::owner_partition::{
     exact_declaration_visibility, GoInterfaceDeclarations, GoMethodDeclaration,
     GoMethodDeclarations, GoOwnerReferenceMode, GoStructDeclarations,
@@ -24,9 +25,27 @@ mod selector_resolution;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+    pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
 }
 
 impl GoPromotedSelectorSnapshot {
+    fn from_owners(owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>) -> Self {
+        let supply_owners = owners
+            .iter()
+            .filter(|(_, owner)| {
+                owner.declarations.iter().any(|declaration| {
+                    !declaration.promoted_methods.is_empty()
+                        || !declaration.interface_methods.is_empty()
+                })
+            })
+            .map(|(owner, _)| owner.clone())
+            .collect();
+        Self {
+            owners,
+            supply_owners,
+        }
+    }
+
     pub fn profile_conflicts(&self) -> usize {
         self.owners
             .values()
@@ -54,8 +73,8 @@ pub enum GoPromotedSnapshotVerdict {
 pub struct GoPromotedOwnerSnapshot {
     pub verdict: GoPromotedSnapshotVerdict,
     pub declarations: Vec<GoPromotedProfileSnapshot>,
-    /// Unread named embeds are the sole source of conflict. Every recorded,
-    /// unshadowed promotion is shallower than those embeds' method sets.
+    /// Unread named embeds or build-varying selectors leave only some
+    /// promotions proved for interface satisfaction.
     #[serde(default)]
     pub partial_method_set: bool,
 }
@@ -84,6 +103,7 @@ pub struct GoPromotedProfileSnapshot {
 pub struct GoEmbeddedInterfaceMethod {
     pub defining_file: String,
     pub signature: String,
+    pub(super) required_profiles: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -108,6 +128,7 @@ pub struct GoPromotedMethodSnapshot {
     #[serde(default)]
     pub profile_variants: BTreeSet<FunctionId>,
     pub target_owner: GoOwnerIdentity,
+    pub(super) profile_paths: BTreeSet<BTreeSet<String>>,
     pub depth: usize,
     pub field_shadowed: bool,
     pub value_method_set: bool,
@@ -253,14 +274,16 @@ struct RawProfile {
 enum RawProfileKind {
     Struct,
     Interface,
-    Defined,
+    Defined { fieldless: bool },
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build(
     files: &BTreeMap<String, ParsedFile>,
     package_import_paths: &BTreeMap<String, String>,
     profiles: &BTreeMap<String, GoBuildProfile>,
     type_declarations: &BTreeMap<GoOwnerIdentity, BTreeSet<String>>,
+    declaration_kinds: &GoDeclarationKindIndex,
     structs: &GoStructDeclarations,
     interfaces: &GoInterfaceDeclarations,
     methods: &GoMethodDeclarations,
@@ -419,7 +442,11 @@ pub(crate) fn build(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
-                kind: RawProfileKind::Defined,
+                kind: RawProfileKind::Defined {
+                    fieldless: declaration_kinds
+                        .get(owner)
+                        .is_some_and(|kind| kind.fieldless),
+                },
             });
         }
     }
@@ -435,7 +462,7 @@ pub(crate) fn build(
             continue;
         }
         let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
-        let mut unread_embed = false;
+        let mut partial_method_set = false;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -448,7 +475,7 @@ pub(crate) fn build(
                 profiles,
             );
             hard_conflict |= selectors.conflict;
-            unread_embed |= selectors.unread_embed;
+            partial_method_set |= selectors.partial_method_set;
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
@@ -458,17 +485,17 @@ pub(crate) fn build(
         owners.insert(
             owner.clone(),
             GoPromotedOwnerSnapshot {
-                verdict: if hard_conflict || unread_embed {
+                verdict: if hard_conflict || partial_method_set {
                     GoPromotedSnapshotVerdict::ProfileConflict
                 } else {
                     GoPromotedSnapshotVerdict::ProfileUnique
                 },
                 declarations,
-                partial_method_set: unread_embed && !hard_conflict,
+                partial_method_set: partial_method_set && !hard_conflict,
             },
         );
     }
-    GoPromotedSelectorSnapshot { owners }
+    GoPromotedSelectorSnapshot::from_owners(owners)
 }
 
 fn recover_error_structs(

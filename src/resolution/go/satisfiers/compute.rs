@@ -1,4 +1,4 @@
-//! Caller-dependent selection, unchanged from the pre-memo implementation.
+//! Caller-dependent selection of declared and promoted method suppliers.
 use super::supply::Supply;
 use super::*;
 
@@ -40,7 +40,7 @@ impl CallGraph {
         let mut uncertain_owners = 0usize;
         let methods = &self.go_method_declarations;
         let promoted_owners = include_promoted
-            .then(|| self.go_promoted_selector_snapshot().owners.keys())
+            .then(|| self.go_promoted_selector_snapshot().supply_owners.iter())
             .into_iter()
             .flatten()
             .filter(|owner| !methods.contains_key(*owner));

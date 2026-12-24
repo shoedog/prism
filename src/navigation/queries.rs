@@ -903,11 +903,8 @@ fn interface_dispatch_manifest_inner(
                 })
                 .collect();
             let implementers: Vec<String> = implementers.into_iter().collect();
-            // #14 slice 1: preserve the legacy owner-name wire field above, and add
-            // enough target evidence for the oracle to distinguish same-named Go
-            // implementers across packages, clauses, and build-tagged files. This
-            // intentionally dedupes only identical full target tuples: two methods
-            // named Impl in different build-tag files are distinct Exact-edge targets.
+            // The manifest and the dispatch oracle identify the method body, so a
+            // promoted target carries the name of the type that declares that body.
             let implementer_identities = interface_manifest_target_identity_values(
                 &interface_manifest_target_identities(cg, kept.iter().copied()),
             );

@@ -1,8 +1,9 @@
 //! Whether one declared method supplies one method of an interface (#1088).
 
 use crate::call_graph::{CallGraph, FunctionId};
+use crate::resolution::go::build_profile::{profile_allows_exact, profiles_share_build};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
-use crate::resolution::go::owner_partition::{exact_cross_package_visibility, GoMethodDeclaration};
+use crate::resolution::go::owner_partition::GoMethodDeclaration;
 use crate::resolution::go::promoted_snapshot::{
     consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult,
 };
@@ -46,16 +47,42 @@ impl CallGraph {
                 || dir_of(file) == interface.package_dir
                     && clause == Some(&interface.package_clause)
         };
+        let profiles = &self.go_file_profiles;
+        let caller = profiles.get(caller_file)?;
+        if !profile_allows_exact(Some(caller)) {
+            return None;
+        }
+        let path_is_visible = |path: &std::collections::BTreeSet<String>| {
+            let mut active = vec![caller];
+            for file in path {
+                let Some(profile) = profiles.get(file) else {
+                    return false;
+                };
+                if !profile_allows_exact(Some(profile))
+                    || profile.is_test_file
+                        && (!caller.is_test_file
+                            || caller.package_clause != profile.package_clause
+                            || dir_of(caller_file) != dir_of(file))
+                {
+                    return false;
+                }
+                if profile.is_constrained() && file != caller_file {
+                    active.push(profile);
+                }
+            }
+            !path.is_empty() && profiles_share_build(&active)
+        };
         let methods = &self.go_method_declarations;
-        let supply = match consult_promoted_snapshot_method(snapshot, methods, owner, name) {
+        match consult_promoted_snapshot_method(snapshot, methods, owner, name) {
             GoPromotedSnapshotMethodConsult::Hit(hit)
-                if of_package(&hit.declaration.defining_file) =>
+                if of_package(&hit.declaration.defining_file)
+                    && hit.promoted.profile_paths.iter().any(path_is_visible) =>
             {
                 if !self.go_method_supplies(hit.declaration, interface, required) {
                     telemetry.signature_drop += 1;
                     return None;
                 }
-                Supply::Method(&hit.promoted.target)
+                Some(Supply::Method(&hit.promoted.target))
             }
             GoPromotedSnapshotMethodConsult::Interface(declared) => {
                 let supplies = declared.iter().any(|declared| {
@@ -63,38 +90,24 @@ impl CallGraph {
                     of_package(file)
                         && GoTypeProvider::canon_signatures_match(written, required)
                         && !self.go_signature_names_two_types(file, interface, required)
+                        && path_is_visible(&declared.required_profiles)
                 });
-                if !supplies {
-                    return None;
-                }
-                Supply::Interface
+                supplies.then_some(Supply::Interface)
             }
             GoPromotedSnapshotMethodConsult::ConflictDrop => {
                 telemetry.conflict_drop += 1;
-                return None;
+                None
             }
             GoPromotedSnapshotMethodConsult::VariantDrop => {
                 telemetry.variant_drop += 1;
-                return None;
+                None
             }
             GoPromotedSnapshotMethodConsult::InvariantDrop => {
                 telemetry.invariant_drop += 1;
-                return None;
+                None
             }
-            GoPromotedSnapshotMethodConsult::Hit(_) | GoPromotedSnapshotMethodConsult::Miss => {
-                return None
-            }
-        };
-        // A type of a test file is one only for a call that can see the file.
-        let declared = &snapshot.owners.get(owner)?.declarations;
-        let seen = |file: &str| {
-            exact_cross_package_visibility(caller_file, file, &self.go_file_profiles)
-                == (true, true)
-        };
-        declared
-            .iter()
-            .all(|declared| seen(&declared.defining_file))
-            .then_some(supply)
+            GoPromotedSnapshotMethodConsult::Hit(_) | GoPromotedSnapshotMethodConsult::Miss => None,
+        }
     }
 
     /// The signatures agree by their text, and no name in them is proved to be two types:
