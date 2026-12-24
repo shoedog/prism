@@ -1,12 +1,17 @@
 // Package app has one function per form that declares a name in Go, and per block that ends its scope.
 //
 // Each line with a call `x.M()` says which method go/types binds: `// want A` when prism has to
-// give that edge alone, Exact; `// go A` when prism may give no type (no other method Exact).
+// give that edge alone, Exact; `// go A` when prism may give no type (no other method Exact);
+// `// open A` when prism has to give no Exact edge.
 package app
 
 import "example.test/kit/v2"
 
 type own struct{}
+
+type alias = kit.J
+
+type defined kit.J
 
 func (o own) M() int { return 0 }
 
@@ -419,9 +424,13 @@ func switchOneType(v any) {
 	case kit.K:
 		x.M() // want K
 	case kit.J:
-		x.M() // want B
+		x.M() // open B
 	case interface{ M() int }:
-		x.M() // go I
+		x.M() // open I
+	case alias:
+		x.M() // open B
+	case defined:
+		x.M() // open B
 	case *kit.A, *kit.Host:
 	case own:
 		{
@@ -442,7 +451,7 @@ func switchOfOneType(v any) {
 	case kit.J:
 		switch x := y.(type) {
 		default:
-			x.M() // want B
+			x.M() // open B
 		}
 	}
 }

@@ -78,6 +78,14 @@ fn control_every_other_call_keeps_its_outcome() {
     assert_eq!(actual, expected);
 }
 
+/// The base is the name of a type switch: it has the type its clause lists.
+#[test]
+fn a_field_chain_on_a_type_switch_name_has_the_type_of_the_clause() {
+    let (expected, actual) = table("SWITCH");
+    assert_eq!(expected.len(), 2);
+    assert_eq!(actual, expected);
+}
+
 // ---- Shapes the fixture does not hold: two types in the repository have `M`. ----
 
 const GO_MOD: (&str, &str) = ("go.mod", "module example.test/r\n\ngo 1.22\n");
@@ -262,27 +270,57 @@ fn review(root: &Path, files: &[&str], scoped: bool, cache: Option<&Path>) -> Ve
     edges(&built.ctx.cpg.call_graph, FILES[0], "s.t.M")
 }
 
-/// A sibling the diff does not name declares the struct, or the method, again for another build.
+/// A sibling the diff does not name declares the struct, the method or the type of the field
+/// again for another build.
 /// A review that did not load it is as unsure as a full load.
 #[test]
 fn a_review_is_no_surer_than_a_full_load() {
     const NOT_LINUX: &str = "//go:build !linux\n\n";
     let method = |build: &str| format!("{build}package app\n\nfunc (c *conn) M() {{}}\n");
     let types = "package app\n\ntype conn struct{}\n\ntype Svc struct{ t *conn }\n";
+    let field = "package app\n\ntype Svc struct{ t *conn }\n";
+    let send = |name: &str| format!("\ntype {name} struct{{}}\n\nfunc (c *{name}) M() {{}}\n");
+    let conn = |build: &str, is: &str| format!("{build}package app\n\ntype conn {is}\n");
     let twice = [
-        [
+        vec![
             (FILES[1], svc(NOT_LINUX, "t *lib.A")),
             ("app/svc_linux.go", svc("", "t *lib.B")),
         ],
-        [
+        vec![
             (FILES[1], format!("{}\nfunc (c *conn) M() {{}}\n", types)),
             ("app/other.go", "package app\n".to_string()),
         ],
-        [
+        vec![
             ("app/conn_other.go", method(NOT_LINUX)),
             ("app/conn_linux.go", method("")),
         ],
+        vec![
+            ("app/conn_other.go", conn(NOT_LINUX, "= win")),
+            ("app/conn_linux.go", conn("", "= unix")),
+            (FILES[1], format!("{field}{}{}", send("win"), send("unix"))),
+        ],
+        vec![
+            ("app/conn_other.go", conn(NOT_LINUX, "struct{ a int }")),
+            ("app/conn_linux.go", conn("", "struct{ b int }")),
+            (FILES[1], format!("{field}\nfunc (c *conn) M() {{}}\n")),
+        ],
+        // An alias between the field's type and the struct.
+        vec![
+            (
+                "app/conn_other.go",
+                conn(NOT_LINUX, "= win").replace("conn", "mid"),
+            ),
+            (
+                "app/conn_linux.go",
+                conn("", "= unix").replace("conn", "mid"),
+            ),
+            (
+                FILES[1],
+                format!("{field}\ntype conn = mid\n{}{}", send("win"), send("unix")),
+            ),
+        ],
     ];
+    let mut wrong = Vec::new();
     for (row, files) in twice.iter().enumerate() {
         let temp = tempfile::tempdir().unwrap();
         write_files(
@@ -298,14 +336,15 @@ fn a_review_is_no_surer_than_a_full_load() {
         let full = exact(&edges(&full, FILES[0], "s.t.M")).len();
         for scoped in [false, true] {
             let found = review(temp.path(), &changed, scoped, None);
-            assert_eq!(
-                exact(&found).len(),
-                full,
-                "{row} scoped={scoped}: {found:?}"
-            );
+            if exact(&found).len() != full {
+                wrong.push(format!(
+                    "{row} scoped={scoped}: {found:?}, full load {full}"
+                ));
+            }
         }
         assert_eq!(full, usize::from(row == 1), "{row}");
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The caller's file never changes; a partial cache hit answers as a cold build.

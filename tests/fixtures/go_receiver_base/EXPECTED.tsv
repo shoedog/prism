@@ -1,5 +1,6 @@
 # The method receiver as the base of a field chain (#1088, slice 4b): every call site of the row files.
-# columns: file, line, call, RED (changes with the rule) or STAY (the outcome without the rule), expected
+# columns: file, line, call, RED (changes with the rule), STAY (the outcome without the rule) or SWITCH
+# (changes with the type of a type-switch clause; before: name_only/r6_single_owner app/rb_rows.go:8), expected
 # outcome (`confidence/kind file:line`, or `drop <reason>`), and go's own answer
 # (go/types, linux/amd64: file:line of the callee, or what is called).
 app/export_test.go	7	s.n.testOnly	STAY	name_only/r6_single_owner app/export_test.go:4	app/export_test.go:4
@@ -35,8 +36,8 @@ app/rb_rows.go	37	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.
 app/rb_rows.go	39	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	46	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:12
 app/rb_rows.go	48	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
-app/rb_rows.go	56	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12
-app/rb_rows.go	58	s.t.M	STAY	exact/field_typed lib/lib.go:6	lib/lib.go:6
+app/rb_rows.go	56	s.t.M	SWITCH	exact/field_typed lib/lib.go:12	lib/lib.go:12
+app/rb_rows.go	58	s.t.M	SWITCH	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	60	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	65	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	66	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12

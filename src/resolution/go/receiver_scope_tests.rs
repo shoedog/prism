@@ -12,8 +12,7 @@ fn target(name: &str) -> &'static str {
         "A" => "kit.go:7 exact",
         "B" => "kit.go:11 exact",
         "K" => "kit.go:15 exact",
-        "own" => "app/scope.go:11 exact",
-        "I" => "an implementer",
+        "own" => "app/scope.go:16 exact",
         _ => panic!("unknown marker {name}"),
     }
 }
@@ -29,7 +28,7 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
         let Some((code, marker)) = source.rsplit_once(" // ") else {
             continue;
         };
-        let Some((verb @ ("want" | "go"), name)) = marker.split_once(' ') else {
+        let Some((verb @ ("want" | "go" | "open"), name)) = marker.split_once(' ') else {
             continue;
         };
         marked += 1;
@@ -43,8 +42,12 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
         let exact: Vec<&String> = found.iter().filter(|e| e.ends_with(" exact")).collect();
         let right = match verb {
             "want" => found == [target(name)],
-            // The interface's own implementers are no wrong answer; one of them alone is.
-            _ if name == "I" => exact.len() != 1,
+            "open" => exact.is_empty(),
+            // `own` and `K` implement `I` too, but are not seen as constructed (#1155).
+            _ if name == "I" => {
+                let two = ["A", "B"].map(target);
+                exact.is_empty() || exact.iter().map(|edge| edge.as_str()).eq(two)
+            }
             _ => exact.iter().all(|edge| *edge == target(name)),
         };
         if !right {
@@ -58,8 +61,76 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
 fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
     let (marked, misses) = misses(&root);
-    assert_eq!(marked, 104);
+    assert_eq!(marked, 106);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+// ---- A type-switch clause that lists an interface. ----
+
+/// The operand is a `node`, and `Info` is none: it can never reach the clause, though it
+/// implements the clause's interface. Such a clause gives no type; one that lists a concrete
+/// type does.
+#[test]
+fn a_clause_that_lists_an_interface_gives_no_type() {
+    let edges_of = |clause: &str| {
+        let app = format!(
+            "package app
+
+import \"example.test/r/kit\"
+
+type node interface {{
+	Path() string
+	kit.Ider
+}}
+
+type Page struct{{}}
+
+func (p *Page) Path() string {{ return \"\" }}
+func (p *Page) ID() string   {{ return \"\" }}
+
+type Info struct{{}}
+
+func (i *Info) ID() string {{ return \"\" }}
+
+var _, _ = &Page{{}}, &Info{{}}
+
+type Own interface{{ ID() string }}
+type Alias = Own
+type Defined Own
+type Far = kit.Ider
+
+func Walk(n node) {{
+	switch nn := n.(type) {{
+	case {clause}:
+		nn.ID()
+	}}
+}}
+"
+        );
+        let kit = "package kit\n\ntype Ider interface{ ID() string }\n";
+        let go_mod = "module example.test/r\n\ngo 1.22\n";
+        let files = [
+            ("go.mod", go_mod),
+            ("kit/kit.go", kit),
+            ("app/app.go", &app),
+        ];
+        found(&files, "nn.ID")
+    };
+    let interfaces = [
+        "Own",
+        "Alias",
+        "Defined",
+        "Far",
+        "kit.Ider",
+        "interface{ ID() string }",
+    ];
+    let typed: Vec<_> = interfaces
+        .into_iter()
+        .map(|clause| (clause, edges_of(clause)))
+        .filter(|(_, edges)| edges.iter().any(|edge| edge.ends_with(" exact")))
+        .collect();
+    assert!(typed.is_empty(), "{typed:#?}");
+    assert_eq!(edges_of("*Page"), ["app/app.go:13 exact"]);
 }
 
 // ---- What a file that was not read in full proves. ----
