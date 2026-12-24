@@ -1,6 +1,6 @@
 //! `x.remove(..)` in Python is a file removal only when `x` is a file system (#1158): `os`
-//! under any import name, or a receiver whose name, value or type says file system. Lists, sets
-//! and unknown receivers say nothing. Every `# SINK` line is classified, in source order.
+//! under any import name or bound to the receiver, a receiver whose name says file system, or any
+//! receiver in a file that imports one. Lists, sets and other unknown receivers say nothing. Every `# SINK` line is classified, in source order.
 
 use super::*;
 
@@ -60,6 +60,13 @@ fn a_bare_remove_that_comes_from_os_is_a_file_removal() {
             "from os import remove as drop\ndrop(x)  # SINK\n",
             "from os import *\ndef f(x):\n    remove(x)  # SINK\n",
             "import os\nremove = os.remove\ndef f(x):\n    remove(x)  # SINK\n",
+            "from smbclient import remove\nremove(x)  # SINK\n",
+            "def f(x, remove=os.remove):\n    remove(x)  # SINK\n",
+            "def f(x, d):\n    remove = shutil.rmtree if d else os.remove\n    remove(x)  # SINK\n",
+            "def f(x, d):\n    if d:\n        remove = print\n    else:\n        remove = os.unlink\n    remove(x)  # SINK\n",
+            "from shutil import rmtree\nremove = rmtree\ndef f(x):\n    remove(x)  # SINK\n",
+            "def f(x):\n    for remove in (os.remove, os.rmdir):\n        remove(x)  # SINK\n",
+            "def f(self, x):\n    remove = self._fs.remove\n    remove(x)  # SINK\n",
         ],
     );
 }
@@ -85,22 +92,73 @@ fn a_receiver_named_like_a_file_system_is_a_file_removal() {
     );
 }
 
+/// `os` stands somewhere in a value that the spelling is given (one hop).
 #[test]
-fn a_receiver_bound_to_a_file_system_is_a_file_removal() {
+fn a_receiver_given_os_is_a_file_removal() {
     each(
         FILE,
         &[
-            "def f(ssh, x):\n    c = ssh.open_sftp()\n    c.remove(x)  # SINK\n",
-            "def f(ssh, x):\n    with ssh.open_sftp() as c:\n        c.remove(x)  # SINK\n",
-            "def f(t, x):\n    c = paramiko.SFTPClient.from_transport(t)\n    c.remove(x)  # SINK\n",
-            "def f(self, x):\n    c = self.storage\n    c.remove(x)  # SINK\n",
-            "def f(c: paramiko.SFTPClient, x):\n    c.remove(x)  # SINK\n",
-            "def f(x, c: Optional['AbstractFileSystem'] = None):\n    c.remove(x)  # SINK\n",
-            "class S:\n    def __init__(self, ssh):\n        self.c = ssh.open_sftp()\n    def f(self, x):\n        self.c.remove(x)  # SINK\n",
             "def f(x):\n    c, n = os, 1\n    c.remove(x)  # SINK\n",
-            "def f(ssh, x):\n    if (c := ssh.open_sftp()):\n        c.remove(x)  # SINK\n",
-            // One of two values is a file system: the call may remove a file.
-            "def f(ssh, x):\n    c = []\n    c = ssh.open_sftp()\n    c.remove(x)  # SINK\n",
+            "def f(x):\n    a = b = os\n    a.remove(x)  # SINK\n",
+            "def f(x):\n    a = b = os\n    b.remove(x)  # SINK\n",
+            "def f(x, override=None):\n    mod = override or os\n    mod.remove(x)  # SINK\n",
+            "def f(x, fake=None):\n    mod = fake if fake else os\n    mod.remove(x)  # SINK\n",
+            "def f(x, mod=os):\n    mod.remove(x)  # SINK\n",
+            "def f(x, mod: Any = os):\n    mod.remove(x)  # SINK\n",
+            "def f(x):\n    if (mod := os):\n        mod.remove(x)  # SINK\n",
+            "def f(x):\n    with patched(os) as mod:\n        mod.remove(x)  # SINK\n",
+            "def f(x):\n    for mod in (os, other):\n        mod.remove(x)  # SINK\n",
+            "import os as system\ndef f(x):\n    mod = system\n    mod.remove(x)  # SINK\n",
+            "import aiofiles.os\nasync def f(x):\n    mod = aiofiles.os\n    await mod.remove(x)  # SINK\n",
+            "class S:\n    def __init__(self, m=None):\n        self.m = m or os\n    def f(self, x):\n        self.m.remove(x)  # SINK\n",
+            // One of two values is `os`: the call may remove a file.
+            "def f(x):\n    c = []\n    c = os\n    c.remove(x)  # SINK\n",
+        ],
+    );
+}
+
+/// The imports of the file name a file-system library, or something called a file system.
+#[test]
+fn an_unknown_receiver_counts_in_a_file_that_imports_a_file_system() {
+    each(
+        FILE,
+        &[
+            "import paramiko\nclass J:\n    def __init__(self, client: paramiko.SFTPClient):\n        self.client = client\n    def f(self, x):\n        self.client.remove(x)  # SINK\n",
+            "def f(ssh, x):\n    import paramiko\n    c = ssh.open_sftp()\n    c.remove(x)  # SINK\n",
+            "from paramiko.client import SSHClient\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+            "from fs.osfs import OSFS\ndef f(x):\n    home = OSFS('~')\n    home.remove(x)  # SINK\n",
+            "import mailbox\ndef f(x):\n    box = mailbox.MH('in')\n    box.remove(x)  # SINK\n",
+            "import fsspec\ndef f(u, x):\n    handle, path = fsspec.core.url_to_fs(u)\n    handle.remove(x)  # SINK\n",
+            "from supabase import create_client\ndef f(bucket, x):\n    bucket.remove([x])  # SINK\n",
+            "from google.cloud import storage\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+            "from .storage import build\ndef f(x):\n    build().remove(x)  # SINK\n",
+            "from .backends import LocalFileSystem as L\ndef f(x):\n    L().remove(x)  # SINK\n",
+        ],
+    );
+    each(
+        None,
+        &[
+            // A proved collection stays one, and a logger too.
+            "import paramiko\ndef f(x):\n    c = []\n    c.remove(x)  # SINK\n",
+            "import paramiko\ndef f(c: set[str], x):\n    c.remove(x)  # SINK\n",
+            "import paramiko\ndef f(self, x):\n    self.log.remove(x)  # SINK\n",
+            // `os` is imported everywhere, and a word inside a name is none.
+            "import os\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+            "import aiofiles.os\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+            "from .prefs import storages\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+            "import paramikolike\ndef f(c, x):\n    c.remove(x)  # SINK\n",
+        ],
+    );
+}
+
+/// main is silent on a logger in the chain, so the rule for `remove` is too.
+#[test]
+fn a_logger_in_the_chain_stays_silent() {
+    each(
+        None,
+        &[
+            "def f(self, x):\n    self.log.storage.remove(x)  # SINK\n",
+            "def f(x):\n    logging.fs.remove(x)  # SINK\n",
         ],
     );
 }
@@ -141,6 +199,8 @@ fn what_a_file_system_returns_is_not_a_file_system() {
             "def f(fs, d, x):\n    names = fs.listdir(d)\n    names.remove(x)  # SINK\n",
             "def f(self, x):\n    self.storage.keys.remove(x)  # SINK\n",
             "def f(x):\n    n, c = os, []\n    c.remove(x)  # SINK\n",
+            "import os\ndef f(self, x):\n    self.env = dict(os.environ)\n    self.env.remove(x)  # SINK\n",
+            "def f(self, x):\n    self.seen = scan(os=1)\n    self.seen.remove(x)  # SINK\n",
         ],
     );
 }
@@ -164,6 +224,8 @@ fn a_bare_remove_of_another_origin_is_not_a_file_removal() {
             "def remove(x):\n    pass\nremove(x)  # SINK\n",
             "from .registry import remove\nremove(x)  # SINK\n",
             "def f(remove, x):\n    remove(x)  # SINK\n",
+            "import os\nremove = os.listdir\nremove(x)  # SINK\n",
+            "def f(self, x):\n    remove = self.items.remove\n    remove(x)  # SINK\n",
             "import os\nos.remove()  # SINK\n",
         ],
     );

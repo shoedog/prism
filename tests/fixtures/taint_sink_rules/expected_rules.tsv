@@ -361,7 +361,7 @@ taint_sink_rules_hybrid_py_test	r2: query sql= keyword percent	py-db-call@CWE-89
 taint_sink_rules_hybrid_py_test	r2: query lower var percent	taint-query-name	py-db-call@CWE-89	flat	
 taint_sink_rules_hybrid_py_test	r2: query CONST percent	taint-query-name	py-db-call@CWE-89	flat	
 taint_sink_rules_hybrid_py_test	r2: query CONST plus var	taint-query-name	py-db-call@CWE-89	flat	
-taint_sink_rules_hybrid_py_test	r2: AssetStore annotation remove	-	=	negative	
+taint_sink_rules_hybrid_py_test	r2: AssetStore annotation remove	taint-remove-name	py-file-remove@CWE-22	flat	The AssetStore annotation leaves the remove operand's meaning unknown. It could name an asset by key rather than by filesystem path.
 taint_sink_rules_hybrid_py_test	r2d: query keyword parameterized (tainted job_config)	-	=	negative	
 taint_sink_rules_hybrid_py_test	r2d: query attribute arithmetic (tainted attribute operand)	-	=	negative	
 taint_sink_rules_hybrid_py_test	r2d: with-as then plain rebinding	taint-write-data	py-output@CWE-79	flat	The rebound connection receives the write payload. Its interpretation as HTML is unspecified.
@@ -372,7 +372,7 @@ taint_sink_rules_hybrid_py_test	r2d: single with-as file write stays suppressed	
 taint_sink_rules_hybrid_py_test	r2d: parenthesized implicit-concat SQL keyword	py-db-call@CWE-89	=	flat	
 taint_sink_rules_hybrid_py_test	r2d: parenthesized concatenation SQL	py-db-call@CWE-89	=	flat	
 taint_sink_rules_hybrid_py_test	r2d: generic argument is not the base (Storage[list])	taint-remove-name	py-file-remove@CWE-22	flat	Storage[list] does not identify the backend or show that remove takes a filesystem path.
-taint_sink_rules_hybrid_py_test	r2d: union with a non-collection alternative	-	=	negative	
+taint_sink_rules_hybrid_py_test	r2d: union with a non-collection alternative	taint-remove-name	py-file-remove@CWE-22	flat	The list alternative removes an element, and the Store alternative has no demonstrated filesystem path semantics.
 taint_sink_rules_hybrid_py_test	r2d: list[str] | None annotation remove	-	=	negative	
 taint_sink_rules_hybrid_py_test	r2d: Optional[set] annotation remove	-	=	negative	
 taint_sink_rules_hybrid_py_test	r2: set[str] annotation remove	-	=	negative	
