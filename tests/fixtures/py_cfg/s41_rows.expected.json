@@ -1,8 +1,4 @@
 [
-{"why": "a loop `else` that a `break` skips, undecorated and decorated: the first store never reaches the return", "slice": "S4.3"},
-{"owner": "le01", "name": "x", "def": 29, "use": 36, "today": "exact", "cpython": false},
-{"owner": "le02", "name": "x", "def": 41, "use": 48, "today": "exact", "cpython": false},
-{"owner": "le03", "name": "x", "def": 53, "use": 61, "today": "exact", "cpython": false},
 {"why": "a walrus in a generator or comprehension is taken for a store at the owner's own time; the owner is refused (`walrus`), so S4.4 weakens the label", "slice": "S4.4"},
 {"owner": "dw01", "name": "p", "def": 66, "use": 67, "today": "killed", "cpython": true},
 {"owner": "dw02", "name": "p", "def": 73, "use": 74, "today": "killed", "cpython": true},

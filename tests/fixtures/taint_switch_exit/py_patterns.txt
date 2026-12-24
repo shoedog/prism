@@ -1,0 +1,290 @@
+=== RED E0b break in the else of a for loop leaves for the outer loop
+import os
+def run(a):
+    cmd = "x"
+    for x in items():
+        cmd = "x"
+        for y in items():
+            os.system(cmd) # @silent
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            break
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== RED E0c continue in the else of a for loop leaves for the outer loop
+import os
+def run(a):
+    cmd = "x"
+    for x in items():
+        cmd = "x"
+        for y in items():
+            os.system(cmd) # @found-dead
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            continue
+        os.system(cmd) # @found-dead
+    os.system(cmd) # @found
+=== RED E1b break in the else of a while loop leaves for the outer loop
+import os
+def run(a):
+    cmd = "x"
+    while cond():
+        cmd = "x"
+        while cond():
+            os.system(cmd) # @silent
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            break
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== RED E1c continue in the else of a while loop leaves for the outer loop
+import os
+def run(a):
+    cmd = "x"
+    while cond():
+        cmd = "x"
+        while cond():
+            os.system(cmd) # @found-dead
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            continue
+        os.system(cmd) # @found-dead
+    os.system(cmd) # @found
+=== RED E2b break in the else of a async for loop leaves for the outer loop
+import os
+async def run(a):
+    cmd = "x"
+    async for x in stream():
+        cmd = "x"
+        async for y in stream():
+            os.system(cmd) # @silent
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            break
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== RED E2c continue in the else of a async for loop leaves for the outer loop
+import os
+async def run(a):
+    cmd = "x"
+    async for x in stream():
+        cmd = "x"
+        async for y in stream():
+            os.system(cmd) # @found-dead
+            if cond():
+                break
+        else:
+            cmd = a # @seed
+            continue
+        os.system(cmd) # @found-dead
+    os.system(cmd) # @found
+=== RED E6 continue in the else of a loop, the value is not replaced
+import os
+def run(a):
+    cmd = "x"
+    for x in items():
+        for y in items():
+            os.system(cmd) # @found
+        else:
+            cmd = a # @seed
+            continue
+        os.system(cmd) # @found-dead
+=== RED E3 a jump of a loop inside the else stays there
+import os
+def run(a):
+    cmd = "x"
+    for x in items():
+        for y in items():
+            if cond():
+                break
+        else:
+            for z in items():
+                cmd = a # @seed
+                break
+            os.system(cmd) # @found
+        os.system(cmd) # @found
+=== RED E4 break in the else of a while under a finally
+import os
+def run(a):
+    cmd = "x"
+    for x in items():
+        while cond():
+            log()
+        else:
+            try:
+                cmd = a # @seed
+                break
+            finally:
+                os.system(cmd) # @found
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== RED E5 break in the body skips the else
+import os
+def run(a):
+    cmd = "x"
+    for y in items():
+        cmd = a # @seed
+        break
+    else:
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== KEEP M00 _ under a name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case _ as v:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP M01 a name under a name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case other as v:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP M02 _ in parentheses
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case (_):
+            return 1
+    os.system(cmd) # @silent
+=== KEEP M03 an or that ends in _
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case 1 | _:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP M04 an or in parentheses under a name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case (1 | _) as v:
+            return 1
+    os.system(cmd) # @silent
+=== RED M05 a guard
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case _ as v if cond():
+            return 1
+    os.system(cmd) # @found
+=== RED M06 a literal under a name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case 1 as v:
+            return 1
+    os.system(cmd) # @found
+=== RED M07 an or of literals
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case 1 | 2:
+            return 1
+    os.system(cmd) # @found
+=== RED M08 a sequence of one name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case v,:
+            return 1
+    os.system(cmd) # @found
+=== RED M09 a sequence of a name in brackets
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case [v]:
+            return 1
+    os.system(cmd) # @found
+=== RED M10 a class under a name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case str() as v:
+            return 1
+    os.system(cmd) # @found
+=== RED M11 a dotted name
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case Kind.one:
+            return 1
+    os.system(cmd) # @found
+=== RED M12 a negative number
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case -1:
+            return 1
+    os.system(cmd) # @found
+=== RED M13 names in parentheses
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case (v, w):
+            return 1
+    os.system(cmd) # @found
+=== RED M14 None
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 0:
+            return 0
+        case None:
+            return 1
+    os.system(cmd) # @found

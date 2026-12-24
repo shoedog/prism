@@ -1,0 +1,582 @@
+=== RED N01 switch, all arms leave but one
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            log()
+        case _:
+            raise ValueError()
+    os.system(cmd) # @found
+=== RED N02 switch, one falls through to default
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== RED N03 switch, all leave, no default
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            return 1
+    os.system(cmd) # @found
+=== KEEP N05 loop, body always continues
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        risk()
+        continue
+    os.system(cmd) # @found
+=== KEEP N06 loop, break last
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        if cond():
+            continue
+        break
+    os.system(cmd) # @found
+=== KEEP N11 endless loop with break in if
+import os
+def run(a):
+    cmd = a # @seed
+    while True:
+        if cond():
+            break
+        risk()
+    os.system(cmd) # @found
+=== KEEP N12 switch, every arm breaks
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== KEEP N13 switch, last arm falls out
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== KEEP N14 switch, no default, arms break
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            log()
+    os.system(cmd) # @found
+=== KEEP N15 switch, sinks in 1st and 2nd arm
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            os.system(cmd) # @found
+        case 2:
+            os.system(cmd) # @found
+        case _:
+            os.system(cmd) # @found
+=== KEEP N16 seed in 1st arm
+import os
+def run(a):
+    match pick():
+        case 1:
+            cmd = a # @seed
+        case 2:
+            log()
+        case _:
+            log()
+    os.system(cmd) # @found
+=== RED N20 loop: seed then break
+import os
+def run(a):
+    while cond():
+        cmd = a # @seed
+        break
+    os.system(cmd) # @found
+=== RED N21 loop: seed then break in if
+import os
+def run(a):
+    while cond():
+        if cond():
+            cmd = a # @seed
+            break
+        risk()
+    os.system(cmd) # @found
+=== RED N22 loop: seed then continue, sink on top
+import os
+def run(a):
+    while cond():
+        os.system(cmd) # @found
+        if cond():
+            cmd = a # @seed
+            continue
+        risk()
+    os.system(cmd) # @found
+=== RED N23 forever: try, seed, break; handler continues
+import os
+def run(a):
+    while True:
+        try:
+            risk()
+            cmd = a # @seed
+            break
+        except ValueError:
+            continue
+    os.system(cmd) # @found
+=== RED N24 try in loop: seed, break; handler leaves
+import os
+def run(a):
+    while cond():
+        try:
+            risk()
+            cmd = a # @seed
+            break
+        except ValueError:
+            return 1
+    os.system(cmd) # @found
+=== KEEP S01 a later arm falls into the last
+import os
+def run(a):
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            cmd = a # @seed
+        case 3:
+            os.system(cmd) # @found-dead
+        case _:
+            log()
+    os.system(cmd) # @found
+=== RED S02 an empty arm falls into the next
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            log()
+        case 2:
+            os.system(cmd) # @found
+        case _:
+            return 1
+    os.system(cmd) # @found
+=== RED S03 switch in a loop, arms break and continue
+import os
+def run(a):
+    cmd = a # @seed
+    while cond():
+        match pick():
+            case 1:
+                continue
+            case 2:
+                log()
+            case _:
+                return 1
+        os.system(cmd) # @found
+    os.system(cmd) # @found
+=== KEEP S04 a break of the loop is no break of the switch
+import os
+def run(a):
+    while cond():
+        match pick():
+            case 1:
+                cmd = a # @seed
+            case _:
+                log()
+        if cond():
+            break
+        risk()
+    os.system(cmd) # @found
+=== RED S05 nested switch, inner arms break
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            match pick():
+                case 1:
+                    return 1
+                case 2:
+                    log()
+                case _:
+                    return 1
+        case 2:
+            return 1
+        case _:
+            return 1
+    os.system(cmd) # @found
+=== KEEP S06 nested switch, inner arms leave (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            match pick():
+                case 1:
+                    return 1
+                case 2:
+                    raise ValueError()
+                case _:
+                    return 1
+        case 2:
+            return 1
+        case _:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP S07 every arm leaves (dead)
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case 2:
+            raise ValueError()
+        case _:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP S08 seed in one arm, sink in another (dead)
+import os
+def run(a):
+    match pick():
+        case 1:
+            cmd = a # @seed
+        case 2:
+            os.system(cmd) # @found-dead
+        case _:
+            os.system(cmd) # @found-dead
+=== KEEP S09 seed in the loop that starts the first arm (dead)
+import os
+def run(a):
+    match pick():
+        case 1:
+            while cond():
+                cmd = a # @seed
+        case 2:
+            os.system(cmd) # @found-dead
+        case _:
+            os.system(cmd) # @found-dead
+=== KEEP S10 seed in an arm, the switch in a loop
+import os
+def run(a):
+    while cond():
+        match pick():
+            case 1:
+                cmd = a # @seed
+            case 2:
+                os.system(cmd) # @found
+            case _:
+                log()
+=== KEEP S11 try last in an arm
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            try:
+                risk()
+            except ValueError:
+                return 1
+        case 2:
+            return 1
+        case _:
+            return 1
+    os.system(cmd) # @found
+=== RED S12 switch last in a try body
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        match pick():
+            case 1:
+                return 1
+            case 2:
+                log()
+            case _:
+                return 1
+    except ValueError:
+        return 1
+    os.system(cmd) # @found
+=== RED S13 break passes a finally
+import os
+def run(a):
+    while cond():
+        try:
+            cmd = a # @seed
+            break
+        finally:
+            log()
+    os.system(cmd) # @found
+=== KEEP S14 a finally that leaves stops the break (dead)
+import os
+def run(a):
+    while cond():
+        try:
+            cmd = a # @seed
+            break
+        finally:
+            return 1
+    os.system(cmd) # @silent
+=== KEEP S15 seed, break, then a sink in the loop (dead)
+import os
+def run(a):
+    while cond():
+        if cond():
+            cmd = a # @seed
+            break
+        log()
+        os.system(cmd) # @silent
+=== RED S16 seed, continue, then a sink in the loop, reached in the next round
+import os
+def run(a):
+    while cond():
+        if cond():
+            cmd = a # @seed
+            continue
+        os.system(cmd) # @found
+=== RED S18 first arm is a switch
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            match pick():
+                case 1:
+                    return 1
+                case 2:
+                    os.system(cmd) # @found
+                case _:
+                    log()
+        case 2:
+            os.system(cmd) # @found
+        case _:
+            return 1
+=== KEEP S19 switch in the arm of an if, the other leaves
+import os
+def run(a):
+    cmd = a # @seed
+    if cond():
+        match pick():
+            case 1:
+                return 1
+            case 2:
+                log()
+            case _:
+                return 1
+    else:
+        return 1
+    os.system(cmd) # @found
+=== KEEP P01 a name as the last pattern takes every value
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case other:
+            return 1
+    os.system(cmd) # @silent
+=== RED P02 a default with a condition does not
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case _ if cond():
+            return 1
+    os.system(cmd) # @found
+=== RED P03 the break of a loop skips its else
+import os
+def run(a):
+    cmd = "x"
+    for i in (1, 2):
+        if cond():
+            cmd = a # @seed
+            break
+        log()
+    else:
+        os.system(cmd) # @silent
+    os.system(cmd) # @found
+=== RED P04 continue leads to the else of the loop
+import os
+def run(a):
+    cmd = "x"
+    for i in (1, 2):
+        if cond():
+            cmd = a # @seed
+            continue
+        cmd = "x"
+    else:
+        os.system(cmd) # @found
+=== RED P05 a break in an arm ends the loop around the match
+import os
+def run(a):
+    cmd = "x"
+    while cond():
+        match pick():
+            case 1:
+                cmd = a # @seed
+                break
+            case _:
+                risk()
+        os.system("x")
+    os.system(cmd) # @found
+=== RED P06 an arm on the row of its case
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1: return 1
+        case 2: os.system(cmd) # @found
+        case _: return 1
+    os.system(cmd) # @found
+=== RED P07 the value is replaced in the arm that goes on
+import os
+def run(a):
+    cmd = a # @seed
+    match pick():
+        case 1:
+            return 1
+        case _:
+            cmd = "x"
+    os.system(cmd) # @found-dead
+=== RED P08 the inner loop is left, not the outer
+import os
+def run(a):
+    cmd = "x"
+    while cond():
+        os.system(cmd) # @found
+        while cond():
+            cmd = a # @seed
+            break
+        else:
+            return 1
+        os.system(cmd) # @found
+=== RED P09 a with around the break
+import os
+def run(a):
+    cmd = "x"
+    while cond():
+        with ctx():
+            cmd = a # @seed
+            break
+    os.system(cmd) # @found
+=== KEEP P10 a match in a handler
+import os
+def run(a):
+    cmd = a # @seed
+    try:
+        risk()
+    except ValueError:
+        match pick():
+            case 1:
+                return 1
+            case _:
+                log()
+    os.system(cmd) # @found
+=== KEEP G01 a check in front of the match
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return 1
+    match k:
+        case 1:
+            return 1
+        case _:
+            log()
+    requests.get(url) # @silent
+=== KEEP G02 a check in one arm does not protect what follows
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    match k:
+        case 1:
+            if parsed.hostname not in ALLOWED:
+                return 1
+        case 2:
+            return 1
+        case _:
+            return log()
+    match k:
+        case 3:
+            return 1
+        case _:
+            log()
+    requests.get(url) # @silent
+=== RED G03 a check in one of two arms that go on
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    match k:
+        case 1:
+            if parsed.hostname not in ALLOWED:
+                return 1
+        case 2:
+            log()
+        case _:
+            return 1
+    requests.get(url) # @found
+=== KEEP G04 a check before the break of a loop
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    while True:
+        if parsed.hostname not in ALLOWED:
+            return 1
+        break
+    requests.get(url) # @found-dead
+=== KEEP G05 a break in front of the check
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(a, k):
+    url = a # @seed
+    parsed = urlparse(url)
+    while True:
+        if k:
+            break
+        if parsed.hostname not in ALLOWED:
+            return 1
+        break
+    requests.get(url) # @found

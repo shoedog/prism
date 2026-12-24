@@ -1,0 +1,81 @@
+=== RED Y01 behind a switch
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  switch (k) {
+    case "1":
+      return res.status(400).end();
+    case "2":
+      log();
+      break;
+    default:
+      return res.status(404).end();
+  }
+  const upstream = await fetch(url); // @found
+  res.end();
+});
+=== KEEP Y02 the same behind a check
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  switch (k) {
+    case "1":
+      return res.status(400).end();
+    case "2":
+      log();
+      break;
+    default:
+      return res.status(404).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== KEEP Y03 the check stands behind the switch
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  switch (k) {
+    case "1":
+      return res.status(400).end();
+    case "2":
+      log();
+      break;
+    default:
+      return res.status(404).end();
+  }
+  const parsed = new URL(url);
+  if (!allowedHosts.includes(parsed.hostname)) {
+    return res.status(400).end();
+  }
+  const upstream = await fetch(url); // @silent
+  res.end();
+});
+=== RED Y04 in a later arm
+const express = require("express");
+const app = express();
+const allowedHosts = ["example.com"];
+app.get("/a", async (req, res) => {
+  const url = req.query.u;
+  const k = req.query.k;
+  switch (k) {
+    case "1":
+      return res.status(400).end();
+    default: {
+      const upstream = await fetch(url); // @found
+      return res.end();
+    }
+  }
+});

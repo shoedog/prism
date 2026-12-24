@@ -1,33 +1,40 @@
-//! The labels of certified Python pairs (Refs #1085, S4.2): a pair of a bare name whose owner has a certified
-//! graph without a loop and that fails no condition of `cfg/py_pair.rs` takes the label its own graph gives.
-//! Everything else keeps the label of the line graph: refused owners and pairs, owners with a loop (S4.3),
-//! fields and indexes, and every owner whose solve is refused (`RdUnavailable` returns before this runs).
-//! Labels only: the edges, `reaching_edges`, `loop_carried_edges` and the recall facts stay the line graph's.
+//! The labels of certified Python pairs (Refs #1085, S4.2 and S4.3): a pair of a bare name whose owner has a
+//! certified graph and that fails no condition of `cfg/py_pair.rs` takes the label its own graph gives.
+//! Everything else keeps the label of the line graph: refused owners and pairs, fields and indexes, and every
+//! owner whose solve is refused (`RdUnavailable` returns before this runs).
+//! Labels only: the edges, `reaching_edges` and the recall facts stay the line graph's.
 //!
 //! On the graph a definition and a read each stand on one node, by byte:
-//! - one node for both: `sameline`;
+//! - one node for both: `sameline`, also when the value comes round a loop (`n = n + 1`);
 //! - a definition that the entry does not reach: `cfg_incomplete`;
 //! - a definition that is live where the read's node starts: `exact`;
 //! - a route from the definition to the read, each one cut by a kill: `killed`, with the lowest line on which
-//!   a killing statement starts;
+//!   a statement that overwrites the value starts. The value itself arrives there, so a store that runs only
+//!   after the read (its own statement's, or one further on in the loop) is none;
 //! - no route: `cfg_incomplete`.
 //!
-//! The label replaces what `py_bind::Binds::withhold` left, on purpose: that rule keeps every
-//! import from `exact`, because the line graph often has no node for it, and in a file that names a hidden reader
-//! (`eval`, `exec`, `locals`, ..) any spelling of a name counts as a read. Here an import is a node, and the
-//! syntax decides what a read is, whatever else the file names.
+//! A route may go round a loop: `exact` says that the value can arrive, in this turn or a later one. An `exact`
+//! read above its definition is counted as loop-carried (`loop_carried_edges`, `dfg_label_loop_carried`): the
+//! lines of the nodes are disjoint and ascend, so only a back edge leads there. The count is of positions; it
+//! says nothing about a pair whose read stands below and is live only in the next turn.
+//!
+//! The label replaces what `py_bind::Binds::withhold` left, on purpose. That rule keeps every import from
+//! `exact`, because the line graph often has no node for it, and in a file that names a hidden reader (`eval`,
+//! `exec`, `locals`, ..), where any spelling of a name counts as a read, `for` targets too. Here an import is a
+//! node, and the syntax decides what a read is, whatever else the file names.
 use super::census_pass::Pass;
 use super::graph::BitSet;
 use super::py_inputs::{self, PyInputs};
 use super::py_trace::{self, Labels};
-use super::reach_memo::{lowest_kill, Reachability};
-use super::{solve_reaching_sets, DefSite, RD_MAX_LINES};
+use super::reach_memo::Reachability;
+use super::{solve_reaching_sets, DefSite};
 use crate::ast::ParsedFile;
-use crate::cfg::py_owner::{self, PyNode, ENTRY};
+use crate::cfg::py_owner::{PyNode, ENTRY};
 use crate::cpg::binding_facts::BindingFacts;
 use crate::cpg::{FlowConfidence, FlowDoubt};
 use crate::data_flow::FlowEdge;
 use crate::languages::Language;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// The label of `edge`: its graph's where the pair is certified, else `line_graph`.
@@ -60,6 +67,8 @@ pub(super) struct PyLabels {
     inputs: PyInputs,
     /// (definition byte, name, index), sorted: the solver's definitions that have a node.
     defs: Vec<(usize, String, usize)>,
+    /// Per name, the nodes that store it, each behind the line it starts on. A node kills no other name.
+    stores: BTreeMap<String, BTreeSet<(usize, usize)>>,
     live_in: Vec<BitSet>,
     reachable: BitSet,
     paths: Reachability<'static>,
@@ -79,9 +88,7 @@ impl PyLabels {
         if parsed.language != Language::Python {
             return None;
         }
-        let graph = py_owner::certify(parsed, parsed.unwrap_decorated(owner), RD_MAX_LINES);
-        let graph = graph.ok().filter(|graph| !graph.has_loop)?;
-        let inputs = py_inputs::build_on(graph, parsed, owner, defs, facts);
+        let inputs = py_inputs::build(parsed, owner, defs, facts).ok()?;
         let nodes = inputs.graph.nodes.len();
         let mut successors = vec![Vec::new(); nodes];
         let mut predecessors = vec![Vec::new(); nodes];
@@ -94,6 +101,14 @@ impl PyLabels {
         let (gen, kill) = (&inputs.gen, &inputs.kill);
         let (live_in, reachable) =
             solve_reaching_sets(gen, kill, &predecessors, &successors, ENTRY, defs.len());
+        let mut stores = BTreeMap::<String, BTreeSet<_>>::new();
+        for (def, node) in defs.iter().zip(&inputs.placed) {
+            let Some(node) = *node else { continue };
+            if let PyNode::Lines(line, _) | PyNode::Bind(line) = inputs.graph.nodes[node] {
+                let nodes = stores.entry(def.path.base.clone()).or_default();
+                nodes.insert((line, node));
+            }
+        }
         let placed = defs.iter().enumerate().filter(|(index, def)| {
             inputs.placed[*index].is_some() && def.path.is_simple() && !def.alias_derived
         });
@@ -104,6 +119,7 @@ impl PyLabels {
         Some(PyLabels {
             inputs,
             defs,
+            stores,
             live_in,
             reachable,
             paths: Reachability::new(successors),
@@ -137,25 +153,21 @@ impl PyLabels {
         } else if !self.paths.path_exists(def_node, use_node) {
             FlowDoubt::CfgIncomplete
         } else {
-            let nodes = self.inputs.graph.nodes.iter().enumerate();
-            let lines = nodes.filter_map(|(node, kind)| match *kind {
-                PyNode::Lines(first, _) | PyNode::Bind(first) => Some((first, node)),
-                PyNode::Entry | PyNode::Turn(_) => None,
+            // The nodes that store the name, by line: the first where the definition is live and that leads to
+            // the read has the lowest. There is one: the first kill on any route.
+            let (kill, live_in, paths) = (&self.inputs.kill, &self.live_in, &mut self.paths);
+            let mut stores = self.stores.get(name).into_iter().flatten();
+            let line = stores.find_map(|&(line, node)| {
+                #[cfg(test)]
+                super::reach_memo_tests::visit();
+                let kills = kill[node].contains(index)
+                    && live_in[node].contains(index)
+                    && paths.reaches_target(node, use_node);
+                kills.then_some(line)
             });
-            let kill = &self.inputs.kill;
-            match lowest_kill(
-                index,
-                Some(def_node),
-                use_node,
-                kill,
-                &mut self.paths,
-                lines,
-            ) {
-                Some(line) => FlowDoubt::Killed {
-                    kill_line: line as u32,
-                },
-                None => FlowDoubt::CfgIncomplete,
-            }
+            line.map_or(FlowDoubt::CfgIncomplete, |line| FlowDoubt::Killed {
+                kill_line: line as u32,
+            })
         };
         Some(FlowConfidence::NameOnly(doubt))
     }

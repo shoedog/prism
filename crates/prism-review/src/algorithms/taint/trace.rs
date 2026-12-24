@@ -48,8 +48,26 @@ pub fn slice_with_trace(
     diff: &DiffInput,
     config: &TaintConfig,
 ) -> anyhow::Result<(SliceResult, TaintTrace)> {
+    traced(ctx, diff, config, RunScope::default())
+}
+
+/// [`slice_with_trace`] as the first of the two runs of `--taint-context imports`.
+pub(crate) fn slice_to_unite(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    config: &TaintConfig,
+) -> anyhow::Result<(SliceResult, TaintTrace)> {
+    traced(ctx, diff, config, RunScope::first_of_two())
+}
+
+fn traced(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    config: &TaintConfig,
+    scope: RunScope<'_>,
+) -> anyhow::Result<(SliceResult, TaintTrace)> {
     let mut trace = TaintTrace::default();
-    let result = super::run::slice_impl(ctx, diff, config, Some(&mut trace))?;
+    let result = super::run::slice_scoped_impl(ctx, diff, config, Some(&mut trace), scope)?;
     Ok((result, trace))
 }
 

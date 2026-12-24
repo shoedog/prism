@@ -184,7 +184,7 @@ fn guard_safely_controls_sink(
             None => continue,
         };
         // Go has no `try`.
-        let walk = SinkWalk { cpg, steps: false };
+        let walk = SinkWalk { cpg, steps: None };
         if guard_controls_sink(walk, parsed, &guard, &consequence, control, sink_line) {
             return true;
         }

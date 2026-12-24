@@ -1,0 +1,22 @@
+=== KEEP W01 a value replaced behind an `if` check, with a `match` between the entry and the check
+import requests
+from urllib.parse import urlparse
+ALLOWED = {"example.com"}
+def run(target, a, url):
+    parsed = urlparse(target)
+    match pick():
+        case v,:
+            risk()
+    if cond():
+        try:
+            risk()
+        except ValueError:
+            if parsed.hostname in ALLOWED:
+                match pick():
+                    case 1:
+                        raise ValueError()
+                try:
+                    target = a # @seed
+                except* TypeError:
+                    raise ValueError()
+                requests.get(target) # @found
