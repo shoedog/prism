@@ -156,7 +156,7 @@ Read the matching guide on demand before editing a subsystem:
 
 | Guide | Scope |
 |---|---|
-| [docs/architecture/cpg-and-dfg.md](docs/architecture/cpg-and-dfg.md) | DFG label stats & prune rules (`U`/`D`/`R`/`O`), Go/Python/C/C++/JS reaching definitions, certified Python CFG labels (`#1085` S4.1/S4.2), write/macro censuses, JS loop/try CFG, parameter/JSX bindings, finding confidence, CPG cache (`v228`) |
+| [docs/architecture/cpg-and-dfg.md](docs/architecture/cpg-and-dfg.md) | DFG label stats & prune rules (`U`/`D`/`R`/`O`), Go/Python/C/C++/JS reaching definitions, certified Python CFG labels (`#1085` S4.1/S4.2), write/macro censuses, JS loop/try CFG, parameter/JSX bindings, finding confidence, CPG cache (`v229`) |
 | [docs/architecture/call-resolution.md](docs/architecture/call-resolution.md) | S3 call-resolution ladder (R1–R7), static-binding `Exact` contract, Rust `ScopeGraph`, Go package/import identity (`#1088`), Python property accessors (`#1133`) & bare-name rules, JS/TS aliases & module routes (`#352`) |
 | [docs/architecture/taint-and-routes.md](docs/architecture/taint-and-routes.md) | Tier-2 taint walk & call frames, callable entry scope (`#1122`) & `try`, `switch` and `if` exits (`#1131`, `#1137`, `#1151`), flat sink matcher & SQLA/Django/Go/JS sink strength (`#622`/`#636`), pre-existing taint sinks (`#1115`), `prism nav routes` & FastAPI request reads (`#845`), `proto-writes` |
 | [docs/architecture/mcp-and-navigation.md](docs/architecture/mcp-and-navigation.md) | Whole-repo `prism nav` cache & queries, `prism-mcp` stdio server (9 tools, `agent_markdown` default on the 6 view-enabled `nav_*` tools), lazy/warm/eager/idle lifecycle, Unix `--shared` daemon & shim |

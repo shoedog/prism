@@ -293,11 +293,16 @@ does not tell builds or an external test package apart); a local `NewT` gives no
 takes the spelling without the check. A local without a type is no import and no type: the method of a type
 of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
 the file imports (`src/resolution/go/local_name.rs`, #1157); so is the answer of the method's receiver for a
-local that hides it. The name of a type switch has the type of the operand's declaration in `default`, `case
-nil` and a clause of several types, when the operand is a plain name of a local
-(`src/call_graph/go/type_switch.rs`); in a clause of one type it has none here. A type that prism cannot
-follow further (generic, external, or a promoted method it does not find) closes the lookup by the method's
-name, for a named result as for a parameter. An assignment, or a later `:=` that reuses the local, does not
+local that hides it. The name of a type switch has the clause's type for one form of call: the clause lists
+one type, `T`, `q.T` or a pointer to one, that the repository declares by that name as a struct or a defined
+type over a concrete one, and the call `x.M()` is of a method declared on that type itself, once. For every
+other call in a clause of one type the name has none here: an alias, an interface, a type from outside the
+repository, a generic, parenthesised, dot-imported or function-local type or one declared per platform, a
+promoted method, and a chain `x.f.M()`. In `default`, `case nil` and a clause of several types it has the type
+that the operand's declaration gives, if the operand is a plain name of a local
+(`src/call_graph/go/type_switch.rs`). A type that prism cannot follow further (generic, external, or a
+promoted method it does not find) closes the lookup by the method's name, for a named result as for a
+parameter. An assignment, or a later `:=` that reuses the local, does not
 change its type. A name that is no local has the type of the package-level `var`. The base `b` of `b.f.M()`
 is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
 function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
@@ -306,6 +311,20 @@ but a name that both packages declare as a type of their own, no alias, is two t
 type under a version path is not followed; `x := &T[A]{}` has no type and keeps the lookup by the method's
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
+
+A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
+declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is
+proved. `b` must be the receiver by the declaration at that byte (a shadowing local, a parameter or a loop
+variable of the same name is not); the receiver's type a struct of the caller's package, `T` or `*T`; each hop
+a field written in that struct itself, its type read in the file that declares it; `M` one method the caller
+sees on the last type, which is no interface. Every declaration used, the last type and any alias of it
+included, must be the only one of its name in any build: it is in a file without a build constraint, or every
+file of its directory was read (a review does not load all siblings). A site with a step not proved keeps the
+answer it had and is counted by that step in `go_receiver_prereq_drops` (`receiver_base_*`): a promoted field,
+an alias or defined type or a generic type as the receiver, three or more hops, and a field of an interface
+type (`receiver_base_interface`): interface satisfaction can miss an implementer, and an `Exact` set would
+hide it. Known limit: a review marks a directory as read only when a loaded file has a plain or dot import or
+another package imports it, so in a package with no import a chain can be withheld that a full load proves.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 

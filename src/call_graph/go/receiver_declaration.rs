@@ -5,10 +5,13 @@
 //! the same name is never asked.
 
 use super::import_sites::GoSiteBinding;
-use super::receiver_index::{GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin};
+use super::receiver_index::{
+    screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
+};
 use super::receiver_index_visibility::{
     resolve_go_return_type_call, unique_visible_package_var_type,
 };
+use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::{
     dir_of, owner_key, peel_type, resolve_go_receiver_owner_identity, ReceiverClassification,
@@ -122,6 +125,9 @@ fn classify_local(
     let Some((ty, how)) = written else {
         return open(evidence);
     };
+    if declared.clause {
+        return classify_clause(ctx, facts, typed(ty, None, how)).unwrap_or(open(evidence));
+    }
     // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
     // owner: `CarriedOwner` without an owner is dropped and counted as such.
     let call = declared.call.as_ref();
@@ -132,6 +138,24 @@ fn classify_local(
         _ => GoReceiverPrereqOrigin::CallerFile,
     };
     (typed(ty, None, how), evidence, origin)
+}
+
+/// The type that a type-switch clause lists, when the repository declares it by that name as a
+/// struct or a defined type over a concrete one. `None` for every other one: an interface has
+/// implementers that the operand can never hold, and what an alias names is not proved here.
+fn classify_clause(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    listed: ReceiverClassification,
+) -> Option<GoClassified> {
+    let origin = GoReceiverPrereqOrigin::Clause;
+    let (listed, evidence, drop) = screen_go_receiver_prerequisites(ctx, listed, origin, facts);
+    let owner = listed.recovered.as_ref()?.owner_identity.as_ref()?;
+    let concrete = matches!(
+        facts.declaration_kinds.get(owner)?.kind,
+        GoDeclarationKind::Struct { .. } | GoDeclarationKind::DefinedNonInterface { .. }
+    );
+    (concrete && drop.is_none()).then_some((listed, evidence, origin))
 }
 
 /// The package-level `var` of the name; `None` when the package declares none.

@@ -98,33 +98,33 @@ fn rebinding_fixture() -> CallGraph {
 #[test]
 fn a_rebound_receiver_has_the_type_of_its_own_declaration() {
     let cg = rebinding_fixture();
-    let call = site(&cg, "shortRebind", "M");
-    assert!(!call.receiver_local_type_shadowed, "{call:?}");
-    assert_eq!(call.receiver_type.as_deref(), Some("q.Narrow"), "{call:?}");
-    let outcome = cg.resolve_call_site_full(call);
-    let narrow = outcome.resolved.iter().map(|edge| edge.target.start_line);
-    assert_eq!(narrow.collect::<Vec<_>>(), [5], "{outcome:?}");
-    assert_eq!(manifest_route(&cg, "app/use.go", 18), "concrete_direct");
-
     for (caller, line) in [
         ("typeSwitchConcrete", 6),
         ("typeSwitchInterface", 12),
-        ("rangeRebind", 23),
+        ("shortRebind", 18),
     ] {
         let call = site(&cg, caller, "M");
         assert!(!call.receiver_local_type_shadowed, "{caller}: {call:?}");
-        assert_eq!(call.receiver_type, None, "{caller}: {call:?}");
-        assert!(call.receiver_owner_identity.is_none(), "{caller}: {call:?}");
+        assert_eq!(call.receiver_type.as_deref(), Some("q.Narrow"), "{call:?}");
         let outcome = cg.resolve_call_site_full(call);
-        assert!(outcome.resolved.is_empty(), "{caller}: {outcome:?}");
-        assert_eq!(outcome.drop, Some(DropReason::MultiOwnerCollision));
-        assert_eq!(outcome.telemetry.go_concrete_receiver_direct, 0);
-        assert_eq!(
-            outcome.telemetry.go_unproven_receiver_bare_fallback_sites,
-            0
-        );
-        assert!(!manifest_has_site(&cg, "app/use.go", line));
+        let narrow = outcome.resolved.iter().map(|edge| edge.target.start_line);
+        assert_eq!(narrow.collect::<Vec<_>>(), [5], "{caller}: {outcome:?}");
+        assert_eq!(manifest_route(&cg, "app/use.go", line), "concrete_direct");
     }
+
+    let call = site(&cg, "rangeRebind", "M");
+    assert!(!call.receiver_local_type_shadowed, "{call:?}");
+    assert_eq!(call.receiver_type, None, "{call:?}");
+    assert!(call.receiver_owner_identity.is_none(), "{call:?}");
+    let outcome = cg.resolve_call_site_full(call);
+    assert!(outcome.resolved.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.drop, Some(DropReason::MultiOwnerCollision));
+    assert_eq!(outcome.telemetry.go_concrete_receiver_direct, 0);
+    assert_eq!(
+        outcome.telemetry.go_unproven_receiver_bare_fallback_sites,
+        0
+    );
+    assert!(!manifest_has_site(&cg, "app/use.go", 23));
 }
 
 #[test]

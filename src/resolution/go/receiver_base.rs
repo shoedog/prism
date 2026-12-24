@@ -1,0 +1,229 @@
+//! The method receiver as the base of a field chain: `s.repo.Find()` (go-calls slice 4b; issue
+//! #1088, accept-list A').
+//!
+//! A call `b.f1.M(..)` or `b.f1.f2.M(..)` gets a typed edge through the receiver only when every
+//! line is proved:
+//!
+//! - R1 `b` is the receiver of the method around the site, by the declaration at that byte, not
+//!   by its spelling (`GoFileImports::bases`).
+//! - R2 the receiver's type is `T` or `*T`, a struct with one declaration in the caller's
+//!   package (no alias, no defined type over another, no type arguments, no declaration per build).
+//! - H  each hop is a field in the owner's own struct declaration, one or two hops, its type a
+//!   plain name read in the declaring file.
+//! - O  the type key of the last hop names one declared type of the repository.
+//! - D  that type is no interface, and `M` is a direct method of it with one declaration the
+//!   caller sees.
+//! - B  each declaration used is the only one of its name in any build: it is in a file without a
+//!   build constraint, where Go allows no second one, or every file of its directory was read.
+//!
+//! A method declared on the owner sits at depth 0, so no embed can supply a shallower one. Any
+//! line not proved keeps the outcome the site has without this rule, counted by that line.
+
+use super::build_profile::GoBuildProfile;
+use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
+use super::owner_partition::exact_declaration_visibility;
+use crate::call_graph::go::import_sites::GoSiteBinding;
+use crate::call_graph::go::receiver_index::{
+    declaration_is_admissible, decompose_go_selector_chain, GoReceiverCtx, GoReceiverFacts,
+};
+use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_owner;
+use crate::call_graph::{CallGraph, CallSite};
+use crate::resolution::{
+    dir_of, GoOwnerIdentity, ReceiverClassification, ReceiverRecovery, RecoveredReceiver,
+};
+use tree_sitter::Node;
+
+pub(crate) enum GoReceiverBase {
+    /// The site is no field chain on the method's receiver.
+    NotReceiver,
+    /// The first line not proved, as counted in `go_receiver_prereq_drops`.
+    Withheld(&'static str),
+    Proven(ReceiverClassification),
+}
+
+/// The type name of the receiver of the method declaration around `node`, when it is `T` or `*T`.
+fn receiver_type_name<'a>(ctx: &GoReceiverCtx<'a>, node: Node<'_>) -> Option<&'a str> {
+    let mut at = node;
+    while at.kind() != "method_declaration" {
+        at = at.parent()?;
+    }
+    let list = at.child_by_field_name("receiver")?;
+    let mut cursor = list.walk();
+    let mut params = list
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() == "parameter_declaration");
+    let mut ty = params.next()?.child_by_field_name("type")?;
+    if ty.kind() == "pointer_type" {
+        ty = ty.named_child(0)?;
+    }
+    (ty.kind() == "type_identifier").then(|| ctx.parsed.node_text(&ty))
+}
+
+impl CallGraph {
+    pub(crate) fn go_receiver_base(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> GoReceiverBase {
+        let base = facts.names.receiver_binding(ctx.caller_file, ctx.span());
+        let chain = ctx.receiver_expr.kind() == "selector_expression";
+        match base {
+            Some(GoSiteBinding::Local(kind, _)) if chain && kind == "receiver" => {
+                match self.prove_receiver_base(ctx, facts, site) {
+                    Ok(owner) => GoReceiverBase::Proven(ReceiverClassification {
+                        recovered: Some(RecoveredReceiver {
+                            static_type: owner.name.clone(),
+                            owner_identity: Some(owner),
+                            recovery: ReceiverRecovery::FieldTyped,
+                            go_field_target: None,
+                        }),
+                        materialized: true,
+                        proof_shadowed: false,
+                    }),
+                    Err(line) => GoReceiverBase::Withheld(line),
+                }
+            }
+            _ => GoReceiverBase::NotReceiver,
+        }
+    }
+
+    /// Lines R2 to B; the owner of the last hop, or the first line not proved.
+    fn prove_receiver_base(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> Result<GoOwnerIdentity, &'static str> {
+        let method = site.callee_name.as_str();
+        let (base, hops) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)
+            .filter(|(_, hops)| (1..=2).contains(&hops.len()))
+            .ok_or("receiver_base_hops")?;
+        let profile = self.go_file_profiles.get(ctx.caller_file);
+        let mut owner = receiver_type_name(ctx, base)
+            .zip(profile)
+            .map(|(name, profile)| GoOwnerIdentity {
+                package_dir: dir_of(ctx.caller_file).to_string(),
+                package_clause: profile.package_clause.clone(),
+                name: name.to_string(),
+            })
+            .filter(|owner| {
+                let entry = facts.declaration_kinds.get(owner);
+                let mode = self.go_owner_reference_mode(owner, ctx.caller_file);
+                entry.is_some_and(|e| matches!(e.kind, GoDeclarationKind::Struct { .. }))
+                    && declaration_is_admissible(owner, ctx.caller_file, mode, facts).0
+            })
+            .ok_or("receiver_base_type")?;
+        for hop in &hops {
+            if !self.sole_type_declaration(&owner, facts) {
+                return Err("receiver_base_build");
+            }
+            let declarations = facts.field_types.get(&owner);
+            let field = resolve_go_struct_field_owner(
+                &owner,
+                ctx.caller_file,
+                self.go_owner_reference_mode(&owner, ctx.caller_file),
+                hop,
+                declarations.ok_or("receiver_base_field")?,
+                facts.names,
+            );
+            owner = match field.value {
+                Some(field) => field.owner,
+                // Every declaration was read and none has the field: it is promoted.
+                None if !field.evidence.uncertain && !field.evidence.conflict => {
+                    return Err("receiver_base_field")
+                }
+                None => return Err("receiver_base_field_type"),
+            };
+        }
+        if ctx
+            .parsed
+            .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
+        {
+            return Err("receiver_base_local_type");
+        }
+        match self.go_concrete_receiver_route(
+            &owner.name,
+            Some(&owner),
+            false,
+            false,
+            method,
+            ctx.caller_file,
+        ) {
+            // Interface satisfaction misses implementers (a signature it cannot compare): an Exact
+            // set without them would hide the ones the site has by the method's name.
+            GoConcreteReceiverRoute::InterfaceDispatch { .. } => Err("receiver_base_interface"),
+            GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
+                if !self.sole_type_and_aliases(&owner, &direct, facts) =>
+            {
+                Err("receiver_base_build")
+            }
+            GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
+                if self.one_visible_method(&direct, method, ctx.caller_file) =>
+            {
+                Ok(owner)
+            }
+            GoConcreteReceiverRoute::Unproven => Err("receiver_base_owner"),
+            _ => Err("receiver_base_method"),
+        }
+    }
+
+    /// Line B for the declaration of the type `owner`.
+    fn sole_type_declaration(&self, owner: &GoOwnerIdentity, facts: &GoReceiverFacts<'_>) -> bool {
+        let entry = facts.declaration_kinds.get(owner);
+        entry
+            .and_then(|entry| entry.declaring_file.as_deref())
+            .is_some_and(|file| self.no_other_build_unread(file))
+    }
+
+    /// Line B for the type of the last hop: `direct`, or an alias of it. An alias between the two
+    /// is not known by name, so every alias of `direct` has to pass.
+    fn sole_type_and_aliases(
+        &self,
+        owner: &GoOwnerIdentity,
+        direct: &GoOwnerIdentity,
+        facts: &GoReceiverFacts<'_>,
+    ) -> bool {
+        self.sole_type_declaration(direct, facts)
+            && (owner == direct
+                || facts.declaration_kinds.iter().all(|(alias, entry)| {
+                    !matches!(&entry.kind, GoDeclarationKind::AliasToConcrete { target }
+                        if target.owner == *direct)
+                        || self.sole_type_declaration(alias, facts)
+                }))
+    }
+
+    /// Whether no unread file can declare, for another build, a name `file` declares.
+    fn no_other_build_unread(&self, file: &str) -> bool {
+        let free = |profile: &GoBuildProfile| !profile.is_constrained() && !profile.build_unparsed;
+        if self.go_file_profiles.get(file).is_some_and(free) {
+            return true;
+        }
+        let index = &self.go_import_facts.index;
+        index.directory_is_read(dir_of(file))
+            && !index.package_incomplete_for(file)
+            && index.package_files(file).all(|file| file.outside.is_none())
+    }
+
+    /// Whether the caller sees one declaration of `method` on `owner`, that one exactly, and no
+    /// file that was not read can hold another.
+    pub(crate) fn one_visible_method(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+    ) -> bool {
+        let mode = self.go_owner_reference_mode(owner, caller_file);
+        let declarations = self.go_method_declarations.get(owner).into_iter().flatten();
+        let mut visible = declarations
+            .filter(|declaration| declaration.method_name == method)
+            .map(|declaration| {
+                let file = &declaration.defining_file;
+                let profiles = &self.go_file_profiles;
+                let seen = exact_declaration_visibility(owner, caller_file, mode, file, profiles);
+                (seen.0, seen.1 && self.no_other_build_unread(file))
+            })
+            .filter(|(visible, _)| *visible);
+        visible.next() == Some((true, true)) && visible.next().is_none()
+    }
+}
