@@ -92,7 +92,11 @@ impl CodePropertyGraph {
                     ));
                     FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)
                 });
-                if materialized_dfg_edges.insert((from_idx, to_idx, confidence)) {
+                let peers = Self::literal_store_reads(edge.to, files, exact_var_index);
+                for to_idx in std::iter::once(to_idx).chain(peers) {
+                    if !materialized_dfg_edges.insert((from_idx, to_idx, confidence)) {
+                        continue;
+                    }
                     legacy_materialized_labels
                         .entry((from_idx, to_idx))
                         .and_modify(|stored: &mut FlowConfidence| {

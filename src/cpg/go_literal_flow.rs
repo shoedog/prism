@@ -68,6 +68,18 @@ impl LiteralWrites {
 }
 
 impl CodePropertyGraph {
+    pub(super) fn is_literal_store_rhs(&self, read: NodeIndex) -> bool {
+        let node = self.node(read);
+        self.location_index
+            .get(&(node.file().to_owned(), node.line()))
+            .into_iter()
+            .flatten()
+            .any(|&def| {
+                self.go_literal_writes.0.contains_key(&def.index())
+                    && self.admits_literal_assignment(read, def)
+            })
+    }
+
     pub(super) fn admits_literal_assignment(&self, from: NodeIndex, to: NodeIndex) -> bool {
         self.go_literal_writes
             .0

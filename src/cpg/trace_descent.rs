@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::call_graph::CallSite;
+use crate::call_graph::{CallSite, CallSiteOrigin};
 use crate::resolution::ResolutionConfidence;
 use petgraph::graph::NodeIndex;
 
@@ -377,10 +377,24 @@ impl CodePropertyGraph {
                 )
             });
         let site = sites.next().ok_or(LossReason::NoMatchingSite)?;
-        if sites.next().is_some() {
-            return Err(LossReason::AmbiguousSite);
+        let Some(peer) = sites.next() else {
+            return Ok(site);
+        };
+        // An indexed store can nominate the enclosing IIFE as an indirect
+        // site for the same call. Keep the concrete site that holds the read.
+        if sites.next().is_none() && self.is_literal_store_rhs(from) {
+            for (source, wrapper) in [(site, peer), (peer, site)] {
+                if source.origin == CallSiteOrigin::Source
+                    && wrapper.origin == CallSiteOrigin::IndirectResolution
+                    && wrapper.start_byte < source.start_byte
+                    && source.end_byte <= wrapper.end_byte
+                    && site_contains_occurrence(source, *start_byte, *end_byte)
+                {
+                    return Ok(source);
+                }
+            }
         }
-        Ok(site)
+        Err(LossReason::AmbiguousSite)
     }
 
     /// Nominate sites from the executing caller by the legacy line or byte

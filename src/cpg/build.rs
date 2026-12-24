@@ -1826,10 +1826,9 @@ impl CodePropertyGraph {
         output
     }
 
-    /// Select the caller variable occurrence for one call argument. JavaScript,
-    /// TypeScript, and TSX use byte-distinct occurrences; other languages retain
-    /// the legacy first-wins line key. A zero or multi-match is ambiguous and
-    /// fails closed.
+    /// Select the caller variable occurrence for one call argument. JS/TS uses
+    /// byte-distinct occurrences. Go literal arguments prefer their exact Use
+    /// over the legacy first-wins line key.
     #[cfg(test)]
     pub(super) fn argument_var_node_in_span(
         caller_id: &FunctionId,
@@ -1875,12 +1874,16 @@ impl CodePropertyGraph {
                 } if arg_span.start <= *start_byte && *end_byte <= arg_span.end
             )
         };
-        if matches!(
-            caller_parsed.language,
-            crate::languages::Language::JavaScript
-                | crate::languages::Language::TypeScript
-                | crate::languages::Language::Tsx
-        ) {
+        let go_literal =
+            super::go_literal_flow::exact_use(caller_parsed, arg_span.start, arg_span.end);
+        if go_literal
+            || matches!(
+                caller_parsed.language,
+                crate::languages::Language::JavaScript
+                    | crate::languages::Language::TypeScript
+                    | crate::languages::Language::Tsx
+            )
+        {
             let candidates_for_access = |access| {
                 let mut candidates = BTreeSet::new();
                 for line in first_line..=last_line {
@@ -1901,11 +1904,13 @@ impl CodePropertyGraph {
                 candidates
             };
             let uses = candidates_for_access(VarAccess::Use);
-            if !uses.is_empty() {
+            if uses.len() == 1 || (!go_literal && !uses.is_empty()) {
                 return (uses.len() == 1).then(|| *uses.first().unwrap());
             }
-            let defs = candidates_for_access(VarAccess::Def);
-            return (defs.len() == 1).then(|| *defs.first().unwrap());
+            if !go_literal {
+                let defs = candidates_for_access(VarAccess::Def);
+                return (defs.len() == 1).then(|| *defs.first().unwrap());
+            }
         }
 
         let mut candidates = Vec::new();

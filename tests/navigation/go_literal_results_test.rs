@@ -134,6 +134,126 @@ fn scalar_result_and_separate_declaration() {
     );
 }
 
+fn check_store_arguments(statement: &str, literal: bool, reads: usize, sinks: &[&str]) {
+    use VarAccess::{Def, Use};
+    let body = if literal {
+        format!("func() {{ {statement} }}()")
+    } else {
+        statement.to_owned()
+    };
+    let initial = if statement == "x = 2" { "1" } else { "get()" };
+    let source = format!(
+        "package m
+type W struct {{ f int; p *int; a *W }}
+func get() *W {{ return nil }}
+func sink(w *W) {{}}
+func fw(w *W) int {{
+    sink(w)
+    return 1
+}}
+func h(w *W) int {{
+    sink(w)
+    return 2
+}}
+func host(m map[*W]int) {{
+    x := {initial}
+    var y int
+    _ = y
+    {body}
+}}
+"
+    );
+    let cpg = build("m.go", &source, Language::Go);
+    let at = source.find(statement).unwrap();
+    let seed = cpg.node_indices().find(|&i| matches!(cpg.node(i),
+        CpgNode::Variable { access: Def, start_byte, .. } if *start_byte == source.find("x :=").unwrap()
+    )).unwrap();
+    let frontier = cpg
+        .taint_trace_nodes_with_mode(&[seed], None, ReturnFlowMode::On)
+        .frontier();
+    let mut reached = Vec::new();
+    for (callee, offset) in [("fw", 0), ("h", 1)] {
+        let sink_at = source.match_indices("sink(w)").nth(offset).unwrap().0 + 5;
+        if frontier.iter().any(|&i| {
+            matches!(cpg.node(i),
+                CpgNode::Variable { access: Use, start_byte, .. } if *start_byte == sink_at
+            )
+        }) {
+            reached.push(callee);
+        }
+    }
+    assert_eq!(reached, sinks, "{statement}: sinks reached");
+    let actual: Vec<_> = cpg
+        .node_indices()
+        .filter_map(|i| match cpg.node(i) {
+            CpgNode::Variable {
+                access: Use,
+                start_byte,
+                path,
+                ..
+            } if path.is_simple()
+                && path.base == "x"
+                && (at..at + statement.len()).contains(start_byte) =>
+            {
+                assert!(
+                    frontier.contains(&i),
+                    "{statement}: source did not reach x at offset {}",
+                    start_byte - at
+                );
+                Some(start_byte - at)
+            }
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<_> = statement
+        .match_indices('x')
+        .skip(usize::from(!literal))
+        .map(|(i, _)| i)
+        .take(reads)
+        .collect();
+    assert_eq!(actual, expected, "{statement}: x read order");
+}
+
+macro_rules! store_arguments {
+    ($name:ident, $stmt:literal, $literal:literal, $reads:literal, $sinks:expr) => {
+        #[test]
+        fn $name() {
+            check_store_arguments($stmt, $literal, $reads, $sinks);
+        }
+    };
+}
+
+store_arguments!(store_args_field, "x.f = fw(x)", true, 2, &["fw"]);
+store_arguments!(store_args_index, "m[x] = fw(x)", true, 2, &["fw"]);
+store_arguments!(store_args_deref, "*x.p = fw(x)", true, 2, &["fw"]);
+store_arguments!(store_args_parallel, "x.f, y = fw(x), 1", true, 2, &["fw"]);
+store_arguments!(store_args_nested_field, "x.a.f = fw(x.a)", true, 2, &["fw"]);
+store_arguments!(store_args_if, "if true { x.f = fw(x) }", true, 2, &["fw"]);
+store_arguments!(
+    store_args_two_calls,
+    "x.f = fw(x) + h(x)",
+    true,
+    3,
+    &["fw", "h"]
+);
+store_arguments!(
+    store_args_read_order,
+    "x.f, y = fw(x), h(x)",
+    true,
+    3,
+    &["fw", "h"]
+);
+store_arguments!(store_args_write_only, "x = 2", true, 0, &[]);
+store_arguments!(store_args_operand_only, "x.f = 1", true, 1, &[]);
+store_arguments!(
+    store_args_next_statement,
+    "x.f = 1; fw(x)",
+    true,
+    2,
+    &["fw"]
+);
+store_arguments!(store_args_plain, "x.f = fw(x)", false, 1, &["fw"]);
+
 #[test]
 fn two_call_results() {
     use VarAccess::{Def, Use};
