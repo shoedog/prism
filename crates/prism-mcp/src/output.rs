@@ -3,7 +3,7 @@ mod projection;
 use crate::freshness::FreshnessShape;
 use prism::navigation::types::{Evidence, GraphEdge, GraphPayload, WarningKind};
 use prism::reasoning::types::SourceWarningKey;
-pub(crate) use projection::project_evidence;
+pub(crate) use projection::{match_unit, project_evidence};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 

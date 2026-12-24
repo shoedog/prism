@@ -67,10 +67,13 @@ fn compact_calls_identify_each_level_and_exact_filter() {
         "nav_callers",
         json!({"seed":{"kind":"symbol","name":"leaf"},"depth":2,"confidence":"exact","snippets":"line"}),
     );
-    assert!(text.contains("Only proved targets"), "{text}");
+    assert!(text.contains("Only statically resolved targets"), "{text}");
     assert!(text.contains("a.py:6 in outer"), "{text}");
     assert!(text.contains("calls middle"), "{text}");
-    assert!(text.contains("Rows without a note are proved."), "{text}");
+    assert!(
+        text.contains("Rows without a note: exact static resolution."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -143,7 +146,7 @@ fn only_the_innermost_caller_is_listed_and_distinct_same_line_sites_survive() {
     );
     assert_eq!(text.matches("- a.py:4 in inner").count(), 2, "{text}");
     assert!(!text.contains("a.py:4 in outer"), "{text}");
-    assert!(text.contains("sites: 2 of 2"), "{text}");
+    assert!(text.contains("matches: 2 of 2"), "{text}");
 }
 
 #[test]

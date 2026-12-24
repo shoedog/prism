@@ -147,6 +147,9 @@ Programs that read `structuredContent` from default answers need `PRISM_MCP_STRU
 the only setting that sends the JSON copy. Markdown views default to 32,000 bytes. A cut answer
 gives the shown and total counts and a next step to recover more, or a short notice at a very small limit.
 
+Callers and callees count matches. One site can match several targets, and rows without a note
+indicate exact static resolution.
+
 `agent_json` is still accepted by the six graph and evidence navigation tools.
 
 ### `prism nav` — the same navigation, no MCP client needed

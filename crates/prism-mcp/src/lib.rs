@@ -231,3 +231,6 @@ mod tools_onboard;
 mod markdown_fold_tests;
 
 mod cut_recovery;
+
+#[cfg(test)]
+mod markdown_fold2_tests;

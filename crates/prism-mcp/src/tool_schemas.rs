@@ -160,7 +160,7 @@ fn calls_schema(profiles: &[&str], snippets: &str) -> Value {
         "properties": {
             "seed": seed_schema("Callable name or location."),
             "depth": depth_schema(),
-            "max_results": max_results_schema("Item limit before byte cap."),
+            "max_results": max_results_schema("Match limit before byte cap. A site can match more than one target."),
             "verbosity": nav_verbosity_schema(),
             "format": format_schema(),
             "profile": profile_schema(profiles),

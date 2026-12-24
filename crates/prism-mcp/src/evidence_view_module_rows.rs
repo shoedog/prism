@@ -14,7 +14,7 @@ pub(super) fn facts(item: &ViewItem) -> String {
                 };
                 let lower_trust = item.trust == "exact" && call.score < 1.0;
                 groups
-                    .entry(name)
+                    .entry((reasons::is_registration(&call.kind), name))
                     .or_default()
                     .entry((&call.kind, lower_trust))
                     .or_default()
@@ -23,7 +23,14 @@ pub(super) fn facts(item: &ViewItem) -> String {
             ModuleFact::Import(module) => labels.push(format!("import {}", inline_code(module))),
         }
     }
-    for (name, resolutions) in groups {
+    let mut previous = None;
+    for ((registration, name), resolutions) in groups {
+        let prefix = match (previous == Some(registration), registration) {
+            (true, _) => "",
+            (false, true) => "registers ",
+            (false, false) => "calls ",
+        };
+        previous = Some(registration);
         let sites = resolutions
             .into_iter()
             .map(|((kind, lower_trust), lines)| {
@@ -36,12 +43,19 @@ pub(super) fn facts(item: &ViewItem) -> String {
                 format!("at {unit} {} ({kind}{trust})", lines.join(", "))
             })
             .collect::<Vec<_>>();
-        labels.push(format!("{} {}", inline_code(&name), sites.join(", ")));
+        labels.push(format!(
+            "{prefix}{} {}",
+            inline_code(&name),
+            sites.join(", ")
+        ));
     }
     let shown = item.detail_limit.min(item.module_facts.len());
     if shown < item.module_facts.len() {
         let unit = if matches!(item.module_facts.first(), Some(ModuleFact::Call(_))) {
-            "calls"
+            reasons::call_site_unit(item.module_facts.iter().filter_map(|fact| match fact {
+                ModuleFact::Call(call) => Some(call.kind.as_str()),
+                ModuleFact::Import(_) => None,
+            }))
         } else {
             "imports"
         };
@@ -50,14 +64,5 @@ pub(super) fn facts(item: &ViewItem) -> String {
             item.module_facts.len()
         ));
     }
-    let prefix = if groups_are_calls(item) && shown > 0 {
-        "calls "
-    } else {
-        ""
-    };
-    format!("{prefix}{}", labels.join("; "))
-}
-
-fn groups_are_calls(item: &ViewItem) -> bool {
-    matches!(item.module_facts.first(), Some(ModuleFact::Call(_)))
+    labels.join("; ")
 }

@@ -24,6 +24,7 @@ struct Candidate {
     carried: usize,
     text: String,
     wire: usize,
+    structured_cut: bool,
 }
 
 impl Candidate {
@@ -81,6 +82,8 @@ impl Case {
                     carried,
                     wire: result.wire_len(mode),
                     text: result.content_text,
+                    structured_cut: mode == StructuredContentMode::Always
+                        && (self.clipped() || carried < all),
                 });
             }
         }
@@ -132,18 +135,48 @@ impl Case {
             "{} max_view_bytes={max_view_bytes} cap={cap} mode={mode:?}",
             self.name
         );
+        let retry_count = if mode == StructuredContentMode::Always && self.clipped() {
+            let widened = shape_navigation_result(
+                &self.session,
+                &self.full,
+                self.full.clone(),
+                self.total,
+                self.total_edges,
+                false,
+                Verbosity::Concise,
+                cap,
+                self.at(max_view_bytes),
+                self.kind.clone(),
+                ConciseShapeMode::Slim,
+                mode,
+            );
+            structured_count(&widened)
+        } else {
+            0
+        };
+        let fits = |candidate: &&Candidate| {
+            let advice = if !candidate.structured_cut {
+                0
+            } else if candidate.carried < retry_count {
+                format!(" Set max_results={}.", self.total).len()
+            } else {
+                1 + details::narrow(&self.kind).len()
+            };
+            candidate.fits(max_view_bytes, budget.saturating_sub(advice))
+        };
         let got = self.shape_mode(max_view_bytes, cap, mode);
+        let best = candidates.iter().find(fits);
         if got.is_error {
             let one = self.carrier(1, cap).wire_len(mode);
             assert!(
-                one > budget || !candidates.iter().any(|c| c.fits(max_view_bytes, budget)),
+                one > budget || best.is_none(),
                 "{label}: an error although a candidate fits"
             );
             return;
         }
         assert!(got.content_text.len() <= max_view_bytes, "{label}");
         assert!(got.wire_len(mode) <= budget, "{label}");
-        let Some(best) = candidates.iter().find(|c| c.fits(max_view_bytes, budget)) else {
+        let Some(best) = best else {
             assert_eq!(got.meta["prism/view_notice_only"], json!(true), "{label}");
             return;
         };
@@ -500,8 +533,9 @@ fn shown(result: &McpToolResult) -> usize {
     text.lines()
         .find_map(|line| {
             line.strip_prefix("items: ")
-                .or_else(|| line.strip_prefix("sites: "))
+                .or_else(|| line.strip_prefix("matches: "))
                 .or_else(|| line.strip_prefix("Shown "))
+                .or_else(|| line.split_once(" matches.").map(|(count, _)| count))
         })
         .unwrap()
         .split([' ', '/'])
@@ -601,8 +635,5 @@ fn forty_byte_view_has_a_whole_notice() {
         None,
     );
     let result = case.shape(40, WIDE_CAP);
-    assert_eq!(
-        result.content_text,
-        "0 of 6 shown. Set max_view_bytes=80000."
-    );
+    assert_eq!(result.content_text, "0/6 matches. max_view_bytes=80000");
 }

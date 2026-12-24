@@ -127,7 +127,7 @@ fn exact_callees_prune_name_only_paths_and_unresolved_sites() {
         exact.content_text
     );
     assert!(
-        exact.content_text.contains("sites: 2 of 2"),
+        exact.content_text.contains("matches: 2 of 2"),
         "{}",
         exact.content_text
     );
@@ -172,7 +172,7 @@ fn exact_empty_markdown_explains_recovery_but_depth_zero_does_not() {
         args["depth"] = json!(0);
         let depth_zero = call(&s, tool, &args);
         assert!(!depth_zero.is_error, "{tool}: {}", depth_zero.content_text);
-        assert!(depth_zero.content_text.contains("sites: 0 of 0"));
+        assert!(depth_zero.content_text.contains("matches: 0 of 0"));
         assert!(!depth_zero.content_text.contains(hint));
         args["depth"] = json!(1);
         args["confidence"] = json!("all");

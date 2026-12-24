@@ -188,8 +188,9 @@ For a shown callable named `run`, use `{"seed":{"kind":"symbol","name":"run","fi
 The parser expects those seed fields. Returned nodes and `symbol_ref` values describe the evidence.
 `nav_nodes_at` matches the exact line. Aim at the definition or call line if a blank or comment line returns empty.
 
-**Call filters.** `nav_callers` and `nav_callees` accept `confidence: "exact"` to keep only proved
-targets. The default is `"all"` and includes labeled name-only evidence.
+**Call filters.** `nav_callers` and `nav_callees` accept `confidence: "exact"` to keep only
+statically resolved targets. The default is `"all"` and includes labeled name-only evidence.
+The counters report matches. One call site can contribute more than one match.
 
 **Symbol coordinates.** `nav_symbol_spans` is callable-only and read-only. Its UTF-8 byte offsets are
 end-exclusive; lines are 1-indexed and inclusive. `symbol_span` includes a Python decorator wrapper,
@@ -207,8 +208,9 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
   sibling repos, dependencies outside the tree, or the standard library.
 - **Graphs have size limits.** `nav_ego_graph` and `nav_repo_map` default to 50 items under
   `max_results`, which accepts up to 1,000. The whole result has a separate 80,000-byte default cap. Each entry in `tools/list` advertises
-  the effective cap to Claude Code. The server caps configured results at 500,000 bytes.
-- **Read the call notes.** Compact Markdown labels the resolution alongside the site. Scores in
+  the effective cap to Claude Code. The server caps results at 500,000 bytes, even when
+  `PRISM_MCP_MAX_RESULT_CHARS` is higher. JSON answers that exceed the cap are cut with a notice.
+- **Read the call notes.** In compact Markdown, rows without a note indicate exact static resolution. Scores in
   the audit profile and JSON start from resolution confidence
   (`1.0` exact, `0.6` name-only); callers/callees decay that by hop, so a lower score means
   farther-away exact evidence or weaker name-only evidence. Read the cited site before relying on

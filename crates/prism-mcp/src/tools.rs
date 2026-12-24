@@ -47,14 +47,14 @@ pub fn register_all(r: &mut ToolRegistry) {
     r.register(tool_with_handler(
         "nav_callers",
         "Callers",
-        "Follows incoming calls to a function. Do NOT use for outgoing calls or module dependencies. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"},\"depth\":2}.",
+        "Lists incoming call matches and registrations. Exact means statically resolved. Do NOT use for outgoing calls or module dependencies. Example: {\"seed\":{\"kind\":\"symbol\",\"name\":\"run\",\"file\":\"src/main.rs\"},\"depth\":2}.",
         callers_schema(),
         Box::new(nav_callers),
     ));
     r.register(tool_with_handler(
         "nav_callees",
         "Callees",
-        "Follows outgoing calls from a function and lists unresolved sites. Do NOT use for incoming calls. Example: {\"seed\":{\"kind\":\"loc\",\"file\":\"src/server.rs\",\"line\":18}}.",
+        "Lists outgoing call matches, registrations, and unresolved sites. Exact means statically resolved. Do NOT use for incoming calls. Example: {\"seed\":{\"kind\":\"loc\",\"file\":\"src/server.rs\",\"line\":18}}.",
         callees_schema(),
         Box::new(nav_callees),
     ));
@@ -1290,7 +1290,7 @@ mod tests {
         );
         assert!(!out.is_error);
         assert!(
-            out.content_text.contains("sites: 1 of 2 shown."),
+            out.content_text.contains("matches: 1 of 2 shown."),
             "{}",
             out.content_text
         );
@@ -1364,7 +1364,7 @@ mod tests {
             "agent_markdown carrier must not double-charge discarded pretty JSON"
         );
         assert!(
-            markdown.content_text.contains("sites: 16 of 16\n"),
+            markdown.content_text.contains("matches: 16 of 16\n"),
             "{}",
             markdown.content_text
         );

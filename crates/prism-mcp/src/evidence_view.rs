@@ -29,7 +29,9 @@ mod markdown;
 use markdown::render_markdown;
 #[path = "evidence_view_reasons.rs"]
 mod reasons;
-use reasons::{view_reason, view_reasons};
+#[cfg(test)]
+use reasons::view_reason;
+use reasons::{reason_label, view_reasons};
 #[path = "evidence_view_details.rs"]
 mod details;
 pub(crate) use details::{dedup_callers, ViewDetails};
@@ -968,7 +970,7 @@ fn push_symbol_query(
     };
     // Anonymous callables are reached by location only; a symbol seed spelling
     // one is rejected, so never suggest it.
-    if prism::anon_owner::is_anonymous_owner_name(name) {
+    if details::is_module_caller(name) || prism::anon_owner::is_anonymous_owner_name(name) {
         return;
     }
     let mut arguments = json!({
@@ -1186,79 +1188,6 @@ fn trust_label(item: &EvidenceItem) -> &'static str {
         "name_only"
     } else {
         "exact"
-    }
-}
-
-fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> String {
-    let Some(reason) = item.why.first() else {
-        return "matched evidence".into();
-    };
-    let resolution_suffix = if !matches!(reason, Reason::Resolution { .. }) {
-        item.why.iter().find_map(|entry| match entry {
-            Reason::Resolution { kind } => Some(format!(" ({kind})")),
-            _ => None,
-        })
-    } else {
-        None
-    };
-    let mut base = match reason {
-        Reason::Calls {
-            callee,
-            call_site_line,
-            qualifier,
-        } => {
-            let callee = match qualifier {
-                Some(qualifier) => format!("{qualifier}.{callee}"),
-                None => callee.clone(),
-            };
-            if matches!(profile, EvidenceProfile::Dependencies) && trust_label(item) == "unresolved"
-            {
-                format!("unresolved call `{callee}` at line {call_site_line}")
-            } else {
-                format!("calls `{callee}` at line {call_site_line}")
-            }
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } if matches!(profile, EvidenceProfile::Impact) => {
-            format!("caller `{caller}` at call site line {call_site_line}")
-        }
-        Reason::CalledBy {
-            caller,
-            call_site_line,
-        } => format!("called by `{caller}` at line {call_site_line}"),
-        Reason::Resolution { kind } => format!("resolution {kind}"),
-        Reason::EnclosingFunction { function } => {
-            format!("inside {}", symbol_label(function))
-        }
-        Reason::Containment { parent } => format!("contained by {}", symbol_label(parent)),
-        Reason::ResolvedImport {
-            module,
-            target_file,
-        } => format!("import `{module}` resolves to `{target_file}`"),
-        Reason::UnresolvedImport { module } => format!("unresolved import `{module}`"),
-        Reason::Reasoning(_) => view_reason(reason).label,
-    };
-    if let Some(suffix) = resolution_suffix {
-        base.push_str(&suffix);
-    }
-    match profile {
-        EvidenceProfile::Audit => format!(
-            "{base}; source={}; fallback={}",
-            source_label(&item.source),
-            item.fallback
-        ),
-        EvidenceProfile::EditContext => format!("edit locator; {base}"),
-        _ => base,
-    }
-}
-
-fn source_label(source: &Source) -> &'static str {
-    match source {
-        Source::PrismCpg => "prism_cpg",
-        Source::HeuristicImport => "heuristic_import",
-        Source::ExternalIndex { .. } => "external_index",
     }
 }
 

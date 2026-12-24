@@ -3,6 +3,8 @@
 //! queries as a lower bound, then walk down to the first complete view that fits.
 
 use super::*;
+use crate::cut_recovery::{advise_structured, result_advice, StructuredRetry};
+use crate::input::MAX_RESULTS_CAP;
 use crate::view_fit::ViewBudget;
 
 #[derive(Clone, Copy)]
@@ -27,6 +29,7 @@ pub(super) struct ViewRequest<'a> {
 impl ViewRequest<'_> {
     pub(super) fn shape(self) -> McpToolResult {
         let mut fit = ViewFit::new(self);
+        fit.structured_retry = self.structured_retry();
         if let Some((shown, carried)) = fit.best() {
             let mut view = fit.view(shown, carried);
             if !view.summary.truncated {
@@ -83,46 +86,64 @@ impl ViewRequest<'_> {
             }
         }
         if self.max_results_clipped {
-            if let Some(advice) = crate::cut_recovery::result_advice(
-                view_count(self.canonical),
-                self.total,
-                |retry_max, _| {
-                    let (canonical, _, max_results_clipped) = details::clip(self.full, retry_max);
-                    let raw_retry = match self.details {
-                        ViewDetails::Calls {
-                            wire: Some((raw, _)),
-                            ..
-                        } => Some(details::clip(raw, retry_max)),
-                        _ => None,
-                    };
-                    let details = match (self.details, raw_retry.as_ref()) {
-                        (
-                            ViewDetails::Calls {
-                                sites,
-                                filtered,
-                                wire: Some((raw, _)),
-                            },
-                            Some(retry),
-                        ) => ViewDetails::Calls {
-                            sites,
-                            filtered,
-                            wire: Some((raw, retry)),
-                        },
-                        _ => self.details,
-                    };
-                    let retry = ViewRequest {
-                        canonical: &canonical,
-                        max_results_clipped,
-                        details,
-                        ..self
-                    };
-                    ViewFit::new(retry).shows_more_than(shown)
-                },
-            ) {
+            if let Some(advice) =
+                result_advice(view_count(self.canonical), self.total, |limit, _| {
+                    self.with_retry(limit, |retry| ViewFit::new(retry).shows_more_than(shown))
+                })
+            {
                 return advice;
             }
         }
         details::narrow(self.kind).into()
+    }
+
+    fn structured_retry(self) -> Option<StructuredRetry> {
+        let (evidence, total, clipped) = self.carrier_input();
+        let limit = total.min(MAX_RESULTS_CAP);
+        if self.mode != StructuredContentMode::Always || !clipped || limit <= view_count(evidence) {
+            return None;
+        }
+        self.with_retry(limit, |retry| {
+            let mut fit = ViewFit::new(retry);
+            let narrow = details::narrow(self.kind);
+            fit.forced_advice = Some(narrow.into());
+            let shown = fit
+                .best()
+                .map_or_else(|| structured_count(&fit.notice(narrow)), |(_, shown)| shown);
+            Some(StructuredRetry { limit, shown })
+        })
+    }
+
+    fn with_retry<T>(self, limit: usize, f: impl FnOnce(ViewRequest<'_>) -> T) -> T {
+        let (canonical, _, max_results_clipped) = details::clip(self.full, limit);
+        let raw_retry = match self.details {
+            ViewDetails::Calls {
+                wire: Some((raw, _)),
+                ..
+            } => Some(details::clip(raw, limit)),
+            _ => None,
+        };
+        let details = match (self.details, raw_retry.as_ref()) {
+            (
+                ViewDetails::Calls {
+                    sites,
+                    filtered,
+                    wire: Some((raw, _)),
+                },
+                Some(retry),
+            ) => ViewDetails::Calls {
+                sites,
+                filtered,
+                wire: Some((raw, retry)),
+            },
+            _ => self.details,
+        };
+        f(ViewRequest {
+            canonical: &canonical,
+            max_results_clipped,
+            details,
+            ..self
+        })
     }
 }
 
@@ -133,6 +154,7 @@ struct ViewFit<'a> {
     all: usize,
     detail_limit: usize,
     forced_advice: Option<String>,
+    structured_retry: Option<StructuredRetry>,
     max_text: usize,
     budget: usize,
     limits: ViewBudget,
@@ -175,6 +197,7 @@ impl<'a> ViewFit<'a> {
             all: view_count(request.canonical),
             detail_limit: usize::MAX,
             forced_advice: None,
+            structured_retry: None,
             max_text,
             budget,
             limits: ViewBudget::new(request.cap, max_text, request.mode),
@@ -303,14 +326,22 @@ impl<'a> ViewFit<'a> {
 
     fn carrier(&self, carried: usize) -> McpToolResult {
         let (evidence, total, clipped) = self.request.carrier_input();
-        build_agent_carrier_with_count(
+        let mut result = build_agent_carrier_with_count(
             evidence,
             carried,
             total,
             clipped,
             self.request.verbosity,
             self.request.cap,
-        )
+        );
+        if self.request.mode == StructuredContentMode::Always {
+            advise_structured(
+                result.structured.as_mut(),
+                self.structured_retry.as_ref(),
+                details::narrow(self.request.kind),
+            );
+        }
+        result
     }
 
     fn canonical_items(&self, carried: usize) -> Option<usize> {
@@ -383,25 +414,44 @@ impl<'a> ViewFit<'a> {
         let request = self.request;
         let budget = ViewBudget::new(request.cap, request.view.max_view_bytes, request.mode);
         let total = request.total;
+        let unit = if crate::output::match_unit(&request.full.query) == "matches" {
+            " matches"
+        } else {
+            ""
+        };
         let module_sites = match request.details {
             ViewDetails::Module(calls) if request.view.format == ViewFormat::AgentMarkdown => {
                 calls.values().map(Vec::len).sum::<usize>()
             }
             _ => 0,
         };
+        let short_match_notice = (unit == " matches").then(|| {
+            let short = advice
+                .strip_prefix("Set ")
+                .unwrap_or(advice)
+                .trim_end_matches('.');
+            format!("0/{total} matches. {short}")
+        });
         let notices = [
             if module_sites > 0 {
-                format!("0/{total} items and 0/{module_sites} calls shown. {advice}")
+                let site_unit = match request.details {
+                    ViewDetails::Module(calls) => reasons::call_site_unit(
+                        calls.values().flatten().map(|call| call.kind.as_str()),
+                    ),
+                    _ => unreachable!("only module evidence has module sites"),
+                };
+                format!("0/{total} items and 0/{module_sites} {site_unit} shown. {advice}")
             } else {
                 String::new()
             },
-            format!("0 of {total} shown. {advice}"),
-            format!("0/{total} shown. {advice}"),
-            format!("0 of {total} shown."),
+            format!("0 of {total}{unit} shown. {advice}"),
+            format!("0/{total}{unit} shown. {advice}"),
+            short_match_notice.unwrap_or_default(),
+            format!("0 of {total}{unit} shown."),
             "Clipped.".into(),
             "Cut".into(),
-            String::new(),
         ];
+        let empty = String::new();
         let with_notice = |fit: &Self, carried, text: &str| {
             let mut result = fit.carrier(carried);
             result.content_text = text.into();
@@ -420,7 +470,8 @@ impl<'a> ViewFit<'a> {
         notices
             .iter()
             .skip(usize::from(module_sites == 0))
-            .filter(|text| text.len() <= 98)
+            .filter(|text| !text.is_empty() && text.len() <= 98)
+            .chain(std::iter::once(&empty))
             .map(|text| with_notice(self, carried, text))
             .find(|result| budget.fits(result))
             .unwrap_or_else(terminal_over_cap_result)

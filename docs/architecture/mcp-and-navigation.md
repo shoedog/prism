@@ -53,6 +53,8 @@ The text limit for Markdown views defaults to 32,000 bytes. A cut answer gives t
 counts and one next step. It can suggest raising `max_view_bytes` or `max_results` when that would
 show more, or narrowing the query when the server cap cuts it. A very small limit can leave only a
 short notice. The view and wire budgets reserve room for a stale notice on stale answers.
+Callers and callees count matches, since one call site can match multiple targets. Compact rows
+without a note indicate exact static resolution.
 The graph and evidence fitter checks candidate size in `crates/prism-mcp/src/evidence_view_fit.rs`.
 `freshness.rs` adds the stale notice as the final section of a Markdown answer.
 

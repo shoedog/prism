@@ -164,19 +164,24 @@ pub(super) fn canonical_result(
     cap: usize,
     mode: StructuredContentMode,
 ) -> McpToolResult {
-    let shape = |evidence, clipped| {
-        crate::output::shape_result(evidence, total, clipped, verbosity, cap, mode)
-    };
     let limit = max_results_clipped.then(|| (view_count(&canonical), total));
     crate::cut_recovery::advise_json(
-        shape(canonical, max_results_clipped),
-        limit,
-        |limit| {
-            let (evidence, _, clipped) = clip(full, limit);
-            shape(evidence, clipped)
+        |retry, budget| {
+            let (evidence, clipped) = if let Some(limit) = retry {
+                let (evidence, _, clipped) = clip(full, limit);
+                (evidence, clipped)
+            } else {
+                (canonical.clone(), max_results_clipped)
+            };
+            crate::output::shape_result(evidence, total, clipped, verbosity, budget, mode)
         },
+        limit,
         narrow(kind),
         cap,
         mode,
     )
+}
+
+pub(super) fn is_module_caller(name: &str) -> bool {
+    name == "<module>" || prism::anon_owner::is_module_owner_name(name)
 }

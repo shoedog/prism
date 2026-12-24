@@ -69,24 +69,25 @@ fn taint_reaches(ctx: &ToolContext<'_>, args: &serde_json::Value) -> McpToolResu
     }
     let (clipped, total, max_results_clipped) =
         clip_taint_reaches(evidence.clone(), input.max_results);
-    let shape = |evidence, clipped| {
-        shape_result(
-            evidence,
-            total,
-            clipped,
-            verbosity,
-            ctx.cap,
-            ctx.structured_content_mode,
-        )
-    };
     let limit = max_results_clipped.then_some((input.max_results, total));
     let result = crate::cut_recovery::advise_json(
-        shape(clipped, max_results_clipped),
-        limit,
-        |limit| {
-            let (retry, _, clipped) = clip_taint_reaches(evidence, limit);
-            shape(retry, clipped)
+        |retry, budget| {
+            let (clipped, max_results_clipped) = if let Some(limit) = retry {
+                let (evidence, _, clipped) = clip_taint_reaches(evidence.clone(), limit);
+                (evidence, clipped)
+            } else {
+                (clipped.clone(), max_results_clipped)
+            };
+            shape_result(
+                clipped,
+                total,
+                max_results_clipped,
+                verbosity,
+                budget,
+                ctx.structured_content_mode,
+            )
         },
+        limit,
         crate::cut_recovery::taint_narrow(sinks.is_some()),
         ctx.cap,
         ctx.structured_content_mode,

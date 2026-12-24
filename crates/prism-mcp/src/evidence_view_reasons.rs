@@ -1,9 +1,26 @@
 use super::*;
 
+pub(super) fn is_registration(kind: &str) -> bool {
+    matches!(kind, "callback_registration" | "framework_entry")
+}
+
+pub(super) fn call_verb(incoming: bool, registration: bool) -> &'static str {
+    match (incoming, registration) {
+        (true, true) => "registered by",
+        (true, false) => "called by",
+        (false, true) => "registers",
+        (false, false) => "calls",
+    }
+}
+
 pub(super) fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec<ViewReason> {
     let mut reasons = Vec::new();
     if matches!(profile, EvidenceProfile::Audit) {
-        reasons.extend(item.why.iter().map(view_reason));
+        reasons.extend(
+            item.why.iter().enumerate().map(|(index, reason)| {
+                registration_reason(reason, registration_after(item, index))
+            }),
+        );
     } else if let Some(first) = item.why.first() {
         reasons.push(view_reason(first));
         if !matches!(first, Reason::Resolution { .. }) {
@@ -29,7 +46,15 @@ pub(super) fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec
     reasons
 }
 
+fn registration_after(item: &EvidenceItem, index: usize) -> bool {
+    matches!(item.why.get(index + 1), Some(Reason::Resolution { kind }) if is_registration(kind))
+}
+
 pub(super) fn view_reason(reason: &Reason) -> ViewReason {
+    registration_reason(reason, false)
+}
+
+fn registration_reason(reason: &Reason, registration: bool) -> ViewReason {
     match reason {
         Reason::Calls {
             callee,
@@ -42,7 +67,10 @@ pub(super) fn view_reason(reason: &Reason) -> ViewReason {
                 .unwrap_or_else(|| callee.clone());
             ViewReason {
                 kind: "calls".into(),
-                label: format!("calls `{display_callee}` at line {call_site_line}"),
+                label: format!(
+                    "{} `{display_callee}` at line {call_site_line}",
+                    call_verb(false, registration)
+                ),
                 detail: qualifier
                     .as_ref()
                     .map(|qualifier| format!("qualifier={qualifier}")),
@@ -56,7 +84,10 @@ pub(super) fn view_reason(reason: &Reason) -> ViewReason {
             call_site_line,
         } => ViewReason {
             kind: "called_by".into(),
-            label: format!("called by `{caller}` at line {call_site_line}"),
+            label: format!(
+                "{} `{caller}` at line {call_site_line}",
+                call_verb(true, registration)
+            ),
             detail: None,
             target: Some(caller.clone()),
             file: None,
@@ -133,5 +164,102 @@ pub(super) fn view_reason(reason: &Reason) -> ViewReason {
                 line: Some(line),
             }
         }
+    }
+}
+
+pub(super) fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> String {
+    let Some(reason) = item.why.first() else {
+        return "matched evidence".into();
+    };
+    let resolution_suffix = if !matches!(reason, Reason::Resolution { .. }) {
+        item.why.iter().find_map(|entry| match entry {
+            Reason::Resolution { kind } => Some(format!(" ({kind})")),
+            _ => None,
+        })
+    } else {
+        None
+    };
+    let mut base = if profile == EvidenceProfile::Audit
+        && matches!(reason, Reason::Calls { .. } | Reason::CalledBy { .. })
+    {
+        registration_reason(reason, registration_after(item, 0)).label
+    } else {
+        match reason {
+            Reason::Calls {
+                callee,
+                call_site_line,
+                qualifier,
+            } => {
+                let callee = match qualifier {
+                    Some(qualifier) => format!("{qualifier}.{callee}"),
+                    None => callee.clone(),
+                };
+                if matches!(profile, EvidenceProfile::Dependencies)
+                    && trust_label(item) == "unresolved"
+                {
+                    format!("unresolved call `{callee}` at line {call_site_line}")
+                } else {
+                    format!("calls `{callee}` at line {call_site_line}")
+                }
+            }
+            Reason::CalledBy {
+                caller,
+                call_site_line,
+            } if matches!(profile, EvidenceProfile::Impact) => {
+                format!("caller `{caller}` at call site line {call_site_line}")
+            }
+            Reason::CalledBy {
+                caller,
+                call_site_line,
+            } => format!("called by `{caller}` at line {call_site_line}"),
+            Reason::Resolution { kind } => format!("resolution {kind}"),
+            Reason::EnclosingFunction { function } => {
+                format!("inside {}", symbol_label(function))
+            }
+            Reason::Containment { parent } => format!("contained by {}", symbol_label(parent)),
+            Reason::ResolvedImport {
+                module,
+                target_file,
+            } => format!("import `{module}` resolves to `{target_file}`"),
+            Reason::UnresolvedImport { module } => format!("unresolved import `{module}`"),
+            Reason::Reasoning(_) => view_reason(reason).label,
+        }
+    };
+    if let Some(suffix) = resolution_suffix {
+        base.push_str(&suffix);
+    }
+    match profile {
+        EvidenceProfile::Audit => format!(
+            "{base}; source={}; fallback={}",
+            source_label(&item.source),
+            item.fallback
+        ),
+        EvidenceProfile::EditContext => format!("edit locator; {base}"),
+        _ => base,
+    }
+}
+
+fn source_label(source: &Source) -> &'static str {
+    match source {
+        Source::PrismCpg => "prism_cpg",
+        Source::HeuristicImport => "heuristic_import",
+        Source::ExternalIndex { .. } => "external_index",
+    }
+}
+
+pub(super) fn call_site_unit<'a>(kinds: impl Iterator<Item = &'a str>) -> &'static str {
+    let mut calls = false;
+    let mut registrations = false;
+    for kind in kinds {
+        if is_registration(kind) {
+            registrations = true;
+        } else {
+            calls = true;
+        }
+    }
+    match (calls, registrations) {
+        (true, true) => "call and registration sites",
+        (false, true) => "registrations",
+        _ => "calls",
     }
 }

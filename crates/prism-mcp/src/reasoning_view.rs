@@ -1,6 +1,8 @@
-use crate::cut_recovery::{result_advice, taint_narrow};
+use crate::cut_recovery::{
+    advise_structured, result_advice, rows as structured_rows, taint_narrow, StructuredRetry,
+};
 use crate::freshness::FreshnessShape;
-use crate::input::MAX_VIEW_BYTES_CAP;
+use crate::input::{MAX_RESULTS_CAP, MAX_VIEW_BYTES_CAP};
 use crate::output::{project_evidence, McpToolResult, StructuredContentMode, Verbosity};
 use crate::registry::ToolContext;
 use crate::tools_reasoning::clip_taint_reaches;
@@ -31,7 +33,28 @@ pub(crate) fn shape(
     let (clipped, available, max_results_clipped) =
         clip_taint_reaches(evidence.clone(), max_results);
     let total = available + omitted;
-    let view = View::new(ctx, &clipped, total, max_results_clipped, verbosity);
+    let mut view = View::new(ctx, &clipped, total, max_results_clipped, verbosity);
+    let retry_limit = available.min(MAX_RESULTS_CAP);
+    if ctx.structured_content_mode == StructuredContentMode::Always
+        && max_results_clipped
+        && max_results < retry_limit
+    {
+        let (retry, _, retry_clipped) = clip_taint_reaches(evidence.clone(), retry_limit);
+        let retry = View::new(ctx, &retry, total, retry_clipped, verbosity);
+        let advice = longest_advice(retry.witness);
+        let result = retry.fit(max_view_bytes, advice).map_or_else(
+            || retry.notice(max_view_bytes, advice),
+            |candidate| candidate.result,
+        );
+        view.structured_retry = result
+            .structured
+            .as_ref()
+            .map(structured_rows)
+            .map(|shown| StructuredRetry {
+                limit: retry_limit,
+                shown,
+            });
+    }
     let mut best = view.fit(max_view_bytes, MORE_BYTES);
     if best.as_ref().is_some_and(|result| !result.cut) {
         return best.unwrap().result;
@@ -49,14 +72,8 @@ pub(crate) fn shape(
                 .fit(max_view_bytes, advice)
                 .map_or(0, |candidate| candidate.shown.rows);
             // The retry can itself be cut. Measure with the longest recovery line it can add.
-            let narrow = taint_narrow(view.witness);
-            let longest = if narrow.len() > MORE_BYTES.len() {
-                narrow
-            } else {
-                MORE_BYTES
-            };
             retry
-                .fit(max_view_bytes, longest)
+                .fit(max_view_bytes, longest_advice(view.witness))
                 .is_some_and(|candidate| candidate.shown.rows > current_rows)
         })
         .unwrap_or_else(|| taint_narrow(view.witness).to_owned())
@@ -69,6 +86,15 @@ pub(crate) fn shape(
         return best.result;
     }
     view.notice(max_view_bytes, &advice)
+}
+
+fn longest_advice(witness: bool) -> &'static str {
+    let narrow = taint_narrow(witness);
+    if narrow.len() > MORE_BYTES.len() {
+        narrow
+    } else {
+        MORE_BYTES
+    }
 }
 
 fn improves(retry: Option<Candidate>, shown: Option<Shown>) -> bool {
@@ -99,6 +125,7 @@ struct View<'a> {
     sources: usize,
     edges: Vec<String>,
     witness: bool,
+    structured_retry: Option<StructuredRetry>,
 }
 
 impl<'a> View<'a> {
@@ -142,6 +169,7 @@ impl<'a> View<'a> {
             sources,
             edges,
             witness,
+            structured_retry: None,
         }
     }
 
@@ -219,7 +247,8 @@ impl<'a> View<'a> {
                 self.witness.then_some(sources),
                 edges < total_edges,
             );
-            result.structured = Some(serde_json::to_value(compact).expect("Evidence serializes"));
+            let compact = serde_json::to_value(compact).expect("Evidence serializes");
+            result = self.compose(&compact, result.content_text, cut);
         }
         budget.fits(&result).then_some(Candidate {
             result,
@@ -251,14 +280,19 @@ impl<'a> View<'a> {
         }
         let mut source_shown = 0;
         let mut source_total = 0;
-        for sink in reasoning.per_sink.iter().take(rows) {
-            writeln!(
-                text,
-                "\n## Sink {} · {:?}",
-                symbol_site(&sink.sink),
-                sink.reachability
-            )
-            .unwrap();
+        let sinks = &reasoning.per_sink[..rows];
+        let sites: Vec<_> = sinks.iter().map(|sink| symbol_site(&sink.sink)).collect();
+        let mut counts = BTreeMap::new();
+        for site in &sites {
+            *counts.entry(site).or_insert(0) += 1;
+        }
+        for (sink, site) in sinks.iter().zip(sites.iter()) {
+            let heading = if counts[site] > 1 {
+                symbol_site_with_column(&sink.sink, self.ctx.session)
+            } else {
+                site.clone()
+            };
+            writeln!(text, "\n## Sink {heading} · {:?}", sink.reachability).unwrap();
             let mut all = sink.sources.iter().collect::<Vec<_>>();
             let sink_source_total = all.len() + sink.sources_omitted;
             let sink_source_shown = sources.min(all.len());
@@ -367,13 +401,21 @@ impl<'a> View<'a> {
     }
 
     fn compose(&self, canonical: &Value, text: String, cut: bool) -> McpToolResult {
-        markdown_result(
+        let mut result = markdown_result(
             canonical,
             self.ctx.cap,
             FreshnessShape::Evidence,
             text,
             cut || self.evidence.truncated,
-        )
+        );
+        if self.ctx.structured_content_mode == StructuredContentMode::Always {
+            advise_structured(
+                result.structured.as_mut(),
+                self.structured_retry.as_ref(),
+                taint_narrow(self.witness),
+            );
+        }
+        result
     }
 
     fn budget(&self, max: usize) -> ViewBudget {
@@ -543,15 +585,45 @@ fn node_site(node: &GraphNode) -> String {
 }
 
 fn symbol_site(symbol: &SymbolRef) -> String {
-    let (file, line) = match symbol {
-        SymbolRef::Variable { file, line, .. } | SymbolRef::Statement { file, line, .. } => {
-            (file, line)
-        }
-        SymbolRef::Function {
-            file, start_line, ..
-        } => (file, start_line),
-    };
+    let (file, line, _) = symbol_coordinates(symbol);
     inline_code(&format!("{file}:{line} ({})", symbol_name(symbol)))
+}
+
+fn symbol_site_with_column(
+    symbol: &SymbolRef,
+    session: &prism::navigation::NavigationSession,
+) -> String {
+    let (file, line, byte) = symbol_coordinates(symbol);
+    if let Some(parsed) = session.repo.files.get(file) {
+        if byte < parsed.source.len() && parsed.line_for_byte(byte) == line {
+            let column = byte - parsed.line_start_byte(line) + 1;
+            return inline_code(&format!("{file}:{line}:{column} ({})", symbol_name(symbol)));
+        }
+    }
+    symbol_site(symbol)
+}
+
+fn symbol_coordinates(symbol: &SymbolRef) -> (&str, usize, usize) {
+    match symbol {
+        SymbolRef::Variable {
+            file,
+            line,
+            start_byte,
+            ..
+        }
+        | SymbolRef::Statement {
+            file,
+            line,
+            start_byte,
+            ..
+        } => (file, *line, *start_byte),
+        SymbolRef::Function {
+            file,
+            start_line,
+            start_byte,
+            ..
+        } => (file, *start_line, *start_byte),
+    }
 }
 
 fn symbol_name(symbol: &SymbolRef) -> String {

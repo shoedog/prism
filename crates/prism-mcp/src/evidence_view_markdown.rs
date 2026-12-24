@@ -10,11 +10,7 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
     out.push_str("# Prism Evidence\n");
     let shown = view.summary.visible_items;
     let total = view.summary.total_items;
-    let unit = if view.compact_calls.is_some() {
-        "sites"
-    } else {
-        "items"
-    };
+    let unit = crate::output::match_unit(&view.query);
     let count = format!("{unit}: {shown} of {total}");
     let status = match &view.cut_advice {
         Some(advice) if short_cut => {
@@ -22,7 +18,11 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
                 .strip_prefix("Set ")
                 .and_then(|value| value.strip_suffix('.'))
                 .unwrap_or(advice);
-            format!("Shown {shown}/{total}. {advice}")
+            if unit == "matches" {
+                format!("{shown}/{total} matches. {advice}")
+            } else {
+                format!("Shown {shown}/{total}. {advice}")
+            }
         }
         Some(advice) => format!("{count} shown. {advice}"),
         None if view.summary.truncated => format!("{count}\ntruncated: true"),
@@ -46,7 +46,7 @@ pub(super) fn render_markdown(view: &EvidenceView, short_cut: bool) -> String {
         view.summary.test
     ));
     if view.exact_only && shown > 0 {
-        out.push_str("Only proved targets are listed.\n");
+        out.push_str("Only statically resolved targets are listed.\n");
     }
     if let Some(hint) = view.empty_exact_hint {
         out.push_str(hint);
@@ -207,12 +207,10 @@ fn render_markdown_item(out: &mut String, item: &ViewItem) {
     ));
     if let Some(site) = &item.site {
         let incoming = item.reasons.iter().any(|reason| reason.kind == "called_by");
-        let relation = match (incoming, call_rows::registration(item)) {
-            (true, true) => "registers",
-            (true, false) => "calls",
-            (false, true) => "registered by",
-            (false, false) => "called by",
-        };
+        let relation = reasons::call_verb(
+            !incoming,
+            reasons::is_registration(call_rows::resolution(item)),
+        );
         out.push_str(&format!(
             "  {relation} {}\n",
             call_rows::peer_label(site, &item.location.file)

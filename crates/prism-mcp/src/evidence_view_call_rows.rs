@@ -2,7 +2,17 @@ use super::*;
 use prism::navigation::onboarding::inline_code;
 use std::fmt::Write;
 
-type Lines<'a> = BTreeMap<String, BTreeMap<usize, BTreeSet<&'a str>>>;
+#[derive(Default)]
+struct Sites<'a> {
+    spans: BTreeSet<(&'a str, usize, usize, usize)>,
+    by_caller: BTreeMap<String, BTreeMap<usize, Line<'a>>>,
+}
+
+#[derive(Default)]
+struct Line<'a> {
+    count: usize,
+    snippets: BTreeSet<&'a str>,
+}
 
 pub(super) fn render(out: &mut String, view: &EvidenceView, callers: bool, depth: usize) {
     let mut files = BTreeMap::<_, Vec<_>>::new();
@@ -19,7 +29,7 @@ pub(super) fn render(out: &mut String, view: &EvidenceView, callers: bool, depth
     if files.is_empty() {
         return;
     }
-    out.push_str("Rows without a note are proved.\n");
+    out.push_str("Rows without a note: exact static resolution.\n");
     let mixed_roles = view.summary.production > 0 && view.summary.test > 0;
     for (file, items) in files {
         let role = if mixed_roles {
@@ -44,10 +54,15 @@ fn render_callers(out: &mut String, file: &str, mut items: Vec<&ViewItem>, depth
         };
         let line = reason.line.unwrap_or(item.location.start_line);
         let name = reason.target.as_deref().unwrap_or("module-level");
+        let name = if details::is_module_caller(name) {
+            "module-level"
+        } else {
+            name
+        };
         write!(out, "- {file}:{line} in {name}").unwrap();
         if depth > 1 {
             if let Some(site) = &item.site {
-                let verb = if registration(item) {
+                let verb = if reasons::is_registration(resolution(item)) {
                     "registers"
                 } else {
                     "calls"
@@ -63,9 +78,18 @@ fn render_callers(out: &mut String, file: &str, mut items: Vec<&ViewItem>, depth
     }
 }
 
-fn render_callees(out: &mut String, file: &str, items: Vec<&ViewItem>, depth: usize) {
-    let mut targets = BTreeMap::<_, BTreeMap<_, Lines<'_>>>::new();
-    let mut unresolved = BTreeMap::<_, Lines<'_>>::new();
+fn render_callees(out: &mut String, file: &str, mut items: Vec<&ViewItem>, depth: usize) {
+    // A site can be attributed to several enclosing functions. Use the innermost label.
+    items.sort_by_key(|item| {
+        item.site.as_ref().map(|site| {
+            (
+                site.peer.end_line.saturating_sub(site.peer.start_line),
+                std::cmp::Reverse(site.peer.start_line),
+            )
+        })
+    });
+    let mut targets = BTreeMap::<_, BTreeMap<_, Sites<'_>>>::new();
+    let mut unresolved = BTreeMap::<_, Sites<'_>>::new();
     for item in items {
         let Some(reason) = call_reason(item) else {
             continue;
@@ -80,12 +104,27 @@ fn render_callees(out: &mut String, file: &str, items: Vec<&ViewItem>, depth: us
             Some(SymbolRef::Function { name, .. }) => targets
                 .entry((item.location.start_line, item.location.start_byte, name))
                 .or_default()
-                .entry((note(item), registration(item)))
+                .entry((note(item), reasons::is_registration(resolution(item))))
                 .or_default(),
             _ => unresolved.entry(qualified_callee(reason)).or_default(),
         };
-        let snippets = sites.entry(caller).or_default().entry(line).or_default();
-        snippets.extend(item.snippet.as_deref());
+        if let Some(site) = &item.site {
+            if site.start_byte < site.end_byte
+                && !sites
+                    .spans
+                    .insert((&site.peer.file, line, site.start_byte, site.end_byte))
+            {
+                continue;
+            }
+        }
+        let entry = sites
+            .by_caller
+            .entry(caller)
+            .or_default()
+            .entry(line)
+            .or_default();
+        entry.count += 1;
+        entry.snippets.extend(item.snippet.as_deref());
     }
     for ((line, _, name), notes) in targets {
         write!(out, "- {file}:{line} {name}").unwrap();
@@ -117,8 +156,9 @@ fn render_callees(out: &mut String, file: &str, items: Vec<&ViewItem>, depth: us
     }
 }
 
-fn format_sites(sites: Lines<'_>, resolved: bool, registration: bool) -> String {
+fn format_sites(sites: Sites<'_>, resolved: bool, registration: bool) -> String {
     sites
+        .by_caller
         .into_iter()
         .map(|(caller, lines)| {
             let verb = if registration { "registered" } else { "called" };
@@ -130,9 +170,17 @@ fn format_sites(sites: Lines<'_>, resolved: bool, registration: bool) -> String 
             };
             let lines = lines
                 .into_iter()
-                .map(|(line, snippets)| {
+                .map(|(line, detail)| {
                     let mut line = line.to_string();
-                    for snippet in snippets {
+                    if detail.count > 1 {
+                        let unit = if registration {
+                            "registrations"
+                        } else {
+                            "calls"
+                        };
+                        write!(line, " ({} {unit})", detail.count).unwrap();
+                    }
+                    for snippet in detail.snippets {
                         write!(line, " · {}", inline_code(snippet)).unwrap();
                     }
                     line
@@ -171,19 +219,12 @@ fn qualified_callee(reason: &ViewReason) -> String {
         )
 }
 
-fn resolution(item: &ViewItem) -> &str {
+pub(super) fn resolution(item: &ViewItem) -> &str {
     item.reasons
         .iter()
         .find(|reason| reason.kind == "resolution")
         .and_then(|reason| reason.detail.as_deref())
         .unwrap_or("unknown resolution")
-}
-
-pub(super) fn registration(item: &ViewItem) -> bool {
-    matches!(
-        resolution(item),
-        "callback_registration" | "framework_entry"
-    )
 }
 
 fn note(item: &ViewItem) -> String {
@@ -192,11 +233,12 @@ fn note(item: &ViewItem) -> String {
         "r6_single_owner" => "matched by name, one owner or function selected".into(),
         "r6_multi_owner_candidate" => "matched by name, one of several matching owners".into(),
         "callback_registration" => "registered as a function here".into(),
-        "property_access" if item.trust == "exact" => "property read, runs this function".into(),
-        "property_access" => "property read, matched getter by name".into(),
-        "property_write" => "property write, runs this function".into(),
-        "framework_entry" => "registered as a route handler here".into(),
-        "func_value_field" => "registered for this function field".into(),
+        "property_access" if item.trust == "exact" => "property read, resolved getter".into(),
+        "property_access" => "property read, getter matched by name".into(),
+        "property_write" if item.trust == "exact" => "property write, resolved accessor".into(),
+        "property_write" => "property write, accessor matched by name".into(),
+        "framework_entry" => "registered as a route or middleware handler here".into(),
+        "func_value_field" => "called through this function field".into(),
         "argument_follow" => "supplied by a caller as a function argument".into(),
         "build_alternative" => "defined in one build alternative".into(),
         _ if item.trust == "name_only" => format!("matched by name, {kind}"),

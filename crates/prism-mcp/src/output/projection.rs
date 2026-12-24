@@ -81,7 +81,7 @@ pub(crate) fn project_evidence(
         } else if ev.graph.is_some() {
             "nodes"
         } else {
-            "items"
+            match_unit(&ev.query)
         };
         shaped.warnings.push(result_truncated_warning(
             unit,
@@ -122,5 +122,13 @@ fn result_truncated_warning(
         kind: WarningKind::ResultTruncated,
         message: format!("showing {retained} of {total} {unit}{cause}{detail}."),
         location: None,
+    }
+}
+
+pub(crate) fn match_unit(query: &str) -> &'static str {
+    if query.starts_with("callers:") || query.starts_with("callees:") {
+        "matches"
+    } else {
+        "items"
     }
 }
