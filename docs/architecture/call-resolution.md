@@ -342,6 +342,8 @@ owner supplies no embedded methods. Methods the owner declares itself still coun
 For a promoted method, array lengths in its signature must match as literals, as expressions
 bound in the same package, or as references to the same imported constant. Prism uses the
 signature declaration files and their imports for this comparison without evaluating constants.
+A constant from a package outside the repository matches only when the import explicitly names the
+package, so `[sha256.Size]byte` with a plain `import "crypto/sha256"` does not match (#1179).
 
 The remaining embedding cases are tracked in #1179.
 

@@ -205,3 +205,59 @@ fn dimension_end(text: &str) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{array_shape, is_length_literal};
+
+    #[test]
+    fn patch_1177_length_literals_and_expressions() {
+        for literal in [
+            "4", "0x4", "0X_4", "04", "0o4", "0b100", "2e1", "0x1p+2", "'a'", r"'\''", "']'",
+            r"'\x5d'",
+        ] {
+            assert!(is_length_literal(literal), "{literal}");
+        }
+        for expression in [
+            "Size",
+            "pkg.Size",
+            "2 + 2",
+            "1.0 + 3",
+            "len(\"xx\")",
+            "'a' + 1",
+        ] {
+            assert!(!is_length_literal(expression), "{expression}");
+        }
+    }
+
+    #[test]
+    fn patch_1177_array_shapes_keep_map_keys_type_arguments_and_slice_dimensions() {
+        assert_eq!(
+            array_shape(
+                r#"func(map[[0x4]byte]Box[[0o5]byte], [][2e1]byte) (['\'']byte, [']']byte)"#
+            ),
+            Some((
+                "func(map[[0]byte]Box[[0]byte], [][0]byte) ([0]byte, [0]byte)".into(),
+                vec!["0x4", "0o5", "2e1", r"'\''", "']'"],
+            ))
+        );
+        assert_eq!(
+            array_shape("func(map[string]Box[int], []byte)"),
+            Some(("func(map[string]Box[int], []byte)".into(), vec![]))
+        );
+    }
+
+    #[test]
+    fn patch_1177_array_shapes_keep_nested_and_quoted_brackets_inside_the_length() {
+        let complete = r#"func([len([2]byte{})]byte, [len("]")]byte, [len(`]`)]byte)"#;
+        assert_eq!(
+            array_shape(complete),
+            Some((
+                "func([0]byte, [0]byte, [0]byte)".into(),
+                vec!["len([2]byte{})", r#"len("]")"#, "len(`]`)"],
+            ))
+        );
+        assert_eq!(array_shape(r#"func([len("]")byte)"#), None);
+        assert_eq!(array_shape("func([len([2]byte{})byte)"), None);
+    }
+}

@@ -274,3 +274,161 @@ fn varying_body_suppresses_a_stable_sibling_promotion() {
     check(&graph, "Varying", "Always", &[]);
     check(&graph, "VaryingControl", "Always", &["AlwaysBody"]);
 }
+
+/// Check the declaring file and line as well as the owner and confidence checked by `check`.
+fn check_marked_array_target(
+    graph: &CallGraph,
+    root: &Path,
+    caller: &str,
+    method: &str,
+    owner: &str,
+    file: &str,
+) {
+    let marker = format!("// target of {caller}");
+    let source = std::fs::read_to_string(root.join(file)).unwrap();
+    let lines: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(line, text)| text.trim_end().ends_with(&marker).then_some(line + 1))
+        .collect();
+    assert_eq!(lines.len(), 1, "{caller} target marker");
+    let (_, targets) = check(graph, caller, method, &[owner]);
+    assert_eq!(
+        (targets[0].file.as_str(), targets[0].start_line),
+        (file, lines[0])
+    );
+}
+
+#[test]
+fn patch_1177_array_constants_use_the_declaration_namespace() {
+    let root = fixture("array_rules");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseCompound",
+        "Compound",
+        "LocalCompound",
+        "suppliers.go",
+    );
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseImported",
+        "Imported",
+        "Qualified",
+        "suppliers.go",
+    );
+    check(&graph, "UseOffset", "Offset", &[]);
+}
+
+#[test]
+fn patch_1177_external_constants_require_explicit_import_names() {
+    let root = fixture("array_rules");
+    let graph = load_graph(&root);
+    check(&graph, "UsePlainExternal", "PlainExternal", &[]);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseNamedExternal",
+        "NamedExternal",
+        "External",
+        "suppliers.go",
+    );
+}
+
+#[test]
+fn patch_1177_array_constant_needs_one_import_binding() {
+    let root = fixture("array_import_names");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseImportNames",
+        "Size",
+        "Good",
+        "requirements.go",
+    );
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseDotConflict",
+        "Width",
+        "NoDot",
+        "requirements.go",
+    );
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseDefaultSet",
+        "Imported",
+        "KnownDefault",
+        "default.go",
+    );
+}
+
+#[test]
+fn patch_1177_invalid_receiver_declarations_do_not_supply_promoted_methods() {
+    let root = fixture("array_import_names");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseMethodPair",
+        "Select",
+        "Clean",
+        "invalid_selectors.go",
+    );
+    check(&graph, "UseConflictingSelector", "Select", &[]);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseAliasedMethod",
+        "WithAlias",
+        "KnownSignature",
+        "invalid_selectors.go",
+    );
+}
+
+#[test]
+fn patch_1177_external_test_package_has_its_own_constants() {
+    let root = fixture("array_rules");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseExternalTest",
+        "Width",
+        "TestBase",
+        "external_test.go",
+    );
+}
+
+#[test]
+fn patch_1177_array_literals_match_inside_composite_types() {
+    let root = fixture("array_rules");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseLiteralShapes",
+        "Shapes",
+        "Literals",
+        "literals.go",
+    );
+}
+
+#[test]
+fn patch_1177_alias_array_provenance_accounts_for_every_build_variant() {
+    let root = fixture("array_rules");
+    let graph = load_graph(&root);
+    check_marked_array_target(
+        &graph,
+        &root,
+        "UseStableAlias",
+        "Stable",
+        "StableAlias",
+        "aliases.go",
+    );
+    check(&graph, "UseVariantAlias", "Variant", &[]);
+}
