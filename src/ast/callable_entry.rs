@@ -64,7 +64,7 @@ impl ParsedFile {
 
     /// The first statement under `node`. A nested function or class definition is none, and a
     /// wrapper statement has no row of its own, so its header rows go to `headers`.
-    fn first_statement(
+    pub(crate) fn first_statement(
         &self,
         node: Node<'_>,
         in_wrapper: bool,

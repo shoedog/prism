@@ -618,13 +618,10 @@ fn e01_next_loop_target_kills_an_earlier_loop_def_in_its_body() {
     for (d, u) in [(2, 5), (2, 7), (6, 5)] {
         assert_eq!(label(&l, d, u), Some("killed"), "{d}->{u}: {l:?}");
     }
-    for (d, u) in [(6, 7), (6, 8)] {
+    // The file has the hidden-reader hazard; the header defs take `exact` from the function's own graph
+    // (#1085 S4.3; the line graph's are withheld, PR #1111 Sonnet review 2 F1).
+    for (d, u) in [(6, 7), (6, 8), (4, 5), (4, 7), (2, 8), (4, 8)] {
         assert_eq!(label(&l, d, u), Some("exact"), "{d}->{u}: {l:?}");
-    }
-    // The file has the hidden-reader hazard, so the header defs never take `exact`
-    // (PR #1111 Sonnet review 2 F1).
-    for (d, u) in [(4, 5), (4, 7), (2, 8), (4, 8)] {
-        assert_eq!(label(&l, d, u), Some("incomplete"), "{d}->{u}: {l:?}");
     }
 }
 
@@ -637,10 +634,9 @@ fn e02_the_else_clause_and_an_inner_loop_keep_their_routes() {
     for d in [2, 6] {
         assert_eq!(label(&l, d, 8), Some("exact"), "{d}->8: {l:?}");
     }
-    // `eval` gives the file the hidden-reader hazard: the header def never takes `exact`
-    // (PR #1111 Sonnet review 2 F1).
+    // `eval` gives the file the hidden-reader hazard; the function's own graph gives `exact` (#1085 S4.3).
     for u in [5, 8] {
-        assert_eq!(label(&l, 3, u), Some("incomplete"), "3->{u}: {l:?}");
+        assert_eq!(label(&l, 3, u), Some("exact"), "3->{u}: {l:?}");
     }
 }
 
@@ -856,11 +852,12 @@ fn n01_a_non_ascii_identifier_withholds_exact_from_header_defs() {
 }
 
 #[test]
-fn known_limit_f1_an_assigning_loop_else_leaves_the_target_exact() {
-    // Sonnet review F1: the CFG draws body end -> after loop past the `else`, a base defect.
+fn f1_an_assigning_loop_else_kills_the_target() {
+    // Sonnet review F1: the line graph draws body end -> after loop past the `else`; the function's own
+    // graph does not (#1085 S4.3).
     let src =
         "def f(xs):\n    for x in xs:\n        g(x)\n    else:\n        x = 5\n    return x\n";
-    assert_eq!(label(&labels(src, "x"), 2, 6), Some("exact"));
+    assert_eq!(label(&labels(src, "x"), 2, 6), Some("killed"));
 }
 
 #[test]
@@ -874,16 +871,16 @@ fn known_limit_f2_a_with_as_rebinding_in_the_body() {
 }
 
 #[test]
-fn known_limit_f3_a_match_capture_or_import_rebinding_does_not_kill_the_target() {
-    // Sonnet review F3: match captures get no def and import defs gen without killing. The capture's
-    // pairs are withheld from `exact` by name (`py_unrecorded`, #1118), those of the import are not.
+fn known_limit_f3_a_match_capture_does_not_kill_the_target_and_an_import_does() {
+    // Sonnet review F3: match captures get no def; their pairs are withheld from `exact` by name
+    // (`py_unrecorded`, #1118). An import kills on the function's own graph (#1085 S4.3).
     let src = "def f(xs, z):\n    for x in xs:\n        match z:\n            case x:\n                use(x)\n        use(x)\n";
     let l = labels(src, "x");
     assert_eq!(label(&l, 2, 5), Some("incomplete"), "{l:?}");
     assert_eq!(label(&l, 2, 6), Some("incomplete"), "{l:?}");
     let src =
         "def f(xs):\n    for x in xs:\n        y = 1\n        import m as x\n        use(x)\n";
-    assert_eq!(label(&labels(src, "x"), 2, 5), Some("exact"));
+    assert_eq!(label(&labels(src, "x"), 2, 5), Some("killed"));
 }
 
 // --- known limits: type-parameter defaults the pinned grammar parses only by error recovery ---

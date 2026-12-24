@@ -238,11 +238,12 @@ fn control_c01_captures_of_a_formal_stay_captures() {
 }
 
 #[test]
-fn control_c02_a_decorator_reading_an_enclosing_name_keeps_its_label() {
-    // The line of a nested definition is no statement of the enclosing owner, decorated or not.
+fn control_c02_a_decorator_and_a_default_read_the_enclosing_functions_name() {
+    // The line graph has no statement for the line of a nested definition; the certified graph of `outer` has
+    // (S4.2), and both reads see the formal.
     let l = py("def outer(x):\n    k = 1\n    @deco(x)\n    def inner(a=x):\n        z = a\n        return z\n    return inner\n");
-    assert_eq!(label(&l, "x", 1, 3), ["incomplete"], "{l:?}");
-    assert_eq!(label(&l, "x", 1, 4), ["incomplete"], "{l:?}");
+    assert_eq!(label(&l, "x", 1, 3), ["exact"], "{l:?}");
+    assert_eq!(label(&l, "x", 1, 4), ["exact"], "{l:?}");
 }
 
 /// A decorator's own `x` is the enclosing scope's name, never the formal.
@@ -470,7 +471,8 @@ fn d21_eager_reads_in_the_header_of_a_nested_decorated_definition_are_no_capture
 }
 
 /// #1118 extra review: a header line has no CFG node, so its read sits on the header of the
-/// enclosing compound statement, where a value overwritten in between is still live. The label of
+/// enclosing compound statement, where a value overwritten in between is still live. A function whose graph
+/// is certified (S4.2: no loop, `try` or `with`) reads it at its own place. The label of
 /// `func@2 -> func@u`, the same with and without a decorator on the owner.
 fn stale(body: &str, u: usize) -> &'static str {
     let def = format!("def f(flag, xs):\n    func = None\n{body}    return flag\n");
@@ -482,7 +484,7 @@ fn stale(body: &str, u: usize) -> &'static str {
 }
 
 #[test]
-fn d23_a_header_read_after_other_statements_of_the_block_stays_a_capture() {
+fn d23_a_header_read_after_other_statements_of_the_block_never_sees_the_old_value() {
     let inner =
         "        @wraps(func)\n        def inner(_func=func):\n            return _func()\n";
     for head in [
@@ -497,22 +499,17 @@ fn d23_a_header_read_after_other_statements_of_the_block_stays_a_capture() {
         } else {
             ""
         };
+        let certified = ["if", "for", "while"]
+            .iter()
+            .any(|word| head.contains(word));
+        let want = if certified { "killed" } else { "incomplete" };
         let body = format!("{head}        func = get_fn()\n{inner}{tail}");
-        assert_eq!(
-            [stale(&body, 5), stale(&body, 6)],
-            ["incomplete"; 2],
-            "{body}"
-        );
+        assert_eq!([stale(&body, 5), stale(&body, 6)], [want; 2], "{body}");
         let body = format!("{head}        func = get_fn()\n        log(1)\n{inner}{tail}");
-        assert_eq!(
-            [stale(&body, 6), stale(&body, 7)],
-            ["incomplete"; 2],
-            "{body}"
-        );
+        assert_eq!([stale(&body, 6), stale(&body, 7)], [want; 2], "{body}");
     }
     for (body, u) in [
         // Writes that are no CFG statement, or sit on the header itself.
-        ("    if flag:\n        from m import func\n", 5),
         (
             "    if flag:\n        with q() as func:\n            pass\n",
             6,
@@ -520,9 +517,7 @@ fn d23_a_header_read_after_other_statements_of_the_block_stays_a_capture() {
         ("    if flag:\n        with q() as func:\n    ", 5),
         ("    if (func := flag):\n", 4),
         ("    while (func := flag):\n", 4),
-        // An arm that is not the first (accepted: the value is right there).
-        ("    if flag:\n        pass\n    else:\n", 6),
-        ("    if flag:\n        pass\n    elif xs:\n", 6),
+        // An arm that is not the first of a function that is refused (accepted: the value is right there).
         ("    try:\n        pass\n    except E:\n", 6),
     ] {
         let inner = if body.ends_with(":\n    ") {
@@ -535,6 +530,15 @@ fn d23_a_header_read_after_other_statements_of_the_block_stays_a_capture() {
             "exact",
             "{body}{inner}"
         );
+    }
+    // The same in a function with a certified graph: an import is a statement, and each arm has its own route.
+    for (body, u, want) in [
+        ("    if flag:\n        from m import func\n", 5, "killed"),
+        ("    if flag:\n        pass\n    else:\n", 6, "exact"),
+        ("    if flag:\n        pass\n    elif xs:\n", 6, "exact"),
+    ] {
+        let inner = "        @wraps(func)\n        def inner():\n            return 1\n";
+        assert_eq!(stale(&format!("{body}{inner}"), u), want, "{body}{inner}");
     }
     for (head, tail) in [
         ("    if func:\n", ""),
@@ -576,8 +580,6 @@ fn c06_deferred_reads_in_a_nested_decorated_definition_stay_captures() {
         ("        @g\n        def h(b) -> v:\n            return b\n", 5),
         // Fail closed: one deferred part makes the whole decorator or default deferred.
         ("        @g(lambda cb=(lambda: v): cb)\n        def h(b):\n            return b\n", 4),
-        ("        @g(lambda cb=v: cb)\n        def h(b):\n            return b\n", 4),
-        ("        @g(\n            v,\n            lambda: z,\n        )\n        def h(b):\n            return b\n", 5),
         // Of a decorated class only the decorators are read as code of the owner.
         ("        @g\n        class H(v):\n            pass\n", 5),
         ("        @g\n        class H:\n            b = v\n", 6),
@@ -595,6 +597,14 @@ fn c06_deferred_reads_in_a_nested_decorated_definition_stay_captures() {
         ("        @g(v, lambda: v)\n        def h(b):\n            return b\n", 4),
     ] {
         assert_eq!(nested(body, u), "incomplete", "{body}");
+    }
+    // The default of a lambda, and what stands on a line without it, is evaluated with the decorator. The line graph refuses the whole decorator;
+    // the certified graph reads each part at its own time (S4.2).
+    for (body, u) in [
+        ("        @g(lambda cb=v: cb)\n        def h(b):\n            return b\n", 4),
+        ("        @g(\n            v,\n            lambda: z,\n        )\n        def h(b):\n            return b\n", 5),
+    ] {
+        assert_eq!(nested(body, u), "exact", "{body}");
     }
 }
 

@@ -14,7 +14,7 @@
 //! This is a partial, spelling-based guard, not a mutation model: an alias (`n = m; n.f = …`),
 //! `with (m)`, re-acquisition through `require('./x').f = …`, `(0, m).f = …`, and reflective or
 //! computed mutator calls (`Object['assign'](m, …)`, `Object.assign.call(null, m, …)`) are not
-//! seen and stay under CLAUDE.md's runtime-mutation rule.
+//! seen and stay under the static-binding runtime-mutation rule (`docs/architecture/call-resolution.md`).
 use super::js_binding::JsBindingCache;
 use super::js_ts::props_keys::strip_transparent_wrappers;
 use super::ParsedFile;

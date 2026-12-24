@@ -1,0 +1,11 @@
+[
+{"why": "a walrus in a generator or comprehension is taken for a store at the owner's own time; the owner is refused (`walrus`), so S4.4 weakens the label", "slice": "S4.4"},
+{"owner": "dw01", "name": "p", "def": 66, "use": 67, "today": "killed", "cpython": true},
+{"owner": "dw02", "name": "p", "def": 73, "use": 74, "today": "killed", "cpython": true},
+{"owner": "dw03", "name": "x", "def": 80, "use": 83, "today": "killed", "cpython": true},
+{"why": "a walrus in a lambda body binds in the lambda; its record is no store of the owner (`def_not_own`) and the owner's own pairs are right", "slice": "S4.2"},
+{"owner": "dw04", "name": "x", "def": 87, "use": 89, "today": "killed", "cpython": false},
+{"owner": "dw04", "name": "x", "def": 86, "use": 89, "today": "exact", "cpython": true},
+{"owner": "dw05", "name": "x", "def": 96, "use": 97, "today": "killed", "cpython": false},
+{"owner": "dw05", "name": "x", "def": 95, "use": 97, "today": "exact", "cpython": true}
+]

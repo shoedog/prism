@@ -134,7 +134,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v92: a JS/TS call binds through a certified tsconfig `paths` alias (js-modules 1a, CPG v220).
 // v93: a Python property accessor is no call target, its getter may be a read (#1133, CPG v221).
 // v94: the kind `build_alternative` for Go functions declared once per build constraint (#1088 1g, CPG v223).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 94;
+// v95: Python property reads and writes by the receiver's class, the kind `property_write` (#1133, CPG v226).
+// v96: Go receivers typed by their own declaration and by import identity (#1088 PR 1d, #1157, CPG v227).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 96;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -772,7 +774,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 94);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 96);
     }
 
     #[test]

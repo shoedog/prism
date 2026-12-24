@@ -244,7 +244,11 @@ fn a_shadowed_qualifier_gives_no_edge_from_the_import_filter() {
     ]);
     let cg = load_graph(temp.path());
     assert!(edges(&cg, "app/app.go", "lib.F").is_empty());
-    assert_eq!(drop_reason(&cg, "lib.F"), Some(DropReason::UnknownName));
+    // The parameter has a type of its own, and prism does not read an interface literal.
+    assert_eq!(
+        drop_reason(&cg, "lib.F"),
+        Some(DropReason::ExternalReceiver)
+    );
 }
 
 #[test]

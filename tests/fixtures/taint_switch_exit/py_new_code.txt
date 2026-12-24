@@ -1,0 +1,58 @@
+=== RED Y01 behind a match whose arms leave
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    match k:
+        case 1:
+            return 1
+        case 2:
+            return 2
+    resp = requests.get(url) # @found
+    return resp.text
+=== KEEP Y02 the same behind a check
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    parsed = urlparse(url)
+    if parsed.hostname not in ALLOWED:
+        return None
+    match k:
+        case 1:
+            return 1
+        case 2:
+            return 2
+    resp = requests.get(url) # @silent
+    return resp.text
+=== RED Y03 in a later arm
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    match k:
+        case 1:
+            return 1
+        case 2:
+            return 2
+        case _:
+            resp = requests.get(url) # @found
+            return resp.text
+=== KEEP Y04 behind a loop left by break
+import requests
+from urllib.parse import urlparse
+from flask import request
+ALLOWED = {"example.com"}
+def run(k):
+    url = request.args.get("u")
+    while True:
+        if ready():
+            break
+    resp = requests.get(url) # @found
+    return resp.text

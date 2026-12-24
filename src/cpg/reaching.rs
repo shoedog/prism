@@ -60,7 +60,10 @@ pub(super) mod join_kind;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
+mod py_inputs;
+mod py_labels;
 mod py_nested_header;
+mod py_trace;
 mod py_unrecorded;
 mod reach_memo;
 #[cfg(test)]
@@ -302,6 +305,7 @@ fn reaching_definitions_impl(
         func_node,
         deduplicate_definitions(defs),
     );
+    py_trace::owner(pass, parsed, func_node, &defs, (dfg_edges, exact_edges));
     let n_recorded = census.n_recorded;
     // The census never changes availability or the def cap (#660 S1b-1): a completed list that would
     // overflow runs RD on the recorded defs as main does, and the owner's edges take a refusal label.
@@ -546,6 +550,8 @@ fn reaching_definitions_impl(
         &binding_facts,
         &line_index,
     );
+    // #1085: the owner's certified graph; `None` for every other owner.
+    let mut py_labels = py_labels::PyLabels::solve(pass, parsed, *func_node, &defs, &binding_facts);
     let mut labels: BTreeMap<(VarLocation, VarLocation), FlowConfidence> = BTreeMap::new();
     let mut exact_labels = BTreeMap::new();
     let mut loop_carried_edges = BTreeSet::new();
@@ -609,6 +615,8 @@ fn reaching_definitions_impl(
         );
         let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
+        py_labels::note(&mut py_labels, edge, label);
+        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         if label.is_exact()
             && edge.to.line < edge.from.line
             && (parsed.language != Language::Go || {
@@ -678,11 +686,15 @@ fn reaching_definitions_impl(
         );
         let label = binds.withhold(label, &candidates, edge.to.line);
         let label = go_l2.refine(label, edge, &candidates, &mut statements, &mut paths);
+        let label = py_labels::or_line_graph(&mut py_labels, edge, label);
         exact_labels
             .entry(key)
             .and_modify(|stored: &mut FlowConfidence| *stored = stored.worst(label))
             .or_insert(label);
     }
+    // Edges with the same ends share a label, the worst of theirs.
+    loop_carried_edges.retain(|key| labels[key].is_exact());
+    py_labels::write_moves(py_labels, &labels);
 
     let recall = contribution::analyze(
         parsed,
@@ -788,7 +800,7 @@ fn classify_edge(
             kill,
             flat_in_sets,
             flat_kill,
-            paths.successors,
+            &paths.successors,
             collapsed,
             capture_facts,
             census,

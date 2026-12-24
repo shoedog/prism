@@ -19,6 +19,7 @@ fn lowest_reachable_kill(
 thread_local! {
     static LEGACY: Cell<bool> = const { Cell::new(false) };
     static WALKS: Cell<usize> = const { Cell::new(0) };
+    static VISITS: Cell<usize> = const { Cell::new(0) };
     static LEGACY_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 pub(super) fn legacy_enabled() -> bool {
@@ -35,6 +36,10 @@ fn walks(f: impl FnOnce()) -> usize {
     WALKS.with(|n| n.set(0));
     f();
     WALKS.with(Cell::get)
+}
+/// `py_labels` looked at one node in its search for the kill line.
+pub(super) fn visit() {
+    VISITS.with(|n| n.set(n.get() + 1));
 }
 struct LegacyMode;
 impl LegacyMode {
@@ -350,4 +355,49 @@ fn go_literal_source_is_cfg_incomplete_on_the_reference_classifier_too() {
             "{name}: A1 off, current"
         );
     }
+}
+
+/// The walks and the visited nodes of a build of one Python function with a chain of `arms` below `head`.
+fn chain(head: &str, by: usize, arms: usize) -> (usize, usize) {
+    let by = " ".repeat(by);
+    let mut source = format!("def f(c, x, ts):\n{head}{by}if c == 0:\n{by}    x = 0\n");
+    for arm in 1..arms {
+        source += &format!("{by}elif c == {arm} and x:\n{by}    x = {arm}\n");
+    }
+    source += "    return x\n";
+    let parsed = ParsedFile::parse("a.py", &source, Language::Python).unwrap();
+    let files = BTreeMap::from([(parsed.path.clone(), parsed)]);
+    // The counters are a thread's own.
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+    let build = || {
+        drop(crate::data_flow::DataFlowGraph::build_on_current_pool(
+            &files,
+        ))
+    };
+    pool.unwrap().install(|| {
+        VISITS.with(|n| n.set(0));
+        (walks(build), VISITS.with(Cell::get))
+    })
+}
+
+/// A certified Python owner keeps one set of rows for all its pairs (`py_labels`): the walks grow with the arms
+/// of an `elif` chain, not with the pairs of arms.
+#[test]
+fn an_elif_chain_is_walked_once_per_definition() {
+    let ((small, _), (large, _)) = (chain("", 4, 20), chain("", 4, 80));
+    assert!(small > 0, "control: the routes are looked up");
+    assert!(
+        large < 5 * small,
+        "{small} walks for 20 arms, {large} for 80"
+    );
+}
+
+/// In a loop that stores the name first, each arm's value is killed on the way to each test: one node is looked
+/// at for each such pair, not every node of the function.
+#[test]
+fn the_kill_line_search_stops_at_the_first_store_on_a_route() {
+    let (_, visits) = chain("    for t in ts:\n        x = t\n", 8, 40);
+    let pairs = 40 * 40;
+    assert!(visits >= pairs / 2, "control: {visits} visits");
+    assert!(visits < 2 * pairs, "{visits} visits for {pairs} pairs");
 }

@@ -1231,6 +1231,7 @@ pub fn nodes_at(s: &NavigationSession, file: &str, line: usize) -> Evidence {
                 fallback: false,
                 why: vec![],
                 snippet: None,
+                resolution_confidence: None,
             }),
             CpgNode::Statement { .. } | CpgNode::ReturnValue { .. } => {} // statements/synthetic return values are not first-class nodes-at evidence
         }
@@ -1273,6 +1274,7 @@ pub fn nodes_at(s: &NavigationSession, file: &str, line: usize) -> Evidence {
                 fallback: false,
                 why: vec![Reason::EnclosingFunction { function: func }],
                 snippet: None,
+                resolution_confidence: None,
             });
         }
     }
@@ -1424,6 +1426,7 @@ pub fn callers_with_confidence(
                         .chain(std::iter::once(resolution_reason(edge.kind)))
                         .collect(),
                         snippet: None,
+                        resolution_confidence: Some(edge.confidence),
                     },
                     call_site_line: edge.call_site_line,
                     call_site_start_byte: edge.start_byte,
@@ -1519,6 +1522,7 @@ pub fn callees_with_confidence(
                                 qualifier: site.qualifier.clone(),
                             }],
                             snippet: None,
+                            resolution_confidence: None,
                         },
                         call_site_line: site.call_site_line,
                         call_site_start_byte: site.start_byte,
@@ -1568,6 +1572,7 @@ pub fn callees_with_confidence(
                                 resolution_reason(edge.kind),
                             ],
                             snippet: None,
+                            resolution_confidence: Some(edge.confidence),
                         },
                         call_site_line: site.call_site_line,
                         call_site_start_byte: site.start_byte,
@@ -1929,6 +1934,7 @@ fn item_fn(
         fallback: false,
         why: vec![],
         snippet: None,
+        resolution_confidence: None,
     }
 }
 

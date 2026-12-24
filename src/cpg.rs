@@ -138,6 +138,8 @@ mod reaching;
 mod recorded_kill_tests;
 #[cfg(test)]
 mod required_parameter_tests;
+mod review_reach;
+pub use crate::cfg::exits::ExitWalk;
 pub(crate) mod s1_trace;
 #[cfg(test)]
 mod s1_trace_tests;

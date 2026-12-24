@@ -238,22 +238,19 @@ fn run_algorithm_raw(
                     return_flow: params.taint_return_flow,
                     deletion_anchors: inputs.deletion_anchors.clone(),
                 };
+                let run = if expansion.requested() {
+                    crate::algorithms::taint::slice_to_unite
+                } else {
+                    crate::algorithms::taint::slice_with_trace
+                };
                 if diagnostics.needs_collection() {
-                    let (result, trace) = crate::algorithms::taint::slice_with_trace(
-                        ctx,
-                        &inputs.diff,
-                        &taint_config,
-                    )?;
+                    let (result, trace) = run(ctx, &inputs.diff, &taint_config)?;
                     diagnostics.capture_once(|| {
                         crate::algorithms::taint::boundary::collect::collect(inputs, ctx, &trace)
                     });
                     Ok(expansion.apply(inputs, ctx, &taint_config, result, &trace))
                 } else if expansion.requested() {
-                    let (result, trace) = crate::algorithms::taint::slice_with_trace(
-                        ctx,
-                        &inputs.diff,
-                        &taint_config,
-                    )?;
+                    let (result, trace) = run(ctx, &inputs.diff, &taint_config)?;
                     Ok(expansion.apply(inputs, ctx, &taint_config, result, &trace))
                 } else {
                     crate::algorithms::taint::slice(ctx, &inputs.diff, &taint_config)

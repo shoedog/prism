@@ -1,0 +1,53 @@
+=== KEEP V01 check on every path
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func run(a string, b bool) {
+	p := filepath.Clean(a) // @seed
+	if !strings.HasPrefix(p, "/srv/") {
+		return
+	}
+	os.Remove(p) // @silent
+}
+=== KEEP V02 sink on the row of its else
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func run(a string, b bool) {
+	p := filepath.Clean(a) // @seed
+	if strings.HasPrefix(p, "/srv/") {
+		log()
+	} else { os.Remove(p) // @found
+	}
+}
+=== KEEP V03 sink in the header of an if, check in one arm
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func run(a string, b bool) {
+	p := filepath.Clean(a) // @seed
+	if b {
+		if !strings.HasPrefix(p, "/srv/") {
+			return
+		}
+		log()
+	}
+	if err := os.Remove(p); err != nil { // @missed
+		return
+	}
+}

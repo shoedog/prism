@@ -8,7 +8,8 @@ use super::super::test_support::{
     parts_with, scripted, state_with, status, wait_until, Gate, ManualClock,
 };
 use super::super::wire_support::{
-    close, connect, ended, CALLEES, INIT, INITED, LIST, NO_SUCH_TOOL, PING, REFRESH,
+    close, connect, ended, CALLEES, CALLEES_CANONICAL, INIT, INITED, LIST, NO_SUCH_TOOL, PING,
+    REFRESH,
 };
 use super::serve_admitted;
 use crate::output::StructuredContentMode;
@@ -65,11 +66,11 @@ fn two_clients_share_one_build() {
     );
     assert_eq!(built(&builds), 0);
 
-    a.send(CALLEES);
+    a.send(CALLEES_CANONICAL);
     wait_until("A's call to be waiting on the build", || {
         status(&state).waiting == 1
     });
-    b.send(CALLEES);
+    b.send(CALLEES_CANONICAL);
     wait_until("B's call to join it", || status(&state).waiting == 2);
     wait_until("the build thread to call the builder", || {
         built(&builds) == 1

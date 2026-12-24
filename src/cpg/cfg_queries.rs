@@ -9,7 +9,7 @@ use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::trace_cuts::CrossingLedger;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy};
+use super::{CodePropertyGraph, CpgEdge, CpgNode, ExitWalk, TaintCrossingPolicy};
 
 /// Policy for [`CodePropertyGraph::cfg_reachable_including_continuation`]'s look-back over the
 /// continuation lines of a multi-line statement. Named (not a bare `usize`) so a new caller can't
@@ -222,17 +222,23 @@ impl CodePropertyGraph {
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None)
+        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None, None)
     }
 
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
     /// without them a source on a signature line reaches nothing in its own function.
+    ///
+    /// `added` takes the paths of the walks with the steps that the graph lacks, by [`ExitWalk`]
+    /// ([`Self::review_reachable_lines`]): for each source that reaches more than in the walks
+    /// before, the whole path. A walk without a place in it is not made. The paths that are
+    /// returned do not depend on it, nor do those of a walk on a later one; `evidence` covers all.
     pub(super) fn taint_forward_cfg_labeled_with_ledger(
         &self,
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
         files: Option<&BTreeMap<String, ParsedFile>>,
+        mut added: Option<&mut [Vec<crate::data_flow::FlowPath>]>,
     ) -> (
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
@@ -255,6 +261,14 @@ impl CodePropertyGraph {
         let mut evidence = BTreeMap::new();
 
         for (file, line) in taint_sources {
+            let parsed = files.and_then(|files| files.get(file));
+            let more_lines = ExitWalk::EACH.map(|walk| {
+                let taken = added.as_ref().is_some_and(|a| (walk as usize) < a.len());
+                let more = |p: &&ParsedFile| taken && p.adds_exit_steps(walk, *line);
+                let parsed = parsed.filter(more)?;
+                let lines = self.review_reachable_lines(parsed, walk, *line);
+                Some((parsed, walk, lines))
+            });
             let source_nodes = self.nodes_at(file, *line);
             let cfg_set = cfg_reachable
                 .get(&(file.clone(), *line))
@@ -269,9 +283,8 @@ impl CodePropertyGraph {
                     Some(loc) => loc,
                     None => continue,
                 };
-                let entry_scope = files
-                    .and_then(|files| files.get(file))
-                    .and_then(|parsed| self.entry_def_scope(parsed, &src_loc));
+                let entry_scope =
+                    parsed.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, None));
                 let cfg_set = entry_scope.as_ref().unwrap_or(&cfg_set);
                 let (reachable, _, evidence_by_node) =
                     self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
@@ -279,11 +292,9 @@ impl CodePropertyGraph {
                 // Filter: keep only DFG-reachable targets that are also CFG-reachable.
                 // Interprocedural targets (different file or function) bypass the CFG
                 // filter since CFG edges are intraprocedural.
-                let filtered: BTreeSet<VarLocation> = reachable
-                    .into_iter()
-                    .filter(|target| {
-                        // Same line as source is always included
-                        (target.file == *file && target.line == *line)
+                let admitted = |target: &VarLocation, cfg_set: &BTreeSet<(String, usize)>| {
+                    // Same line as source is always included
+                    (target.file == *file && target.line == *line)
                             // Cross-function targets bypass CFG filter — a different overload
                             // (same name, different start line) is also cross-function (S2 de-conflation)
                             || target.file != *file
@@ -299,10 +310,22 @@ impl CodePropertyGraph {
                                 cfg_set,
                                 ContinuationScan::Production,
                             )
-                    })
-                    .collect();
-
-                if !filtered.is_empty() {
+                };
+                let with_more = more_lines.each_ref().map(|more| {
+                    let mut targets: BTreeSet<VarLocation> = BTreeSet::new();
+                    if let Some((parsed, walk, lines)) = more {
+                        let entry = self.entry_def_scope(parsed, &src_loc, Some(*walk));
+                        let more = entry.as_ref().unwrap_or(lines);
+                        if more != cfg_set {
+                            let more = reachable.iter().filter(|target| admitted(target, more));
+                            targets.extend(more.cloned());
+                        }
+                    }
+                    targets
+                });
+                let mut filtered = reachable;
+                filtered.retain(|target| admitted(target, cfg_set));
+                let mut record = |filtered: BTreeSet<VarLocation>, paths: &mut Vec<_>| {
                     for target in &filtered {
                         let path = self
                             .var_node_for_location(target)
@@ -321,6 +344,21 @@ impl CodePropertyGraph {
                         cleansed_for: std::collections::BTreeSet::new(),
                     };
                     paths.push(path);
+                };
+                if let Some(added) = added.as_deref_mut() {
+                    let [by_try, by_all] = with_more;
+                    let new = |target: &VarLocation| {
+                        !filtered.contains(target) && !by_try.contains(target)
+                    };
+                    if by_all.iter().any(new) {
+                        record(by_all, &mut added[ExitWalk::All as usize]);
+                    }
+                    if !by_try.is_subset(&filtered) {
+                        record(by_try, &mut added[ExitWalk::Try as usize]);
+                    }
+                }
+                if !filtered.is_empty() {
+                    record(filtered, &mut paths);
                 }
             }
         }

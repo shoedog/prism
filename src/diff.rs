@@ -260,9 +260,13 @@ fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Op
                     && (minus_path.starts_with("a/") || minus_path.as_ref() == "/dev/null")
                     && decoded.starts_with("b/")
             } else {
-                !minus_had_ts
-                    && !plus_had_ts
-                    && (minus_path.starts_with("a/") || minus_path.as_ref() == "/dev/null")
+                // Timestamped headers can still use paired a/ and b/ labels.
+                // Strip only for matching labels, preserving real b/ paths
+                // in comparisons such as b/module.py.orig to b/module.py.
+                match (minus_path.strip_prefix("a/"), decoded.strip_prefix("b/")) {
+                    (Some(old), Some(new)) => old == new || !minus_had_ts && !plus_had_ts,
+                    _ => minus_path.as_ref() == "/dev/null" && !minus_had_ts && !plus_had_ts,
+                }
             }
         }
         None => meta.in_git_section && meta.git_has_ab_prefix,
@@ -908,5 +912,101 @@ index 59d6fb5..eb83b90 100644
 ";
         let np_parsed = DiffInput::parse_unified_diff(no_prefix_rename);
         assert_eq!(np_parsed.files[0].file_path, "b/service.py");
+    }
+
+    #[test]
+    fn test_parse_unified_diff_strips_posix_timestamp_and_unquotes_git_paths() {
+        let posix_diff = "--- a/src/utils.py\t2026-12-23 03:00:00.000000000 -0700\n\
+                          +++ b/src/utils.py\t2026-12-23 03:01:00.000000000 -0700\n\
+                          @@ -1,2 +1,2 @@\n\
+                           def helper(x):\n\
+                          -    return str(x)\n\
+                          +    return str(x).strip()\n";
+        let parsed = DiffInput::parse_unified_diff(posix_diff);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].file_path, "src/utils.py");
+        assert!(parsed.files[0].diff_lines.contains(&2));
+
+        let quoted_diff = "diff --git \"a/dir with spaces/caf\\303\\251.py\" \"b/dir with spaces/caf\\303\\251.py\"\n\
+                           --- \"a/dir with spaces/caf\\303\\251.py\"\n\
+                           +++ \"b/dir with spaces/caf\\303\\251.py\"\t2026-12-23 03:01:00 -0700\n\
+                           @@ -1,1 +1,2 @@\n\
+                            x = 1\n\
+                           +y = 2\n";
+        let quoted = DiffInput::parse_unified_diff(quoted_diff);
+        assert_eq!(quoted.files.len(), 1);
+        assert_eq!(quoted.files[0].file_path, "dir with spaces/café.py");
+        assert!(quoted.files[0].diff_lines.contains(&2));
+
+        // Quoted path containing a literal `\t` plus a trailing `\t<timestamp>` metadata field,
+        // verified across both `parse_unified_diff` and `deletion_anchors`.
+        let quoted_tab_diff = "--- \"a/dir\\twith\\ttab/mod.py\"\n\
+                               +++ \"b/dir\\twith\\ttab/mod.py\"\t2026-12-23 03:01:00 -0700\n\
+                               @@ -1,3 +1,3 @@\n\
+                                a = 1\n\
+                               -old = 2\n\
+                                b = 3\n\
+                               +c = 4\n";
+        let tab_parsed = DiffInput::parse_unified_diff(quoted_tab_diff);
+        assert_eq!(tab_parsed.files.len(), 1);
+        assert_eq!(tab_parsed.files[0].file_path, "dir\twith\ttab/mod.py");
+        assert_eq!(
+            anchors(quoted_tab_diff),
+            [("dir\twith\ttab/mod.py".to_string(), vec![1, 2])]
+        );
+    }
+
+    #[test]
+    fn test_malformed_non_utf8_and_dev_null_headers_do_not_pollute_neighbors() {
+        // Preceded by `prev.py` and followed by `next.py`: every rejected header in between must
+        // flush `prev.py`, load neither a lookalike nor `/dev/null`, and let `next.py` parse.
+        for bad_plus in [
+            "+++ \"b/unterminated.py",
+            "+++ \"b/trailing_junk.py\" extra",
+            "+++ \"b/unknown_escape\\q.py\"",
+            "+++ \"b/octal_overflow\\400.py\"",
+            "+++ \"b/non_utf8_caf\\351.py\"",
+            "+++ /dev/null",
+            "+++ /dev/null\t1970-01-01 00:00:00.000000000 +0000",
+            "+++ \"/dev/null\"",
+        ] {
+            let patch = format!(
+                "--- a/prev.py\n\
+                 +++ b/prev.py\n\
+                 @@ -1,1 +1,2 @@\n\
+                  x = 1\n\
+                 +y = 2\n\
+                 --- a/bad.py\n\
+                 {bad_plus}\n\
+                 @@ -1,2 +1,2 @@\n\
+                 -gone = 1\n\
+                 +added_in_bad = 2\n\
+                  keep = 3\n\
+                 --- a/next.py\n\
+                 +++ b/next.py\n\
+                 @@ -1,2 +1,2 @@\n\
+                 -old_next = 1\n\
+                  stay = 2\n\
+                 +new_next = 3\n"
+            );
+            let parsed = DiffInput::parse_unified_diff(&patch);
+            let names: Vec<&str> = parsed.files.iter().map(|f| f.file_path.as_str()).collect();
+            assert_eq!(names, ["prev.py", "next.py"], "bad header: {bad_plus}");
+            assert_eq!(
+                parsed.files[0].diff_lines,
+                BTreeSet::from([2]),
+                "prev.py must not absorb hunks from {bad_plus}"
+            );
+            assert_eq!(
+                parsed.files[1].diff_lines,
+                BTreeSet::from([2]),
+                "next.py must still load after {bad_plus}"
+            );
+            assert_eq!(
+                anchors(&patch),
+                [("next.py".to_string(), vec![1])],
+                "deletion_anchors must ignore {bad_plus}"
+            );
+        }
     }
 }

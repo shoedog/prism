@@ -2,7 +2,9 @@ use super::evidence::{
     Bound, Detector, InlineRoute, InlineVisit, Occurrence, PathProof, PathRoute, Provenance, Role,
 };
 use super::{FindingKey, NameSinks, Refusals, Selection};
-use crate::algorithms::taint::cleansing::{flow_path_cleansed_for_sink_call, node_in_ranges};
+use crate::algorithms::taint::cleansing::{
+    flow_path_cleansed_for_sink_call, node_in_ranges, SinkWalk,
+};
 use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
@@ -289,7 +291,10 @@ fn combines_paths_and_inline_on_final_admitted_key() {
                         rows.push((&JS_EVAL, true));
                     } else if !flow_path_cleansed_for_sink_call(
                         &parsed,
-                        &cpg,
+                        SinkWalk {
+                            cpg: &cpg,
+                            steps: None,
+                        },
                         path,
                         1,
                         &QUERY,

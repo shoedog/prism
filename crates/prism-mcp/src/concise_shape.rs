@@ -216,6 +216,7 @@ mod tests {
                 qualifier: None,
             }],
             snippet: None,
+            resolution_confidence: None,
         }
     }
 
@@ -301,6 +302,7 @@ mod tests {
             fallback: false,
             why: vec![],
             snippet: None,
+            resolution_confidence: None,
         };
         let concise = result_for(vec![item], OutVerbosity::Concise);
         let after = apply_concise_shape(concise, OutVerbosity::Concise, ConciseShapeMode::Slim);
@@ -334,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn slim_keeps_score_source_fallback_and_emptied_why() {
+    fn slim_keeps_score_source_fallback_and_why() {
         let concise = result_for(vec![item_with_matching_location(1)], OutVerbosity::Concise);
         let after = apply_concise_shape(concise, OutVerbosity::Concise, ConciseShapeMode::Slim);
         let v: Value = serde_json::from_str(&after.content_text).unwrap();
@@ -342,9 +344,10 @@ mod tests {
         assert_eq!(item["score"], 1.0);
         assert_eq!(item["source"], "PrismCpg");
         assert_eq!(item["fallback"], false);
-        // Concise's existing `why.clear()` semantics (build_result_with_options) are untouched by
-        // the slim projection — `why` stays present and empty, not removed.
-        assert_eq!(item["why"], json!([]));
+        assert!(
+            !item["why"].as_array().unwrap().is_empty(),
+            "Concise slim items must preserve why reasons (callee name, call_site_line, resolution kind)"
+        );
     }
 
     #[test]

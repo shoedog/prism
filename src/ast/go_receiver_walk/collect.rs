@@ -1,5 +1,6 @@
 use super::timeline::{Event, Summary};
 use super::{NameFacts, Recovery, SpanValue};
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::ParsedFile;
 use crate::resolution::ReceiverRecovery;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -170,18 +171,9 @@ fn binding_names(p: &ParsedFile, n: Node<'_>) -> BTreeSet<String> {
     out
 }
 
-fn call_rhs(p: &ParsedFile, n: Node<'_>) -> Result<String, ()> {
+fn call_rhs(p: &ParsedFile, n: Node<'_>) -> Result<GoCallRhs, ()> {
     let right = n.child_by_field_name("right").ok_or(())?;
-    let mut c = right.walk();
-    let rhs: Vec<_> = right.named_children(&mut c).collect();
-    if rhs.len() != 1 || rhs[0].kind() != "call_expression" {
-        return Err(());
-    }
-    let func = p.call_function_node(&rhs[0]).ok_or(())?;
-    if !matches!(func.kind(), "identifier" | "selector_expression") {
-        return Err(());
-    }
-    Ok(p.node_text(&func).trim().to_owned())
+    p.go_call_rhs(right).ok_or(())
 }
 
 struct Collector<'p> {

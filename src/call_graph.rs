@@ -446,26 +446,46 @@ pub struct PropertyAccessSite {
     pub end_byte: usize,
 }
 
-/// P7 S2: one recognized Python read of a property: a LOAD of an `@property`/
-/// `@cached_property`, or the called attribute `x.prop` of `x.prop(..)`, which
-/// runs any getter spelling of `resolution::python::accessors`.
+/// What a Python attribute access runs.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum PropertyAccessKind {
+    /// A getter: `x.prop`, also as the called attribute of `x.prop(..)`.
+    Read,
+    /// A setter (`x.prop = v`) or a deleter (`del x.prop`).
+    Write,
+}
+
+impl PropertyAccessKind {
+    /// The kind of the nav edge.
+    pub fn resolution_kind(self) -> crate::resolution::ResolutionKind {
+        match self {
+            Self::Read => crate::resolution::ResolutionKind::PropertyAccess,
+            Self::Write => crate::resolution::ResolutionKind::PropertyWrite,
+        }
+    }
+}
+
+/// P7 S2, #1133: one recognized Python access that runs an accessor.
 ///
 /// Deliberately NOT a `CallSite` — mirrors the architecture note on
 /// `CallGraph::go_registrations`: minting a synthetic CallSite here would
-/// resolve through the ordinary call ladder and could mint a wrong-kind/
-/// Exact edge (the exact hole P5's spec review caught). Surfaced as NameOnly
-/// `property_access` nav edges at query time
-/// (`NavigationIndex::build_resolved_call_edges`). Nav-only per the
+/// resolve through the ordinary call ladder and could mint a wrong-kind
+/// edge. Surfaced as `property_access`/`property_write` nav edges at query
+/// time (`NavigationIndex::build_resolved_call_edges`). Nav-only per the
 /// consumer-visibility doctrine — never consulted by CPG Call/Return edges,
-/// Step-5b DataFlow, or any non-nav consumer (there is no S3 resolve-time
-/// consult path at all, unlike Go func-field snapshots/`FuncValueField`).
+/// Step-5b DataFlow, or any non-nav consumer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PropertyAccessRecord {
     /// The innermost function that runs the access.
     pub enclosing: FunctionId,
-    /// The decorated getter.
-    pub getter: FunctionId,
+    /// The getter, setter or deleter.
+    pub accessor: FunctionId,
     pub site: PropertyAccessSite,
+    pub kind: PropertyAccessKind,
+    /// `Exact` when the receiver's class is known and holds one accessor.
+    pub confidence: crate::resolution::ResolutionConfidence,
 }
 
 /// The call graph for a set of parsed files.
@@ -811,6 +831,10 @@ pub struct CallGraph {
     /// comprehension targets, and `with ... as` alias targets (F4).
     #[serde(default)]
     pub property_access_store_skips: usize,
+    /// #1133: plain reads at a receiver whose class is known to have no accessor
+    /// of the name; they get no edge by name.
+    #[serde(default)]
+    pub property_access_settled_without_accessor: usize,
     /// P8: Rust macro-argument call-extraction telemetry, keyed by file path.
     /// Unlike the whole-program-derived P5/P7 facts above, this is purely
     /// per-file/per-function derived (a pure function of that file's own
@@ -1041,6 +1065,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts: BTreeMap::new(),
             macro_shadow_intersection: BTreeSet::new(),
             framework_entries: BTreeSet::new(),
@@ -1336,6 +1361,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts: BTreeMap::new(),
             macro_shadow_intersection: rust::macro_args::transparent_shadow_intersection(
                 &macro_shadow,
@@ -1787,6 +1813,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts,
             macro_shadow_intersection: initial.macro_shadow,
             // P9: whole-program framework-entry state — left empty here,
@@ -3815,9 +3842,7 @@ impl CallGraph {
                 package_vars: &self.go_package_vars,
                 field_types: &self.go_field_types,
                 field_targets,
-                package_basenames: &self.go_package_basenames,
-                imports: &self.imports,
-                go_file_profiles: &self.go_file_profiles,
+                names: self.go_type_names(),
                 declaration_kinds: &self.go_declaration_kind_index,
                 dot_import_files: &self.go_dot_import_files,
             };
@@ -3988,7 +4013,7 @@ impl CallGraph {
             .language
             .go_receiver_var(&fn_node)
             .map(|n| parsed.node_text(&n).to_string());
-        let file_imports = facts.imports.get(&caller.file);
+        let file_imports = facts.names.imports.get(&caller.file);
         for site in sites {
             let Some(qualifier) = site.qualifier.as_deref() else {
                 continue; // unqualified call -- nothing to retype.
@@ -4010,6 +4035,7 @@ impl CallGraph {
                 receiver_expr,
                 call_line: meta.line,
                 call_start_byte: meta.start_byte,
+                call_end_byte: meta.end_byte,
                 recv_var: recv_var.as_deref(),
                 file_imports,
                 caller_file: &caller.file,
@@ -4026,9 +4052,7 @@ impl CallGraph {
                     facts,
                 );
             evidence.merge(screen_evidence);
-            let same_scope_reuse = parsed
-                .go_same_scope_short_var_reuse_calls(&fn_node, qualifier, meta.start_byte)
-                .is_ok_and(|calls| !calls.is_empty());
+            let same_scope_reuse = ctx.reuses_unread_local(facts);
             if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
                 let direct = classification.recovered.as_ref().is_some_and(|recovered| {
                     matches!(
@@ -4071,6 +4095,7 @@ impl CallGraph {
         self.property_accesses.clear();
         self.property_access_fanout_skips = 0;
         self.property_access_store_skips = 0;
+        self.property_access_settled_without_accessor = 0;
     }
 
     /// P7: scan `files` for Python `@property`/`@cached_property` getters
@@ -4089,8 +4114,8 @@ impl CallGraph {
             return;
         }
         self.apply_python_property_getters(files);
-        self.apply_python_property_access_sites(files);
-        self.apply_python_called_accessors(files);
+        self.index_python_accessors(files);
+        self.apply_python_attribute_accesses(files);
     }
 
     fn clear_framework_entries(&mut self) {
@@ -4152,190 +4177,6 @@ impl CallGraph {
                     self.cached_property_getters.insert(fid);
                 }
             }
-        }
-    }
-
-    /// S2: walk every Python function body for LOAD accesses of an S1-indexed
-    /// property name and record them, narrowed per the receiver tiers (see
-    /// `self_property_owner_getters` for tier 1; tier 2 — persisted receiver-
-    /// type recovery — is deliberately never consulted here, since there is
-    /// no `CallSite` to recover a type onto; tier 3 is the capped unknown-
-    /// receiver fanout below).
-    fn apply_python_property_access_sites(&mut self, files: &BTreeMap<String, ParsedFile>) {
-        if self.property_getters.is_empty() {
-            return;
-        }
-        let attr_names: BTreeSet<String> = self
-            .property_getters
-            .keys()
-            .map(|(_, name)| name.clone())
-            .collect();
-        for (file_path, parsed) in files {
-            if parsed.language != crate::languages::Language::Python {
-                continue;
-            }
-            for func_node in parsed.all_functions() {
-                let Some(name_node) = parsed.language.function_name(&func_node) else {
-                    continue;
-                };
-                let func_name = parsed.node_text(&name_node).to_string();
-                let (start, end) = parsed.node_line_range(&func_node);
-                let caller_id = FunctionId {
-                    file: file_path.clone(),
-                    name: func_name,
-                    start_line: start,
-                    end_line: end,
-                };
-                // F2 (codex MAJOR 2; re-fixed per codex re-review): tier-1
-                // same-class narrowing requires a genuine instance method —
-                // not `@staticmethod`/`@classmethod`, first POSITIONAL param
-                // literally `self` (`python_is_self_instance_method`), AND
-                // owned by a class at all (`method_owners.contains_key`). A
-                // `self`-named parameter in a function `method_owners` has
-                // no entry for (e.g. a top-level `def f(self)`) is not a
-                // genuine receiver — it must route straight to the tier-3
-                // fanout below, not enter tier-1 only to drop when
-                // `self_property_owner_getters` finds no owner. Computed
-                // once per function, not per candidate.
-                let is_instance_method = parsed.python_is_self_instance_method(&func_node)
-                    && self.method_owners.contains_key(&caller_id);
-                let scan = parsed.python_attribute_load_candidates(&func_node, &attr_names);
-                // F5: every store/delete-context access of an indexed
-                // property name is telemetry, whole-program derived like the
-                // rest of this table (recomputed from scratch each build).
-                self.property_access_store_skips += scan.store_skips;
-                for cand in scan.candidates {
-                    self.apply_python_property_access_candidate(
-                        &caller_id,
-                        is_instance_method,
-                        cand,
-                    );
-                }
-            }
-        }
-    }
-
-    /// One raw S2 candidate -> zero or more `PropertyAccessRecord`s (fanout
-    /// tier can mint up to 3).
-    fn apply_python_property_access_candidate(
-        &mut self,
-        caller_id: &FunctionId,
-        is_instance_method: bool,
-        cand: crate::ast::PythonAttributeLoadCandidate,
-    ) {
-        let getters: BTreeSet<FunctionId> =
-            if is_instance_method && cand.receiver_identifier.as_deref() == Some("self") {
-                // Tier 1: `self.attr` narrows to the enclosing class's own
-                // getter (or its single same-file base's). A known, non-matching
-                // receiver type is a NEGATIVE result, not "unknown" — it must
-                // NOT fall through to the tier-3 fanout (that would misattribute
-                // the access to unrelated classes we positively know it isn't).
-                match self.self_property_owner_getters(caller_id, &cand.attr_name) {
-                    Some(fids) => fids,
-                    None => return,
-                }
-            } else {
-                // Tier 3: unknown receiver, `cls` INCLUDED (spec-review MAJOR —
-                // no cls-like-self shortcut here; class access returns the
-                // descriptor object, not the getter, so `cls` gets no narrowing
-                // privilege over any other unrecognized receiver). Also reached
-                // by `self.attr` when `is_instance_method` is false (F2:
-                // `@staticmethod`/`@classmethod` — `self` there is an ordinary
-                // parameter of unknown type, not a receiver). All classes
-                // defining the property name, capped.
-                self.property_getters
-                    .iter()
-                    .filter(|((_, name), _)| name == &cand.attr_name)
-                    .flat_map(|(_, fids)| fids.iter().cloned())
-                    .collect()
-            };
-        if getters.is_empty() {
-            return;
-        }
-        if getters.len() > 3 {
-            self.property_access_fanout_skips += 1;
-            return;
-        }
-        let site = PropertyAccessSite {
-            file: caller_id.file.clone(),
-            line: cand.line,
-            start_byte: cand.start_byte,
-            end_byte: cand.end_byte,
-        };
-        for getter in getters {
-            self.property_accesses.insert(PropertyAccessRecord {
-                enclosing: caller_id.clone(),
-                getter,
-                site: site.clone(),
-            });
-        }
-    }
-
-    /// Tier-1 owner lookup for `self.attr`: the enclosing method's own class,
-    /// falling back to its single same-file base (mirrors
-    /// `inherited_direct_base`'s depth-1, single-inheritance-only limits).
-    /// `None` means neither the class nor its base defines the property —
-    /// the caller must NOT fall through to the unknown-receiver fanout tier.
-    fn self_property_owner_getters(
-        &self,
-        caller: &FunctionId,
-        attr: &str,
-    ) -> Option<BTreeSet<FunctionId>> {
-        let owner = self.method_owners.get(caller)?;
-        // F1 (codex MAJOR 1): the ambiguity check must gate the OWN-CLASS
-        // hit too, not just the inherited-base fallback below — checked
-        // before either lookup.
-        if self.method_class_span_ambiguous.contains(caller) {
-            return None;
-        }
-        let caller_span = *self.method_class_span.get(caller)?;
-        if let Some(fids) = self
-            .property_getters
-            .get(&(owner.clone(), attr.to_string()))
-        {
-            // The bare `(owner, attr)` key collides across files (two
-            // same-named classes in different files both defining the
-            // property) — filter to getters in the CALLER's own file whose
-            // class span equals the caller's, the same discipline the
-            // inherited-base fallback below already applies.
-            let same_class: BTreeSet<FunctionId> = fids
-                .iter()
-                .filter(|fid| {
-                    fid.file == caller.file
-                        && self.method_class_span.get(*fid) == Some(&caller_span)
-                        && !self.method_class_span_ambiguous.contains(*fid)
-                })
-                .cloned()
-                .collect();
-            if !same_class.is_empty() {
-                return Some(same_class);
-            }
-        }
-
-        let bases = self.class_bases.get(&(caller.file.clone(), caller_span))?;
-        if bases.len() != 1 {
-            return None;
-        }
-        let (base_span, base_owner) = match &bases[0] {
-            ClassBaseLink::SameFile { span, owner } => (*span, owner.as_str()),
-            ClassBaseLink::Barrier => return None,
-        };
-        let ids = self
-            .property_getters
-            .get(&(base_owner.to_string(), attr.to_string()))?;
-        let in_base: BTreeSet<FunctionId> = ids
-            .iter()
-            .filter(|fid| {
-                fid.file == caller.file
-                    && self.method_class_span.get(*fid) == Some(&base_span)
-                    && !self.method_class_span_ambiguous.contains(*fid)
-            })
-            .cloned()
-            .collect();
-        if in_base.is_empty() {
-            None
-        } else {
-            Some(in_base)
         }
     }
 
@@ -4754,6 +4595,7 @@ impl CallGraph {
             property_accesses: BTreeSet::new(),
             property_access_fanout_skips: 0,
             property_access_store_skips: 0,
+            property_access_settled_without_accessor: 0,
             macro_arg_facts,
             // P8: like the JS/Go/Python whole-program facts left empty above,
             // this is NOT left empty — `build_direct_subset` scans the FULL
@@ -5655,7 +5497,7 @@ fn python_namespace_submodule_path(
     Some(format!("{module_path}.{member}"))
 }
 
-fn python_imported_receiver_types(
+pub(crate) fn python_imported_receiver_types(
     import_bindings: &BTreeMap<String, Vec<ImportBinding>>,
     indexed_files: &BTreeSet<String>,
     clean_class_spans: &BTreeMap<(String, String), (usize, usize)>,

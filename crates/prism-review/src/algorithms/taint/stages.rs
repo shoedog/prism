@@ -1,4 +1,4 @@
-//! The two stages of a taint run over wrapped assignments (Python and Go).
+//! The stages of a taint run, two of them over wrapped assignments (Python and Go).
 //!
 //! The walk marks the targets that only a cross-line hop of a wrapped assignment reaches
 //! (`EvidencePath::added`). Findings are decided first over the paths without those targets, as if
@@ -15,6 +15,9 @@
 //!
 //! The source it names is chosen there too, by the rule of `run.rs`, which can prefer an earlier
 //! changed line to an origin below the sink (#1138).
+//!
+//! Two more stages take the paths of the walks with more steps than the graph has
+//! (`exit_paths.rs`, #1131, #1137): each judges the lines on which no stage before judged a sink.
 //!
 //! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.
