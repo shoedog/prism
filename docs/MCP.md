@@ -152,8 +152,12 @@ Kiro names the tools **bare** (`nav_repo_map`), not `mcp__prism__*`.
 Anonymous JS/TS callable owners may appear as `<anon@LINE:COL>` in callers/callees results, `taint_reaches` Variable.function and MCP Evidence variable descriptions. The identity uses a 1-based UTF-8 byte column. Symbol seeds reject it; file/line seeds select the enclosing named function. Anonymous invocation edges and contextual display labels remain follow-on work.
 The earlier spelling was `<cb@LINE:COL>`.
 
-The seven navigation tools plus `taint_reaches` are read-only. Six graph/evidence queries and
-`taint_reaches` return a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
+The seven navigation tools plus `taint_reaches` are read-only. By default, the six graph/evidence
+navigation tools (`nav_nodes_at`, `nav_callers`, `nav_callees`, `nav_ego_graph`, `nav_module_deps`,
+`nav_repo_map`) render compact `agent_markdown` in `content[0].text` while carrying canonical Prism
+`Evidence` in `structuredContent` (pass `"format": "canonical_json"` for raw `Evidence` JSON or
+`"format": "agent_json"` for structured view JSON; `concise` verbosity preserves `why` reasons).
+`taint_reaches` returns a Prism `Evidence` JSON envelope; `nav_symbol_spans` returns its dedicated
 coordinate-only `SymbolSpans` v1 result. `refresh_index` is the exception — it changes local server
 state (not the repo) and returns a refresh summary.
 
@@ -249,8 +253,8 @@ while `name_span` and `body_span` point to the inner grammar nodes. `body_span` 
 | `PRISM_MCP_MALLOC_SPACE_EFFICIENT` | `1` on macOS | On macOS, when `MallocSpaceEfficient` is absent, this variable being unset, empty or `1` re-execs `prism-mcp` with `MallocSpaceEfficient=1` before subcommand dispatch or threads start. `0` opts out; any other value warns once and keeps the default allocator settings. A caller's `MallocSpaceEfficient` always wins, even when empty. No allocator policy change on other operating systems. |
 | `PRISM_MCP_INDEX_IDLE_SECS` | `600` | Tool-idle seconds before unloading; the next tool call reloads the index. `0` keeps it resident. `--index-idle-secs` overrides this value. Ignored in Eager/owner modes. |
 | `PRISM_MCP_MAX_RESULT_CHARS` | `80000` | Wire byte cap per tool result (floor `12000`). |
-| `PRISM_MCP_STRUCTURED_CONTENT` | `omit-default-path` | `omit-default-path` (the default) drops `structuredContent` from the wire on the default (`canonical_json`) path — `content[0].text` already carries the identical JSON, so nothing is lost, only a redundant second copy (~31% of the result). Agent views (`format: agent_markdown` / `agent_json`) always keep `structuredContent`; it is their only canonical-Evidence carrier once `content_text` has been rewritten into prose. `always` opts back into repeating canonical Evidence in both `content[0].text` and `structuredContent` (the pre-2026-07-03 shape) for clients that read only `structuredContent`. |
-| `PRISM_MCP_CONCISE_SHAPE` | `slim` | Shape of items in `Verbosity::Concise` results (Concise is the MCP default when a tool call omits `verbosity`). `slim` (the default) drops each item's `symbol` byte-offset/`ordinal` fields, drops the separate `location` field when it duplicates the symbol's file/line span, and omits `snippet` when null (instead of serializing `"snippet": null`). `Verbosity::Detailed` and agent views are never affected. `legacy` opts back into the pre-2026-07-03 item shape, byte-identical to historical output. |
+| `PRISM_MCP_STRUCTURED_CONTENT` | `omit-default-path` | `omit-default-path` (the default) drops `structuredContent` from the wire on the `canonical_json` path (`format: "canonical_json"`, plus non-view JSON tools such as `taint_reaches`, `nav_symbol_spans`, and `refresh_index`) — `content[0].text` already carries the identical JSON, so nothing is lost, only a redundant second copy (~31% of the result). Agent views (`format: "agent_markdown"` — the default on the six view-enabled `nav_*` tools — and `format: "agent_json"`) always keep `structuredContent`; it is their only canonical-Evidence carrier once `content[0].text` has been rewritten into compact prose or view JSON. `always` opts back into repeating canonical Evidence in both `content[0].text` and `structuredContent` on `canonical_json` calls too (the pre-2026-07-03 shape) for clients that read only `structuredContent`. |
+| `PRISM_MCP_CONCISE_SHAPE` | `slim` | Shape of items in `Verbosity::Concise` `canonical_json` results (`concise` is the MCP default when a tool call omits `verbosity`, and retains `why` reasons). `slim` (the default) drops each item's `symbol` byte-offset/`ordinal` fields, drops the separate `location` field when it duplicates the symbol's file/line span, and omits `snippet` when null (instead of serializing `"snippet": null`). `Verbosity::Detailed` and agent views (`agent_markdown` / `agent_json`) are never affected. `legacy` opts back into the pre-2026-07-03 `Concise` field shape (`symbol` offsets, duplicate `location`, `"snippet": null`). |
 | `PRISM_MCP_RUNTIME_DIR` | the user runtime or temporary directory | Base of the shared daemon's runtime directory (`<base>/prism-mcpd`). Every launcher that should share a daemon must resolve the same one. |
 | `PRISM_MCP_SHARED` | unset | Read by the plugin's launcher (`scripts/prism-mcp-launch.sh`), not by `prism-mcp`: `1` adds `--shared`; unset, empty or `0` adds nothing; any other value stops the launcher. |
 
@@ -281,14 +285,14 @@ ordinary test runs ignore this measurement.
 The `slim` transform only touches `items`; it never reaches graph-carried results —
 `nav_ego_graph` / `nav_repo_map` payloads live under `graph`, untouched by design.
 
-Both trims are **on by default since 2026-07-03**, gated on an owner-approved live-verification
+Both trims are **on by default since 2026-07-03** for `canonical_json` responses, gated on an owner-approved live-verification
 pass: three probes from `eval/adoption/goldens/probes.toml` run through real `claude -p` sessions
-against this server — a bare default-path `nav_callers` call under `omit-default-path` (the wire
+against this server — a `canonical_json` `nav_callers` call under `omit-default-path` (the wire
 carried no `structuredContent`; the Claude Code host surfaced `content[0].text` and the model
-reported the correct caller), a bare `nav_callees` call under `slim` (the model listed all callees
+reported the correct caller), a `canonical_json` `nav_callees` call under `slim` (the model listed all callees
 correctly from the slim items, preserving the Exact-vs-NameOnly distinction), and a `nav_nodes_at`
-call with both flips combined (correct answer). Set the `always`/`legacy` values above to restore
-the pre-flip wire shapes. The `initialize` response's `instructions` field states the
+call with both flips combined (correct answer). (Bare calls to the six view-enabled `nav_*` tools now default to `format: "agent_markdown"`, which renders compact Markdown in `content[0].text` and retains canonical `Evidence` in `structuredContent`.) Set the `always`/`legacy` values above to restore
+the pre-flip `canonical_json` wire shapes. The `initialize` response's `instructions` field states the
 snapshot-freshness and agent-view notices once for the whole session; each tool description keeps
 only a one-line pointer to it.
 

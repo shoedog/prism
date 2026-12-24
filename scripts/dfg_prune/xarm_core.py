@@ -214,7 +214,7 @@ def tokenize_with_stubs(src, flags, cwd, stubdir):
 
 
 def census_inputs(files):
-    """Approximation of the C census inputs of the repository (CLAUDE.md, 'census inputs'):
+    """Approximation of the C census inputs of the repository (docs/architecture/cpg-and-dfg.md, 'census inputs'):
     C-like extensions (not under eval/secbench) plus the transitive include targets of those,
     each resolved by path suffix against every in-repo file."""
     def ok(rel):

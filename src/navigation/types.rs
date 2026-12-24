@@ -93,6 +93,8 @@ pub struct EvidenceItem {
     pub fallback: bool,
     pub why: Vec<Reason>,
     pub snippet: Option<String>,
+    #[serde(skip)]
+    pub resolution_confidence: Option<crate::resolution::ResolutionConfidence>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
