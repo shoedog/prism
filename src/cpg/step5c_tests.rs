@@ -73,6 +73,7 @@ fn compare(files: &BTreeMap<String, ParsedFile>) -> CodePropertyGraph {
     assert_eq!(fieldwise_payload(&candidate), fieldwise_payload(&reference));
     assert_eq!(lookup_indexes(&candidate), lookup_indexes(&reference));
     assert_eq!(candidate.return_flow_stats, reference.return_flow_stats);
+    assert_eq!(candidate.go_return_sites, reference.go_return_sites);
     assert_eq!(candidate.dfg_label_stats, reference.dfg_label_stats);
     assert_eq!(cli_bytes(&candidate), cli_bytes(&reference));
     candidate
@@ -100,11 +101,98 @@ fn generated_complete_identity() {
             "def self_rec(x):\n    return self_rec(x)\ndef a(x):\n    return b(x)\ndef b(x):\n    return a(x)\ndef run(x):\n    y = self_rec(x)\n    z = a(x)\n    return y + z\n"));
         let multi = compare(&callee_cases::parsed("go", Language::Go,
             "package main\ntype I interface { F(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) F(x string) string { return x }\nfunc (B) F(x string) string { return x }\nfunc run(i I, user string) {\n value := i.F(user)\n sink(value)\n}\n"));
-        assert_eq!(multi.return_flow_stats.return_flow_skipped_multi, 1);
+        assert_eq!(multi.return_flow_stats.return_flow_edges, 2);
         let nameonly = compare(&callee_cases::parsed("rs", Language::Rust,
             "trait Transform {\n fn f(&self, x: String) -> String { x }\n}\nfn run(t: &dyn Transform, user: String) {\n let value = t.f(user);\n sink(value);\n}\n"));
         assert_eq!(nameonly.return_flow_stats.return_flow_skipped_nameonly, 1);
     });
+}
+
+#[test]
+fn go_multi_return_serial_reference() {
+    // A returns x directly. B adds a suffix. A nested M has no assigned slot.
+    let files = callee_cases::parsed("go", Language::Go,
+        "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x + \" suffix\" }\nfunc run(i I, x string) string {\n result, other := i.M(x), i.M(i.M(x))\n return result + other\n}\n");
+    let graph = compare(&files);
+    assert_eq!(
+        graph.return_flow_stats.return_flow_edges, 4,
+        "serial and parallel must emit both possible returns"
+    );
+    assert_eq!(graph.return_flow_stats.return_input_edges, 1);
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 0);
+}
+
+#[test]
+fn go_multi_return_serial_reference_ignores_calls_without_assignment() {
+    let source = "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x }\nfunc run(i I, x string) string {\n i.M(x)\n if i.M(x) != \"\" { return i.M(x) }\n return x\n}\n";
+    let files = callee_cases::parsed("go", Language::Go, source);
+    let graph = compare(&files);
+    assert_eq!(graph.return_flow_stats, ReturnFlowStats::default());
+    assert_eq!(graph.go_return_sites, Default::default());
+}
+
+#[test]
+fn go_multi_return_serial_reference_keeps_the_supported_tuple() {
+    let source = "package p\ntype I interface { M(string) (string, error) }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) (string, error) { return x, nil }\nfunc (B) M(x string) (string, error) { VALUE }\nfunc pair(x string) (string, error) { return x, nil }\nfunc run(i I, x string) string {\n result, _ := i.M(x)\n return result\n}\n";
+    for (body, forwarded, arity) in [
+        ("return x, nil", 0, 0),
+        ("return pair(x)", 1, 0),
+        ("return x", 0, 1),
+    ] {
+        let files = callee_cases::parsed("go", Language::Go, &source.replace("VALUE", body));
+        let stats = compare(&files).return_flow_stats;
+        assert_eq!(stats.return_flow_edges, 2 - forwarded - arity, "{body}");
+        assert_eq!(stats.return_flow_go_partial, forwarded + arity, "{body}");
+        assert_eq!(
+            stats.return_flow_skipped_forwarded_return, forwarded,
+            "{body}"
+        );
+        assert_eq!(stats.return_flow_skipped_arity_mismatch, arity, "{body}");
+    }
+}
+
+#[test]
+fn go_multi_return_serial_reference_counts_rejected_pools_before_destinations() {
+    let mut source = String::from(
+        "package p
+type I interface { M(int) int }
+",
+    );
+    for n in 0..6 {
+        source.push_str(&format!(
+            "type T{n} struct{{}}
+func (T{n}) M(int) int {{ return 0 }}
+"
+        ));
+    }
+    source.push_str(
+        "type Box struct{ field int }
+func direct() int { return 0 }
+func Run(i I, b *Box) {
+ _ = i.M(1)
+ b.field = i.M(1)
+ _ = i.M(1+)
+ b.field = i.M(1+)
+ _ = direct()
+ b.field = direct()
+ b.field = unresolved()
+}
+",
+    );
+    let graph = compare(&callee_cases::parsed("go", Language::Go, &source));
+    assert_eq!(
+        graph.return_flow_stats.return_flow_skipped_go_target_limit,
+        2
+    );
+    // Parse recovery keeps both i.M(1+) call sites, but the return pool refuses them.
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_multi, 2);
+    // The direct calls still get destination refusals. The unresolved call gets NameOnly.
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_blank_lhs, 1);
+    assert_eq!(
+        graph.return_flow_stats.return_flow_skipped_non_simple_lhs,
+        1
+    );
+    assert_eq!(graph.return_flow_stats.return_flow_skipped_nameonly, 1);
 }
 
 #[test]

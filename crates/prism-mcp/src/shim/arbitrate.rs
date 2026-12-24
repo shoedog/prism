@@ -23,7 +23,7 @@
 //! every new shim start, and lose, another daemon.
 use super::connect::{reach, Hook, PeerUid, Point, Reached, Refusal, Target, Transient};
 use super::key_files::KeyDir;
-use crate::daemon::files::FilesError;
+use crate::daemon::files::{FilesError, HeldFileLock};
 use crate::shared::identity::IdentityKey;
 use crate::shared::paths::DaemonPaths;
 use crate::shared::preamble::Ready;
@@ -250,9 +250,9 @@ impl Arbiter<'_> {
         let dir = KeyDir::open(self.paths)?;
         let start_lock = dir.start_lock()?;
         let mut waited = false;
-        loop {
+        let _start_lock = loop {
             match start_lock.try_lock() {
-                Ok(()) => break,
+                Ok(()) => break HeldFileLock::from_locked(start_lock),
                 Err(TryLockError::WouldBlock) if !self.past_deadline() => {
                     if !waited {
                         waited = true;
@@ -269,7 +269,7 @@ impl Arbiter<'_> {
                     }))
                 }
             }
-        }
+        };
         self.hook(Point::StartLockTaken);
 
         // The start lock is held from here until this function returns (spec §4.1 step 6:

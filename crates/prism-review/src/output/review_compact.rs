@@ -15,7 +15,9 @@
 //! `--format json` keeps using `to_review_output`/`ReviewOutput` from
 //! `review.rs`, untouched.
 
-use crate::output::review::{render_review_block, taint_line_annotations, ReviewBlock};
+use crate::output::review::{
+    finding_with_go_return_notes, render_review_block, taint_line_annotations, ReviewBlock,
+};
 use prism::diff::DiffBlock;
 use prism::slice::{AlgorithmError, DiagramWarning, FileParseQuality, SliceFinding, SliceResult};
 use serde::Serialize;
@@ -204,8 +206,9 @@ pub fn to_compact_review_output(
     let mut retained_findings: Vec<SliceFinding> = result
         .findings
         .iter()
-        .filter(|f| severity_rank(&f.severity) >= min_severity_rank)
-        .cloned()
+        .enumerate()
+        .filter(|(_, f)| severity_rank(&f.severity) >= min_severity_rank)
+        .map(|(index, finding)| finding_with_go_return_notes(result, index, finding))
         .collect();
     if no_diagrams {
         strip_finding_diagrams(&mut retained_findings);

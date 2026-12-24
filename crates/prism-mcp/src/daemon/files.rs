@@ -107,13 +107,29 @@ impl FileId {
     }
 }
 
+/// Explicitly unlocks on drop so a descriptor copied by a child before exec cannot keep the lock.
+pub(crate) struct HeldFileLock(File);
+
+impl HeldFileLock {
+    /// Wrap a file after successfully acquiring its lock.
+    pub(crate) fn from_locked(file: File) -> Self {
+        Self(file)
+    }
+}
+
+impl Drop for HeldFileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The files of the daemon that owns a key. Dropping it releases the owner lock; `release`
 /// first removes the pid file.
 pub(super) struct DaemonFiles {
     paths: DaemonPaths,
     dir: OwnedFd,
-    /// Held, never read: its descriptor holds the owner lock until it closes, after `Drop`.
-    _owner: File,
+    /// Releases the owner lock after `DaemonFiles::drop` disables the markers.
+    _owner: HeldFileLock,
     owner_id: FileId,
     socket_id: Option<FileId>,
     pid_contents: Option<String>,
@@ -133,8 +149,7 @@ fn fence_flag(fence: &Fence) -> MutexGuard<'_, bool> {
 }
 
 impl Drop for DaemonFiles {
-    /// Disable this daemon's markers. The owner lock's descriptor is a field, so it closes (and
-    /// the lock is released) only after this has run.
+    /// Disable this daemon's markers before the owner lock guard drops.
     fn drop(&mut self) {
         *fence_flag(&self.fence) = true;
     }
@@ -166,7 +181,7 @@ impl DaemonFiles {
         Ok(Claim::Owned(Box::new(Self {
             paths,
             dir,
-            _owner: owner,
+            _owner: HeldFileLock::from_locked(owner),
             owner_id,
             socket_id: None,
             pid_contents: None,
@@ -306,8 +321,7 @@ impl DaemonFiles {
             }
         }
         drop(released);
-        // `self` drops here: the markers stay disabled, then the only descriptor of the lock
-        // file closes, which releases the lock.
+        // `self` drops here and releases the owner lock with the markers disabled.
     }
 }
 

@@ -96,11 +96,6 @@ fn go_jump_labels_and_edge_keys() {
     let mut failures = Vec::new();
     for (a, b) in actual.iter().zip(&base) {
         assert_eq!(a["file"], b["file"]);
-        assert_eq!(
-            a["edges"], b["edges"],
-            "label-stripped edge multiset: {}",
-            a["file"]
-        );
         let mut wanted = b.clone();
         for row in changes.iter().filter(|r| r["file"] == a["file"]) {
             let matches = |label: &&mut Value| {
@@ -138,6 +133,12 @@ fn go_jump_labels_and_edge_keys() {
             wanted["stats"] = stats["stats"].clone();
             wanted["availability"] = stats["availability"].clone();
         }
+        let wanted = super::recall_frozen::without_literal_write_targets(wanted);
+        assert_eq!(
+            a["edges"], wanted["edges"],
+            "label-stripped edge multiset: {}",
+            a["file"]
+        );
         if *a != wanted {
             failures.push(a["file"].to_string());
         }

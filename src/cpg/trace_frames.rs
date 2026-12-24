@@ -51,7 +51,7 @@ use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
 };
-use crate::call_graph::{CallSiteOrigin, FunctionId};
+use crate::call_graph::FunctionId;
 
 #[cfg(test)]
 #[path = "trace_frames_rule2_tests.rs"]
@@ -134,35 +134,64 @@ impl FramedState {
 /// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
 /// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
 /// its exact span) that resolves to exactly one Exact callee; the slot is not required.
+#[cfg(test)]
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
-    let site = cpg.binding_site(from, to).ok()?;
-    let caller = view?.ledger_file(cpg.node(from).file())?;
-    let call = caller
-        .tree
-        .root_node()
-        .descendant_for_byte_range(site.start_byte, site.end_byte)?;
-    if call.byte_range() != (site.start_byte..site.end_byte)
-        || !caller.language.is_call_node(call.kind())
-        || call.has_error()
-        || site.origin != CallSiteOrigin::Source
-    {
+    descent_frame(cpg, view, (from, to, label), None)
+}
+
+fn descent_frame(
+    cpg: &CodePropertyGraph,
+    view: Option<&dyn SameLineOrderView>,
+    (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
+    variant: Option<&super::go_returns::GoVariant>,
+) -> Option<Frame> {
+    if label != Some(FlowConfidence::Exact) {
         return None;
     }
-    let resolved = cpg.call_graph.resolve_call_site_binding(site);
-    let callee = super::build::singleton_exact(&resolved)?;
-    (label == Some(FlowConfidence::Exact)).then(|| Frame {
-        caller: site.caller.clone(),
-        site: CrossingSite {
-            start_byte: site.start_byte,
-            end_byte: site.end_byte,
-            slot: None,
-        },
-        callee: callee.target.clone(),
-    })
+    let build = |selected: Option<&super::go_returns::GoVariant>| {
+        let site = cpg.binding_site(from, to).ok()?;
+        let caller = view?.ledger_file(cpg.node(from).file())?;
+        super::go_returns::source_call(caller, site)?;
+        let mut resolved = cpg.call_graph.resolve_call_site_binding(site);
+        if let Some(variant) = selected {
+            resolved
+                .resolved
+                .retain(|entry| entry.target == &variant.kept);
+        }
+        let callee = super::build::singleton_exact(&resolved)?;
+        Some(Frame {
+            caller: site.caller.clone(),
+            site: CrossingSite {
+                start_byte: site.start_byte,
+                end_byte: site.end_byte,
+                slot: None,
+            },
+            callee: callee.target.clone(),
+        })
+    };
+    let Some(variant) = variant else {
+        return build(None);
+    };
+    // The descent gate already refused non-kept targets at restricted sites.
+    let selected = cpg.node_owner(to).is_some_and(|owner| {
+        owner
+            == (
+                variant.kept.file.as_str(),
+                variant.kept.name.as_str(),
+                variant.kept.start_line,
+            )
+    }) && variant.restricts_descent(cpg, from, to);
+    variant
+        .cache
+        .frames
+        .borrow_mut()
+        .entry((from, to, selected))
+        .or_insert_with(|| build(selected.then_some(variant)))
+        .clone()
 }
 
 /// The frame a return `from -> to` leaves: the one call whose result `to` receives, certified by
@@ -175,21 +204,25 @@ pub(super) fn frame_for_return(
     let Verdict::Proved(cert) = prove_return_flow(cpg, view?, from, to) else {
         return None;
     };
-    let function = |(file, name, start_line)| FunctionId {
-        file,
-        name,
-        start_line,
+    Some(frame_from_certificate(&cert))
+}
+
+fn frame_from_certificate(cert: &super::walk_proofs::SiteCert) -> Frame {
+    let function = |(file, name, start_line): &(String, String, usize)| FunctionId {
+        file: file.clone(),
+        name: name.clone(),
+        start_line: *start_line,
         end_line: 0,
     };
-    Some(Frame {
-        caller: function(cert.caller),
+    Frame {
+        caller: function(&cert.caller),
         site: CrossingSite {
             start_byte: cert.site.0,
             end_byte: cert.site.1,
             slot: None,
         },
-        callee: function(cert.target),
-    })
+        callee: function(&cert.target),
+    }
 }
 
 /// The frame rule's table for a return out of the stack `stack` (the returning function is the
@@ -338,8 +371,21 @@ impl WalkRun for FramedRun {
         cpg: &CodePropertyGraph,
         view: Option<&dyn SameLineOrderView>,
         hop: (NodeIndex, NodeIndex),
+        proofs: &mut super::walk_proofs::ProofCache,
+        projecting_go: bool,
     ) -> Option<ReturnStep> {
-        let ret = frame_for_return(cpg, view, hop);
+        let ret = if cpg.go_return_sites.is_result(hop.1) {
+            view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
+                .map(|(cert, _)| frame_from_certificate(cert))
+        } else if projecting_go {
+            proofs
+                .go_return_frames
+                .entry(hop)
+                .or_insert_with(|| frame_for_return(cpg, view, hop))
+                .clone()
+        } else {
+            frame_for_return(cpg, view, hop)
+        };
         let step = return_step(&mut self.stacks, key.1, ret.as_ref());
         self.vetoes.record(hop, step);
         Some(step)
@@ -396,7 +442,12 @@ impl WalkState for FramedState {
             // mismatch before here and only a cross-function return reaches the rule's gate.
             (true, Relation::ReturnFlow) => hop.ret.unwrap_or(Stacks::UNKNOWN),
             (true, _) => {
-                let frame = frame_for_descent(hop.cpg, hop.view, (hop.from, hop.to, hop.label));
+                let frame = descent_frame(
+                    hop.cpg,
+                    hop.view,
+                    (hop.from, hop.to, hop.label),
+                    hop.go_variant,
+                );
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
                     Some(frame) => run.stacks.push(self.stack, frame),
@@ -465,7 +516,7 @@ impl WalkState for FramedState {
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
-        if CodePropertyGraph::walk_proof_frame_diagnostics() {
+        if vetoes.go_variant.is_none() && CodePropertyGraph::walk_proof_frame_diagnostics() {
             // Count frame losses when the root falls back and the frame rule cut a return.
             let frame_lost = if fallback
                 && run.buffers.values().any(|buffer| {
@@ -496,6 +547,9 @@ impl WalkState for FramedState {
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping
             // the return vetoes every arrival of this walk agreed on.
+            run.vetoes.go_variant = vetoes.go_variant.take();
+            run.vetoes.track_go_entries = vetoes.track_go_entries;
+            run.vetoes.go_entries = std::mem::take(&mut vetoes.go_entries);
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
             vetoes.framed = cpg.value_feeds.then(|| Box::new(run));

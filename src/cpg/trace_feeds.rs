@@ -32,15 +32,15 @@ use super::trace_walk::{ExcludedHops, NodeState, Walk, WalkState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, Relation, TaintCrossingPolicy, Trace};
 
-/// What the second stage of the walks published. Every other field of the [`Trace`] keeps the
-/// entries of the first walk as they are; only `frontier_by_root` and `data_flow_hops` also hold
-/// what the new nodes need.
+/// The routes added by wrapped assignments and Go interface returns. The first walk's
+/// parents stay in the trace. Added nodes have their own full witness routes.
 #[derive(Debug, Clone, Default)]
 pub struct AddedReach {
-    /// `(root, node)`: reached by a route with a cross-line hop of a wrapped assignment only. The
+    /// `(root, node)`: reached only by a wrapped assignment or a Go interface return. The
     /// value is the place of the route's last hop in `hops`.
     nodes: BTreeMap<(NodeIndex, NodeIndex), usize>,
     hops: Vec<AddedHop>,
+    go_returns: BTreeMap<(NodeIndex, NodeIndex), (NodeIndex, NodeIndex)>,
     /// Refused hops of the second stage whose target the root does not reach and the first walk
     /// has no refusal for.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -59,19 +59,49 @@ struct AddedHop {
 }
 
 impl AddedReach {
-    /// Whether `root` reaches `node` in the second stage only.
+    /// Whether `root` reaches `node` only in an additive stage.
     pub fn contains(&self, root: NodeIndex, node: NodeIndex) -> bool {
         self.nodes.contains_key(&(root, node))
     }
 
-    /// The `(root, node)` pairs only the second stage reaches.
+    /// The `(root, node)` pairs the additive stages reach.
     pub fn nodes(&self) -> impl Iterator<Item = (NodeIndex, NodeIndex)> + '_ {
         self.nodes.keys().copied()
+    }
+
+    pub(crate) fn go_return(
+        &self,
+        root: NodeIndex,
+        node: NodeIndex,
+    ) -> Option<(NodeIndex, NodeIndex)> {
+        self.go_returns.get(&(root, node)).copied()
     }
 
     /// Every hop of the kept routes.
     pub(super) fn hops(&self) -> impl Iterator<Item = WitnessHop> + '_ {
         self.hops.iter().map(|hop| hop.hop)
+    }
+
+    /// Share identical witness prefixes without merging different arrivals at a node.
+    pub(super) fn keep_path(
+        &mut self,
+        reached: (NodeIndex, NodeIndex),
+        path: &[WitnessHop],
+        go_return: (NodeIndex, NodeIndex),
+        prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
+    ) {
+        let mut before = None;
+        for &hop in path {
+            let index = *prefixes.entry((before, hop)).or_insert_with(|| {
+                self.hops.push(AddedHop { hop, before });
+                self.hops.len() - 1
+            });
+            before = Some(index);
+        }
+        if let Some(last) = before {
+            self.nodes.insert(reached, last);
+            self.go_returns.insert(reached, go_return);
+        }
     }
 
     /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop
@@ -105,7 +135,7 @@ impl AddedReach {
 
 impl Trace {
     /// The witness of `node` under `root`, last hop first: the parents of the first walk or, for a
-    /// node only the second stage reaches, the route that stage took. It ends at the root, or at
+    /// node only an additive stage reaches, the route that stage took. It ends at the root, or at
     /// the first missing or repeated parent.
     pub(crate) fn witness_hops(&self, root: NodeIndex, node: NodeIndex) -> Vec<WitnessHop> {
         let mut out = Vec::new();
@@ -145,7 +175,7 @@ impl FeedStage {
     }
 }
 
-type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool);
+pub(super) type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool);
 
 impl CodePropertyGraph {
     /// The hops of the second stage out of `node`: the cross-line ones, and the ordinary ones
@@ -205,6 +235,9 @@ impl CodePropertyGraph {
         };
         // The new entries go to a trace of their own. The node-keyed state reads its parents there.
         let mut stage = Trace::default();
+        let mut stage_vetoes = ReturnVetoes::default();
+        stage_vetoes.go_variant = vetoes.go_variant.clone();
+        stage_vetoes.track_go_entries = vetoes.track_go_entries;
         let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
@@ -222,7 +255,7 @@ impl CodePropertyGraph {
                     return_flow_mode,
                     policy,
                     ledger,
-                    &mut ReturnVetoes::default(),
+                    &mut stage_vetoes,
                     $walk,
                 )
             };
@@ -309,6 +342,7 @@ impl CodePropertyGraph {
             .added
             .ordering_warnings
             .extend(stage.ordering_warnings);
+        vetoes.go_entries.append(&mut stage_vetoes.go_entries);
     }
 
     /// The one line of the targets `root` feeds, if a CFG statement stands there.

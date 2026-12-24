@@ -5,6 +5,185 @@ use common::dfg_roundtrip::{cpg_bytes, lookup_indexes};
 use common::*;
 use prism::cpg_cache::{compute_file_hashes, load_cache, save_cache, CacheResult};
 
+#[test]
+fn go_multi_return_cache_five_six_five() {
+    // run returns the selected method's input. sixth.go alone adds or removes a possible owner.
+    let caller = "package p\ntype I interface { M(string) string }\nfunc run(i I, in string) string {\n  out := i.M(in)\n  return out\n}\n";
+    let methods = (0..5).fold(String::from("package p\n"), |mut source, i| {
+        use std::fmt::Write;
+        writeln!(
+            source,
+            "type A{i} struct{{}}\nfunc (A{i}) M(in string) string {{ return in }}"
+        )
+        .unwrap();
+        source
+    });
+    let extra = "package p\ntype Extra struct{}\nfunc (Extra) M(in string) string { return in }\n";
+    let parse = |path, src| ParsedFile::parse(path, src, Language::Go).unwrap();
+    let mut files = BTreeMap::from([
+        ("caller.go".to_owned(), parse("caller.go", caller)),
+        ("methods.go".to_owned(), parse("methods.go", &methods)),
+    ]);
+    let cache = TempDir::new().unwrap();
+    for (round, (sixth, expected)) in [("package p\n", 5), (extra, 0), ("package p\n", 5)]
+        .into_iter()
+        .enumerate()
+    {
+        files.insert("sixth.go".to_owned(), parse("sixth.go", sixth));
+        let hashes = compute_file_hashes(
+            &files
+                .iter()
+                .map(|(p, f)| (p.clone(), f.source.clone()))
+                .collect(),
+        );
+        let cold = CodePropertyGraph::build(&files);
+        let cached = match load_cache(&hashes, false, cache.path()) {
+            CacheResult::Miss if round == 0 => None,
+            CacheResult::PartialHit {
+                cached_call_graph,
+                cached_dfg,
+                changed_files,
+            } if round > 0 => {
+                assert_eq!(changed_files, BTreeSet::from(["sixth.go".to_owned()]));
+                Some(CodePropertyGraph::build_incremental(
+                    cached_call_graph,
+                    cached_dfg,
+                    &changed_files,
+                    &files,
+                    None,
+                ))
+            }
+            _ => panic!("expected only the first read to miss, then real partial hits"),
+        };
+        let assert_returns = |g: &CodePropertyGraph| {
+            assert_eq!(
+                g.return_flow_stats.return_flow_edges, expected,
+                "wrong cap transition return-edge count"
+            );
+            let stats = serde_json::to_value(&g.return_flow_stats).unwrap();
+            assert_eq!(
+                stats["return_flow_skipped_go_target_limit"],
+                usize::from(expected == 0)
+            );
+            let seed = g.nodes_at("methods.go", 3).into_iter().find(|&node| matches!(g.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Use, path, .. } if path.base == "in")).unwrap();
+            let result = g.nodes_at("caller.go", 4).into_iter().find(|&node| matches!(g.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Def, path, .. } if path.base == "out")).unwrap();
+            let view = prism::reasoning::order::AstOrderView::new(g, &files);
+            let mode = prism::cpg::ReturnFlowMode::On;
+            let primary = g.taint_trace_nodes_with_mode(&[seed], Some(&view), mode);
+            let bypass = g.taint_trace_nodes_excluding_with_mode(
+                &[seed],
+                Some(&view),
+                &BTreeSet::new(),
+                mode,
+            );
+            for trace in [primary, bypass] {
+                assert_eq!(
+                    trace.frontier_by_root[&seed].contains(&result),
+                    expected != 0
+                );
+                assert_eq!(!trace.go_return_hops.is_empty(), expected != 0);
+            }
+        };
+        assert_returns(&cold);
+        if let Some(incremental) = &cached {
+            assert_returns(incremental);
+            assert_eq!(incremental.return_flow_stats, cold.return_flow_stats);
+        }
+        let saved = cached.as_ref().unwrap_or(&cold);
+        save_cache(saved, &hashes, false, cache.path()).unwrap();
+        let CacheResult::Hit(full) = load_cache(&hashes, false, cache.path()) else {
+            panic!("expected full cache hit")
+        };
+        assert_returns(&full);
+        assert!(
+            cpg_bytes(&full) == cpg_bytes(saved),
+            "full cache payload changed"
+        );
+    }
+}
+
+#[test]
+fn go_multi_return_cache_parallel_call_positions() {
+    let caller = "package p\ntype I interface { M() string; N() string }\nfunc run(i I) string {\n  first, second := i.M(), i.N()\n  return first + second\n}\n";
+    let methods = "package p\ntype A struct{}\ntype B struct{}\nfunc (A) M() string {\n v := \"first\"\n return v\n}\nfunc (B) M() string {\n v := \"alternate\"\n return v\n}\nfunc (A) N() string {\n v := \"second\"\n return v\n}\nfunc (B) N() string {\n v := \"other\"\n return v\n}\n";
+    let parse = |path, src| ParsedFile::parse(path, src, Language::Go).unwrap();
+    let mut files = BTreeMap::from([
+        ("caller.go".to_owned(), parse("caller.go", caller)),
+        ("methods.go".to_owned(), parse("methods.go", methods)),
+    ]);
+    let hashes = |files: &BTreeMap<String, ParsedFile>| {
+        compute_file_hashes(
+            &files
+                .iter()
+                .map(|(p, f)| (p.clone(), f.source.clone()))
+                .collect(),
+        )
+    };
+    let cache = TempDir::new().unwrap();
+    let before = hashes(&files);
+    assert!(matches!(
+        load_cache(&before, false, cache.path()),
+        CacheResult::Miss
+    ));
+    let cold = CodePropertyGraph::build(&files);
+    save_cache(&cold, &before, false, cache.path()).unwrap();
+    let CacheResult::Hit(full) = load_cache(&before, false, cache.path()) else {
+        panic!("expected full cache hit");
+    };
+    let shifted = methods.replace("type A", "\ntype A");
+    files.insert("methods.go".to_owned(), parse("methods.go", &shifted));
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes(&files), false, cache.path())
+    else {
+        panic!("expected partial cache hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from(["methods.go".to_owned()]));
+    let partial = CodePropertyGraph::build_incremental(
+        cached_call_graph,
+        cached_dfg,
+        &changed_files,
+        &files,
+        None,
+    );
+    for (kind, graph, source) in [
+        ("cold", cold, methods),
+        ("full", full, methods),
+        ("partial", partial, shifted.as_str()),
+    ] {
+        assert_eq!(
+            graph.return_flow_stats.return_flow_edges, 4,
+            "{kind}: return edge count"
+        );
+        let mut syntax = files.clone();
+        syntax.insert("methods.go".to_owned(), parse("methods.go", source));
+        let view = prism::reasoning::order::AstOrderView::new(&graph, &syntax);
+        let results = ["first", "second"].map(|name| graph.nodes_at("caller.go", 4).into_iter().find(|&node| matches!(graph.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Def, path, .. } if path.base == name)).unwrap());
+        for (i, line) in [6, 10, 14, 18].into_iter().enumerate() {
+            let line = line + usize::from(kind == "partial");
+            let seed = graph
+                .nodes_at("methods.go", line)
+                .into_iter()
+                .find(|&node| matches!(graph.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Use, path, .. } if path.base == "v"))
+                .unwrap();
+            let trace = graph.taint_trace_nodes_with_mode(
+                &[seed],
+                Some(&view),
+                prism::cpg::ReturnFlowMode::On,
+            );
+            assert_eq!(
+                trace.go_return_hops.contains_key(&(seed, results[i / 2])),
+                true,
+                "{kind}: no return from method on line {line}"
+            );
+            assert!(!trace.frontier_by_root[&seed].contains(&results[1 - i / 2]));
+            assert!(trace.warnings.is_empty(), "{kind}: {:?}", trace.warnings);
+        }
+    }
+}
+
 fn transitions(mut files: BTreeMap<String, ParsedFile>) {
     assert!(files.len() > 1);
     let paths: Vec<_> = files.keys().cloned().collect();

@@ -106,3 +106,39 @@ pub(super) fn recall_only_uses(dfg: &prism::data_flow::DataFlowGraph) -> Vec<Var
         })
         .collect()
 }
+
+/// #1187 removes three write-only target pairs from these historical receipts.
+pub(super) fn without_literal_write_targets(mut receipt: Value) -> Value {
+    let (defs, use_line, use_byte): (&[u64], u64, u64) = match receipt["file"].as_str() {
+        Some("09_closure_writer_before.go") => (&[8], 6, 75),
+        Some("nested_callable.go") => (&[2, 12], 7, 121),
+        _ => return receipt,
+    };
+    for field in ["edges", "labels"] {
+        let rows = receipt[field].as_array_mut().unwrap();
+        let before = rows.len();
+        rows.retain(|row| {
+            !(row[0]["function"] == "f"
+                && row[0]["path"] == json!({"base": "x", "fields": []})
+                && row[0]["line"]
+                    .as_u64()
+                    .is_some_and(|line| defs.contains(&line))
+                && row[1]["line"] == use_line
+                && row[1]["start_byte"] == use_byte)
+        });
+        assert_eq!(
+            before - rows.len(),
+            defs.len(),
+            "missing historical {field}"
+        );
+    }
+    let count = defs.len() as u64;
+    let stats = &mut receipt["stats"];
+    let incomplete = &mut stats["dfg_label_nameonly_cfg_incomplete"];
+    *incomplete = json!(incomplete.as_u64().unwrap() - count);
+    for field in ["stats", "availability"] {
+        let pruned = &mut receipt[field]["dfg_pruned_write_only"];
+        *pruned = json!(pruned.as_u64().unwrap() + count);
+    }
+    receipt
+}

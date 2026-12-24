@@ -24,6 +24,9 @@ use crate::call_graph::FunctionId;
 use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 
+#[path = "trace_go_return_tests.rs"]
+mod go_returns;
+
 const REAL: &str = "PRISM_TAINT_WALK_PROOFS_REAL";
 pub(super) const FRAMED: &str = "return_flow";
 const RF: super::Relation = super::Relation::ReturnFlow;

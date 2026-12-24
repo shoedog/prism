@@ -30,7 +30,7 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
-pub(super) use return_flow::prove_return_flow;
+pub(super) use return_flow::{prove_return_flow, return_flow_certificate};
 pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;
@@ -175,15 +175,39 @@ impl ProofKey {
     }
 }
 
+type GoReturnCertificate = Result<(SiteCert, Option<String>), &'static str>;
+
 /// Verdicts of one walk entry, shared by every root it walks.
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
+    go_returns: BTreeMap<(NodeIndex, NodeIndex), GoReturnCertificate>,
+    // These projection decisions depend on the graph and view, independent of the root.
+    pub(super) go_projection: Option<std::rc::Rc<super::go_returns::ProjectionCache>>,
+    pub(super) go_neighbors:
+        BTreeMap<(NodeIndex, Option<bool>), Vec<super::trace_feeds::NeighborHop>>,
+    pub(super) go_return_frames:
+        BTreeMap<(NodeIndex, NodeIndex), Option<super::trace_frames::Frame>>,
+    pub(super) go_ascent: BTreeMap<(NodeIndex, NodeIndex), Result<(), LossReason>>,
     verdicts: BTreeMap<ProofKey, Verdict>,
     /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
     versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
 }
 
 impl ProofCache {
+    pub(super) fn go_return_certificate(
+        &mut self,
+        cpg: &CodePropertyGraph,
+        view: &dyn SameLineOrderView,
+        from: NodeIndex,
+        to: NodeIndex,
+    ) -> Result<&(SiteCert, Option<String>), &'static str> {
+        self.go_returns
+            .entry((from, to))
+            .or_insert_with(|| return_flow_certificate(cpg, view, from, to))
+            .as_ref()
+            .map_err(|reason| *reason)
+    }
+
     #[cfg(test)]
     pub(super) fn contains(&self, key: &ProofKey) -> bool {
         self.verdicts.contains_key(key)

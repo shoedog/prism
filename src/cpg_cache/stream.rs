@@ -21,6 +21,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
+type LockHook = Box<dyn FnOnce(&File)>;
+
+#[cfg(test)]
 thread_local! {
     /// Test seam: run once on this thread, just before a publish renames its temp file.
     pub(super) static BEFORE_RENAME: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
@@ -28,6 +31,10 @@ thread_local! {
 
     /// Test seam: the result the next save's lock attempt reports instead of asking the file.
     pub(super) static LOCK_RESULT: std::cell::RefCell<Option<fs::TryLockError>> =
+        const { std::cell::RefCell::new(None) };
+
+    /// Test seam: run once while this thread holds the save or cleanup lock.
+    pub(super) static AFTER_LOCK: std::cell::RefCell<Option<LockHook>> =
         const { std::cell::RefCell::new(None) };
 
     /// Test seam: how many reads on this thread went through a mapping, and how many through a
@@ -43,6 +50,27 @@ fn try_lock_file(file: &File) -> Result<(), fs::TryLockError> {
         return Err(injected);
     }
     file.try_lock()
+}
+
+/// Holds an acquired directory lock. Explicit unlock releases it even if a child process
+/// still holds a copy of the descriptor before exec.
+struct DirectoryLock(File);
+
+impl DirectoryLock {
+    fn from_locked(file: File) -> Self {
+        let lock = Self(file);
+        #[cfg(test)]
+        if let Some(hook) = AFTER_LOCK.with(|slot| slot.borrow_mut().take()) {
+            hook(&lock.0);
+        }
+        lock
+    }
+}
+
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// Buffer between the codec and the file.
@@ -101,6 +129,7 @@ pub(super) struct SerializedCpgRef<'a> {
     pub(super) call_graph: &'a CallGraph,
     pub(super) dfg: &'a DataFlowGraph,
     pub(super) return_flow_stats: &'a ReturnFlowStats,
+    pub(super) go_return_sites: &'a crate::cpg::go_returns::GoReturnSites,
     pub(super) dfg_label_stats: &'a DfgLabelStats,
 }
 
@@ -252,13 +281,13 @@ pub(super) fn publish_file(
     after_publish: impl FnOnce(u64),
 ) -> io::Result<Option<u64>> {
     let lock = open_lock_file(cache_dir)?;
-    match try_lock_file(&lock) {
-        Ok(()) => {}
-        Err(fs::TryLockError::Error(e)) if lock_is_unsupported(&e) => {}
+    let _lock = match try_lock_file(&lock) {
+        Ok(()) => Some(DirectoryLock::from_locked(lock)),
+        Err(fs::TryLockError::Error(e)) if lock_is_unsupported(&e) => None,
         // Taken by another process, or a failure that says nothing about whether the
         // directory is in use: either way the temp file is not ours to touch.
         Err(_) => return Ok(None),
-    }
+    };
     let tmp_path = cache_dir.join(TEMP_NAME);
     let file = File::create(&tmp_path)?;
     let result = write_new_file(&file, encode).and_then(|written| {
@@ -276,7 +305,6 @@ pub(super) fn publish_file(
         let _ = fs::remove_file(&tmp_path);
     }
     drop(file);
-    drop(lock);
     result.map(Some)
 }
 
@@ -293,6 +321,7 @@ pub(super) fn clean_after_load(cache_dir: &Path) {
         return;
     };
     if lock.try_lock().is_ok() {
+        let _lock = DirectoryLock::from_locked(lock);
         let _ = fs::remove_file(cache_dir.join(TEMP_NAME));
         remove_stale_legacy_files(cache_dir, SystemTime::now());
     }

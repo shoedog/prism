@@ -7,12 +7,14 @@
 use super::arbitrate::{Exit, Started, Starter};
 use super::key_files::KeyDir;
 use crate::concise_shape::ConciseShapeMode;
+use crate::daemon::files::HeldFileLock;
 use crate::output::StructuredContentMode;
 use crate::settings::{ClientSettings, ConnectionSettings};
 use crate::shared::identity::IdentityKey;
 use crate::shared::paths::DaemonPaths;
 use crate::shared::preamble::{BuildState, Hello, Ready, Reply};
 use crate::shared::runtime_dir::{current_uid, validate_runtime_dir};
+use std::cell::RefCell;
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -147,7 +149,7 @@ pub(super) fn always(answer: Answer) -> Script {
 /// takes it, on a descriptor of its own) and answers on the key's socket by its script. Dropping
 /// it stops it and releases the lock; it leaves its socket file, as a daemon that died does.
 pub(super) struct FakeDaemon {
-    owner: Option<File>,
+    owner: Option<HeldFileLock>,
     stop: Arc<AtomicBool>,
     socket: PathBuf,
     thread: Option<JoinHandle<()>>,
@@ -157,11 +159,11 @@ impl FakeDaemon {
     /// Take the owner lock of `paths` and serve: `None`, touching nothing, when another holds it.
     pub(super) fn claim(paths: &DaemonPaths, pid: u32, script: Script) -> Option<Self> {
         let owner = open_lock(paths.owner_lock());
-        match owner.try_lock() {
-            Ok(()) => {}
+        let owner = match owner.try_lock() {
+            Ok(()) => HeldFileLock::from_locked(owner),
             Err(TryLockError::WouldBlock) => return None,
             Err(TryLockError::Error(error)) => panic!("lock: {error}"),
-        }
+        };
         let _ = std::fs::remove_file(paths.socket());
         let mut daemon = Self::listen(paths, pid, script);
         daemon.owner = Some(owner);
@@ -376,6 +378,34 @@ pub(super) fn open_lock(path: &std::path::Path) -> File {
             Err(error) => panic!("open {}: {error}", path.display()),
         }
     }
+}
+
+thread_local! {
+    static LOCK_COPIES: RefCell<Option<Vec<File>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn retain_lock_copy(file: &File) {
+    LOCK_COPIES.with_borrow_mut(|slot| {
+        if let Some(copies) = slot {
+            copies.push(file.try_clone().expect("duplicate the lock descriptor"));
+        }
+    });
+}
+
+/// Keep the shim's lock descriptors alive as a child could between fork and exec.
+pub(super) fn with_lock_copies<T>(run: impl FnOnce() -> T) -> (T, Vec<File>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LOCK_COPIES.take();
+        }
+    }
+
+    LOCK_COPIES.set(Some(Vec::new()));
+    let _reset = Reset;
+    let result = run();
+    let copies = LOCK_COPIES.take().expect("lock capture was active");
+    (result, copies)
 }
 
 /// A gate a thread waits at until the test opens it.
