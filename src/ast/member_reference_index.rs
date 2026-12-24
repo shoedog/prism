@@ -20,6 +20,21 @@ struct Index<'a> {
     root: Node<'a>,
 }
 
+fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    use crate::languages::go::literal_assignment;
+
+    if parsed.language == Language::Go {
+        // `x[i].f` normalizes to `x[]`. Index the receiver so that the element
+        // def can reach the store without treating the written selector as a read.
+        return match node.kind() {
+            "selector_expression" => literal_assignment::target(node).is_none(),
+            "index_expression" => literal_assignment::is_indexed_selector_store_operand(node),
+            _ => false,
+        };
+    }
+    ParsedFile::is_field_access_node(node.kind())
+}
+
 impl<'a> Index<'a> {
     fn build(parsed: &'a ParsedFile) -> Self {
         let mut index = Self {
@@ -33,12 +48,7 @@ impl<'a> Index<'a> {
             let node = cursor.node();
             let preorder = next;
             next += 1;
-            // The DFG can turn a reference candidate into a line-anchored Use even
-            // when the span collector excluded it. Still visit the store's receiver.
-            let slot = if ParsedFile::is_field_access_node(node.kind())
-                && !(parsed.language == Language::Go
-                    && crate::languages::go::literal_assignment::target(node).is_some())
-            {
+            let slot = if is_member_reference(parsed, node) {
                 #[cfg(test)]
                 count_normalization();
                 let path = parsed

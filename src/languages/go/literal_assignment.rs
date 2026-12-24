@@ -73,13 +73,7 @@ fn list(node: Node<'_>) -> Vec<Node<'_>> {
 /// The statement and slot an LHS node writes. Parentheses around the destination
 /// are transparent. Descending into an index or selector would discover reads.
 pub(crate) fn target(node: Node<'_>) -> Option<(Assignment<'_>, usize)> {
-    let mut written = node;
-    while let Some(parent) = written
-        .parent()
-        .filter(|p| p.kind() == "parenthesized_expression")
-    {
-        written = parent;
-    }
+    let written = with_parentheses(node);
     let parent = written.parent()?;
     let statement = if parent.kind() == "expression_list" {
         parent.parent()?
@@ -92,6 +86,29 @@ pub(crate) fn target(node: Node<'_>) -> Option<(Assignment<'_>, usize)> {
         .iter()
         .position(|target| *target == written)?;
     Some((assignment, slot))
+}
+
+/// The indexed receiver of a selector store is a read of the element.
+pub(crate) fn is_indexed_selector_store_operand(node: Node<'_>) -> bool {
+    if node.kind() != "index_expression" {
+        return false;
+    }
+    let operand = with_parentheses(node);
+    operand.parent().is_some_and(|selector| {
+        selector.kind() == "selector_expression"
+            && selector.child_by_field_name("operand") == Some(operand)
+            && target(selector).is_some()
+    })
+}
+
+fn with_parentheses(mut node: Node<'_>) -> Node<'_> {
+    while let Some(parent) = node
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        node = parent;
+    }
+    node
 }
 
 /// Specs captured through a var_declaration query, including grouped declarations.

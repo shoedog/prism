@@ -150,9 +150,12 @@ member-reference index also skips selector targets so the DFG cannot recreate th
 anchors. For a bare destination, Rule U ignores selector labels of the same spelling when
 proving that the line only writes the variable. A real read on the same line and a compound
 assignment still read the field. Indexed stores keep their base and index reads, and selector
-stores keep their receiver and any call it evaluates. The same value collector skips a Python
-named-expression target where the Python read-role check identifies a pure write, and `let`
-patterns inside Rust closures for bare, tuple, `mut`, `ref` and struct bindings.
+stores keep their receiver and any call it evaluates. For `x[i].f = v`, the value collector and
+member-reference index both record `x[i]` as the `x[]` read. The value collector also skips a
+Python named-expression target where the Python read-role check identifies a pure write, and
+`let` patterns inside Rust closures for bare, tuple, `mut`, `ref` and struct bindings. Rust Rule U
+also covers an initialized identifier `let` in a closure when the line has no read of that name
+and the existing attribute and macro guards admit the proof.
 
 The CPG retains distinct byte-bearing Go literal reads on a shared line. The same-line
 forward shortcuts use the assignment's syntax. When the RHS contains several expressions,

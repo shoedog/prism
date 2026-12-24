@@ -79,6 +79,7 @@ mod receiver_bindings;
 mod receiver_typing;
 mod references;
 mod rvalue_identifiers;
+pub(crate) use rvalue_identifiers::rust_closure_let_binding;
 mod rvalues;
 mod value_bindings;
 mod wrapped_value;

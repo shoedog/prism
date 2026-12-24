@@ -583,3 +583,117 @@ fn go_literal_selector_store_keeps_call_operands() {
         "selector store lost the call p.f(x)"
     );
 }
+
+fn check_selector_operand_edges(setup: &str, store: &str, written: &str, reads: &[&str]) {
+    use prism::navigation::queries::dfg_edge_dump;
+
+    let fixture = |entry: &str, exit: &str| {
+        let source = format!(
+            "package m\ntype E struct {{ a *E; f int }}\nfunc g() *E {{ return nil }}\nfunc host(x []*E, i int, m map[int]*E, k int) {{\ny := g()\n{entry}\n{setup}\n{store}\n{exit}\n}}\n"
+        );
+        let line = source[..source.find(store).unwrap()].lines().count() + 1;
+        let cpg = build("m.go", &source, Language::Go);
+        let edges = dfg_edge_dump(&cpg)
+            .into_iter()
+            .filter(|e| e.from.access == "def" && e.to.access == "use" && e.to.line == line)
+            .map(|e| (e.from.line, e.from.path.to_string(), e.to.path.to_string()))
+            .collect::<Vec<_>>();
+        let calls_g = cpg
+            .call_graph
+            .calls
+            .values()
+            .flatten()
+            .any(|site| site.line == line && site.callee_name == "g");
+        (edges, calls_g)
+    };
+    let (mut plain, plain_calls_g) = fixture("{", "}");
+    if !reads.contains(&written) {
+        plain.retain(|(_, _, to)| to != written);
+    }
+    for read in reads {
+        assert!(
+            plain.iter().any(|(_, _, to)| to == read),
+            "{store}: plain edges {plain:?} lack {read}"
+        );
+    }
+    let (literal, literal_calls_g) = fixture("func() {", "}()");
+    assert_eq!(
+        literal, plain,
+        "{store}: incoming DataFlow edges (literal vs plain)"
+    );
+    if store == "g().f = 1" {
+        assert!(
+            plain_calls_g && literal_calls_g,
+            "{store}: lost the receiver call"
+        );
+    }
+}
+
+#[test]
+fn selector_operand_constant_index() {
+    check_selector_operand_edges("x[0] = y", "x[0].f = 1", "x[]", &["x[]"]);
+}
+
+#[test]
+fn selector_operand_nested_field() {
+    check_selector_operand_edges("x := g()\nx.a = y", "x.a.f = 1", "x.a.f", &["x", "x.a"]);
+}
+
+#[test]
+fn selector_operand_indexed_chain() {
+    check_selector_operand_edges("x[i] = y", "x[i].a.f = 1", "x[]", &["x[]", "i"]);
+}
+
+#[test]
+fn selector_operand_dereference() {
+    check_selector_operand_edges("p := g()", "(*p).f = 1", "p.f", &["p"]);
+}
+
+#[test]
+fn selector_operand_map_index() {
+    check_selector_operand_edges("m[k] = y", "m[k].f = 1", "m[]", &["m[]", "k"]);
+}
+
+#[test]
+fn selector_operand_call() {
+    check_selector_operand_edges("g().f = 0", "g().f = 1", "g().f", &[]);
+}
+
+#[test]
+fn rust_callback_mut_binding_dataflow() {
+    use prism::navigation::queries::dfg_edge_dump;
+
+    let edges = |entry: &str, exit: &str, same_line: &str| {
+        let source = format!("fn with(f: impl FnOnce()) {{ f(); }}\nfn host() {{\n{entry}\nlet mut n = 0;{same_line}\nn += 1;\nlet _ = n;\n{exit}\n}}\nfn take(arg: i32) {{ let _ = arg; }}\n");
+        dfg_edge_dump(&build("lib.rs", &source, Language::Rust))
+    };
+    for (owner, entry, exit) in [
+        ("plain function", "{", "}"),
+        ("closure", "with(|| {", "});"),
+    ] {
+        let local: Vec<_> = edges(entry, exit, "")
+            .into_iter()
+            .filter(|e| e.from.path.base == "n" && e.to.path.base == "n")
+            .map(|e| (e.from.line, e.to.line))
+            .collect();
+        assert!(
+            !local.contains(&(5, 4)),
+            "{owner} has a 5 -> 4 DataFlow edge into `let mut n`: {local:?}"
+        );
+        assert!(
+            local.contains(&(4, 5)) && local.contains(&(5, 6)),
+            "{owner} lost real reads: {local:?}"
+        );
+        assert!(
+            edges(entry, exit, " take(n);").iter().any(|e| {
+                e.from.line == 4
+                    && e.from.path.base == "n"
+                    && e.from.access == "use"
+                    && e.to.line == 9
+                    && e.to.path.base == "arg"
+                    && e.to.access == "def"
+            }),
+            "{owner} lost the same-line read passed to take"
+        );
+    }
+}

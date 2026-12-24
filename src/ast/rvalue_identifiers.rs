@@ -214,6 +214,16 @@ impl ParsedFile {
             }
             return;
         }
+        if self.language == Language::Go
+            && crate::languages::go::literal_assignment::is_indexed_selector_store_operand(node)
+        {
+            out.push(PathSpan {
+                path: AccessPath::from_expr(self.node_text(&node)),
+                line: node.start_position().row + 1,
+                start_byte: node.start_byte(),
+                end_byte: node.end_byte(),
+            });
+        }
         if (node
             .parent()
             .is_some_and(|p| p.kind() == "named_expression")
@@ -660,7 +670,7 @@ impl ParsedFile {
 
 // In a closure body the enclosing call's argument scan can visit both the let
 // pattern and its initializer. Follow binding patterns back to the let's pattern slot.
-fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
+pub(crate) fn rust_closure_let_binding(mut node: Node<'_>) -> bool {
     if !matches!(
         node.kind(),
         "identifier" | "field_identifier" | "type_identifier"

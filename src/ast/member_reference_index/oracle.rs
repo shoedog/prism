@@ -38,11 +38,7 @@ impl ParsedFile {
     ) {
         let line = node.start_position().row + 1;
 
-        // Check field/member access expressions (all languages)
-        if Self::is_field_access_node(node.kind())
-            && !(self.language == Language::Go
-                && crate::languages::go::literal_assignment::target(node).is_some())
-        {
+        if super::is_member_reference(self, node) {
             super::count_normalization();
             let node_path = self
                 .bounded_member_path(node)

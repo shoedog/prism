@@ -461,12 +461,26 @@ impl<'a> LexicalFacts<'a> {
             let ignore_labels = go_name
                 && occurrences.iter().any(selector_label)
                 && occurrences.iter().any(literal_target);
+            let rust_name = self.parsed.language == Language::Rust && path.is_simple();
             proof.write_only = self
                 .real_reads
                 .get(&key)
                 .is_none_or(|r| r.iter().all(own_target))
                 && occurrences.iter().all(|node| {
                     if go_name && (literal_target(node) || (ignore_labels && selector_label(node)))
+                    {
+                        return true;
+                    }
+                    // The fallback reference search sees closure binding tokens.
+                    // Prove simple lets here without enabling nested dominance.
+                    if rust_name
+                        && node.kind() == "identifier"
+                        && super::rust_prune::classify_write(
+                            *node,
+                            (node.start_byte(), node.end_byte()),
+                        )
+                        .is_some_and(|(statement, _)| statement.kind() == "let_declaration")
+                        && crate::ast::rust_closure_let_binding(*node)
                     {
                         return true;
                     }
