@@ -4,12 +4,40 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod array_lengths;
 mod compute;
 #[cfg(test)]
 mod reference;
 mod supply;
 #[cfg(test)]
 mod tests;
+
+impl CallGraph {
+    fn go_satisfier_requirements<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        caller_file: &str,
+        include_promoted: bool,
+    ) -> (
+        go::owner_partition::GoPartitionSelection<BTreeMap<String, String>>,
+        BTreeMap<&'a str, BTreeSet<&'a str>>,
+    ) {
+        let mut files = BTreeMap::<_, BTreeSet<_>>::new();
+        let selection = go::owner_partition_s4::select_interface_signatures_recording_files(
+            owner,
+            caller_file,
+            self.go_owner_reference_mode(owner, caller_file),
+            &self.go_interface_declarations,
+            &self.go_file_profiles,
+            |method, file| {
+                if include_promoted {
+                    files.entry(method).or_default().insert(file);
+                }
+            },
+        );
+        (selection, files)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {

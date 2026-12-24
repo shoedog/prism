@@ -1488,7 +1488,8 @@ impl CallGraph {
                 ResolutionTelemetry::with_go_owner_partition(evidence, 1),
             );
         }
-        let kept = self.go_admitted_implementers(site, visible.value.unwrap_or_default());
+        let asserted = include_promoted.then_some(receiver_owner);
+        let kept = self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default());
         if kept.is_empty() {
             ResolutionOutcome::dropped_with_telemetry(
                 DropReason::ExternalReceiver,
@@ -2526,45 +2527,14 @@ impl CallGraph {
                                     );
                                 }
                                 if interface_presence.value == Some(true) {
-                                    let visible = self.go_visible_s4_implementers_with_memo(
+                                    return self.go_interface_dispatch_outcome(
                                         recv_ty,
-                                        Some(interface_owner),
+                                        interface_owner,
                                         &interface_owner.name,
-                                        name,
-                                        &site.caller.file,
-                                        (true, memo),
-                                    );
-                                    let mut evidence = interface_presence.evidence;
-                                    evidence.merge(visible.evidence);
-                                    if evidence.uncertain || evidence.conflict {
-                                        return ResolutionOutcome::dropped_with_telemetry(
-                                            DropReason::ExternalReceiver,
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence, 1,
-                                            ),
-                                        );
-                                    }
-                                    let kept = self.go_admitted_implementers(
                                         site,
-                                        visible.value.unwrap_or_default(),
+                                        memo,
+                                        (true, interface_presence.evidence),
                                     );
-                                    return if kept.is_empty() {
-                                        ResolutionOutcome::dropped_with_telemetry(
-                                            DropReason::ExternalReceiver,
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence, 0,
-                                            ),
-                                        )
-                                    } else {
-                                        let affected_edges = kept.len();
-                                        ResolutionOutcome::hit_with_telemetry(
-                                            exact(kept, ResolutionKind::InterfaceDispatch),
-                                            ResolutionTelemetry::with_go_owner_partition(
-                                                evidence,
-                                                affected_edges,
-                                            ),
-                                        )
-                                    };
                                 }
                             }
                         }
@@ -2769,6 +2739,7 @@ impl CallGraph {
                                     }
                                     let kept = self.go_admitted_implementers(
                                         site,
+                                        None,
                                         visible.value.unwrap_or_default(),
                                     );
                                     return if kept.is_empty() {

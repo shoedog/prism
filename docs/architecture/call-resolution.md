@@ -339,6 +339,9 @@ declarations along its recorded path, and the file declaring the method. The sna
 declaration files of aliases resolved along that path. If a selector outcome varies across builds
 considered by the owner walk, or an embedded interface is missing a part in one of those builds, the
 owner supplies no embedded methods. Methods the owner declares itself still count.
+For a promoted method, array lengths in its signature must match as literals, as expressions
+bound in the same package, or as references to the same imported constant. Prism uses the
+signature declaration files and their imports for this comparison without evaluating constants.
 
 The remaining embedding cases are tracked in #1179.
 

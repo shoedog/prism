@@ -238,14 +238,15 @@ fn interface_declares_method_any(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn interface_signatures(
+fn interface_signatures<'a>(
     owner: &GoOwnerIdentity,
     caller_file: &str,
     mode: GoOwnerReferenceMode,
-    declarations: &GoInterfaceDeclarations,
+    declarations: &'a GoInterfaceDeclarations,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
     evidence: &mut GoPartitionEvidence,
     visiting: &mut BTreeSet<GoOwnerIdentity>,
+    record_file: &mut impl FnMut(&'a str, &'a str),
 ) -> Result<BTreeMap<String, String>, RouteError> {
     if !visiting.insert(owner.clone()) {
         return Err(RouteError::Uncertain);
@@ -272,6 +273,9 @@ fn interface_signatures(
             return Err(RouteError::Uncertain);
         }
         let mut methods = declaration.method_signatures.clone();
+        for name in declaration.method_signatures.keys() {
+            record_file(name, &declaration.defining_file);
+        }
         for embedded in &declaration.embedded_types {
             let embedded_methods = interface_signatures(
                 &GoOwnerIdentity {
@@ -285,6 +289,7 @@ fn interface_signatures(
                 profiles,
                 evidence,
                 visiting,
+                record_file,
             )?;
             for (name, signature) in embedded_methods {
                 if methods
@@ -329,6 +334,24 @@ pub fn select_interface_signatures_with_mode(
     declarations: &GoInterfaceDeclarations,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
 ) -> GoPartitionSelection<BTreeMap<String, String>> {
+    select_interface_signatures_recording_files(
+        owner,
+        caller_file,
+        mode,
+        declarations,
+        profiles,
+        |_, _| {},
+    )
+}
+
+pub(super) fn select_interface_signatures_recording_files<'a>(
+    owner: &GoOwnerIdentity,
+    caller_file: &str,
+    mode: GoOwnerReferenceMode,
+    declarations: &'a GoInterfaceDeclarations,
+    profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
+    mut record_file: impl FnMut(&'a str, &'a str),
+) -> GoPartitionSelection<BTreeMap<String, String>> {
     let mut evidence = GoPartitionEvidence::default();
     let result = interface_signatures(
         owner,
@@ -338,6 +361,7 @@ pub fn select_interface_signatures_with_mode(
         profiles,
         &mut evidence,
         &mut BTreeSet::new(),
+        &mut record_file,
     );
     match result {
         Ok(methods) if !methods.is_empty() => {

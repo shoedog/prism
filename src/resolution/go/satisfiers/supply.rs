@@ -37,7 +37,7 @@ impl CallGraph {
         &'a self,
         owner: &GoOwnerIdentity,
         interface: &GoOwnerIdentity,
-        (name, required): (&str, &str),
+        (name, required, defining_files): (&str, &str, &BTreeSet<&str>),
         path_is_visible: &mut impl FnMut(&'a BTreeSet<String>) -> bool,
         telemetry: &mut GoProvenPromotedSupplyTelemetry,
     ) -> Option<Supply<'a>> {
@@ -54,7 +54,11 @@ impl CallGraph {
                 if of_package(&hit.declaration.defining_file)
                     && hit.promoted.profile_paths.iter().any(&mut *path_is_visible) =>
             {
-                if !self.go_method_supplies(hit.declaration, interface, required) {
+                let file = &hit.declaration.defining_file;
+                if !hit.declaration.signature.as_deref().is_some_and(|written| {
+                    self.go_promoted_signatures_match(written, file, required, defining_files)
+                        && !self.go_signature_names_two_types(file, interface, required)
+                }) {
                     telemetry.signature_drop += 1;
                     return None;
                 }
@@ -64,7 +68,12 @@ impl CallGraph {
                 let supplies = declared.iter().any(|declared| {
                     let (file, written) = (&declared.defining_file, &declared.signature);
                     of_package(file)
-                        && GoTypeProvider::canon_signatures_match(written, required)
+                        && self.go_promoted_signatures_match(
+                            written,
+                            file,
+                            required,
+                            defining_files,
+                        )
                         && !self.go_signature_names_two_types(file, interface, required)
                         && path_is_visible(&declared.required_profiles)
                 });

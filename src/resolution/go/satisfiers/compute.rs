@@ -13,15 +13,8 @@ impl CallGraph {
         let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
         let mut path_is_visible = self.go_path_visibility(caller_file);
         let mut promoted_telemetry = GoProvenPromotedSupplyTelemetry::default();
-        let mode = self.go_owner_reference_mode(interface_owner, caller_file);
-        let interface =
-            crate::resolution::go::owner_partition::select_interface_signatures_with_mode(
-                interface_owner,
-                caller_file,
-                mode,
-                &self.go_interface_declarations,
-                &self.go_file_profiles,
-            );
+        let (interface, defining_files) =
+            self.go_satisfier_requirements(interface_owner, caller_file, include_promoted);
         evidence.merge(interface.evidence);
         let Some(required) = interface.value else {
             return GoCallerScopedSatisfiers {
@@ -120,7 +113,7 @@ impl CallGraph {
                         self.go_promoted_supply(
                             concrete_owner,
                             interface_owner,
-                            (name, signature),
+                            (name, signature, &defining_files[name.as_str()]),
                             &mut path_is_visible,
                             &mut promoted_telemetry,
                         )
