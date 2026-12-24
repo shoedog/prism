@@ -125,27 +125,18 @@ impl<'a> CallSite<'a> {
     /// - Go `interpreted_string_literal` (double-quoted) — quotes stripped.
     /// - Go `raw_string_literal` (backtick-quoted) — backticks stripped.
     pub fn literal_arg(&self, i: usize) -> Option<&'a str> {
-        let args = self.call_node.child_by_field_name("arguments")?;
-        let mut cursor = args.walk();
-        for (idx, child) in args.named_children(&mut cursor).enumerate() {
-            if idx != i {
-                continue;
-            }
-            if child.kind() == "interpreted_string_literal" || child.kind() == "raw_string_literal"
-            {
-                let text = child.utf8_text(self.source.as_bytes()).ok()?;
-                // Strip exactly one leading and one trailing quote (or backtick for
-                // raw strings). `trim_*_matches` strips all occurrences and would
-                // over-strip a value like `"\"foo\""`.
-                let trimmed = text
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .or_else(|| text.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
-                    .unwrap_or(text);
-                return Some(trimmed);
-            }
-            // Argument exists at this index but is not a string literal.
-            return None;
+        let child = Language::Go.call_argument(&self.call_node, i)?;
+        if child.kind() == "interpreted_string_literal" || child.kind() == "raw_string_literal" {
+            let text = child.utf8_text(self.source.as_bytes()).ok()?;
+            // Strip exactly one leading and one trailing quote (or backtick for
+            // raw strings). `trim_*_matches` strips all occurrences and would
+            // over-strip a value like `"\"foo\""`.
+            let trimmed = text
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| text.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
+                .unwrap_or(text);
+            return Some(trimmed);
         }
         None
     }

@@ -10,6 +10,7 @@ use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{CallSite, SanitizerCategory, SinkPattern};
+use prism::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -447,8 +448,11 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
                 None => continue,
             };
             let mut cursor = arguments.walk();
-            let mut idx = 0usize;
-            for arg in arguments.named_children(&mut cursor) {
+            for (idx, arg) in arguments
+                .named_children(&mut cursor)
+                .filter(Language::is_positional_list_child)
+                .enumerate()
+            {
                 if pat.tainted_arg_indices.contains(&idx)
                     && subtree_has_call_in(parsed, &arg, &source_paths)
                 {
@@ -456,7 +460,6 @@ pub(in crate::algorithms::taint) fn find_sink_with_inline_framework_source(
                     old_visits::selected_call(parsed, call, pat);
                     return Some(pat);
                 }
-                idx += 1;
             }
         }
     }

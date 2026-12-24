@@ -498,3 +498,37 @@ void handler(const char *input) {
         "Non-variadic function should not be detected as a wrapper sink"
     );
 }
+
+#[test]
+fn comment_positions_taint_finding_follows_first_parameter() {
+    let path = "test.c";
+    let source = "void f(char *a, char *b) {\n    system(a);\n    system(b);\n}\nvoid caller(char *input) {\n    char *x = input;\n    f(/* note */ x, \"safe\");\n}\n";
+    let files = BTreeMap::from([(
+        path.to_string(),
+        ParsedFile::parse(path, source, Language::C).unwrap(),
+    )]);
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: path.to_string(),
+            modify_type: ModifyType::Modified,
+            diff_lines: BTreeSet::from([6]),
+        }],
+    };
+    let result = algorithms::run_slicing_compat(
+        &files,
+        &diff,
+        &SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint),
+        None,
+    )
+    .unwrap();
+    let lines: BTreeSet<_> = result
+        .findings
+        .iter()
+        .filter(|f| is_taint_sink(f))
+        .map(|f| f.line)
+        .collect();
+    assert!(
+        lines.contains(&2) && !lines.contains(&3),
+        "expected the first sink only, found {lines:?}"
+    );
+}

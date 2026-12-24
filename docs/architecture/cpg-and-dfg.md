@@ -164,7 +164,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v230) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
+CPG cache (currently v234) persists DataFlow labels and per-file RD statistics across cold, full-hit, and
 partial-hit builds. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
@@ -261,6 +261,8 @@ terminal (accept-list F2), so the route credits module code.
 Body destructures require stable source and key bindings through the read, including
 `arguments` aliases. Inherited selections require a prototype path that survives caller
 evaluation. JSX syntax supplies no `key` or `ref` delivery witness.
+
+Comments have no argument position and are skipped before extracting non-JS-family formal slots (#1181).
 
 JS/TS/TSX positional bindings read the argument list by the call node's full byte span and source
 callee name, so inner and outer calls in a chain have separate arguments. A dense array-literal

@@ -61,12 +61,20 @@ pub(crate) enum SinkMatchOutcome {
     NoMatch,
 }
 
+fn sink_argument<'a>(language: Language, call: &Node<'a>, index: usize) -> Option<Node<'a>> {
+    if language.is_js_family() {
+        call_arg_node(call, index)
+    } else {
+        language.call_argument(call, index)
+    }
+}
+
 pub(super) fn call_literal_arg(
     parsed: &ParsedFile,
     call: &Node<'_>,
     arg_idx: usize,
 ) -> Option<String> {
-    let arg = call_arg_node(call, arg_idx)?;
+    let arg = sink_argument(parsed.language, call, arg_idx)?;
     let text = parsed.node_text(&arg).trim();
     if matches!(
         arg.kind(),
@@ -134,7 +142,7 @@ pub(super) fn arg_is_tainted_in_path(
     arg_idx: usize,
     path: &FlowPath,
 ) -> bool {
-    let arg_node = match call_arg_node(call, arg_idx) {
+    let arg_node = match sink_argument(parsed.language, call, arg_idx) {
         Some(n) => n,
         None => return false,
     };
@@ -261,7 +269,11 @@ pub(super) fn sink_call_uses_var_in_tainted_arg(
         None => return false,
     };
     let mut cursor = arguments.walk();
-    for (idx, arg) in arguments.named_children(&mut cursor).enumerate() {
+    for (idx, arg) in arguments
+        .named_children(&mut cursor)
+        .filter(|arg| parsed.language.is_js_family() || Language::is_positional_list_child(arg))
+        .enumerate()
+    {
         if sink_pat.tainted_arg_indices.contains(&idx)
             && node_contains_identifier(parsed, &arg, var_name)
         {

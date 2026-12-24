@@ -11,9 +11,7 @@ use crate::algorithms::taint::sink_match::{
 };
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{
-    call_arg_node, call_path_matches, call_path_text, collect_calls_on_line,
-};
+use prism::ast::tree_helpers::{call_path_matches, call_path_text, collect_calls_on_line};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
@@ -238,7 +236,9 @@ pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
                 continue;
             }
             if pat.tainted_arg_indices.iter().any(|&idx| {
-                call_arg_node(call, idx)
+                parsed
+                    .language
+                    .call_argument(call, idx)
                     .is_some_and(|arg| node_contains_flask_request_data_access(parsed, arg))
             }) {
                 #[cfg(test)]
@@ -301,7 +301,7 @@ pub(in crate::algorithms::taint) fn python_sql_call_is_parametrized(
         return python_sql_literal_has_placeholder(&query) && call_has_arg_after(call, 0);
     }
 
-    let arg0 = match call_arg_node(call, 0) {
+    let arg0 = match parsed.language.call_argument(call, 0) {
         Some(n) => n,
         None => return false,
     };
@@ -330,11 +330,7 @@ pub(in crate::algorithms::taint) fn python_sql_literal_has_named_placeholder(que
 }
 
 fn call_has_arg_after(call: &Node<'_>, arg_idx: usize) -> bool {
-    let Some(arguments) = call.child_by_field_name("arguments") else {
-        return false;
-    };
-    let mut cursor = arguments.walk();
-    arguments.named_children(&mut cursor).count() > arg_idx + 1
+    Language::Python.call_argument(call, arg_idx + 1).is_some()
 }
 
 fn first_string_literal_text(parsed: &ParsedFile, node: &Node<'_>) -> Option<String> {
@@ -405,10 +401,11 @@ pub(in crate::algorithms::taint) fn python_yaml_load_uses_safe_loader(
         return false;
     };
     let mut cursor = arguments.walk();
-    for (idx, arg) in arguments.named_children(&mut cursor).enumerate() {
-        if idx == 0 {
-            continue;
-        }
+    for arg in arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .skip(1)
+    {
         let text = parsed.node_text(&arg);
         if text.contains("SafeLoader") || text.contains("CSafeLoader") {
             return true;

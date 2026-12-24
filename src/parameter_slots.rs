@@ -521,7 +521,10 @@ fn typescript_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<No
 
 fn go_slots<'a>(parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for declaration in named_children(params) {
+    for declaration in named_children(params)
+        .into_iter()
+        .filter(Language::is_positional_list_child)
+    {
         if declaration.kind() == "variadic_parameter_declaration" {
             break;
         }
@@ -555,7 +558,10 @@ fn go_slots<'a>(parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> 
 
 fn rust_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for parameter in named_children(params) {
+    for parameter in named_children(params)
+        .into_iter()
+        .filter(Language::is_positional_list_child)
+    {
         match parameter.kind() {
             "self_parameter" => continue,
             "parameter" => {
@@ -581,7 +587,10 @@ fn rust_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>
 
 fn python_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for parameter in named_children(params) {
+    for parameter in named_children(params)
+        .into_iter()
+        .filter(Language::is_positional_list_child)
+    {
         match parameter.kind() {
             "positional_separator" => continue,
             "keyword_separator" | "list_splat_pattern" | "dictionary_splat_pattern" => break,
@@ -603,7 +612,10 @@ fn python_slots<'a>(_parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'
 
 fn fallback_slots<'a>(parsed: &ParsedFile, params: Node<'a>) -> Option<Vec<Node<'a>>> {
     let mut out = Vec::new();
-    for parameter in named_children(params) {
+    for parameter in named_children(params)
+        .into_iter()
+        .filter(Language::is_positional_list_child)
+    {
         let Some(name) = parsed.extract_param_name_node(&parameter) else {
             break;
         };
