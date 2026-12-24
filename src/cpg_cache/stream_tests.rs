@@ -73,6 +73,7 @@ pub(in crate::cpg_cache) fn owned_encoding(
             call_graph: cpg.call_graph.clone(),
             dfg: cpg.dfg.clone(),
             return_flow_stats: cpg.return_flow_stats.clone(),
+            go_return_sites: cpg.go_return_sites.clone(),
             dfg_label_stats: cpg.dfg_label_stats.clone(),
         },
     };

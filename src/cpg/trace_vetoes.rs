@@ -107,6 +107,10 @@ impl ReturnVetoes {
         self.fallback = Some(visited);
     }
 
+    pub(super) fn is_fallback(&self) -> bool {
+        self.fallback.is_some()
+    }
+
     /// A vetoed hop of the replay, published by [`Self::publish`].
     pub(super) fn defer(&mut self, cut: TraceCut, label: Option<FlowConfidence>) {
         self.deferred.push((cut, label));

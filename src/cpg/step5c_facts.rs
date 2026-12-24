@@ -1,6 +1,7 @@
 //! Immutable caller-file work; collection order is also serial emission order.
 use super::*;
 use crate::ast::PathSpan;
+use crate::cpg::go_returns::whole_rhs;
 use crate::resolution::ResolvedCallee;
 use rayon::prelude::*;
 
@@ -10,21 +11,13 @@ pub(super) struct SiteFacts<'a> {
     pub(super) rhs_uses: Vec<NodeIndex>,
 }
 
-/// The third member is `Some` exactly when tracing was on when the facts were collected,
-/// and then holds each site (index-aligned with the facts). Replay reads this, never
-/// `s1_trace::enabled()` again, so a flag that flips in between cannot misalign it.
-pub(super) type CallerFacts<'a> = (
-    &'a FunctionId,
-    Vec<SiteFacts<'a>>,
-    Option<Vec<&'a CallSite>>,
-);
+pub(super) type CallerFacts<'a> = (&'a FunctionId, Vec<SiteFacts<'a>>, SiteMetadata<'a>);
 
-/// Slice-taking twin of build::singleton_exact; replay needs no other outcome facts.
-pub(super) fn singleton_exact<'a>(
-    resolved: &'a [ResolvedCallee<'a>],
-) -> Option<&'a ResolvedCallee<'a>> {
-    (resolved.len() == 1 && resolved[0].confidence == ResolutionConfidence::Exact)
-        .then(|| &resolved[0])
+pub(super) struct SiteMetadata<'a> {
+    /// A collection-time snapshot. An off trace needs no per-site allocation.
+    pub(super) traced: Option<Vec<&'a CallSite>>,
+    /// Only potential Go interface sites need retained assignment spans.
+    pub(super) interface: BTreeMap<usize, (&'a CallSite, (usize, usize))>,
 }
 
 pub(super) fn collect<'a>(
@@ -58,8 +51,10 @@ pub(super) fn collect<'a>(
                     .map(|&(caller, sites)| {
                         let parsed = files.get(&caller.file);
                         let mut facts = Vec::new();
-                        // Built only while tracing: the off path allocates nothing.
-                        let mut traced = trace.then(Vec::new);
+                        let mut metadata = SiteMetadata {
+                            traced: trace.then(Vec::new),
+                            interface: BTreeMap::new(),
+                        };
                         for site in sites {
                             let Some(parsed) = parsed else { break };
                             let Some(assignment) =
@@ -68,10 +63,26 @@ pub(super) fn collect<'a>(
                                 continue;
                             };
                             let outcome = resolver.resolve_call_site_full(site);
+                            if parsed.language == crate::languages::Language::Go
+                                && outcome.resolved.len() > 1
+                                && outcome
+                                    .resolved
+                                    .iter()
+                                    .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch)
+                                && whole_rhs(site, &assignment)
+                            {
+                                metadata.interface.insert(
+                                    facts.len(),
+                                    (site, (assignment.start_byte, assignment.end_byte)),
+                                );
+                            }
+                            if let Some(traced) = metadata.traced.as_mut() {
+                                traced.push(site);
+                            }
                             // The old path queried these reads only after admitting a
                             // singleton exact callee and simple LHS. Keep that gate so
                             // unresolved calls never trigger semantic-use walks.
-                            let rhs_uses = if singleton_exact(&outcome.resolved).is_some()
+                            let rhs_uses = if singleton_exact(&outcome).is_some()
                                 && !assignment.lvalues.is_empty()
                                 && assignment
                                     .lvalues
@@ -87,16 +98,13 @@ pub(super) fn collect<'a>(
                             } else {
                                 Vec::new()
                             };
-                            if let Some(traced) = traced.as_mut() {
-                                traced.push(site);
-                            }
                             facts.push(SiteFacts {
                                 lvalues: assignment.lvalues,
                                 resolved: outcome.resolved,
                                 rhs_uses,
                             });
                         }
-                        (caller, facts, traced)
+                        (caller, facts, metadata)
                     })
                     .collect()
             })

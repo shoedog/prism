@@ -154,6 +154,8 @@ pub struct ReturnFlowStats {
     pub return_flow_skipped_nameonly: usize,
     pub return_flow_skipped_multi: usize,
     pub return_flow_skipped_mixed: usize,
+    pub return_flow_skipped_go_target_limit: usize,
+    pub return_flow_go_partial: usize,
     pub return_flow_skipped_non_simple_lhs: usize,
     pub return_flow_skipped_blank_lhs: usize,
     pub return_flow_skipped_arity_mismatch: usize,
@@ -394,6 +396,7 @@ pub struct CodePropertyGraph {
 
     /// Additive call-stats custody for return-flow construction decisions.
     pub return_flow_stats: ReturnFlowStats,
+    pub(crate) go_return_sites: super::go_returns::GoReturnSites,
 
     /// Additive telemetry derived from every assembled DataFlow edge label.
     pub dfg_label_stats: DfgLabelStats,
@@ -550,6 +553,7 @@ impl CodePropertyGraph {
             dfg,
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
+            go_return_sites: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
         }
     }
@@ -569,6 +573,7 @@ impl CodePropertyGraph {
             dfg: DataFlowGraph::empty(),
             type_db: None,
             return_flow_stats: ReturnFlowStats::default(),
+            go_return_sites: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
             value_feeds: false,
         }
@@ -1233,7 +1238,7 @@ impl CodePropertyGraph {
 
         profile.next("cpg.step5c");
         // --- Step 5c: callee-return → exact caller-LHS flow ---
-        let return_flow_stats = Self::assemble_step5c_return_flow(
+        let (return_flow_stats, go_return_sites) = Self::assemble_step5c_return_flow(
             &go_satisfiers,
             lookup,
             &hidden_nodes,
@@ -1410,6 +1415,7 @@ impl CodePropertyGraph {
             dfg,
             type_db,
             return_flow_stats,
+            go_return_sites,
             dfg_label_stats,
             value_feeds,
         }

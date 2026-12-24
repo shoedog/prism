@@ -30,7 +30,9 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
+#[cfg(test)]
 pub(super) use return_flow::prove_return_flow;
+pub(super) use return_flow::return_flow_certificate;
 pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;
@@ -179,6 +181,8 @@ impl ProofKey {
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
     verdicts: BTreeMap<ProofKey, Verdict>,
+    pub(super) go_callee_gaps:
+        BTreeMap<super::go_returns::Owner, std::collections::BTreeSet<String>>,
     /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
     versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
 }

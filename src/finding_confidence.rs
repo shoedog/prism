@@ -278,6 +278,7 @@ pub fn parse_quality_for_selected_evidence(
 #[non_exhaustive]
 pub struct EvidencePath {
     pub hops: Vec<EvidenceHop>,
+    pub go_return_notes: Vec<String>,
     pub crossed_unlabeled: bool,
     /// Only a cross-line hop of a wrapped assignment reaches the target; without those hops the
     /// walk has no path to it. Says how the target was reached, never how good the evidence is.
@@ -316,6 +317,7 @@ impl EvidencePath {
             hops,
             crossed_unlabeled: false,
             added: false,
+            go_return_notes: Vec::new(),
         }
     }
 
@@ -328,6 +330,7 @@ impl EvidencePath {
             hops: Vec::new(),
             crossed_unlabeled,
             added: false,
+            go_return_notes: Vec::new(),
         }
     }
 
@@ -344,17 +347,23 @@ impl EvidencePath {
                     Some(hop) => evidence.hops.push(hop.clone()),
                     None => evidence.crossed_unlabeled = true,
                 },
+                Relation::ReturnFlow => {
+                    evidence.crossed_unlabeled = true;
+                    if let Some(note) = trace.go_return_hops.get(&(parent, node)) {
+                        evidence.go_return_notes.push(note.clone());
+                    }
+                }
                 Relation::AssignmentPropagation
                 | Relation::RecoveredDefUse
                 | Relation::CallDescent
-                | Relation::ReturnInput
-                | Relation::ReturnFlow => evidence.crossed_unlabeled = true,
+                | Relation::ReturnInput => evidence.crossed_unlabeled = true,
             }
             current = parent;
         }
         // No way back to the root: a missing or repeated parent.
         evidence.crossed_unlabeled |= current != root;
         evidence.hops.reverse();
+        evidence.go_return_notes.reverse();
         evidence
     }
 }

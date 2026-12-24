@@ -73,6 +73,7 @@ fn compare(files: &BTreeMap<String, ParsedFile>) -> CodePropertyGraph {
     assert_eq!(fieldwise_payload(&candidate), fieldwise_payload(&reference));
     assert_eq!(lookup_indexes(&candidate), lookup_indexes(&reference));
     assert_eq!(candidate.return_flow_stats, reference.return_flow_stats);
+    assert_eq!(candidate.go_return_sites, reference.go_return_sites);
     assert_eq!(candidate.dfg_label_stats, reference.dfg_label_stats);
     assert_eq!(cli_bytes(&candidate), cli_bytes(&reference));
     candidate
@@ -100,11 +101,24 @@ fn generated_complete_identity() {
             "def self_rec(x):\n    return self_rec(x)\ndef a(x):\n    return b(x)\ndef b(x):\n    return a(x)\ndef run(x):\n    y = self_rec(x)\n    z = a(x)\n    return y + z\n"));
         let multi = compare(&callee_cases::parsed("go", Language::Go,
             "package main\ntype I interface { F(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) F(x string) string { return x }\nfunc (B) F(x string) string { return x }\nfunc run(i I, user string) {\n value := i.F(user)\n sink(value)\n}\n"));
-        assert_eq!(multi.return_flow_stats.return_flow_skipped_multi, 1);
+        assert_eq!(multi.return_flow_stats.return_flow_edges, 2);
         let nameonly = compare(&callee_cases::parsed("rs", Language::Rust,
             "trait Transform {\n fn f(&self, x: String) -> String { x }\n}\nfn run(t: &dyn Transform, user: String) {\n let value = t.f(user);\n sink(value);\n}\n"));
         assert_eq!(nameonly.return_flow_stats.return_flow_skipped_nameonly, 1);
     });
+}
+
+#[test]
+fn go_multi_return_serial_reference() {
+    // A returns x directly. B adds a suffix before returning it to result.
+    let files = callee_cases::parsed("go", Language::Go,
+        "package p\ntype I interface { M(string) string }\ntype A struct{}\ntype B struct{}\nfunc (A) M(x string) string { return x }\nfunc (B) M(x string) string { return x + \" suffix\" }\nfunc run(i I, x string) string {\n result := i.M(x)\n return result\n}\n");
+    let graph = compare(&files);
+    assert_eq!(
+        graph.return_flow_stats.return_flow_edges, 2,
+        "serial and parallel must emit both possible returns"
+    );
+    assert_eq!(graph.return_flow_stats.return_input_edges, 1);
 }
 
 #[test]

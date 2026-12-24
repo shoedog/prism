@@ -28,6 +28,173 @@ fn taint_reaches_reports_reachability_in_json() {
     assert_eq!(v["reasoning"]["reachability"], "Reached");
 }
 
+const GO_MULTI_RETURN: &str = r#"package p
+import "os/exec"
+type I interface { M() string }
+type A struct{}
+type B struct{}
+func (A) M() string {
+    input := "untrusted command"
+    return input
+}
+func (B) M() string { return "true" }
+func run(i I) {
+    cmd := i.M()
+    exec.Command(cmd)
+}
+"#;
+
+#[test]
+fn go_multi_return_nav_witness_in_text_and_json() {
+    // When i holds A, input reaches cmd and is passed as the executable name.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), GO_MULTI_RETURN).unwrap();
+    for format in ["json", "text"] {
+        let out = crate::prism_bin()
+            .unwrap()
+            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+            .arg(dir.path())
+            .args([
+                "--source",
+                "app.go:7",
+                "--sink",
+                "app.go:13",
+                "--format",
+                format,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let body = String::from_utf8(out.stdout).unwrap();
+        if format == "json" {
+            let doc: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                doc["reasoning"]["reachability"], "Reached",
+                "missing Go interface return witness"
+            );
+        }
+        assert!(
+            body.contains("one of 2 possible targets"),
+            "missing target count in {format}: {body}"
+        );
+    }
+}
+
+#[test]
+fn go_multi_return_review_witness() {
+    // When i holds A, the changed value in its body reaches exec.Command in run.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), GO_MULTI_RETURN).unwrap();
+    let diff = dir.path().join("diff.json");
+    std::fs::write(
+        &diff,
+        r#"{"files":[{"file_path":"app.go","modify_type":"Modified","diff_lines":[7,13]}]}"#,
+    )
+    .unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .arg("--repo")
+        .arg(dir.path())
+        .arg("--diff")
+        .arg(&diff)
+        .args([
+            "--algorithm",
+            "taint",
+            "--taint-source",
+            "app.go:7",
+            "--taint-return-flow",
+            "--format",
+            "review",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let body = String::from_utf8(out.stdout).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["category"] == "taint_sink"),
+        "missing Go return-flow review finding: {body}"
+    );
+    assert!(
+        body.contains("one of 2 possible targets"),
+        "missing target count in review: {body}"
+    );
+}
+
+#[test]
+fn go_multi_return_nav_warns_when_reached_site_has_six_targets() {
+    // With i holding A, the body-local input would reach cmd but the whole set is omitted.
+    use std::fmt::Write;
+    let mut source = GO_MULTI_RETURN.to_owned();
+    for i in 0..4 {
+        writeln!(
+            source,
+            "type Extra{i} struct{{}}\nfunc (Extra{i}) M() string {{ return \"true\" }}"
+        )
+        .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.go"), source).unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+        .arg(dir.path())
+        .args([
+            "--source",
+            "app.go:7",
+            "--sink",
+            "app.go:13",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["reasoning"]["reachability"], "NotReached");
+    assert!(
+        doc["warnings"].as_array().unwrap().iter().any(|warning| {
+            warning["message"].as_str().is_some_and(|message| {
+                message.contains("6 possible targets") && message.contains("limit 5")
+            })
+        }),
+        "missing over-cap warning: {doc}"
+    );
+    let stats = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "call-stats", "--repo"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        stats.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stats.stderr)
+    );
+    let stats: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(
+        stats["return_flow"]["return_flow_skipped_go_target_limit"],
+        1
+    );
+    assert_eq!(stats["return_flow"]["return_flow_skipped_mixed"], 0);
+}
+
 /// Frontier mode (no --sink): the query must still run and the top-level
 /// aggregate reachability stays `null` (frontier mode has no sink to aggregate
 /// against) -- this is the CLI's analogue of the frontier_mode() reasoning path.

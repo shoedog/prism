@@ -402,7 +402,8 @@ mod stream;
 ///   the counters of their choice and gains the types of asserted operands, so its layout changes.
 /// - v232: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot records whether unread embeds alone limit the method set.
-const CACHE_VERSION: u32 = 232;
+/// - v233: bounded Go interface ReturnFlow edges and assigned-site omission evidence (#1172).
+const CACHE_VERSION: u32 = 233;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -455,6 +456,7 @@ struct SerializedCpg {
     dfg: DataFlowGraph,
     /// Return-flow construction counters survive cold/cache-hit parity.
     return_flow_stats: ReturnFlowStats,
+    go_return_sites: crate::cpg::go_returns::GoReturnSites,
     /// DFG label counters survive cold/cache-hit parity.
     dfg_label_stats: DfgLabelStats,
 }
@@ -597,6 +599,7 @@ pub fn save_cache_with_topology(
             call_graph: &cpg.call_graph,
             dfg: &cpg.dfg,
             return_flow_stats: &cpg.return_flow_stats,
+            go_return_sites: &cpg.go_return_sites,
             dfg_label_stats: &cpg.dfg_label_stats,
         },
     };
@@ -881,6 +884,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
         ser.dfg,
     );
     cpg.return_flow_stats = ser.return_flow_stats;
+    cpg.go_return_sites = ser.go_return_sites;
     cpg.dfg_label_stats = ser.dfg_label_stats;
     cpg
 }
@@ -936,7 +940,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 232);
+        assert_eq!(super::CACHE_VERSION, 233);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
@@ -1857,6 +1861,7 @@ mod tests {
                 call_graph: CallGraph::empty(),
                 dfg: DataFlowGraph::empty(),
                 return_flow_stats: ReturnFlowStats::default(),
+                go_return_sites: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };
@@ -1892,6 +1897,7 @@ mod tests {
                 call_graph: CallGraph::empty(),
                 dfg: DataFlowGraph::empty(),
                 return_flow_stats: ReturnFlowStats::default(),
+                go_return_sites: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };

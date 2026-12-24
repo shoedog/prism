@@ -108,7 +108,7 @@ pub trait SameLineOrderView {
     ) -> OrderingDecision;
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Trace {
     /// Reached nodes per seeded root. The frontier is the union of these — see [`Trace::in_frontier`]
     /// / [`Trace::frontier`]. Keeping only the per-root maps avoids a frontier/per-root desync (which
@@ -118,6 +118,10 @@ pub struct Trace {
     /// Concrete DataFlow hop payloads for parent entries whose relation is
     /// `DataFlow`; other relations remain explicit conservative bridges.
     pub data_flow_hops: BTreeMap<(NodeIndex, NodeIndex), EvidenceHop>,
+    /// Target-specific Go interface return notes, keyed by the graph hop.
+    pub go_return_hops: BTreeMap<(NodeIndex, NodeIndex), String>,
+    /// Incomplete Go interface return coverage observed by each root's walk.
+    pub go_return_gaps: BTreeMap<NodeIndex, BTreeSet<String>>,
     /// Distinct refused-hop records per root. Parallel hops may retain different reasons
     /// or diagnostics. Warning emission deduplicates separately.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -126,12 +130,40 @@ pub struct Trace {
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
     /// What the second stage added, with the routes of its nodes. Of the maps above only
-    /// `frontier_by_root` and `data_flow_hops` hold anything for it; every other entry is the one
-    /// the walk without the cross-line hops of wrapped assignments has.
+    /// `frontier_by_root`, `data_flow_hops`, and the Go return evidence include the added routes.
     pub added: super::trace_feeds::AddedReach,
 }
 
+impl std::fmt::Debug for Trace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("Trace");
+        debug
+            .field("frontier_by_root", &self.frontier_by_root)
+            .field("parents_by_root", &self.parents_by_root)
+            .field("data_flow_hops", &self.data_flow_hops)
+            .field("boundary", &self.boundary)
+            .field("cuts", &self.cuts)
+            .field("degraded", &self.degraded)
+            .field("warnings", &self.warnings)
+            .field("ordering_warnings", &self.ordering_warnings)
+            .field("added", &self.added);
+        // Keep legacy traces byte-identical when the Go return rule contributed no evidence.
+        if !self.go_return_hops.is_empty() {
+            debug.field("go_return_hops", &self.go_return_hops);
+        }
+        if !self.go_return_gaps.is_empty() {
+            debug.field("go_return_gaps", &self.go_return_gaps);
+        }
+        debug.finish()
+    }
+}
+
 impl Trace {
+    fn publish_go_return_limits(&mut self) {
+        let notes: BTreeSet<_> = self.go_return_gaps.values().flatten().cloned().collect();
+        self.warnings.extend(notes);
+    }
+
     /// Is `node` reached from any seed? (the frontier is the union of `frontier_by_root`).
     pub fn in_frontier(&self, node: NodeIndex) -> bool {
         self.frontier_by_root.values().any(|f| f.contains(&node))
@@ -323,6 +355,7 @@ impl CodePropertyGraph {
                 );
             }
         }
+        trace.publish_go_return_limits();
         self.attach_data_flow_hops(&mut trace);
         trace
     }
@@ -471,6 +504,7 @@ impl CodePropertyGraph {
                 );
             }
         }
+        trace.publish_go_return_limits();
         self.attach_data_flow_hops(&mut trace);
         trace
     }
@@ -850,6 +884,20 @@ impl CodePropertyGraph {
         target: NodeIndex,
         view: Option<&dyn SameLineOrderView>,
     ) -> bool {
+        self.cfg_valid_with_go_return(src_file, src_line, cfg_set, has_cfg, target, view, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cfg_valid_with_go_return(
+        &self,
+        src_file: &str,
+        src_line: usize,
+        cfg_set: Option<&BTreeSet<(String, usize)>>,
+        has_cfg: bool,
+        target: NodeIndex,
+        view: Option<&dyn SameLineOrderView>,
+        go_return: bool,
+    ) -> bool {
         if !has_cfg {
             return true;
         }
@@ -861,7 +909,9 @@ impl CodePropertyGraph {
             // Under the `return_input` rule the owning return STATEMENT's line stands for it (the
             // component's own line can be a later one). Without the source or a node the file's
             // own return list holds, the hop is refused (main's behaviour for a `ReturnValue`).
-            node @ CpgNode::ReturnValue { file, .. } if self.walk_proof_maps_return_values() => {
+            node @ CpgNode::ReturnValue { file, .. }
+                if go_return || self.walk_proof_maps_return_values() =>
+            {
                 let statement = view
                     .and_then(|view| view.ledger_file(file))
                     .and_then(|parsed| super::walk_proofs::return_statement_line(parsed, node));

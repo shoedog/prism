@@ -205,6 +205,10 @@ impl CodePropertyGraph {
         };
         // The new entries go to a trace of their own. The node-keyed state reads its parents there.
         let mut stage = Trace::default();
+        let mut stage_vetoes = ReturnVetoes::default();
+        if vetoes.is_fallback() {
+            stage_vetoes.fell_back(BTreeSet::new());
+        }
         let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
@@ -222,7 +226,7 @@ impl CodePropertyGraph {
                     return_flow_mode,
                     policy,
                     ledger,
-                    &mut ReturnVetoes::default(),
+                    &mut stage_vetoes,
                     $walk,
                 )
             };
@@ -309,6 +313,10 @@ impl CodePropertyGraph {
             .added
             .ordering_warnings
             .extend(stage.ordering_warnings);
+        trace.go_return_hops.extend(stage.go_return_hops);
+        for (seed, gaps) in stage.go_return_gaps {
+            trace.go_return_gaps.entry(seed).or_default().extend(gaps);
+        }
     }
 
     /// The one line of the targets `root` feeds, if a CFG statement stands there.

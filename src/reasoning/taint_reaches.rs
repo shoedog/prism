@@ -232,6 +232,14 @@ fn witness_mode(
                             &mut bypass_ordering_warnings,
                         );
                         warnings.extend(bypass_ordering_warnings.iter().map(ordering_warning));
+                        let bypass_gaps = rewalk.go_return_gaps.get(&source.node);
+                        warnings.extend(bypass_gaps.into_iter().flatten().map(|note| Warning {
+                            kind: WarningKind::SkippedPath,
+                            message: note.clone(),
+                            location: None,
+                        }));
+                        let incomplete_go_returns = bypass_gaps.is_some()
+                            || trace.go_return_gaps.contains_key(&source.node);
                         match bypass_reachability {
                             // Bypass exists: verdict stays `Reached`, `sanitized_by` stays empty
                             // below; the graph re-renders along the bypass chain and `descent_depth`
@@ -246,6 +254,7 @@ fn witness_mode(
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
+                            Reachability::NotReached if incomplete_go_returns => {}
                             Reachability::NotReached => {
                                 reachability = Reachability::Sanitized;
                                 sanitized_by = hits.iter().map(|hit| hit.site.clone()).collect();
@@ -290,6 +299,21 @@ fn witness_mode(
                         );
                         if !display_hits.is_empty() {
                             attach_sanitizer_steps(&mut witness, &idx_of, display_hits);
+                        }
+                        for (from, to, relation) in
+                            display_trace.witness_hops(source.node, sink.node)
+                        {
+                            if relation == Relation::ReturnFlow {
+                                if let Some(note) = display_trace.go_return_hops.get(&(from, to)) {
+                                    warnings.push(Warning {
+                                        kind: WarningKind::Reasoning(
+                                            ReasoningWarning::GoInterfaceReturn,
+                                        ),
+                                        message: note.clone(),
+                                        location: None,
+                                    });
+                                }
+                            }
                         }
                         let sink_key =
                             graph_node_key(&node_to_graph_node(&session.index.cpg, sink.node));
