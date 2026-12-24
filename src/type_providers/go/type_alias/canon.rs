@@ -271,6 +271,7 @@ fn parse_named_children(
 ) -> Result<Vec<AliasExpr>, CanonTypeError> {
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
+        .filter(crate::languages::Language::is_positional_list_child)
         .map(|child| parse_expr(&child, parsed, imports, file, profile, params))
         .collect()
 }
@@ -288,7 +289,10 @@ fn parse_params(
     };
     let mut out = Vec::new();
     let mut cursor = list.walk();
-    for declaration in list.named_children(&mut cursor) {
+    for declaration in list
+        .named_children(&mut cursor)
+        .filter(crate::languages::Language::is_positional_list_child)
+    {
         let type_node = declaration
             .child_by_field_name("type")
             .ok_or(CanonTypeError::UnknownCanonType)?;

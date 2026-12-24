@@ -400,9 +400,10 @@ mod stream;
 /// - v230: a call on a Go interface value goes to each implementer found, constructed or not (#1155); resolved Go
 ///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
 ///   the counters of their choice and gains the types of asserted operands, so its layout changes.
-/// - v232: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
+/// - v234: comment trivia occupies no argument or parameter position (#1181); call and flow edges change.
+/// - v235: Go interface dispatch counts promoted methods (#1155 slice 1). Call edges and their
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
-const CACHE_VERSION: u32 = 232;
+const CACHE_VERSION: u32 = 235;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -936,7 +937,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 232);
+        assert_eq!(super::CACHE_VERSION, 235);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

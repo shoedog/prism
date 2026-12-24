@@ -98,7 +98,10 @@ pub fn express_route_candidates(parsed: &ParsedFile) -> Vec<ExpressRouteCandidat
             continue;
         };
         let mut cursor = args_node.walk();
-        let arg_nodes: Vec<tree_sitter::Node<'_>> = args_node.named_children(&mut cursor).collect();
+        let arg_nodes: Vec<tree_sitter::Node<'_>> = args_node
+            .named_children(&mut cursor)
+            .filter(Language::is_positional_list_child)
+            .collect();
         // F3: method-aware arg positioning. Direct-instance `.use(...)`
         // uniquely allows OMITTING the mount path (`app.use(middlewareFn)`
         // mounts globally) -- the uniform "always skip arg 0" rule used to

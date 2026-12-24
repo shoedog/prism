@@ -1,5 +1,6 @@
 //! JS/TS request-source field-access matching.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::cleansing::node_contains_line;
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_request_source_access_ranges_for_line;
 use prism::ast::tree_helpers::is_js_ts_language;
@@ -229,7 +230,8 @@ fn js_ts_koa_request_field_access_text_matches(text: &str, param: &str, field: &
 }
 
 pub(super) fn js_ts_normalized_property_key(parsed: &ParsedFile, key: &Node<'_>) -> Option<String> {
-    let text = parsed.node_text(key).trim();
+    let text = node_text_without_comments(key, &parsed.source);
+    let text = text.trim();
     let text = if let Some(inner) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let inner = inner.trim();
         inner
