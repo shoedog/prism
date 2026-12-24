@@ -1,6 +1,10 @@
 package use
 
-import "example.test/asserted/api"
+import (
+	"io"
+
+	"example.test/asserted/api"
+)
 
 type holder struct {
 	peer  api.Peer
@@ -69,3 +73,11 @@ func OpenSecond(v any) {
 	_, p := v.(api.Peer)
 	any(p).(api.Named).Name()
 }
+
+// Prism reads no type of a call here.
+func OpenCall() { api.New().(api.Named).Name() }
+
+type foreign interface{ io.Closer }
+
+// The methods of an interface of another module or the standard library are not known.
+func OpenForeign(p foreign) { p.(api.Named).Name() }

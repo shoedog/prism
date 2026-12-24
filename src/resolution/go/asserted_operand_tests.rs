@@ -63,10 +63,27 @@ fn an_operand_without_a_known_type_leaves_every_implementer() {
     let (marks, calls) = read();
     let all: BTreeSet<_> = marks.into_keys().collect();
     let open: Vec<_> = calls.iter().filter(|c| c.0.starts_with("Open")).collect();
-    assert_eq!(open.len(), 5);
+    assert_eq!(open.len(), 7);
     for (caller, got) in open {
         assert_eq!(*got, all, "{caller}");
     }
+}
+
+/// Two structs that embed each other end the search, and neither has the operand's `Close`.
+#[test]
+fn structs_that_embed_each_other_have_no_method_that_neither_declares() {
+    let app = "package app\n\ntype Peer interface{ Close() error }\n\ntype Named interface{ Name() string }\n\n\
+               func Run(p Peer) { p.(Named).Name() }\n\n\
+               type a struct{ *b }\n\nfunc (a) Name() string { return \"\" }\n\ntype b struct{ *a }\n\n\
+               type both struct{}\n\nfunc (both) Close() error { return nil }\n\
+               func (both) Name() string { return \"\" }\n";
+    let temp = repo(&[("app/app.go", app)]);
+    let graph = load_graph(temp.path());
+    let mut sites = graph.calls.values().flatten();
+    let site = sites.find(|site| site.callee_name == "Name").unwrap();
+    let hits = graph.resolve_call_site_full(site).resolved;
+    let lines: Vec<_> = hits.iter().map(|hit| hit.target.start_line).collect();
+    assert_eq!(lines, [18]);
 }
 
 /// The declaration that types the operand is in another file than the call, which a warm build
