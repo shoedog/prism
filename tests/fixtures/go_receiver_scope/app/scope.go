@@ -407,3 +407,42 @@ func likeAKeyword(self *kit.A) {
 		cls.M() // want B
 	}
 }
+
+func switchOneType(v any) {
+	x := kit.GetA()
+	switch x := v.(type) {
+	case *kit.B:
+		x.M() // want B
+		func() {
+			x.M() // want B
+		}()
+	case kit.K:
+		x.M() // want K
+	case kit.J:
+		x.M() // want B
+	case interface{ M() int }:
+		x.M() // go I
+	case *kit.A, *kit.Host:
+	case own:
+		{
+			x := kit.GetB()
+			x.M() // want B
+		}
+	}
+	x.M() // want A
+}
+
+func switchOfOneType(v any) {
+	switch y := v.(type) {
+	case *kit.B:
+		switch x := any(y).(type) {
+		case own:
+			x.M() // want own
+		}
+	case kit.J:
+		switch x := y.(type) {
+		default:
+			x.M() // want B
+		}
+	}
+}

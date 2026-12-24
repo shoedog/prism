@@ -58,7 +58,7 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
 fn a_receiver_has_the_type_of_the_declaration_its_name_denotes_at_the_call() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_scope");
     let (marked, misses) = misses(&root);
-    assert_eq!(marked, 95);
+    assert_eq!(marked, 104);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
