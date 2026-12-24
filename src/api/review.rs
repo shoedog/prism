@@ -91,7 +91,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
     let observed_root = super::review_loading::observe_root(&repo_root);
     crate::build_pool::install(|| {
         let profile_load = crate::profile::Phase::serial("load_parse");
-        let (mut diff_input, mut deletion_anchors) = if diff_text.trim_start().starts_with('{') {
+        let (mut diff_input, deletion_anchors) = if diff_text.trim_start().starts_with('{') {
             (DiffInput::from_json(diff_text)?, DeletionAnchors::new())
         } else {
             (
@@ -102,9 +102,6 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
 
         // Apply --files filter early so algorithms only see the selected files
         diff_input.filter_files(opts.files_filter.as_ref());
-        if let Some(filter) = opts.files_filter.as_ref() {
-            deletion_anchors.retain(|path, _| filter.contains(path));
-        }
 
         // Parse all referenced source files
         let mut files: BTreeMap<String, ParsedFile> = BTreeMap::new();

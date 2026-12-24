@@ -359,9 +359,12 @@ fn verify_git_targets_against_disk(
     let parsed = DiffInput::parse_unified_diff(diff_text);
     let anchors = prism::diff::deletion_anchors(diff_text);
     let mut selected: BTreeSet<String> = parsed.files.into_iter().map(|f| f.file_path).collect();
-    for path in anchors.into_keys() {
-        selected.insert(path);
-    }
+    // Lines deleted with their file have no target to check.
+    selected.extend(
+        anchors
+            .into_keys()
+            .filter(|path| path != prism::diff::NO_FILE),
+    );
     if let Some(filter) = files_filter {
         selected.retain(|p| filter.contains(p));
     }

@@ -342,27 +342,19 @@ fn apply_agent_json_text(result: &mut McpToolResult, warning: &Value) {
     }
 }
 
+/// Start of the section [`apply_agent_markdown_text`] writes, with the empty line above it.
+const MARKDOWN_NOTICE_START: &str = "\n## Freshness\n\nMCP index may be stale; ";
+
+/// Append the notice to a Markdown view. A notice an earlier report left at the end is replaced;
+/// nothing else is removed, whatever the headings of the view say.
 fn apply_agent_markdown_text(content: &str, message: &str) -> String {
-    let section = format!("## Freshness\n\n{message}");
-    let Some(start) = content.find("## Freshness") else {
-        let separator = if content.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        };
-        return format!("{content}{separator}{section}\n");
+    let view = match content.rfind(MARKDOWN_NOTICE_START) {
+        // The message is one line, and the last one of the text.
+        Some(start) if content[start..].trim_end().lines().count() == 4 => &content[..start],
+        _ => content,
     };
-    let after_header = start + "## Freshness".len();
-    let end = content[after_header..]
-        .find("\n## ")
-        .map(|offset| after_header + offset + 1)
-        .unwrap_or(content.len());
-    let mut updated = String::new();
-    updated.push_str(&content[..start]);
-    updated.push_str(&section);
-    updated.push('\n');
-    updated.push_str(&content[end..]);
-    updated
+    let separator = if view.ends_with('\n') { "\n" } else { "\n\n" };
+    format!("{view}{separator}## Freshness\n\n{message}\n")
 }
 
 fn upsert_stale_warning(value: &mut Value, warning: &Value) -> usize {
@@ -734,6 +726,10 @@ mod tests {
 #[cfg(all(test, unix))]
 #[path = "freshness_capture_tests.rs"]
 pub(crate) mod capture_tests;
+
+#[cfg(test)]
+#[path = "freshness_notice_tests.rs"]
+mod notice_tests;
 
 #[path = "freshness_capture.rs"]
 mod capture;

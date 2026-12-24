@@ -4,7 +4,7 @@ use super::input::{
 };
 use super::output::{
     build_agent_carrier_with_count, shape_agent_carrier, shape_result, McpToolResult,
-    StructuredContentMode, Verbosity,
+    StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
 };
 use prism::navigation::code_context::{classify_file, CodeRole};
 use prism::navigation::render::clean_variable_path;
@@ -15,12 +15,15 @@ use prism::navigation::types::{
 use prism::navigation::NavigationSession;
 use prism::resolution::ResolutionConfidence;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const VIEW_SCHEMA_VERSION: &str = "0.4";
 const VIEW_INDEXING_POLICY: &str = "code_role_v1";
 const MAX_NEXT_QUERIES: usize = 5;
+
+#[path = "evidence_view_fit.rs"]
+mod fit;
 
 #[derive(Debug, Clone)]
 pub enum NavigationViewKind {
@@ -196,6 +199,9 @@ struct ViewMeta {
     snippets: &'static str,
     group_by: &'static str,
     clipped_to_fit: bool,
+    /// `max_view_bytes`, when the Markdown of a cut view is to name its limits.
+    #[serde(skip)]
+    limit_named: Option<usize>,
     indexing_policy: &'static str,
 }
 
@@ -271,88 +277,20 @@ pub(crate) fn shape_navigation_result_with_reserve(
 
     let budget = super::transport::payload_budget(cap);
     let effective_max_view_bytes = view.max_view_bytes.saturating_sub(view_text_reserve);
-    let max_items = view_count(full);
-    let full_carrier_items = structured_count(&canonical_result);
-    let compose_for = |mid: usize, carrier_count: usize| -> McpToolResult {
-        let carrier = if carrier_count == full_carrier_items {
-            canonical_result.clone_like()
-        } else {
-            build_agent_carrier_with_count(
-                &canonical,
-                carrier_count,
-                total,
-                max_results_clipped,
-                verbosity,
-                cap,
-            )
-        };
-        compose_view_result(
-            session,
-            full,
-            carrier,
-            view,
-            &kind,
-            mid,
-            total,
-            total_edges,
-            max_results_clipped,
-            carrier_count,
-            mid < max_items,
-        )
+    let request = fit::ViewRequest {
+        session,
+        full,
+        canonical: &canonical,
+        total,
+        total_edges,
+        max_results_clipped,
+        verbosity,
+        cap,
+        view,
+        kind: &kind,
     };
-    let fits = |res: &McpToolResult| -> bool {
-        res.content_text.len() <= effective_max_view_bytes
-            && res.wire_len(StructuredContentMode::Always) <= budget
-    };
-    let try_mid = |mid: usize| -> Option<McpToolResult> {
-        if mid > full_carrier_items {
-            return None;
-        }
-        let with_full_carrier = compose_for(mid, full_carrier_items);
-        if with_full_carrier.content_text.len() > effective_max_view_bytes {
-            return None;
-        }
-        if fits(&with_full_carrier) {
-            return Some(with_full_carrier);
-        }
-        // `structuredContent` at `full_carrier_items` pushed the composed JSON-escaped wire frame
-        // past `budget`; test `carrier_count = mid` directly on the real composed frame, and if it
-        // fits, binary-search the largest `carrier_count` in `mid..full_carrier_items`.
-        let min_carrier = compose_for(mid, mid);
-        if !fits(&min_carrier) {
-            return None;
-        }
-        let mut best_carrier = min_carrier;
-        let mut c_lo = mid + 1;
-        let mut c_hi = full_carrier_items.saturating_sub(1);
-        while c_lo <= c_hi {
-            let c_mid = c_lo + (c_hi - c_lo) / 2;
-            let candidate = compose_for(mid, c_mid);
-            if fits(&candidate) {
-                best_carrier = candidate;
-                c_lo = c_mid + 1;
-            } else {
-                c_hi = c_mid - 1;
-            }
-        }
-        Some(best_carrier)
-    };
-
-    let mut best = None;
-    let mut lo = 0usize;
-    let mut hi = max_items;
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        if let Some(candidate) = try_mid(mid) {
-            best = Some(candidate);
-            lo = mid + 1;
-        } else if mid == 0 {
-            break;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    if let Some(result) = best {
+    let fit = fit::ViewFit::new(request, &canonical_result, effective_max_view_bytes, budget);
+    if let Some(result) = fit.best() {
         return result;
     }
 
@@ -372,25 +310,7 @@ pub(crate) fn shape_navigation_result_with_reserve(
     }
     let mut fallback = canonical_result;
     fallback.content_text = notice;
-    fallback.meta.insert(
-        "prism/view_schema_version".into(),
-        Value::String(VIEW_SCHEMA_VERSION.into()),
-    );
-    fallback.meta.insert(
-        "prism/content_text_format".into(),
-        Value::String(view.format.as_str().into()),
-    );
-    fallback.meta.insert(
-        "prism/view_profile".into(),
-        Value::String(view.profile.as_str().into()),
-    );
-    fallback.meta.insert(
-        "prism/view_indexing_policy".into(),
-        Value::String(VIEW_INDEXING_POLICY.into()),
-    );
-    fallback
-        .meta
-        .insert("prism/view_clipped".into(), Value::Bool(true));
+    insert_view_meta(&mut fallback.meta, view, true);
     fallback
         .meta
         .insert("prism/view_notice_only".into(), Value::Bool(true));
@@ -423,34 +343,30 @@ fn compose_view_result(
         canonical_items,
         clipped_to_fit,
     );
-    canonical_result.content_text = match view.format {
-        ViewFormat::AgentMarkdown => render_markdown(&evidence_view),
-        ViewFormat::AgentJson => {
-            serde_json::to_string_pretty(&evidence_view).unwrap_or_else(|_| "{}".into())
-        }
-        ViewFormat::CanonicalJson => canonical_result.content_text,
-    };
-    canonical_result.meta.insert(
-        "prism/view_schema_version".into(),
-        Value::String(VIEW_SCHEMA_VERSION.into()),
-    );
-    canonical_result.meta.insert(
-        "prism/content_text_format".into(),
-        Value::String(view.format.as_str().into()),
-    );
-    canonical_result.meta.insert(
-        "prism/view_profile".into(),
-        Value::String(view.profile.as_str().into()),
-    );
-    canonical_result.meta.insert(
-        "prism/view_indexing_policy".into(),
-        Value::String(VIEW_INDEXING_POLICY.into()),
-    );
-    canonical_result.meta.insert(
-        "prism/view_clipped".into(),
-        Value::Bool(clipped_to_fit || item_limit < view_count(full)),
+    canonical_result.content_text = render_view(&evidence_view, view.format);
+    insert_view_meta(
+        &mut canonical_result.meta,
+        view,
+        clipped_to_fit || item_limit < view_count(full),
     );
     canonical_result
+}
+
+/// The text of an agent view. `CanonicalJson` is no agent view and never gets here.
+fn render_view(view: &EvidenceView, format: ViewFormat) -> String {
+    match format {
+        ViewFormat::AgentJson => serde_json::to_string_pretty(view).unwrap_or_else(|_| "{}".into()),
+        ViewFormat::AgentMarkdown | ViewFormat::CanonicalJson => render_markdown(view),
+    }
+}
+
+fn insert_view_meta(meta: &mut Map<String, Value>, view: ViewOptions, clipped: bool) {
+    let mut text = |key: &str, value: &str| meta.insert(key.into(), Value::String(value.into()));
+    text("prism/view_schema_version", VIEW_SCHEMA_VERSION);
+    text(CONTENT_TEXT_FORMAT_META_KEY, view.format.as_str());
+    text("prism/view_profile", view.profile.as_str());
+    text("prism/view_indexing_policy", VIEW_INDEXING_POLICY);
+    meta.insert("prism/view_clipped".into(), Value::Bool(clipped));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -513,6 +429,7 @@ fn build_view(
             snippets: view.snippets.as_str(),
             group_by: group_by.as_str(),
             clipped_to_fit,
+            limit_named: None,
             indexing_policy: VIEW_INDEXING_POLICY,
         },
     }
@@ -747,6 +664,11 @@ fn render_markdown(view: &EvidenceView) -> String {
     ));
     if view.summary.truncated {
         out.push_str("truncated: true\n");
+    }
+    if let Some(max_view_bytes) = view.meta.limit_named {
+        out.push_str(&format!(
+            "clipped: by max_view_bytes={max_view_bytes} or the MCP result cap\n"
+        ));
     }
     if !view.warnings.is_empty() {
         out.push_str("\n## Warnings\n");
@@ -1643,18 +1565,20 @@ fn source_label(source: &Source) -> &'static str {
     }
 }
 
+/// The text of a view without room: the fullest of these messages that fits, never a part of one.
+/// Its bytes count against the result cap, so a long message would cost canonical items.
 fn bounded_notice(max_view_bytes: usize) -> String {
-    let notice = "Evidence view clipped to fit the MCP result cap; inspect structuredContent for canonical Evidence.";
-    if notice.len() <= max_view_bytes {
-        return notice.into();
-    }
-    let end = notice
-        .char_indices()
-        .map(|(idx, _)| idx)
-        .take_while(|idx| *idx <= max_view_bytes)
-        .last()
-        .unwrap_or(0);
-    notice[..end].into()
+    [
+        format!(
+            "Clipped by max_view_bytes={max_view_bytes} or the MCP result cap; \
+             see structuredContent."
+        ),
+        format!("max_view_bytes={max_view_bytes} or MCP result cap"),
+        "clipped".to_string(),
+    ]
+    .into_iter()
+    .find(|notice| notice.len() <= max_view_bytes)
+    .unwrap_or_default()
 }
 
 trait CloneMcpToolResult {
@@ -1789,3 +1713,7 @@ mod tests {
 #[cfg(test)]
 #[path = "evidence_view_cap_tests.rs"]
 mod cap_tests;
+
+#[cfg(test)]
+#[path = "evidence_view_fit_tests.rs"]
+mod fit_tests;

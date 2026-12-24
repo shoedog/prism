@@ -1,3 +1,4 @@
+use crate::access_path::ARRAY_FIELD;
 use crate::navigation::types::{
     Evidence, Location, QueryError, Reason, ReasoningReason, ReasoningSummary, SymbolRef,
     SymbolSpans,
@@ -15,7 +16,7 @@ pub fn render_err(e: &QueryError, format: &str) -> (String, i32) {
     (rendered, 3)
 }
 
-/// Convert serialized `AccessPath { base: "x", fields: ["y"] }` debug strings into `x.y` for
+/// Convert serialized `AccessPath { base: "x", fields: ["y", "[]"] }` debug strings into `x.y[]` for
 /// human-readable text output without altering the JSON wire representation of `SymbolRef`.
 pub fn clean_variable_path(raw: &str) -> String {
     let Some(rest) = raw.strip_prefix("AccessPath { base: \"") else {
@@ -32,7 +33,9 @@ pub fn clean_variable_path(raw: &str) -> String {
         for piece in inner_fields.split(',') {
             let trimmed = piece.trim().trim_matches('"');
             if !trimmed.is_empty() {
-                out.push('.');
+                if trimmed != ARRAY_FIELD {
+                    out.push('.');
+                }
                 out.push_str(trimmed);
             }
         }
@@ -371,6 +374,9 @@ pub fn render(ev: &Evidence, format: &str) -> String {
         }
     }
 }
+
+#[cfg(test)]
+mod reason_text_tests;
 
 #[cfg(test)]
 mod tests {

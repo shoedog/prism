@@ -245,6 +245,10 @@ fn decode_header_raw(raw: &str) -> Option<(Cow<'_, str>, bool)> {
 /// Resolve the repository-relative destination path from a `+++ ` header payload using the
 /// surrounding section metadata so synthetic Git `b/` prefixes are stripped while real `b/`
 /// directories in plain POSIX `diff -u` or `git diff --no-prefix` patches are preserved.
+///
+/// Returns `None` for `/dev/null` (deleted file) and for malformed or non-UTF-8 quoted headers, so
+/// that no line is given to a wrong file: `parse_unified_diff` drops the lines below such a header,
+/// [`deletion_anchors`] keeps the deleted ones under [`NO_FILE`].
 fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Option<Cow<'a, str>> {
     let (decoded, plus_had_ts) = decode_header_raw(raw_plus)?;
     if decoded.as_ref() == "/dev/null" {
@@ -490,6 +494,10 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
             || header && owed != (1, 1))
 }
 
+/// The key of [`DeletionAnchors`] for lines deleted under a header that names no file of the new
+/// tree: a deleted file, or a header that cannot be read as a path.
+pub const NO_FILE: &str = "/dev/null";
+
 /// Where a unified diff deleted text, as lines of the new file.
 ///
 /// Each maximal run of `-` lines without a `+` line gives the line before the deleted text, and
@@ -497,8 +505,9 @@ fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
 /// function belongs to that function, a whole function deleted with its trailing blank line does
 /// not. A run that deletes a line starting with `@` or `#[` also names the definition that follows,
 /// whether or not the run adds lines and whoever the decorator belonged to. The deleted text is
-/// kept too. A [`DiffInput`] holds added lines only, so callers that need deletions read them from
-/// the diff text; a JSON diff spec has none.
+/// kept too, also that of a deleted file, under the key `/dev/null`: the taint review looks for the
+/// name of a function in every deleted line. A [`DiffInput`] holds added lines only, so callers that
+/// need deletions read them from the diff text; a JSON diff spec has none.
 pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut anchors = DeletionAnchors::new();
     let mut file: Option<Cow<'_, str>> = None;
@@ -507,16 +516,10 @@ pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
         HunkEvent::File { path, .. } => file = path,
         HunkEvent::CombinedDiff => file = None,
         HunkEvent::Added { .. } => run.added = true,
-        HunkEvent::Deleted(text) => {
-            if file.is_some() {
-                run.deleted.push(text);
-            }
-        }
+        HunkEvent::Deleted(text) => run.deleted.push(text),
         HunkEvent::Unchanged { next } => {
-            let taken = std::mem::take(&mut run);
-            if let Some(ref f) = file {
-                taken.finish(f.as_ref(), next, &mut anchors);
-            }
+            let file = file.as_deref().unwrap_or(NO_FILE);
+            std::mem::take(&mut run).finish(file, next, &mut anchors);
         }
     });
     anchors
@@ -617,6 +620,9 @@ impl DiffBlock {
         }
     }
 }
+
+#[cfg(test)]
+mod plus_header_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1025,7 +1031,12 @@ index 59d6fb5..eb83b90 100644
             assert_eq!(
                 anchors(&patch),
                 [("next.py".to_string(), vec![1])],
-                "deletion_anchors must ignore {bad_plus}"
+                "no line of a file of the new tree comes from {bad_plus}"
+            );
+            assert_eq!(
+                deletion_anchors(&patch)["/dev/null"].deleted,
+                "gone = 1\n",
+                "deletion_anchors must keep the lines deleted under {bad_plus}"
             );
         }
     }

@@ -338,7 +338,7 @@ fn test_files_filter_nonexistent_file() {
         .success()
         .stdout(predicate::str::is_empty())
         .stderr(predicate::str::contains(
-            "Note: diff contains no changed lines in supported files.",
+            "Note: --files selects no supported file that the diff adds lines to.",
         ));
 
     // Mode-only unified diff (`old mode 100644` / `new mode 100755`) also emits the empty-diff note,
@@ -362,7 +362,7 @@ fn test_files_filter_nonexistent_file() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "Note: diff contains no changed lines in supported files.",
+            "Note: the diff adds no lines in supported files.",
         ));
 
     prism_cmd()
@@ -376,7 +376,7 @@ fn test_files_filter_nonexistent_file() {
         ])
         .assert()
         .success()
-        .stderr(predicate::str::contains("no changed lines in supported files").not());
+        .stderr(predicate::str::contains("Note:").not());
 }
 
 #[test]
