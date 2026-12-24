@@ -293,12 +293,13 @@ does not tell builds or an external test package apart); a local `NewT` gives no
 takes the spelling without the check. A local without a type is no import and no type: the method of a type
 of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
 the file imports (`src/resolution/go/local_name.rs`, #1157); so is the answer of the method's receiver for a
-local that hides it. The name of a type switch has the clause's type in a clause that lists one concrete type
-declared in the repository (`T`, `q.T` or a pointer to one), when prism finds one declaration of the method.
-In every other clause of one type it has none here: an interface has implementers that the operand can never
-hold, and a type from outside the repository, a generic, parenthesised, dot-imported or function-local one, or
-one declared per platform is not proved concrete. In `default`, `case nil` and a clause of several types it
-has the type that the operand's declaration gives, if the operand is a plain name of a local
+local that hides it. The name of a type switch has the clause's type for one form of call: the clause lists
+one type, `T`, `q.T` or a pointer to one, that the repository declares by that name as a struct or a defined
+type over a concrete one, and the call `x.M()` is of a method declared on that type itself, once. For every
+other call in a clause of one type the name has none here: an alias, an interface, a type from outside the
+repository, a generic, parenthesised, dot-imported or function-local type or one declared per platform, a
+promoted method, and a chain `x.f.M()`. In `default`, `case nil` and a clause of several types it has the type
+that the operand's declaration gives, if the operand is a plain name of a local
 (`src/call_graph/go/type_switch.rs`). A type that prism cannot follow further (generic, external, or a
 promoted method it does not find) closes the lookup by the method's name, for a named result as for a
 parameter. An assignment, or a later `:=` that reuses the local, does not

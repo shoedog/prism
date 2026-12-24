@@ -867,6 +867,9 @@ fn classify_nested_selector(
     // terminates in one level since `base_text` is never dotted.
     let (base_classification, base_evidence, base_origin) =
         classify_go_receiver_expanded_with_partition(&base_ctx, base_classifier, facts, var_local);
+    if base_origin == GoReceiverPrereqOrigin::Clause {
+        return (None, evidence, false); // The clause's type is for calls on the name itself.
+    }
     evidence.merge(base_evidence);
     let base_materialized = base_classification.materialized;
     let Some(base_recovered) = base_classification.recovered else {

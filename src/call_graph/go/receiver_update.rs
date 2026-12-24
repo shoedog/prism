@@ -7,9 +7,6 @@ use super::receiver_index::{
 use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
-use crate::resolution::go::promoted_snapshot::{
-    consult_promoted_snapshot, GoPromotedSnapshotConsult,
-};
 use crate::resolution::go::receiver_base::GoReceiverBase;
 use crate::resolution::{ReceiverClassification, ReceiverClassifier};
 
@@ -38,10 +35,10 @@ impl CallGraph {
         let (classification, screen_evidence, prereq_drop) =
             screen_go_receiver_prerequisites(ctx, raw_classification, origin, facts);
         evidence.merge(screen_evidence);
-        // A clause of a type whose method is not found (one per build, or promoted from another
-        // package) says no more than a name without a type.
+        // A clause of a type that does not declare the method itself, once, says no more than a
+        // name without a type.
         if origin == GoReceiverPrereqOrigin::Clause
-            && !self.finds_method(&classification, site, ctx)
+            && !self.declares_method(&classification, site, ctx)
         {
             return Some(Default::default());
         }
@@ -73,8 +70,8 @@ impl CallGraph {
         Some((classification, evidence, prereq_drop.or(withheld)))
     }
 
-    /// Whether the recovered type has the method, and one declaration of it.
-    fn finds_method(
+    /// Whether the recovered type itself declares the method, and once.
+    fn declares_method(
         &self,
         classification: &ReceiverClassification,
         site: &CallSite,
@@ -89,24 +86,11 @@ impl CallGraph {
                 &site.callee_name,
                 ctx.caller_file,
             );
-            match route {
-                GoConcreteReceiverRoute::ConcreteDirect { owner, .. } => {
-                    self.one_visible_method(&owner, &site.callee_name, ctx.caller_file)
-                }
-                GoConcreteReceiverRoute::ConcretePromotedDeferred { owner } => matches!(
-                    consult_promoted_snapshot(
-                        self.go_promoted_selector_snapshot(),
-                        &self.go_method_declarations,
-                        &owner,
-                        &site.callee_name,
-                    ),
-                    GoPromotedSnapshotConsult::Hit(_)
-                ),
-                GoConcreteReceiverRoute::ConcretePromoted { .. }
-                | GoConcreteReceiverRoute::EmbeddedInterfaceDispatch { .. }
-                | GoConcreteReceiverRoute::FuncValueField { .. } => true,
-                _ => false,
-            }
+            matches!(
+                route,
+                GoConcreteReceiverRoute::ConcreteDirect { owner, .. }
+                    if self.one_visible_method(&owner, &site.callee_name, ctx.caller_file)
+            )
         })
     }
 }

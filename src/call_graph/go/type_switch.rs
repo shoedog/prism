@@ -3,8 +3,9 @@
 //! `switch x := v.(type)` declares `x` in every clause (Go spec, "Type switches"): in a clause
 //! that lists one type it has that type, in `default`, `case nil` and a clause of several types
 //! the type of `v`. When `v` is a plain name, its own declaration is the one to read. The type
-//! of a clause counts only when it is proved concrete (`classify_clause` in
-//! `receiver_declaration.rs`).
+//! of a clause counts only for a call on the name itself, when the repository declares it as a
+//! concrete type (`classify_clause` in `receiver_declaration.rs`) with that method of its own
+//! (`declares_method` in `receiver_update.rs`).
 
 use crate::ast::go::qualifier_scope::{Descent, GoBindingKind, GoFileBindings};
 use crate::ast::ParsedFile;

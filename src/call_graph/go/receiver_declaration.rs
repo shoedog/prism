@@ -140,9 +140,9 @@ fn classify_local(
     (typed(ty, None, how), evidence, origin)
 }
 
-/// The type that a type-switch clause lists, when it is proved to be a concrete type declared in
-/// the repository. `None` for every other one: an interface has implementers that the operand can
-/// never hold, and of a type that is not read nobody knows that it is none.
+/// The type that a type-switch clause lists, when the repository declares it by that name as a
+/// struct or a defined type over a concrete one. `None` for every other one: an interface has
+/// implementers that the operand can never hold, and what an alias names is not proved here.
 fn classify_clause(
     ctx: &GoReceiverCtx<'_>,
     facts: &GoReceiverFacts<'_>,
@@ -153,9 +153,7 @@ fn classify_clause(
     let owner = listed.recovered.as_ref()?.owner_identity.as_ref()?;
     let concrete = matches!(
         facts.declaration_kinds.get(owner)?.kind,
-        GoDeclarationKind::Struct { .. }
-            | GoDeclarationKind::DefinedNonInterface { .. }
-            | GoDeclarationKind::AliasToConcrete { .. }
+        GoDeclarationKind::Struct { .. } | GoDeclarationKind::DefinedNonInterface { .. }
     );
     (concrete && drop.is_none()).then_some((listed, evidence, origin))
 }
