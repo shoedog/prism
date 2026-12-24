@@ -260,16 +260,16 @@ fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Op
                     && (minus_path.starts_with("a/") || minus_path.as_ref() == "/dev/null")
                     && decoded.starts_with("b/")
             } else {
-                // Timestamped headers can still use paired a/ and b/ labels.
-                // Strip only for matching labels, preserving real b/ paths
-                // in comparisons such as b/module.py.orig to b/module.py.
+                // Timestamped headers can still use paired a/ and b/ labels, and `hg diff` puts
+                // b/ on a new file. Only an old path that is no a/ twin shows that b/ is a real
+                // directory, as in b/module.py.orig to b/module.py.
                 match (minus_path.strip_prefix("a/"), decoded.strip_prefix("b/")) {
                     (Some(old), Some(new)) => old == new || !minus_had_ts && !plus_had_ts,
-                    _ => minus_path.as_ref() == "/dev/null" && !minus_had_ts && !plus_had_ts,
+                    _ => minus_path.as_ref() == "/dev/null",
                 }
             }
         }
-        None => meta.in_git_section && meta.git_has_ab_prefix,
+        None => !meta.in_git_section || meta.git_has_ab_prefix,
     };
     if strip_b {
         match decoded {
@@ -912,6 +912,26 @@ index 59d6fb5..eb83b90 100644
 ";
         let np_parsed = DiffInput::parse_unified_diff(no_prefix_rename);
         assert_eq!(np_parsed.files[0].file_path, "b/service.py");
+    }
+
+    /// Headers of tools that write `b/` without a `diff --git` line. Nothing in them points to a
+    /// real `b/` directory, and with the prefix kept the review ends with "Failed to read source".
+    #[test]
+    fn a_b_label_without_an_a_label_loses_its_prefix() {
+        for (tool, header) in [
+            (
+                "a new file of `hg diff`",
+                "--- /dev/null\tThu Jan 01 00:00:00 1970 +0000\n+++ b/new.py\tWed Dec 23 10:00:00 2026 -0700\n",
+            ),
+            ("no old header", "+++ b/new.py\n"),
+        ] {
+            let patch = format!("{header}@@ -0,0 +1 @@\n+x = 1\n");
+            let parsed = DiffInput::parse_unified_diff(&patch);
+            assert_eq!(parsed.files[0].file_path, "new.py", "{tool}");
+        }
+        let unprefixed = "+++ new.py\n@@ -0,0 +1 @@\n+x = 1\n";
+        let parsed = DiffInput::parse_unified_diff(unprefixed);
+        assert_eq!(parsed.files[0].file_path, "new.py");
     }
 
     #[test]
