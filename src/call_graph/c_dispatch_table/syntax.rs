@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use tree_sitter::Node;
 
 pub(super) fn field<'a>(node: Node<'a>, name: &str) -> Option<Node<'a>> {
@@ -15,18 +16,58 @@ pub(super) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 pub(super) fn single_argument(node: Node<'_>) -> bool {
     let mut cursor = node.walk();
-    let one = node
+    let mut args = node
         .named_children(&mut cursor)
-        .filter(|n| n.kind() != "comment")
-        .take(2)
-        .count()
-        == 1;
-    one
+        .filter(|n| n.kind() != "comment");
+    args.next().is_some() && args.next().is_none()
 }
 
-pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .filter(|word| !word.is_empty())
+fn macro_tokens(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
+    static TOKENS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?s)/\*.*?\*/|//[^\r\n]*|\\\r?\n|(?:u8|[uUL])?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|[\p{L}\p{N}_$]+|\+\+|--|\n|\S"#,
+        ).unwrap()
+    });
+    TOKENS.find_iter(text).filter(|m| {
+        let token = m.as_str();
+        !matches!(token, "\\\n" | "\\\r\n") && !token.starts_with("/*") && !token.starts_with("//")
+    })
+}
+
+pub(super) fn macro_definition<'a>(
+    text: &'a str,
+    mut used: impl FnMut(&'a str),
+) -> Option<(&'a str, (bool, bool))> {
+    let mut tokens = macro_tokens(text.strip_prefix('#')?)
+        .take_while(|m| m.as_str() != "\n")
+        .peekable();
+    if tokens.next()?.as_str() != "define" {
+        return None;
+    }
+    let name = tokens.next()?;
+    let function = tokens
+        .peek()
+        .is_some_and(|m| m.as_str() == "(" && name.end() == m.start());
+    if function {
+        tokens.find(|m| m.as_str() == ")")?;
+    }
+    let (mut prior, mut read, mut sizeof, mut count) = ("", true, false, true);
+    for token in tokens.map(|m| m.as_str()) {
+        if identifier(token) {
+            used(token);
+        }
+        read &= !matches!(token, "=" | "++" | "--" | "&")
+            && !(token == "(" && prior != "sizeof" && identifier(prior));
+        sizeof |= token == "sizeof";
+        count &= !matches!(token, "{" | ";");
+        prior = token;
+    }
+    let safe = (!function || read, function && read && count && sizeof);
+    Some((name.as_str(), safe))
+}
+
+fn identifier(token: &str) -> bool {
+    token.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,31 +128,47 @@ pub(super) fn callee(node: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
     (base.kind() == "identifier").then_some((base, selected))
 }
 
-pub(super) fn read_subscript<'a>(
+pub(super) enum SubscriptUse<'a> {
+    Read,
+    Write,
+    Argument(Node<'a>),
+    Pointee(Node<'a>),
+}
+
+pub(super) fn subscript_use<'a>(
     mut child: Node<'a>,
-    parents: impl Iterator<Item = Node<'a>>,
-) -> bool {
-    for parent in parents {
+    mut parents: impl Iterator<Item = Node<'a>>,
+) -> SubscriptUse<'a> {
+    use SubscriptUse::*;
+    let mut pointee = None;
+    while let Some(parent) = parents.next() {
+        let operator = field(parent, "operator").map(|op| op.kind());
         match parent.kind() {
             "parenthesized_expression" => {}
+            "field_expression" | "pointer_expression" if matches!(operator, Some("->" | "*")) => {
+                pointee = pointee.or_else(|| callee(child).and_then(|(_, field)| field));
+            }
             "subscript_expression" | "field_expression"
                 if field(parent, "argument") == Some(child) => {}
-            "pointer_expression" => {
-                if field(parent, "operator").is_some_and(|op| op.kind() == "&") {
-                    return false;
-                }
-            }
-            "assignment_expression" => return field(parent, "left") != Some(child),
-            "update_expression" => return false,
-            _ => return true,
+            "pointer_expression" if operator == Some("&") => break,
+            "assignment_expression" if field(parent, "left") == Some(child) => break,
+            "update_expression" | "gnu_asm_output_operand" => break,
+            "argument_list" => return argument_callee(parents.next()).map_or(Read, Argument),
+            _ => return Read,
         }
         child = parent;
     }
-    true
+    pointee.map_or(Write, Pointee)
 }
 
-type Typed<'a> = (Node<'a>, Shape);
+pub(super) fn argument_callee(call: Option<Node<'_>>) -> Option<Node<'_>> {
+    call.and_then(|node| field(node, "function"))
+        .filter(|node| node.kind() == "identifier")
+}
+
+type Typed<'a> = (Node<'a>, Shape, Shape);
 type Slot<'a> = (&'a str, Storage);
+#[derive(Default)]
 pub(super) struct Layout<'a> {
     slots: Vec<Slot<'a>>,
     fields: HashMap<&'a str, Storage>,
@@ -120,6 +177,7 @@ pub(super) struct Layout<'a> {
 #[derive(Clone, Copy)]
 enum Storage {
     Scalar,
+    Pointer,
     CharArray,
     Aggregate,
     Unknown,
@@ -132,14 +190,7 @@ pub(super) struct Types<'a> {
 }
 
 impl<'a> Types<'a> {
-    pub(super) fn define_alias(
-        &mut self,
-        name: &'a str,
-        usable: bool,
-        base: Option<Node<'a>>,
-        shape: Shape,
-    ) {
-        let ty = base.filter(|_| usable).map(|base| (base, shape));
+    pub(super) fn define_alias(&mut self, name: &'a str, ty: Option<Typed<'a>>) {
         self.aliases
             .entry(name)
             .and_modify(|prior| *prior = None)
@@ -159,63 +210,90 @@ impl<'a> Types<'a> {
         self.aliases.get(name).is_some_and(Option::is_some)
     }
 
-    fn unalias(&self, source: &str, base: Node<'a>, shape: Shape) -> Typed<'a> {
-        if shape == Shape::Plain && base.kind() == "type_identifier" {
-            return self
-                .aliases
-                .get(&source[base.byte_range()])
-                .copied()
-                .flatten()
-                .unwrap_or((base, shape));
+    fn unalias(
+        &self,
+        source: &str,
+        mut ty: Typed<'a>,
+        is_macro: impl Fn(&str) -> bool,
+    ) -> Option<Typed<'a>> {
+        let mut seen = HashSet::new();
+        while ty.0.kind() == "type_identifier"
+            && ty.2 == Shape::Plain
+            && matches!(ty.1, Shape::Plain | Shape::Array)
+        {
+            let name = &source[ty.0.byte_range()];
+            if is_macro(name) || !seen.insert(name) {
+                return None;
+            }
+            let Some((base, shape, outer)) = self.aliases.get(name).copied().flatten() else {
+                break;
+            };
+            ty = if ty.1 == Shape::Array {
+                (base, Shape::Array, shape)
+            } else {
+                (base, shape, outer)
+            };
         }
-        (base, shape)
+        Some(ty)
     }
 
-    pub(super) fn record(&self, source: &str, base: Node<'a>, shape: Shape) -> Option<Node<'a>> {
-        let (base, shape) = self.unalias(source, base, shape);
+    pub(super) fn record(
+        &self,
+        source: &str,
+        base: Node<'a>,
+        shape: Shape,
+        is_macro: impl Fn(&str) -> bool,
+    ) -> Result<Option<Node<'a>>, ()> {
+        let (base, shape, _) = self
+            .unalias(source, (base, shape, Shape::Plain), &is_macro)
+            .ok_or(())?;
         if shape != Shape::Plain || base.kind() != "struct_specifier" {
-            return None;
+            return Ok(None);
         }
-        match field(base, "name") {
-            Some(tag) => self
-                .structs
-                .get(&source[tag.byte_range()])
-                .copied()
-                .flatten(),
-            None => field(base, "body").map(|_| base),
+        let Some(tag) = field(base, "name") else {
+            return Ok(field(base, "body").map(|_| base));
+        };
+        let name = &source[tag.byte_range()];
+        if is_macro(name) {
+            return Err(());
         }
+        Ok(self.structs.get(name).copied().flatten())
     }
 
-    pub(super) fn layout(&self, source: &'a str, record: Node<'a>) -> Option<Layout<'a>> {
-        if record.has_error() {
-            return None;
-        }
-        let mut layout = Layout {
-            slots: Vec::new(),
-            fields: HashMap::new(),
-        };
-        for member in children(field(record, "body")?) {
+    pub(super) fn layout(
+        &self,
+        source: &'a str,
+        record: Node<'a>,
+        is_macro: impl Fn(&str) -> bool,
+    ) -> Option<Layout<'a>> {
+        let body = field(record, "body").filter(|_| !record.has_error())?;
+        let mut layout = Layout::default();
+        for member in children(body) {
             if member.kind() != "field_declaration" {
                 return None;
             }
             let base = field(member, "type")?;
             let mut cursor = member.walk();
-            let mut decls = member
-                .children_by_field_name("declarator", &mut cursor)
-                .peekable();
-            decls.peek()?;
-            for decl in decls {
-                let (id, shape, _) = declarator(decl)?;
-                let (base, shape) = self.unalias(source, base, shape);
+            let mut decls = member.children_by_field_name("declarator", &mut cursor);
+            let first = decls.next()?;
+            for decl in std::iter::once(first).chain(decls) {
+                let (id, shape, outer) = declarator(decl)?;
+                let (base, shape, outer) = self.unalias(source, (base, shape, outer), |_| false)?;
                 let name = &source[id.byte_range()];
+                if is_macro(name) {
+                    return None;
+                }
+                let element = field(base, "type").unwrap_or(base);
                 let storage = match (shape, base.kind()) {
-                    (Shape::Pointer, _)
-                    | (
+                    (Shape::Pointer, _) => Storage::Pointer,
+                    (
                         Shape::Plain,
                         "primitive_type" | "sized_type_specifier" | "enum_specifier",
                     ) => Storage::Scalar,
                     (_, "union_specifier") | (Shape::Function, _) => return None,
-                    (Shape::Array, "primitive_type") if &source[base.byte_range()] == "char" => {
+                    (Shape::Array, _)
+                        if outer == Shape::Plain && &source[element.byte_range()] == "char" =>
+                    {
                         Storage::CharArray
                     }
                     (Shape::Array, _) | (Shape::Plain, "struct_specifier") => Storage::Aggregate,
@@ -228,6 +306,12 @@ impl<'a> Types<'a> {
             }
         }
         Some(layout)
+    }
+}
+
+impl Layout<'_> {
+    pub(super) fn is_pointer(&self, name: &str) -> bool {
+        matches!(self.fields.get(name), Some(Storage::Pointer))
     }
 }
 
@@ -257,7 +341,7 @@ impl<'a> Targets<'a> {
             work.extend(children(node));
         }
 
-        let (mut indexed, mut designated) = (None, None);
+        let (mut indexed, mut characters) = (None, None);
         let mut indices = HashSet::new();
         let mut targets = Self::default();
         let mut seen = HashSet::new();
@@ -269,19 +353,25 @@ impl<'a> Targets<'a> {
             }
         };
         for entry in children(list) {
-            let value = slot(entry, &mut indexed, "subscript_designator", |index| {
+            let (_, value) = slot(entry, &mut indexed, "subscript_designator", |index| {
                 let key = &source[index.byte_range()];
                 let decimal =
                     key == "0" || !key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit());
-                ((index.kind() == "identifier" || index.kind() == "number_literal" && decimal)
+                let character = index.kind() == "char_literal"
+                    && matches!(key.as_bytes(), [b'\'', b' '..=b'~', b'\''])
+                    && !matches!(key.as_bytes()[1], b'\\' | b'\'');
+                ((character
+                    || index.kind() == "identifier"
+                    || index.kind() == "number_literal" && decimal)
+                    && *characters.get_or_insert(character) == character
                     && indices.insert(key))
                 .then_some(())
-            })?
-            .1;
+            })?;
             match layout {
                 None if value.kind() != "initializer_list" => add(None, value),
                 Some(layout) if value.kind() == "initializer_list" => {
                     let mut fields = HashSet::new();
+                    let mut designated = None;
                     for (i, entry) in children(value).enumerate() {
                         let (selected, value) =
                             slot(entry, &mut designated, "field_designator", |id| {
@@ -292,9 +382,10 @@ impl<'a> Targets<'a> {
                             })?;
                         let (name, storage) = selected.or_else(|| layout.slots.get(i).copied())?;
                         match (storage, value.kind()) {
-                            (Storage::Scalar, _) => add(Some(name), value),
+                            (Storage::Scalar | Storage::Pointer, _) => add(Some(name), value),
                             (Storage::CharArray, "string_literal" | "concatenated_string")
                             | (_, "initializer_list") => {}
+                            (Storage::Unknown, _) if selected.is_some() => {}
                             _ => return None,
                         }
                     }

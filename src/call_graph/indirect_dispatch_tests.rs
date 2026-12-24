@@ -542,3 +542,188 @@ fn level2_certificate_walk_is_iterative_on_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn level2_closing_graph_rows() {
+    check_rows(Language::C, &[
+        ("1 multidimensional char array",
+         "struct Row { char names[2][4]; fn_t f, g, k; }; struct Row t[] = {{\"foo\", \"bar\", h1, h2}}; void run(int i) { t[i].f(1); t[i].g(1); t[i].k(1); }",
+         &[("t[i].f(1)", NONE), ("t[i].g(1)", NONE), ("t[i].k(1)", NONE)]),
+        ("1 array of char pointers",
+         "struct Row { const char *names[2]; fn_t f, g, k; }; struct Row t[] = {{\"foo\", \"bar\", h1, h2}}; void run(int i) { t[i].g(1); }",
+         &[("t[i].g(1)", NONE)]),
+        ("1 multidimensional typedef",
+         "typedef char Names[2][4]; struct Row { Names names; fn_t f, g, k; }; struct Row t[] = {{\"foo\", \"bar\", h1, h2}}; void run(int i) { t[i].g(1); }",
+         &[("t[i].g(1)", NONE)]),
+        ("1 array of typedef arrays",
+         "typedef char Word[4]; struct Row { Word names[2]; fn_t f, g, k; }; struct Row t[] = {{\"foo\", \"bar\", h1, h2}}; void run(int i) { t[i].g(1); }",
+         &[("t[i].g(1)", NONE)]),
+        ("1 single char arrays and explicitly braced aggregate",
+         "typedef char Word[4]; struct Row { Word name; char names[2][4]; fn_t f, g; }; struct Row t[] = {{\"foo\", {\"foo\", \"bar\"}, h1, h2}}; void run(int i) { t[i].f(1); t[i].g(1); }",
+         &[("t[i].f(1)", ONE), ("t[i].g(1)", TWO)]),
+        ("1 signed and unsigned single char arrays",
+         "struct Row { unsigned char magic[4]; signed char name[4]; fn_t f; }; struct Row t[] = {{\"ABCD\", \"abc\", h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("2 registration macro",
+         "void reg(fn_t *p, unsigned long n) { if (n) p[0] = h2; }\n#define REGISTER(x) reg((x), sizeof(x) / sizeof((x)[0]))\nfn_t t[] = {h1}; void init(void) { REGISTER(t); } void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("2 comment is not sizeof",
+         "#define COMMENT(x) 0 /* sizeof */\nfn_t t[] = {h1}; void run(int i) { COMMENT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("2 address in a count macro",
+         "#define COUNT(x) (sizeof(x) + !!((&(x))[0][0]))\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("2 count cast with comments",
+         "#define COUNT(x) (int)(sizeof(x) / sizeof((x)[0])) /* &= fn( */\nfn_t t[] = {h1}; void run(int i) { COUNT(t); t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("3 macro writes slot",
+         "#define WRITE(x,v) ((x)=(v))\nfn_t t[] = {h1}; void run(int i) { WRITE(t[0], h2); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("3 macro passes field address",
+         "#define ADDRESS(x) (&(x))\nstruct Row { fn_t f; }; struct Row t[] = {{h1}}; void run(int i) { *ADDRESS((t[0].f)) = h2; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("3 macro calls another function",
+         "#define READ(x) probe(x)\nfn_t t[] = {h1}; void run(int i) { READ(t[i]); t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("3 ordinary callee and read macro",
+         "#include <string.h>\n#define READ(x) ((x)) /* & ++ = f() */\nstruct Row { const char *name; fn_t f; }; struct Row t[] = {{\"foo\", h1}}; void run(int i) { READ(t[i].f); memcmp(\"foo\", t[i].name, 3); t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("4 asm output",
+         "fn_t t[] = {h1}; void patch(void) { __asm__(\"mov %1, %0\" : \"=m\"(t[0]) : \"r\"(h2)); } void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("4 asm input",
+         "fn_t t[] = {h1}; void read(void) { __asm__(\"\" : : \"r\"(t[0])); } void run(int i) { t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("5 certified field and bare local",
+         "struct Row { fn_t cb; }; struct Row t[] = {{h1}}; void run(int i) { \n fn_t cb = h2;\n t[i].cb(1);\n cb(1); }",
+         &[("t[i].cb(1)", ONE), ("cb(1)", TWO)]),
+        ("5 uncertified field keeps local fallback",
+         "struct Row { fn_t cb; }; struct Row t[] = {{h1}}; void run(int i) { fn_t cb = h2; t[0].cb = h2; t[i].cb(1); }",
+         &[("t[i].cb(1)", TWO)]),
+        ("5 empty certified field keeps no fallback",
+         "struct Row { fn_t cb; }; struct Row t[] = {{0}};\nstruct Row elsewhere = {.cb = h1};\nvoid run(int i) { fn_t cb = h2; t[i].cb(1); }",
+         &[("t[i].cb(1)", NONE)]),
+        ("6 field macro",
+         "struct Row { fn_t call, alt; }; struct Row t[] = {{h1, h2}};\n#define call alt\nvoid run(int i) { t[i].call(1); }",
+         &[("t[i].call(1)", NONE)]),
+        ("6 unused sibling field macro",
+         "struct Row { fn_t call, alt; }; struct Row t[] = {{h1, h2}};\n#define alt call\nvoid run(int i) { t[i].call(1); }",
+         &[("t[i].call(1)", NONE)]),
+        ("6 tag macro",
+         "struct Row { fn_t call, alt; }; struct Actual { fn_t alt, call; };\n#define Row Actual\nstruct Row t[] = {{h1, h2}}; void run(int i) { t[i].call(1); }",
+         &[("t[i].call(1)", NONE)]),
+        ("6 row typedef macro",
+         "typedef struct { fn_t call, alt; } Row; typedef struct { fn_t alt, call; } Actual;\n#define Row Actual\nRow t[] = {{h1, h2}}; void run(int i) { t[i].call(1); }",
+         &[("t[i].call(1)", NONE)]),
+        ("6 row typedef macro cannot turn refusal into scalar certification",
+         "typedef struct { fn_t f; } Row;\n#define Row fn_t\nRow t[] = {h1}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("6 unrelated macro",
+         "typedef struct Row { fn_t f; } Entry;\n#define Other f\nEntry t[] = {{h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("7 field typedef chain",
+         "typedef fn_t handler_t; struct Row { handler_t f; }; struct Row t[] = {{h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("7 row typedef chain",
+         "typedef struct Row { fn_t f; } Row; typedef Row Command; Command t[] = {{h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("7 cyclic typedef spellings",
+         "typedef B A; typedef A B; A t[] = {{h1}}; void run(int i) { t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("10 arrow through pointer field",
+         "struct Stats { int hits; }; struct Row { struct Stats *s; fn_t f; }; static struct Stats stats; struct Row t[] = {{&stats, h1}}; void run(int i) { t[i].s->hits++; t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("10 dereference pointer field",
+         "struct Row { int *p; fn_t f; }; static int n; struct Row t[] = {{&n, h1}}; void run(int i) { *t[i].p = 1; t[i].f(1); }",
+         &[("t[i].f(1)", ONE)]),
+        ("10 direct field write",
+         "struct Row { int *p; fn_t f; }; static int n; struct Row t[] = {{&n, h1}}; void run(int i) { t[i].p = 0; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("10 dereference array field still writes the row",
+         "struct Row { int p[1]; fn_t f; }; struct Row t[] = {{{0}, h1}}; void run(int i) { *t[i].p = 1; t[i].f(1); }",
+         &[("t[i].f(1)", NONE)]),
+        ("11 name in a macro string and comment",
+         "#define MESSAGE \"unknown t entry\"\n#define N 1 /* t */\nfn_t t[] = {h1}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", ONE)]),
+        ("11 name in a macro expression",
+         "#define SLOT t[0]\nfn_t t[] = {h1}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("12 plain character slots",
+         "fn_t t[128] = {['a']=h1, ['b']=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+        ("12 mixed character and decimal slots",
+         "fn_t t[128] = {['a']=h1, [97]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("12 duplicate character slots",
+         "fn_t t[128] = {['a']=h1, ['a']=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", NONE)]),
+        ("12 decimal slots",
+         "fn_t t[128] = {[97]=h1, [98]=h2}; void run(int i) { t[i](1); }",
+         &[("t[i](1)", BOTH)]),
+    ]);
+}
+
+#[test]
+fn level2_closing_certificate_rows() {
+    let mut wrong = Vec::new();
+    let known = BTreeSet::from(["h1".to_owned(), "h2".to_owned()]);
+    let call = "t[i].f(1)";
+    for (row, fields, values, want) in [
+        (
+            "8 zero terminator",
+            "int flags;",
+            "{.name=\"a\", .f=h1}, {0}",
+            ONE,
+        ),
+        (
+            "8 NULL terminator",
+            "",
+            "{.name=\"a\", .f=h1}, {NULL, NULL}",
+            ONE,
+        ),
+        (
+            "8 all designated",
+            "",
+            "{.name=\"a\", .f=h1}, {.f=h2}",
+            BOTH,
+        ),
+        (
+            "8 mixed entries within one row",
+            "",
+            "{.name=\"a\", h1}",
+            NONE,
+        ),
+        (
+            "9 designated header type",
+            "flag_t flags;",
+            "{.name=\"a\", .flags=1, .f=h1}",
+            ONE,
+        ),
+        (
+            "9 positional header type",
+            "flag_t flags;",
+            "{\"a\", 1, h1}",
+            NONE,
+        ),
+        (
+            "9 known positional type",
+            "unsigned int flags;",
+            "{\"a\", 1, h1}",
+            ONE,
+        ),
+    ] {
+        let source = format!(
+            "#include \"header.h\"\n#include <stddef.h>\n{PREAMBLE}\
+             struct Row {{ const char *name; {fields} fn_t f; }};\
+             struct Row t[] = {{{values}}}; void run(int i) {{ {call}; }}"
+        );
+        let parsed = ParsedFile::parse("a.c", &source, Language::C).unwrap();
+        let tables = DispatchTables::new(parsed.tree.root_node(), &source, &known);
+        let start = source.find(call).unwrap();
+        let got: BTreeSet<_> = tables.targets((start, start + call.len())).collect();
+        if got.iter().copied().collect::<Vec<_>>() != want {
+            wrong.push(format!("{row}: want {want:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

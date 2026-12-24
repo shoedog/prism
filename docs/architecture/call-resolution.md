@@ -367,23 +367,33 @@ calls by their byte spans.
   declaration or inside the initializer disqualify the table.
 - Other uses of the table name must be subscript reads, uses in `sizeof`, or a sole argument
   to a count-like call. A local declaration, macro use of the spelling, write or address taken
-  disqualifies the table. Field names have their own namespace. A count-like call must have a
-  bare callee with no same-file declaration and no known repository function. A macro defined
-  in the file must contain `sizeof` and none of `=`, `++`, `--`, `{` or `;`.
-- Array slots are all positional or all distinct `[X] =` designators. `X` is a decimal
-  integer spelling or a plain identifier. For rows, a struct defined once in the file must
-  establish the field layout. Rows use positional entries throughout or use unique
-  `.field =` designators throughout. Aggregate fields consume one braced entry, and a string
-  literal consumes one `char` array field.
+  disqualifies the table. An `asm` output writes its operand. Access through a proved pointer
+  field reads that field. A count-like call must have a bare callee with no same-file declaration
+  and no known repository function. A same-file counting macro must contain `sizeof` and be
+  free of `=`, `++`, `--`, `&`, `{`, `;` and calls other than `sizeof`. A subscript read
+  passed to a same-file function-like macro requires a body free of `=`, `++`, `--`, `&` and
+  calls other than `sizeof`. Comments and literals are ignored when checking replacement tokens.
+- Array slots are all positional or all distinct `[X] =` designators. A decimal integer
+  spelling or a plain identifier can be used, and plain ASCII character literals can be used
+  in tables that use character designators throughout. For rows, a struct defined once in
+  the file must establish the field layout. Same-file typedef chains can identify row and
+  field types. A same-file macro matching the row tag, a row typedef or any field disqualifies
+  the table. Each row uses positional entries or unique `.field =` designators. A designator
+  can name a field of unknown type. Aggregate fields consume one braced entry, and a string
+  literal consumes one one-dimensional array of `char`, `signed char` or `unsigned char`.
 - Calls select `t[i]` or `t[i].field`, with optional parentheses and dereference around
   the callee. Each selected slot across the initializer contributes a known function name
   or its address, optionally parenthesized or cast. A nonfunction declarator of the same
   name anywhere in the file rules out that target. Other initializer expressions contribute
-  no target.
+  no target. A certified site uses the certificate as its sole source of indirect targets.
 
 Symbolic designators are compared by spelling, so `[CMD_A]` and `[CMD_ALIAS]` may denote the
-same slot. A macro absent from the file is trusted when it receives only the table name.
+same slot. The certificate trusts a callee absent from the file's macro definitions for a
+subscript argument and trusts an otherwise eligible count-like call without a same-file macro.
 Whole-array typedefs, nested subscripts and mutations outside the file are beyond this proof.
+The certificate compares names as spelled, so line splices within names, `\u` escapes,
+`##`, header macros and linker names are outside its model, and it names both definitions
+of a function under `#if` as it would for a direct call.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 

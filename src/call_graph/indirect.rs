@@ -75,14 +75,16 @@ impl CallGraph {
                             &known_fn_names,
                         )
                     });
-                    extra_sites.extend(table.targets((site.start_byte, site.end_byte)).map(
-                        |target| {
+                    let span = (site.start_byte, site.end_byte);
+                    if table.certifies(span) {
+                        extra_sites.extend(table.targets(span).map(|target| {
                             (
                                 caller_id.clone(),
                                 Self::indirect_call_site(caller_id, target.to_owned(), site),
                             )
-                        },
-                    ));
+                        }));
+                        continue;
+                    }
                 }
                 if bracket || self.functions.contains_key(&site.callee_name) {
                     continue;
@@ -127,6 +129,12 @@ impl CallGraph {
                     continue;
                 }
                 if site.qualifier.is_none() {
+                    continue;
+                }
+                if dispatch
+                    .get(caller_id.file.as_str())
+                    .is_some_and(|table| table.certifies((site.start_byte, site.end_byte)))
+                {
                     continue;
                 }
                 if !site

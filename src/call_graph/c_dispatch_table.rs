@@ -5,17 +5,16 @@ use tree_sitter::Node;
 
 #[path = "c_dispatch_table/syntax.rs"]
 mod syntax;
-use syntax::{callee, children, declarator, field, words, Layout, Shape, Targets, Types};
+use syntax::{callee, children, declarator, field, Layout, Shape, SubscriptUse, Targets, Types};
 
 type Span = (usize, usize);
-type Selection<'a> = Option<&'a str>;
 type Table<'a> = (Node<'a>, Shape, Node<'a>);
-type Calls<'a> = Vec<(Span, Selection<'a>)>;
+type Calls<'a> = Vec<(Span, Option<&'a str>)>;
 
 #[derive(Default)]
 pub(super) struct DispatchTables<'a> {
     tables: Vec<Targets<'a>>,
-    calls: HashMap<Span, (usize, Selection<'a>)>,
+    calls: HashMap<Span, (usize, Option<&'a str>)>,
 }
 
 #[derive(Default)]
@@ -26,9 +25,9 @@ struct Census<'a> {
     nonfunctions: HashSet<&'a str>,
     allowed_declarators: HashSet<usize>,
     refused: HashSet<&'a str>,
-    macros: HashMap<&'a str, bool>,
-    single_args: HashSet<usize>,
-    count_uses: Vec<(&'a str, &'a str)>,
+    macros: HashMap<&'a str, (bool, bool)>,
+    arguments: Vec<(&'a str, &'a str, bool)>,
+    pointees: HashMap<&'a str, HashSet<&'a str>>,
     types: Types<'a>,
 }
 
@@ -39,10 +38,10 @@ impl<'a> DispatchTables<'a> {
         }
         let mut census = Census::default();
         census.walk(root, source);
-        for (name, callee) in census.count_uses {
-            if known.contains(callee)
-                || census.declarations.contains(callee)
-                || census.macros.get(callee) == Some(&false)
+        for (name, callee, count) in census.arguments {
+            let (reads, counts) = census.macros.get(callee).copied().unwrap_or((true, true));
+            if count && (!counts || known.contains(callee) || census.declarations.contains(callee))
+                || !count && !reads
             {
                 census.refused.insert(name);
             }
@@ -50,6 +49,7 @@ impl<'a> DispatchTables<'a> {
 
         let mut result = Self::default();
         let mut layouts = HashMap::<_, Option<Layout>>::new();
+        let is_macro = |name: &str| census.macros.contains_key(name);
         for (name, sites) in census.calls {
             if census.refused.contains(name) {
                 continue;
@@ -57,31 +57,38 @@ impl<'a> DispatchTables<'a> {
             let Some(&[(base, element, list)]) = census.arrays.get(name).map(Vec::as_slice) else {
                 continue;
             };
-            let layout = census
-                .types
-                .record(source, base, element)
-                .and_then(|record| {
-                    layouts
-                        .entry(record.id())
-                        .or_insert_with(|| census.types.layout(source, record))
-                        .as_ref()
-                });
+            let Ok(record) = census.types.record(source, base, element, is_macro) else {
+                continue;
+            };
+            let layout = record.and_then(|record| {
+                layouts
+                    .entry(record.id())
+                    .or_insert_with(|| census.types.layout(source, record, is_macro))
+                    .as_ref()
+            });
+            if record.is_some() && layout.is_none()
+                || census.pointees.get(name).is_some_and(|fields| {
+                    !layout.is_some_and(|row| fields.iter().all(|field| row.is_pointer(field)))
+                })
+            {
+                continue;
+            }
             let Some(targets) = Targets::read(
                 source,
                 list,
                 layout,
                 |target| known.contains(target) && !census.nonfunctions.contains(target),
-                |name| census.types.has_alias(name) && !census.macros.contains_key(name),
+                |name| census.types.has_alias(name) && !is_macro(name),
             ) else {
                 continue;
             };
             let id = result.tables.len();
             result.tables.push(targets);
-            result.calls.extend(
-                sites
-                    .into_iter()
-                    .map(|(span, selection)| (span, (id, selection))),
-            );
+            result
+                .calls
+                .extend(sites.into_iter().filter_map(|(span, selection)| {
+                    (selection.is_some() == layout.is_some()).then_some((span, (id, selection)))
+                }));
         }
         result
     }
@@ -91,6 +98,10 @@ impl<'a> DispatchTables<'a> {
             .get(&span)
             .into_iter()
             .flat_map(|&(id, selection)| self.tables[id].get(selection))
+    }
+
+    pub(super) fn certifies(&self, span: Span) -> bool {
+        self.calls.contains_key(&span)
     }
 }
 
@@ -123,29 +134,14 @@ impl<'a> Census<'a> {
                                 }),
                     );
                 }
-                "preproc_def" | "preproc_function_def" => {
-                    if let Some(name) = field(node, "name") {
-                        let name = text(name);
-                        let safe = kind == "preproc_function_def"
-                            && field(node, "value").is_some_and(|body| {
-                                let body = text(body);
-                                words(body).any(|word| word == "sizeof")
-                                    && !["=", "++", "--", "{", ";"]
-                                        .iter()
-                                        .any(|op| body.contains(op))
-                            });
-                        self.macros
-                            .entry(name)
-                            .and_modify(|prior| *prior &= safe)
-                            .or_insert(safe);
-                        self.nonfunctions.insert(name);
-                        self.refused.insert(name);
-                    }
+                "preproc_def" | "preproc_function_def" | "ERROR" => {
+                    self.define_macro(&source[node.start_byte()..])
                 }
-                "argument_list" if syntax::single_argument(node) => {
-                    self.single_args.insert(node.id());
+                "preproc_arg" if parent.is_some_and(|p| p.kind() == "preproc_call") => {
+                    self.refused.extend(
+                        text(node).split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')),
+                    );
                 }
-                "preproc_arg" => self.refused.extend(words(text(node))),
                 "identifier" | "type_identifier" | "statement_identifier" => {
                     let name = text(node);
                     if parent.is_some_and(|p| {
@@ -201,12 +197,10 @@ impl<'a> Census<'a> {
                 self.nonfunctions.insert(name);
             }
             if node.kind() == "type_definition" {
-                self.types.define_alias(
-                    name,
-                    global && !node.has_error(),
-                    field(node, "type"),
-                    shape,
-                );
+                let ty = field(node, "type")
+                    .filter(|_| global && !node.has_error())
+                    .map(|base| (base, shape, element));
+                self.types.define_alias(name, ty);
             }
             if global
                 && node.kind() == "declaration"
@@ -227,6 +221,20 @@ impl<'a> Census<'a> {
         }
     }
 
+    fn define_macro(&mut self, text: &'a str) {
+        let Some((name, safe)) = syntax::macro_definition(text, |token| {
+            self.refused.insert(token);
+        }) else {
+            return;
+        };
+        self.macros
+            .entry(name)
+            .and_modify(|prior| *prior = (prior.0 && safe.0, prior.1 && safe.1))
+            .or_insert(safe);
+        self.nonfunctions.insert(name);
+        self.refused.insert(name);
+    }
+
     fn check_use(
         &mut self,
         name: &'a str,
@@ -245,18 +253,28 @@ impl<'a> Census<'a> {
         };
         if let Some(p) = parent {
             if p.kind() == "subscript_expression" && field(p, "argument") == Some(child) {
-                if syntax::read_subscript(p, parents) {
-                    return;
+                match syntax::subscript_use(p, parents) {
+                    SubscriptUse::Read => return,
+                    SubscriptUse::Argument(callee) => {
+                        self.arguments
+                            .push((name, &source[callee.byte_range()], false));
+                        return;
+                    }
+                    SubscriptUse::Pointee(field) => {
+                        self.pointees
+                            .entry(name)
+                            .or_default()
+                            .insert(&source[field.byte_range()]);
+                        return;
+                    }
+                    SubscriptUse::Write => {}
                 }
             } else if in_sizeof && child.kind() != "type_identifier" {
                 return;
-            } else if self.single_args.contains(&p.id()) {
-                if let Some(callee) = parents
-                    .next()
-                    .and_then(|call| field(call, "function"))
-                    .filter(|callee| callee.kind() == "identifier")
-                {
-                    self.count_uses.push((name, &source[callee.byte_range()]));
+            } else if p.kind() == "argument_list" && syntax::single_argument(p) {
+                if let Some(callee) = syntax::argument_callee(parents.next()) {
+                    self.arguments
+                        .push((name, &source[callee.byte_range()], true));
                     return;
                 }
             }
