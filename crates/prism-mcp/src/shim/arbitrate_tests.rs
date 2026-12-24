@@ -4,7 +4,7 @@
 //! process does; a starter that the test controls stands in for spawning one.
 use super::super::shim_support::{
     always, another_user, full_backlog, hello_line, key, open_lock, runtime, this_user, unix_now,
-    Answer, ChildState, FakeDaemon, FakeStarter,
+    with_lock_copies, Answer, ChildState, FakeDaemon, FakeStarter,
 };
 use super::*;
 use std::os::unix::fs::MetadataExt;
@@ -54,7 +54,12 @@ fn pid_of(result: Result<Connected, Failure>) -> u32 {
 
 /// Whether some process (this test, playing one) could take the owner lock now.
 fn owner_is_free(paths: &DaemonPaths) -> bool {
-    open_lock(paths.owner_lock()).try_lock().is_ok()
+    let owner = open_lock(paths.owner_lock());
+    if owner.try_lock().is_err() {
+        return false;
+    }
+    owner.unlock().expect("release the owner lock probe");
+    true
 }
 
 fn write(path: &Path, text: &str) {
@@ -99,6 +104,34 @@ fn with_no_daemon_one_is_started_and_reached() {
     assert_eq!(starter.starts.load(Ordering::SeqCst), 1);
     drop(connected);
     assert!(open_lock(paths.start_lock()).try_lock().is_ok());
+}
+
+#[test]
+fn arbitrate_releases_locks_with_duplicate_descriptors_alive() {
+    let (_base, paths) = runtime();
+    let start = open_lock(paths.start_lock());
+    let owner = open_lock(paths.owner_lock());
+    let mut starter = FakeStarter::new(move |_| {
+        assert!(matches!(start.try_lock(), Err(TryLockError::WouldBlock)));
+        owner
+            .try_lock()
+            .expect("arbitrate releases the owner lock before spawn with a duplicate alive");
+        owner.unlock().expect("release the owner lock probe");
+        Err(io::Error::other("end arbitration after probing both locks"))
+    });
+
+    let hello = hello_line(key());
+    let (result, copies) =
+        with_lock_copies(|| arbiter(&paths, &hello, LONG).arbitrate(&mut starter));
+    assert!(matches!(result, Err(Failure::SpawnFailed(_))));
+    assert_eq!(copies.len(), 2, "one duplicate of each lock");
+
+    let start = open_lock(paths.start_lock());
+    start
+        .try_lock()
+        .expect("arbitrate releases the start lock on return with a duplicate alive");
+    start.unlock().expect("release the start lock probe");
+    drop(copies);
 }
 
 /// Spec §9 test 3, the shim's half, and §4.1 step 6: a socket and a pid file left by a dead

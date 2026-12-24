@@ -5,8 +5,8 @@ use super::super::control_support::{
     always_line, fake_status, mkfifo, within_hang, ControlFake, FakeReply,
 };
 use super::super::shim_support::{
-    as_root, deny_search, full_backlog, key, open_lock, runtime, this_user, unix_now, Unsearchable,
-    HANG,
+    as_root, deny_search, full_backlog, key, open_lock, runtime, this_user, unix_now,
+    with_lock_copies, Unsearchable, HANG,
 };
 use super::*;
 use crate::shared::preamble::Reply;
@@ -208,6 +208,31 @@ fn a_key_a_shim_is_starting_is_not_looked_at_under_its_owner_lock() {
     );
 }
 
+#[test]
+fn under_locks_releases_locks_with_duplicate_descriptors_alive() {
+    let (_base, paths) = runtime();
+    let start = open_lock(paths.start_lock());
+    let owner = open_lock(paths.owner_lock());
+    let (result, copies) = with_lock_copies(|| {
+        under_locks(&paths, |_| {
+            assert!(matches!(start.try_lock(), Err(TryLockError::WouldBlock)));
+            assert!(matches!(owner.try_lock(), Err(TryLockError::WouldBlock)));
+        })
+    });
+    assert!(matches!(result, Ok(Holder::Free(()))));
+    assert_eq!(copies.len(), 2, "one duplicate of each lock");
+
+    start
+        .try_lock()
+        .expect("under_locks releases the start lock on return with a duplicate alive");
+    start.unlock().expect("release the start lock probe");
+    owner
+        .try_lock()
+        .expect("under_locks releases the owner lock on return with a duplicate alive");
+    owner.unlock().expect("release the owner lock probe");
+    drop(copies);
+}
+
 /// Keys that have nothing of a daemon's left (every rebuild of prism leaves lock files and a log
 /// per repository, S4's D70) are counted in one line with the size of their logs; files that are
 /// not prism's are ignored; nothing is removed.
@@ -364,6 +389,7 @@ fn a_build_marker_that_is_a_fifo_or_oversized_does_not_hold_the_report() {
     );
     let owner = open_lock(paths.owner_lock());
     assert!(owner.try_lock().is_ok(), "the owner lock was released");
+    owner.unlock().expect("release the owner lock");
     drop(owner);
 
     std::fs::remove_file(paths.build_marker()).expect("remove the FIFO");

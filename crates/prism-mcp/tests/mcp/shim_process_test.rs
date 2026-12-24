@@ -190,8 +190,11 @@ pub(crate) fn owner_is_free(paths: &DaemonPaths) -> bool {
         .mode(0o600)
         .open(paths.owner_lock())
     {
-        Ok(lock) => lock.try_lock().is_ok(),
-        Err(_) => false,
+        Ok(lock) if lock.try_lock().is_ok() => {
+            lock.unlock().expect("release the owner lock probe");
+            true
+        }
+        _ => false,
     }
 }
 

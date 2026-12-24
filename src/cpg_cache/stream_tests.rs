@@ -291,6 +291,7 @@ fn a_save_after_the_other_writer_lets_go_writes_the_cache() {
     let other = hold_lock(dir.path());
     save_cache(&cpg, &hashes, false, dir.path()).unwrap();
     assert!(fs::read(cache_bin_path(dir.path())).unwrap() == b"stale");
+    other.unlock().unwrap();
     drop(other);
 
     save_cache(&cpg, &hashes, false, dir.path()).unwrap();
@@ -394,7 +395,7 @@ fn a_load_removes_an_orphan_temp_file_when_no_writer_holds_the_lock() {
 fn a_load_removes_an_orphan_temp_file_even_when_there_is_no_cache() {
     let dir = tempfile::tempdir().unwrap();
     let orphan = dir.path().join("cpg-cache-v2.bin.tmp");
-    drop(hold_lock(dir.path()));
+    fs::File::create(dir.path().join(LOCK_NAME)).unwrap();
     fs::write(&orphan, b"x").unwrap();
     assert!(matches!(
         load_cache(&BTreeMap::new(), false, dir.path()),
@@ -572,6 +573,7 @@ fn a_save_reports_whether_it_wrote_and_a_skip_writes_no_metadata() {
     let skipped = save_cache(&cpg, &hashes, false, dir.path()).unwrap();
     assert_eq!(skipped, SaveOutcome::Skipped);
     assert!(!cache_meta_path(dir.path()).exists());
+    holder.unlock().unwrap();
     drop(holder);
 
     let saved = save_cache(&cpg, &hashes, false, dir.path()).unwrap();

@@ -1,10 +1,11 @@
 //! A stand-in for a daemon's answers to the operator's control exchange (S5b): it owns the key's
 //! owner lock (or not), records every line it reads, and answers each by a script of the test's.
 use super::shim_support::{key, open_lock, read_line, HANG};
+use crate::daemon::files::HeldFileLock;
 use crate::shared::control::{DaemonStatus, Instance};
 use crate::shared::paths::DaemonPaths;
 use crate::shared::preamble::BuildState;
-use std::fs::{File, TryLockError};
+use std::fs::TryLockError;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -61,7 +62,7 @@ pub(super) fn fake_status(admitted: u32, shutdown: bool) -> DaemonStatus {
 
 /// A daemon on a thread of the test that answers control lines by its script.
 pub(super) struct ControlFake {
-    owner: Option<File>,
+    owner: Option<HeldFileLock>,
     lines: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -75,7 +76,7 @@ impl ControlFake {
         let owner = owned.then(|| {
             let owner = open_lock(paths.owner_lock());
             match owner.try_lock() {
-                Ok(()) => owner,
+                Ok(()) => HeldFileLock::from_locked(owner),
                 Err(TryLockError::WouldBlock) => panic!("the owner lock is held"),
                 Err(TryLockError::Error(error)) => panic!("lock: {error}"),
             }

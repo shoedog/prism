@@ -44,12 +44,15 @@ impl<'a> KeyDir<'a> {
 
     /// The start lock's file (spec §4.1 step 6), not locked yet.
     pub(super) fn start_lock(&self) -> Result<File, FilesError> {
-        open_private(
+        let opened = open_private(
             &self.dir,
             self.paths.start_lock(),
             libc::O_RDWR,
             Create::Yes,
-        )
+        );
+        #[cfg(test)]
+        let opened = opened.inspect(super::shim_support::retain_lock_copy);
+        opened
     }
 
     /// Take the owner lock if no daemon holds it: `Some` holds it until dropped, `None` means a
@@ -61,6 +64,8 @@ impl<'a> KeyDir<'a> {
             libc::O_RDWR,
             Create::Yes,
         )?;
+        #[cfg(test)]
+        super::shim_support::retain_lock_copy(&owner);
         match owner.try_lock() {
             Ok(()) => Ok(Some(HeldFileLock::from_locked(owner))),
             Err(TryLockError::WouldBlock) => Ok(None),

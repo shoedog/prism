@@ -287,6 +287,7 @@ fn a_live_daemon_that_does_not_accept_connections_is_not_taken_for_none() {
         said.contains("alive but not accepting connections"),
         "{said}"
     );
+    owner.unlock().expect("release the owner lock");
     drop(owner);
     let said = run(&setup.options(None, Duration::from_millis(500))).expect("no daemon");
     assert!(said.contains("nothing to shut down"), "{said}");
@@ -344,6 +345,9 @@ fn a_refused_second_exchange_is_judged_by_the_owner_lock_too() {
         };
         assert!(line.contains(says), "{said:?}");
         assert_eq!(said.is_err(), held, "{said:?}");
+        if held {
+            owner.unlock().expect("release the owner lock");
+        }
         drop(owner);
     }
 }
