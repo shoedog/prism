@@ -25,12 +25,16 @@ mod selector_resolution;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+    pub(super) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
 }
 
 impl GoPromotedSelectorSnapshot {
-    fn from_owners(owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>) -> Self {
-        let supply_owners = owners
+    fn from_owners(
+        owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+        interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+    ) -> Self {
+        let supply_owners = interface_owners
             .iter()
             .filter(|(_, owner)| {
                 owner.declarations.iter().any(|declaration| {
@@ -42,6 +46,7 @@ impl GoPromotedSelectorSnapshot {
             .collect();
         Self {
             owners,
+            interface_owners,
             supply_owners,
         }
     }
@@ -73,10 +78,6 @@ pub enum GoPromotedSnapshotVerdict {
 pub struct GoPromotedOwnerSnapshot {
     pub verdict: GoPromotedSnapshotVerdict,
     pub declarations: Vec<GoPromotedProfileSnapshot>,
-    /// Unread named embeds or build-varying selectors leave only some
-    /// promotions proved for interface satisfaction.
-    #[serde(default)]
-    pub partial_method_set: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,23 +167,13 @@ pub(crate) fn consult_promoted_snapshot<'a>(
     owner: &GoOwnerIdentity,
     method: &str,
 ) -> GoPromotedSnapshotConsult<'a> {
-    if snapshot
-        .owners
-        .get(owner)
-        .is_some_and(|entry| entry.partial_method_set)
-    {
-        return GoPromotedSnapshotConsult::ConflictDrop;
-    }
-    match consult_promoted_snapshot_method(snapshot, methods, owner, method) {
+    match consult_method(
+        snapshot.owners.get(owner),
+        methods.values().flatten(),
+        method,
+    ) {
         GoPromotedSnapshotMethodConsult::Hit(hit) => {
-            let target = &hit.promoted.target;
-            let mut others = methods
-                .iter()
-                .filter(|(owner, _)| **owner != hit.promoted.target_owner);
-            if others.any(|(_, own)| own.iter().any(|own| own.function_id == *target)) {
-                return GoPromotedSnapshotConsult::VariantDrop;
-            }
-            GoPromotedSnapshotConsult::Hit(target)
+            GoPromotedSnapshotConsult::Hit(&hit.promoted.target)
         }
         GoPromotedSnapshotMethodConsult::Miss | GoPromotedSnapshotMethodConsult::Interface(_) => {
             GoPromotedSnapshotConsult::Miss
@@ -199,12 +190,32 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     owner: &GoOwnerIdentity,
     method: &str,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
-    let Some(owner_snapshot) = snapshot.owners.get(owner) else {
+    let owner_snapshot = snapshot.interface_owners.get(owner);
+    let target_owner = owner_snapshot
+        .and_then(|entry| entry.declarations.first())
+        .and_then(|profile| {
+            profile
+                .promoted_methods
+                .iter()
+                .find(|entry| entry.method == method)
+        })
+        .map(|entry| &entry.target_owner);
+    let declarations = target_owner
+        .and_then(|owner| methods.get(owner))
+        .into_iter()
+        .flatten();
+    consult_method(owner_snapshot, declarations, method)
+}
+
+fn consult_method<'a>(
+    owner_snapshot: Option<&'a GoPromotedOwnerSnapshot>,
+    declarations: impl Iterator<Item = &'a GoMethodDeclaration>,
+    method: &str,
+) -> GoPromotedSnapshotMethodConsult<'a> {
+    let Some(owner_snapshot) = owner_snapshot else {
         return GoPromotedSnapshotMethodConsult::Miss;
     };
-    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict
-        && !owner_snapshot.partial_method_set
-    {
+    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
         return GoPromotedSnapshotMethodConsult::ConflictDrop;
     }
     if owner_snapshot.declarations.len() != 1 {
@@ -232,11 +243,8 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     }
-    let mut matching_declarations = methods
-        .get(&promoted.target_owner)
-        .into_iter()
-        .flatten()
-        .filter(|declaration| declaration.function_id == promoted.target);
+    let mut matching_declarations =
+        declarations.filter(|declaration| declaration.function_id == promoted.target);
     let Some(method_declaration) = matching_declarations.next() else {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     };
@@ -267,6 +275,7 @@ struct RawProfile {
     snapshot: GoPromotedProfileSnapshot,
     comparison: ComparisonKey,
     unresolved: bool,
+    unread_selectors: BTreeSet<String>,
     kind: RawProfileKind,
 }
 
@@ -311,7 +320,8 @@ pub(crate) fn build(
         for declaration in declarations {
             let mut embedded_fields = BTreeSet::new();
             let mut unresolved_embedded_fields = declaration.unresolved_embedded_fields.clone();
-            let mut ordinary_fields = declaration
+            let mut unread_selectors = BTreeSet::new();
+            let ordinary_fields = declaration
                 .fields
                 .keys()
                 .filter(|name| {
@@ -340,7 +350,7 @@ pub(crate) fn build(
                     _ => {
                         unresolved_embedded_fields.insert(raw_type.clone());
                         // The selector is known even though the field's type is unread.
-                        ordinary_fields.insert(selector.clone());
+                        unread_selectors.insert(selector.clone());
                     }
                 }
             }
@@ -383,6 +393,7 @@ pub(crate) fn build(
                 },
                 comparison,
                 unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                unread_selectors,
                 kind: RawProfileKind::Struct,
             });
         }
@@ -442,60 +453,98 @@ pub(crate) fn build(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
+                unread_selectors: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
                         .get(owner)
-                        .is_some_and(|kind| kind.fieldless),
+                        .is_some_and(|kind| kind.embed_fieldless),
                 },
             });
         }
     }
 
+    publish(&mut raw, structs, methods, profiles)
+}
+
+fn publish(
+    raw: &mut BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
+    structs: &GoStructDeclarations,
+    methods: &GoMethodDeclarations,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+) -> GoPromotedSelectorSnapshot {
+    let owners = snapshot_owners(raw, structs, methods, profiles, false);
+    for profile in raw.values_mut().flatten() {
+        profile
+            .snapshot
+            .ordinary_fields
+            .append(&mut profile.unread_selectors);
+        profile.comparison.ordinary_fields = profile.snapshot.ordinary_fields.clone();
+    }
+    let interface_owners = snapshot_owners(raw, structs, methods, profiles, true);
+    GoPromotedSelectorSnapshot::from_owners(owners, interface_owners)
+}
+
+fn snapshot_owners(
+    raw: &BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
+    structs: &GoStructDeclarations,
+    methods: &GoMethodDeclarations,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+    for_interfaces: bool,
+) -> BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot> {
     let mut conflicts = BTreeMap::new();
     for owner in raw.keys() {
-        owner_conflicts(owner, &raw, &mut conflicts, &mut BTreeSet::new());
+        owner_conflicts(
+            owner,
+            raw,
+            &mut conflicts,
+            &mut BTreeSet::new(),
+            for_interfaces,
+        );
     }
-
     let mut owners = BTreeMap::new();
-    for (owner, profiles_for_owner) in &raw {
+    for (owner, profiles_for_owner) in raw {
         if !structs.contains_key(owner) {
             continue;
         }
-        let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
-        let mut partial_method_set = false;
+        let mut conflict = conflicts.get(owner).copied().unwrap_or(true);
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
             let selectors = selector_resolution::promoted_for_profile(
                 owner,
                 raw_profile,
-                &raw,
+                raw,
                 &conflicts,
                 methods,
                 profiles,
+                for_interfaces,
             );
-            hard_conflict |= selectors.conflict;
-            partial_method_set |= selectors.partial_method_set;
+            conflict |= selectors.conflict;
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
             declarations.push(declaration);
         }
         declarations.sort_by(|left, right| left.defining_file.cmp(&right.defining_file));
+        if for_interfaces && conflict {
+            for declaration in &mut declarations {
+                declaration.promoted_methods.clear();
+                declaration.interface_methods.clear();
+            }
+        }
         owners.insert(
             owner.clone(),
             GoPromotedOwnerSnapshot {
-                verdict: if hard_conflict || partial_method_set {
+                verdict: if conflict {
                     GoPromotedSnapshotVerdict::ProfileConflict
                 } else {
                     GoPromotedSnapshotVerdict::ProfileUnique
                 },
                 declarations,
-                partial_method_set: partial_method_set && !hard_conflict,
             },
         );
     }
-    GoPromotedSelectorSnapshot::from_owners(owners)
+    owners
 }
 
 fn recover_error_structs(
@@ -586,6 +635,7 @@ fn owner_conflicts(
     raw: &BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
     memo: &mut BTreeMap<GoOwnerIdentity, bool>,
     visiting: &mut BTreeSet<GoOwnerIdentity>,
+    for_interfaces: bool,
 ) -> bool {
     if let Some(conflict) = memo.get(owner) {
         return *conflict;
@@ -603,15 +653,18 @@ fn owner_conflicts(
         .map(|profile| {
             (
                 &profile.comparison,
-                &profile.snapshot.unresolved_embedded_fields,
+                for_interfaces.then_some(&profile.snapshot.unresolved_embedded_fields),
             )
         })
         .collect::<BTreeSet<_>>();
-    let direct = profiles.iter().any(|profile| profile.unresolved) || keys.len() != 1;
+    let direct = profiles.iter().any(|profile| {
+        profile.unresolved
+            || !for_interfaces && !profile.snapshot.unresolved_embedded_fields.is_empty()
+    }) || keys.len() != 1;
     let downstream = profiles
         .iter()
         .flat_map(|profile| &profile.snapshot.embedded_fields)
-        .any(|embedded| owner_conflicts(&embedded.target, raw, memo, visiting));
+        .any(|embedded| owner_conflicts(&embedded.target, raw, memo, visiting, for_interfaces));
     visiting.remove(owner);
     let conflict = direct || downstream;
     memo.insert(owner.clone(), conflict);

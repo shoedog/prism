@@ -1355,7 +1355,7 @@ impl CallGraph {
         interface_name: &str,
         method_name: &str,
         caller_file: &str,
-        _candidates: Vec<&'a FunctionId>,
+        include_promoted: bool,
     ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
         self.go_visible_s4_implementers_with_memo(
             recv_ty,
@@ -1363,30 +1363,8 @@ impl CallGraph {
             interface_name,
             method_name,
             caller_file,
-            None,
+            (include_promoted, None),
         )
-    }
-
-    fn go_visible_s4_implementers_with_memo<'a>(
-        &'a self,
-        recv_ty: &str,
-        proven_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        method_name: &str,
-        caller_file: &str,
-        memo: Option<&GoSatisfierMemo<'a>>,
-    ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
-        let Some(receiver_owner) = self.go_receiver_owner(recv_ty, caller_file, proven_owner)
-        else {
-            return go::owner_partition::GoPartitionSelection::default();
-        };
-        let interface_owner = GoOwnerIdentity {
-            package_dir: receiver_owner.package_dir,
-            package_clause: receiver_owner.package_clause,
-            name: interface_name.to_string(),
-        };
-        self.go_caller_scoped_satisfiers(&interface_owner, method_name, caller_file, true, memo)
-            .selection
     }
 
     pub(crate) fn go_proven_interface_consult<'a>(
@@ -1492,7 +1470,7 @@ impl CallGraph {
         interface_name: &str,
         site: &CallSite,
         memo: Option<&GoSatisfierMemo<'a>>,
-        mut evidence: go::owner_partition::GoPartitionEvidence,
+        (include_promoted, mut evidence): (bool, go::owner_partition::GoPartitionEvidence),
     ) -> ResolutionOutcome<'a> {
         let method_name = site.callee_name.as_str();
         let visible = self.go_visible_s4_implementers_with_memo(
@@ -1501,7 +1479,7 @@ impl CallGraph {
             interface_name,
             method_name,
             &site.caller.file,
-            memo,
+            (include_promoted, memo),
         );
         evidence.merge(visible.evidence);
         if evidence.uncertain || evidence.conflict {
@@ -2392,7 +2370,7 @@ impl CallGraph {
                                     interface_name,
                                     site,
                                     memo,
-                                    *evidence,
+                                    (false, *evidence),
                                 );
                             }
                             GoConcreteReceiverRoute::FuncValueField { owner } => {
@@ -2422,7 +2400,7 @@ impl CallGraph {
                                     interface_name,
                                     site,
                                     memo,
-                                    go::owner_partition::GoPartitionEvidence::default(),
+                                    (true, go::owner_partition::GoPartitionEvidence::default()),
                                 );
                             }
                             GoConcreteReceiverRoute::R2OnDemandNameCollisionBail => {
@@ -2554,7 +2532,7 @@ impl CallGraph {
                                         &interface_owner.name,
                                         name,
                                         &site.caller.file,
-                                        memo,
+                                        (true, memo),
                                     );
                                     let mut evidence = interface_presence.evidence;
                                     evidence.merge(visible.evidence);
@@ -2777,7 +2755,7 @@ impl CallGraph {
                                         &iface_name,
                                         name,
                                         &site.caller.file,
-                                        memo,
+                                        (false, memo),
                                     );
                                     route_telemetry.merge(visible.evidence);
                                     if route_telemetry.uncertain || route_telemetry.conflict {

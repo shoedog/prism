@@ -17,27 +17,43 @@ pub(crate) enum GoTypeDeclarationForm {
 
 impl GoTypeDeclarationForm {
     /// Defined by a type literal that is no struct, or by a predeclared type.
-    fn is_fieldless(&self, owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
+    fn is_fieldless(&self) -> bool {
         let Self::Defined { target } = self else {
             return false;
         };
-        let literal = ["[", "map[", "func(", "chan ", "chan<-", "<-chan "];
-        if literal.iter().any(|start| target.starts_with(start)) {
-            return true;
-        }
-        let basic = matches!(
-            target.as_str(),
-            "bool" | "string" | "byte" | "rune" | "uintptr"
-        ) || ["int", "uint", "float", "complex"].iter().any(|number| {
-            target
-                .strip_prefix(number)
-                .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
-        });
-        basic
-            && !declarations.contains_key(&GoOwnerIdentity {
-                name: target.clone(),
-                ..owner.clone()
+        let literal = ["[", "map[", "func(", "chan ", "<-chan "];
+        literal.iter().any(|start| target.starts_with(start))
+            || matches!(
+                target.as_str(),
+                "bool" | "string" | "byte" | "rune" | "uintptr"
+            )
+            || ["int", "uint", "float", "complex"].iter().any(|number| {
+                target
+                    .strip_prefix(number)
+                    .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
             })
+    }
+
+    /// A same-package chain of single definitions can prove a fieldless embed.
+    fn embed_is_fieldless(owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
+        let mut owner = owner.clone();
+        let mut seen = BTreeSet::new();
+        while seen.insert(owner.name.clone()) {
+            let Some(definitions) = declarations.get(&owner) else {
+                return false;
+            };
+            let Some(declaration) = definitions.first().filter(|_| definitions.len() == 1) else {
+                return false;
+            };
+            let Self::Defined { target } = &declaration.form else {
+                return false;
+            };
+            owner.name.clone_from(target);
+            if !declarations.contains_key(&owner) {
+                return target.starts_with("chan<-") || declaration.form.is_fieldless();
+            }
+        }
+        false
     }
 }
 
@@ -76,6 +92,8 @@ pub struct GoDeclarationKindEntry {
     /// A type defined by a type without fields: it has no methods but the declared ones.
     #[serde(default)]
     pub fieldless: bool,
+    #[serde(default)]
+    pub(super) embed_fieldless: bool,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -160,7 +178,7 @@ pub(crate) fn declaration_kind_index(
             let fieldless = declaring_file.is_some()
                 && owner_declarations
                     .iter()
-                    .all(|declaration| declaration.form.is_fieldless(owner, declarations));
+                    .all(|declaration| declaration.form.is_fieldless());
             (
                 owner.clone(),
                 GoDeclarationKindEntry {
@@ -168,6 +186,7 @@ pub(crate) fn declaration_kind_index(
                     kind,
                     underlying_func,
                     fieldless,
+                    embed_fieldless: GoTypeDeclarationForm::embed_is_fieldless(owner, declarations),
                 },
             )
         })

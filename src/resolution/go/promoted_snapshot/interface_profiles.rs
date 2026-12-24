@@ -63,6 +63,7 @@ pub(super) fn extend(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
+                unread_selectors: BTreeSet::new(),
                 kind: RawProfileKind::Interface,
             });
         }

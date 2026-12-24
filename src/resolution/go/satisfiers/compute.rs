@@ -11,6 +11,7 @@ impl CallGraph {
         include_promoted: bool,
     ) -> GoCallerScopedSatisfiers<'a> {
         let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
+        let mut path_is_visible = self.go_path_visibility(caller_file);
         let mut promoted_telemetry = GoProvenPromotedSupplyTelemetry::default();
         let mode = self.go_owner_reference_mode(interface_owner, caller_file);
         let interface =
@@ -51,7 +52,7 @@ impl CallGraph {
                 && !(include_promoted
                     && self
                         .go_promoted_selector_snapshot()
-                        .owners
+                        .interface_owners
                         .contains_key(concrete_owner))
             {
                 continue;
@@ -120,7 +121,7 @@ impl CallGraph {
                             concrete_owner,
                             interface_owner,
                             (name, signature),
-                            caller_file,
+                            &mut path_is_visible,
                             &mut promoted_telemetry,
                         )
                     } else {

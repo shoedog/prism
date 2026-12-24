@@ -9,6 +9,7 @@ use crate::resolution::go::promoted_snapshot::{
 };
 use crate::resolution::{dir_of, GoOwnerIdentity, GoProvenPromotedSupplyTelemetry};
 use crate::type_providers::go::GoTypeProvider;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How a type has a method of an interface.
 pub(super) enum Supply<'a> {
@@ -37,7 +38,7 @@ impl CallGraph {
         owner: &GoOwnerIdentity,
         interface: &GoOwnerIdentity,
         (name, required): (&str, &str),
-        caller_file: &str,
+        path_is_visible: &mut impl FnMut(&'a BTreeSet<String>) -> bool,
         telemetry: &mut GoProvenPromotedSupplyTelemetry,
     ) -> Option<Supply<'a>> {
         let snapshot = self.go_promoted_selector_snapshot();
@@ -47,36 +48,11 @@ impl CallGraph {
                 || dir_of(file) == interface.package_dir
                     && clause == Some(&interface.package_clause)
         };
-        let profiles = &self.go_file_profiles;
-        let caller = profiles.get(caller_file)?;
-        if !profile_allows_exact(Some(caller)) {
-            return None;
-        }
-        let path_is_visible = |path: &std::collections::BTreeSet<String>| {
-            let mut active = vec![caller];
-            for file in path {
-                let Some(profile) = profiles.get(file) else {
-                    return false;
-                };
-                if !profile_allows_exact(Some(profile))
-                    || profile.is_test_file
-                        && (!caller.is_test_file
-                            || caller.package_clause != profile.package_clause
-                            || dir_of(caller_file) != dir_of(file))
-                {
-                    return false;
-                }
-                if profile.is_constrained() && file != caller_file {
-                    active.push(profile);
-                }
-            }
-            !path.is_empty() && profiles_share_build(&active)
-        };
         let methods = &self.go_method_declarations;
         match consult_promoted_snapshot_method(snapshot, methods, owner, name) {
             GoPromotedSnapshotMethodConsult::Hit(hit)
                 if of_package(&hit.declaration.defining_file)
-                    && hit.promoted.profile_paths.iter().any(path_is_visible) =>
+                    && hit.promoted.profile_paths.iter().any(&mut *path_is_visible) =>
             {
                 if !self.go_method_supplies(hit.declaration, interface, required) {
                     telemetry.signature_drop += 1;
@@ -107,6 +83,46 @@ impl CallGraph {
                 None
             }
             GoPromotedSnapshotMethodConsult::Hit(_) | GoPromotedSnapshotMethodConsult::Miss => None,
+        }
+    }
+
+    /// Memoize paths across all suppliers checked for this caller in one selection.
+    pub(super) fn go_path_visibility<'a, 'caller>(
+        &'a self,
+        caller_file: &'caller str,
+    ) -> impl FnMut(&'a BTreeSet<String>) -> bool + 'caller
+    where
+        'a: 'caller,
+    {
+        let profiles = &self.go_file_profiles;
+        let mut visible = BTreeMap::new();
+        move |path| {
+            *visible.entry(path).or_insert_with(|| {
+                let Some(caller) = profiles
+                    .get(caller_file)
+                    .filter(|p| profile_allows_exact(Some(p)))
+                else {
+                    return false;
+                };
+                let mut active = vec![caller];
+                for file in path {
+                    let Some(profile) = profiles.get(file) else {
+                        return false;
+                    };
+                    if !profile_allows_exact(Some(profile))
+                        || profile.is_test_file
+                            && (!caller.is_test_file
+                                || caller.package_clause != profile.package_clause
+                                || dir_of(caller_file) != dir_of(file))
+                    {
+                        return false;
+                    }
+                    if profile.is_constrained() && file != caller_file {
+                        active.push(profile);
+                    }
+                }
+                !path.is_empty() && profiles_share_build(&active)
+            })
         }
     }
 

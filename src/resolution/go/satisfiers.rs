@@ -19,6 +19,36 @@ pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
     pub(in crate::resolution) promoted: GoProvenPromotedSupplyTelemetry,
 }
 
+impl CallGraph {
+    pub(in crate::resolution) fn go_visible_s4_implementers_with_memo<'a>(
+        &'a self,
+        recv_ty: &str,
+        proven_owner: Option<&GoOwnerIdentity>,
+        interface_name: &str,
+        method_name: &str,
+        caller_file: &str,
+        (include_promoted, memo): (bool, Option<&GoSatisfierMemo<'a>>),
+    ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
+        let Some(receiver_owner) = self.go_receiver_owner(recv_ty, caller_file, proven_owner)
+        else {
+            return go::owner_partition::GoPartitionSelection::default();
+        };
+        let interface_owner = GoOwnerIdentity {
+            package_dir: receiver_owner.package_dir,
+            package_clause: receiver_owner.package_clause,
+            name: interface_name.to_string(),
+        };
+        self.go_caller_scoped_satisfiers(
+            &interface_owner,
+            method_name,
+            caller_file,
+            include_promoted,
+            memo,
+        )
+        .selection
+    }
+}
+
 type Key = (GoOwnerIdentity, String, String, bool);
 type Entry<'a> = Arc<OnceLock<GoCallerScopedSatisfiers<'a>>>;
 type Shard<'a> = Mutex<BTreeMap<Key, Entry<'a>>>;

@@ -315,30 +315,35 @@ version path the older scan can type a receiver there by a wrong declaration.
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
-element, a zero value, a generic or `reflect`. A set has no size limit. Another build is no
-reason to drop a target, since that build may have it. An implementer in a `_test.go` file is a target only for a call in a
+element, a zero value, a generic or `reflect`. A set has no size limit. Declared methods are checked
+in builds visible to the caller. An implementer in a `_test.go` file is a target only for a call in a
 `_test.go` file that can see it.
 
-Both dispatch routes count declared methods and methods promoted from embedded fields. Either `T` or
-`*T` can supply an interface value, so satisfaction uses the pointer method set. A field or method of
+Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
+methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
+satisfaction uses the pointer method set. A field or method of
 the same name at a shallower depth hides a promotion, even if the method has a different signature.
 Competing selectors at the same depth prevent promotion. An embedded interface supplies its methods
 at one depth, including methods it inherits from other interfaces. Its methods can complete the
 satisfier's method set, but the embedded value's dynamic type determines the body that runs.
 The interface manifest and dispatch oracle identify each target by its method body's declaring type and location.
 
-An unread named embed in a struct, such as one from the standard library or an unloaded module,
+For interface satisfaction, an unread named embed in a struct, such as one from the standard library
+or an unloaded module,
 can affect methods at its own depth and deeper. A promotion counts only if it lies strictly
 above every unread embed. The embed's written field name can still hide a promotion at the
 depth of the struct that declares the field. An embedded defined type supplies its own methods if its
-underlying type cannot have fields or interface methods. Other defined types count as unread at the
-depth where they are embedded. A promotion requires one build that includes the caller, the type
+underlying type cannot have fields or interface methods. A chain of uniquely declared definitions in
+the same package can establish this. Other defined types count as unread at their embed depth. A promotion requires one build that includes the caller, the type
 declarations along its recorded path, and the file declaring the method. The snapshot omits the
-declaration files of aliases resolved along that path. A selector whose outcome varies across builds
-is withheld from interface satisfaction by name.
+declaration files of aliases resolved along that path. If a selector outcome varies across builds
+considered by the owner walk, or an embedded interface is missing a part in one of those builds, the
+owner supplies no embedded methods. Methods the owner declares itself still count.
 
 The remaining embedding cases are tracked in #1179.
 
+- An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
+- An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
 - Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.

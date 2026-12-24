@@ -17,7 +17,6 @@ pub(super) struct PromotedSelectors {
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
     pub(super) conflict: bool,
-    pub(super) partial_method_set: bool,
 }
 
 /// What an embedded field supplies: a method, or a method of an interface value.
@@ -108,14 +107,11 @@ struct WorldOutcome<'a> {
 struct WalkEvidence {
     uncertain: bool,
     unread_depth: usize,
-    interface_dependencies: Vec<InterfaceDependency>,
+    interface_files: BTreeSet<String>,
+    for_interfaces: bool,
 }
 
-struct InterfaceDependency {
-    when_active: BTreeSet<String>,
-    declarations: BTreeSet<String>,
-}
-
+#[allow(clippy::too_many_arguments)]
 pub(super) fn promoted_for_profile(
     outer: &GoOwnerIdentity,
     outer_profile: &RawProfile,
@@ -123,6 +119,7 @@ pub(super) fn promoted_for_profile(
     conflicts: &BTreeMap<GoOwnerIdentity, bool>,
     methods: &GoMethodDeclarations,
     profiles: &BTreeMap<String, GoBuildProfile>,
+    for_interfaces: bool,
 ) -> PromotedSelectors {
     let outer_file = outer_profile.snapshot.defining_file.clone();
     let outer_required = BTreeSet::from([outer_file.clone()]);
@@ -132,12 +129,15 @@ pub(super) fn promoted_for_profile(
     let mut root_alternatives = BTreeSet::new();
     let mut evidence = WalkEvidence {
         uncertain: false,
-        unread_depth: if outer_profile.snapshot.unresolved_embedded_fields.is_empty() {
+        unread_depth: if !for_interfaces
+            || outer_profile.snapshot.unresolved_embedded_fields.is_empty()
+        {
             usize::MAX
         } else {
             1
         },
-        interface_dependencies: Vec::new(),
+        interface_files: BTreeSet::new(),
+        for_interfaces,
     };
     let mut path = BTreeSet::from([outer.clone()]);
     for embedded in &outer_profile.snapshot.embedded_fields {
@@ -161,7 +161,6 @@ pub(super) fn promoted_for_profile(
         );
     }
 
-    let partial_method_set = evidence.unread_depth != usize::MAX;
     candidates.retain(|candidate| {
         candidate.depth < evidence.unread_depth
             && !outer_profile
@@ -176,7 +175,6 @@ pub(super) fn promoted_for_profile(
     if method_names.is_empty() {
         return PromotedSelectors {
             conflict: evidence.uncertain,
-            partial_method_set,
             ..Default::default()
         };
     }
@@ -194,18 +192,7 @@ pub(super) fn promoted_for_profile(
                 .iter()
                 .flat_map(|alternative| alternative.iter().cloned()),
         )
-        .chain(
-            evidence
-                .interface_dependencies
-                .iter()
-                .flat_map(|dependency| {
-                    dependency
-                        .when_active
-                        .iter()
-                        .chain(&dependency.declarations)
-                        .cloned()
-                }),
-        )
+        .chain(evidence.interface_files)
         .collect::<BTreeSet<_>>();
     let Some(partitions) =
         crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
@@ -221,11 +208,6 @@ pub(super) fn promoted_for_profile(
             root_alternatives
                 .iter()
                 .any(|alternative| alternative.is_subset(active))
-                // If an interface is present, Go also requires each interface it embeds.
-                && evidence.interface_dependencies.iter().all(|dependency| {
-                    !dependency.when_active.is_subset(active)
-                        || !dependency.declarations.is_disjoint(active)
-                })
         })
         .collect::<Vec<_>>();
     if worlds.is_empty() {
@@ -237,7 +219,6 @@ pub(super) fn promoted_for_profile(
 
     let mut out = PromotedSelectors {
         conflict: evidence.uncertain,
-        partial_method_set,
         ..Default::default()
     };
     for method in method_names {
@@ -254,7 +235,7 @@ pub(super) fn promoted_for_profile(
                 .as_ref()
                 .is_some_and(|prior: &OutcomeKind| prior != &outcome.kind)
             {
-                out.partial_method_set = true;
+                out.conflict = true;
                 expected = None;
                 break;
             }
@@ -289,6 +270,9 @@ pub(super) fn promoted_for_profile(
                                 });
                             }
                         }
+                    }
+                    if for_interfaces && !shape.field_shadowed && targets.len() > 1 {
+                        out.conflict = true;
                     }
                     if !declared.is_empty() && !shape.field_shadowed {
                         out.interface.insert(method.clone(), declared);
@@ -429,7 +413,7 @@ fn walk_target(
         if depth == 1 {
             root_alternatives.insert(next_required.clone());
         }
-        if target_profile.kind == RawProfileKind::Interface {
+        if evidence.for_interfaces && target_profile.kind == RawProfileKind::Interface {
             interface_methods(
                 &embedded.target,
                 target_profile,
@@ -445,14 +429,17 @@ fn walk_target(
             continue;
         }
         record_fields(&target_profile.snapshot, depth, &next_required, fields);
-        if target_profile.kind == (RawProfileKind::Defined { fieldless: false }) {
+        if evidence.for_interfaces
+            && target_profile.kind == (RawProfileKind::Defined { fieldless: false })
+        {
             // The underlying shape can compete at this depth, even with no other unread embed.
             evidence.unread_depth = evidence.unread_depth.min(depth);
         }
-        if !target_profile
-            .snapshot
-            .unresolved_embedded_fields
-            .is_empty()
+        if evidence.for_interfaces
+            && !target_profile
+                .snapshot
+                .unresolved_embedded_fields
+                .is_empty()
         {
             // The written field selector is at this depth. Its unread type
             // can introduce any field or method starting one level deeper.
@@ -564,10 +551,19 @@ fn interface_methods(
                 );
             }
         }
-        evidence.interface_dependencies.push(InterfaceDependency {
-            when_active: required_profiles.clone(),
-            declarations,
-        });
+        // Missing parts invalidate the entire owner. They never restrict the builds
+        // used to compare its selectors.
+        if declarations.is_disjoint(required_profiles) {
+            let files = required_profiles.union(&declarations).cloned().collect();
+            let complete = super::super::build_profile::active_profile_partitions(profiles, &files)
+                .is_some_and(|builds| {
+                    builds.iter().all(|active| {
+                        !required_profiles.is_subset(active) || !declarations.is_disjoint(active)
+                    })
+                });
+            evidence.uncertain |= !complete;
+        }
+        evidence.interface_files.extend(declarations);
         seen.remove(&child.target);
     }
 }

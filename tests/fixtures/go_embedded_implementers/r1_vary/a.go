@@ -22,4 +22,6 @@ type Optional interface {
 	Fuzz()
 }
 
-func CallOptional(i Optional) { i.Do(); i.Fuzz() }
+type DeclaredOnly interface{ Do() }
+
+func CallDeclared(i DeclaredOnly) { i.Do() }

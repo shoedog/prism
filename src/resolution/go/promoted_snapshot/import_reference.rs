@@ -31,7 +31,8 @@ pub(super) fn build_reference(
         for declaration in declarations {
             let mut embedded_fields = BTreeSet::new();
             let mut unresolved_embedded_fields = declaration.unresolved_embedded_fields.clone();
-            let mut ordinary_fields = declaration
+            let mut unread_selectors = BTreeSet::new();
+            let ordinary_fields = declaration
                 .fields
                 .keys()
                 .filter(|name| {
@@ -67,7 +68,7 @@ pub(super) fn build_reference(
                     _ => {
                         unresolved_embedded_fields.insert(raw_type.clone());
                         // The selector is known even though the field's type is unread.
-                        ordinary_fields.insert(selector.clone());
+                        unread_selectors.insert(selector.clone());
                     }
                 }
             }
@@ -110,6 +111,7 @@ pub(super) fn build_reference(
                 },
                 comparison,
                 unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                unread_selectors,
                 kind: RawProfileKind::Struct,
             });
         }
@@ -170,60 +172,17 @@ pub(super) fn build_reference(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
+                unread_selectors: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
                         .get(owner)
-                        .is_some_and(|kind| kind.fieldless),
+                        .is_some_and(|kind| kind.embed_fieldless),
                 },
             });
         }
     }
 
-    let mut conflicts = BTreeMap::new();
-    for owner in raw.keys() {
-        owner_conflicts(owner, &raw, &mut conflicts, &mut BTreeSet::new());
-    }
-
-    let mut owners = BTreeMap::new();
-    for (owner, profiles_for_owner) in &raw {
-        if !structs.contains_key(owner) {
-            continue;
-        }
-        let mut hard_conflict = conflicts.get(owner).copied().unwrap_or(true);
-        let mut partial_method_set = false;
-        let mut declarations = Vec::new();
-        for raw_profile in profiles_for_owner {
-            let mut declaration = raw_profile.snapshot.clone();
-            let selectors = selector_resolution::promoted_for_profile(
-                owner,
-                raw_profile,
-                &raw,
-                &conflicts,
-                methods,
-                profiles,
-            );
-            hard_conflict |= selectors.conflict;
-            partial_method_set |= selectors.partial_method_set;
-            declaration.promoted_methods = selectors.promoted;
-            declaration.ambiguous_promoted_methods = selectors.ambiguous;
-            declaration.interface_methods = selectors.interface;
-            declarations.push(declaration);
-        }
-        declarations.sort_by(|left, right| left.defining_file.cmp(&right.defining_file));
-        owners.insert(
-            owner.clone(),
-            GoPromotedOwnerSnapshot {
-                verdict: if hard_conflict || partial_method_set {
-                    GoPromotedSnapshotVerdict::ProfileConflict
-                } else {
-                    GoPromotedSnapshotVerdict::ProfileUnique
-                },
-                declarations,
-                partial_method_set: partial_method_set && !hard_conflict,
-            },
-        );
-    }
-    GoPromotedSelectorSnapshot::from_owners(owners)
+    publish(&mut raw, structs, methods, profiles)
 }
 
 fn extend_interfaces(
@@ -292,6 +251,7 @@ fn extend_interfaces(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
+                unread_selectors: BTreeSet::new(),
                 kind: RawProfileKind::Interface,
             });
         }
