@@ -23,10 +23,8 @@ pub(crate) fn taint_narrow(witness: bool) -> &'static str {
     }
 }
 
-/// The spaces before the advice in the two copies, and the digits of the cap in the metadata.
-const ADVICE_SLACK: usize = 32;
-
-/// A JSON retry is only useful if the actual wire fitter can carry additional rows.
+/// A JSON answer that names what shows more. The retry is built as the client would get it, with
+/// its own advice in it, and is named only when it then carries more rows.
 pub(crate) fn advise_json(
     shape: impl Fn(Option<usize>, usize) -> McpToolResult,
     limit: Option<(usize, usize)>,
@@ -34,56 +32,52 @@ pub(crate) fn advise_json(
     cap: usize,
     mode: StructuredContentMode,
 ) -> McpToolResult {
-    let mut result = shape(None, cap);
-    let Some(evidence) = result.structured.as_ref() else {
-        return result;
-    };
-    if !evidence["truncated"].as_bool().unwrap_or(false) {
+    let result = shape(None, cap);
+    let shown = result.structured.as_ref().map(rows);
+    if !is_cut(&result) {
         return result;
     }
-    let shown = rows(evidence);
     let advice = limit.and_then(|(current, available)| {
         result_advice(current, available, |limit, _| {
-            let carries_more = |room: usize, whole: bool| {
-                let retry = shape(Some(limit), room);
-                retry.structured.is_some_and(|evidence| {
-                    rows(&evidence) > shown && (!whole || evidence["truncated"] == false)
-                })
-            };
-            // A retry that is cut again gives up rows for its own advice, in both copies.
-            let spare = if mode == StructuredContentMode::Always {
-                2 * narrow.len() + ADVICE_SLACK
-            } else {
-                0
-            };
-            carries_more(cap.saturating_sub(spare), false) || carries_more(cap, true)
+            // Nothing is above this limit, so the retry can only advise to narrow the query.
+            let retry = deliver(|room| shape(Some(limit), room), narrow, cap, mode);
+            retry.structured.as_ref().map(rows) > shown
         })
     });
     let advice = advice.as_deref().unwrap_or(narrow);
-    let mut revised = evidence.clone();
-    if !append_advice(&mut revised, advice) {
-        return result;
+    deliver(|room| shape(None, room), advice, cap, mode)
+}
+
+fn is_cut(result: &McpToolResult) -> bool {
+    let evidence = result.structured.as_ref();
+    evidence.is_some_and(|evidence| evidence["truncated"] == true)
+}
+
+/// The answer for `cap` bytes with `advice` in it when it is cut.
+fn deliver(
+    shape: impl Fn(usize) -> McpToolResult,
+    advice: &str,
+    cap: usize,
+    mode: StructuredContentMode,
+) -> McpToolResult {
+    let plain = shape(cap);
+    if !is_cut(&plain) {
+        return plain;
     }
-    let original_len = result.wire_len(mode);
-    let text = serde_json::to_string_pretty(&revised).expect("JSON value serializes");
-    let old_text = std::mem::replace(&mut result.content_text, text);
-    let old_structured = result.structured.replace(revised);
-    let budget = crate::transport::payload_budget(cap);
-    let advised_len = result.wire_len(mode);
-    if advised_len <= budget {
-        return result;
+    let mut advised = plain.clone();
+    append_json_advice(&mut advised, advice);
+    let advised_len = advised.wire_len(mode);
+    if advised_len <= crate::transport::payload_budget(cap) {
+        return advised;
     }
     if mode != StructuredContentMode::Always {
-        result.content_text = old_text;
-        result.structured = old_structured;
-        return result;
+        return plain;
     }
-
     // Refit with room for the advice in both copies and the original cap metadata.
-    let reserve = advised_len.saturating_sub(original_len) + cap.to_string().len();
-    let mut refitted = shape(None, cap.saturating_sub(reserve));
+    let reserve = advised_len.saturating_sub(plain.wire_len(mode)) + cap.to_string().len();
+    let mut refitted = shape(cap.saturating_sub(reserve));
     if !refitted.is_error {
-        refitted.meta = result.meta;
+        refitted.meta = plain.meta;
         append_json_advice(&mut refitted, advice);
     }
     refitted

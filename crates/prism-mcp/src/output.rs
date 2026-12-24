@@ -81,6 +81,7 @@ pub fn resolve_structured_content_mode_from(value: Option<&str>) -> StructuredCo
     }
 }
 
+#[derive(Clone)]
 pub struct McpToolResult {
     pub content_text: String,
     pub structured: Option<serde_json::Value>,
