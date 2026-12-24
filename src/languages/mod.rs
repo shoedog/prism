@@ -184,16 +184,25 @@ impl Language {
         }
     }
 
+    /// Whether a node kind is a comment in Prism's tree-sitter grammars.
+    pub fn is_comment_node(kind: &str) -> bool {
+        matches!(
+            kind,
+            "comment" | "line_comment" | "block_comment" | "doc_comment"
+        )
+    }
+
+    /// Named syntax that can contribute to an argument or parameter list position.
+    pub fn is_positional_list_child(node: &Node<'_>) -> bool {
+        node.is_named() && !Self::is_comment_node(node.kind())
+    }
+
     /// Whether a node kind is a comment or string literal.
     ///
     /// Used to filter out false-positive pattern matches that land inside
     /// comments or string literals rather than actual code.
     pub fn is_comment_or_string_node(&self, kind: &str) -> bool {
-        // Comments — nearly universal across tree-sitter grammars
-        if matches!(
-            kind,
-            "comment" | "line_comment" | "block_comment" | "doc_comment"
-        ) {
+        if Self::is_comment_node(kind) {
             return true;
         }
         // String literals — language-specific
@@ -857,6 +866,17 @@ impl Language {
                 }
                 None
             })
+    }
+
+    /// Get the zero-based syntactic argument, skipping comment children.
+    pub fn call_argument<'a>(&self, call: &Node<'a>, index: usize) -> Option<Node<'a>> {
+        let args = self.call_arguments(call)?;
+        let mut cursor = args.walk();
+        let argument = args
+            .named_children(&mut cursor)
+            .filter(Self::is_positional_list_child)
+            .nth(index);
+        argument
     }
 
     /// Whether a node kind represents a lexical scope block that introduces variable shadowing.

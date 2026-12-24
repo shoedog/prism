@@ -400,9 +400,10 @@ mod stream;
 /// - v230: a call on a Go interface value goes to each implementer found, constructed or not (#1155); resolved Go
 ///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
 ///   the counters of their choice and gains the types of asserted operands, so its layout changes.
-/// - v231: a dispatch table is read in C and C++ only, from its braced initializer (#1174); indirect call edges
+/// - v234: comment trivia occupies no argument or parameter position (#1181); call and flow edges change.
+/// - v236: a dispatch table is read in C and C++ only, from its braced initializer (#1174); indirect call edges
 ///   and their argument and return flow change. Same layout.
-const CACHE_VERSION: u32 = 231;
+const CACHE_VERSION: u32 = 236;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -936,7 +937,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 231);
+        assert_eq!(super::CACHE_VERSION, 236);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

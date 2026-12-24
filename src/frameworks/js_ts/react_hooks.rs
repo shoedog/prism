@@ -246,7 +246,7 @@ fn extract_deps(parsed: &ParsedFile, args_node: Option<&Node<'_>>) -> DepsInfo {
     let mut cursor = args.walk();
     let mut arg_index = 0;
     for child in args.children(&mut cursor) {
-        if child.kind() == "," || child.kind() == "(" || child.kind() == ")" {
+        if !Language::is_positional_list_child(&child) {
             continue;
         }
         arg_index += 1;

@@ -15,7 +15,11 @@ pub fn unwrap_parenthesized(mut node: Node<'_>) -> Node<'_> {
         if node.kind() != "parenthesized_expression" {
             return node;
         }
-        node = match node.named_child(0) {
+        let mut cursor = node.walk();
+        node = match node
+            .named_children(&mut cursor)
+            .find(Language::is_positional_list_child)
+        {
             Some(child) => child,
             None => return node,
         };
@@ -31,7 +35,10 @@ pub fn call_arg_node<'a>(call: &Node<'a>, arg_idx: usize) -> Option<Node<'a>> {
         found
     })?;
     let mut cursor = arguments.walk();
-    let arg = arguments.named_children(&mut cursor).nth(arg_idx);
+    let arg = arguments
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+        .nth(arg_idx);
     arg
 }
 

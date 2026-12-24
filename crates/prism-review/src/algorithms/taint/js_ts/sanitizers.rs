@@ -1,5 +1,6 @@
 //! JS/TS URL and path sanitizer bindings.
 
+use super::node_text_without_comments;
 use crate::algorithms::taint::cleansing::{collect_if_statements, GuardControl, SinkWalk};
 use crate::algorithms::taint::js_ts::guards::{
     js_ts_allowlist_receiver_is_trusted, js_ts_guard_safely_controls_sink,
@@ -18,6 +19,7 @@ use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
 };
 use prism::frameworks::SinkPattern;
+use prism::languages::Language;
 use tree_sitter::Node;
 
 pub(in crate::algorithms::taint) fn js_ts_ssrf_cleansed_for_sink(
@@ -97,7 +99,7 @@ pub(super) fn call_or_constructor_path_text(
     let constructor = node
         .child_by_field_name("constructor")
         .or_else(|| node.child_by_field_name("function"))?;
-    Some(parsed.node_text(&constructor).to_string())
+    Some(node_text_without_comments(&constructor, &parsed.source).into_owned())
 }
 
 fn collect_js_ts_url_sanitizer_bindings(
@@ -294,12 +296,16 @@ fn js_ts_single_guard_call<'a>(
     condition: &Node<'a>,
 ) -> Option<(Node<'a>, bool)> {
     let condition = unwrap_parenthesized(*condition);
-    let condition_text = parsed.node_text(&condition);
+    let condition_text = node_text_without_comments(&condition, &parsed.source);
     if condition_text.contains("&&") || condition_text.contains("||") {
         return None;
     }
     if condition.kind() == "unary_expression" && condition_text.trim_start().starts_with('!') {
-        let child = unwrap_parenthesized(condition.named_child(0)?);
+        let mut cursor = condition.walk();
+        let child = condition
+            .named_children(&mut cursor)
+            .find(Language::is_positional_list_child)?;
+        let child = unwrap_parenthesized(child);
         return (child.kind() == "call_expression").then_some((child, true));
     }
     (condition.kind() == "call_expression").then_some((condition, false))
