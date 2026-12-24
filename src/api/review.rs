@@ -568,4 +568,82 @@ mod tests {
             "cannot build CPG from ReviewInputs loaded with ReviewOptions::skip_cpg = true"
         ));
     }
+
+    #[test]
+    fn review_input_errors_identify_the_source_and_invalid_parent() {
+        let dir = TempDir::new().unwrap();
+        let repo = std::path::absolute(dir.path()).unwrap();
+        let opts = ReviewOptions::new(&repo);
+        let patch = "--- a/pkg/a.py\n+++ b/pkg/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n";
+        let parent = repo.join("pkg");
+        let source = parent.join("a.py");
+
+        let error = load_review_inputs(&opts, patch).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            format!("Failed to read source: {source:?}")
+        );
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        fs::write(&parent, "not a directory").unwrap();
+        let error = load_review_inputs(&opts, patch).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            format!("Failed to read source: {source:?} traverses a symlink or non-directory component {parent:?}")
+        );
+    }
+
+    #[test]
+    fn review_input_rejects_a_regular_source_with_invalid_utf8() {
+        let dir = TempDir::new().unwrap();
+        let source = std::path::absolute(dir.path().join("a.py")).unwrap();
+        fs::write(&source, [0xff]).unwrap();
+        let patch = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n";
+
+        let error = load_review_inputs(&ReviewOptions::new(dir.path()), patch)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            format!("Failed to read source: {source:?}")
+        );
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn ast_only_review_validates_compile_database_and_preserves_language_version() {
+        let dir = TempDir::new().unwrap();
+        let database = dir.path().join("compile_commands.json");
+        fs::write(&database, "[]").unwrap();
+        fs::write(dir.path().join("a.py"), "x = 2\n").unwrap();
+        let patch = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n";
+        let mut opts = ReviewOptions::new(dir.path());
+        opts.skip_cpg = true;
+        opts.compile_commands = Some(database.clone());
+        let version = LanguageVersion::parse("3.11").unwrap();
+        opts.language_versions
+            .push((Language::Python, version.clone()));
+
+        let inputs = load_review_inputs(&opts, patch).unwrap();
+        assert_eq!(inputs.sources["a.py"], "x = 2\n");
+        assert!(inputs.type_db.is_none());
+        let built = build_context(&inputs, &opts).unwrap();
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+        assert_eq!(
+            built.ctx.types.target_version(Language::Python),
+            Some(&version)
+        );
+
+        fs::write(&database, "{}").unwrap();
+        let inputs = load_review_inputs(&opts, patch).unwrap();
+        assert_eq!(
+            build_context(&inputs, &opts).unwrap().warnings,
+            ["Warning: failed to load type database: parsing compile_commands.json"]
+        );
+    }
 }

@@ -4,6 +4,10 @@
 #[path = "git_blob_oid.rs"]
 mod git_blob_oid;
 
+#[cfg(test)]
+#[path = "diff_source_git_tests.rs"]
+mod tests;
+
 use super::{reject_combined_merge_diff, validate_git_revision, AcquiredDiff, SnapshotKind};
 use anyhow::{Context, Result};
 use prism::diff::DiffInput;

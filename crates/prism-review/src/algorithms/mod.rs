@@ -240,6 +240,33 @@ pub fn run_slicing_compat(
 }
 
 #[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn inner_dispatch_rejects_cpg_dependent_algorithm_on_ast_only_context() {
+        let files = BTreeMap::new();
+        let context = CpgContext::without_cpg(&files, None);
+        let diff = DiffInput::parse_unified_diff(
+            "--- a/sample.py\n+++ b/sample.py\n@@ -7 +7 @@\n-x = 1\n+x = 2\n",
+        );
+        let config = SliceConfig::default().with_algorithm(SlicingAlgorithm::Taint);
+
+        assert_eq!(
+            run_slicing_inner(&context, &diff, &config)
+                .unwrap_err()
+                .to_string(),
+            "CPG-dependent algorithm Taint cannot run on a CpgContext built without a CPG"
+        );
+        let config = config.with_algorithm(SlicingAlgorithm::OriginalDiff);
+        let result = run_slicing_inner(&context, &diff, &config).unwrap();
+        assert_eq!(result.algorithm, SlicingAlgorithm::OriginalDiff);
+        assert_eq!(result.blocks.len(), 1);
+        assert!(result.blocks[0].file_line_map["sample.py"][&7]);
+    }
+}
+
+#[cfg(test)]
 mod finalize_tests {
     use super::*;
     use prism::slice::{

@@ -647,6 +647,74 @@ mod tests {
         assert!(input.files[0].diff_lines.contains(&13));
     }
 
+    #[test]
+    fn conflicting_patch_targets_discard_the_oid_but_keep_the_known_mode() {
+        let section = |metadata| {
+            format!("diff --git a/a.py b/a.py\n{metadata}\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 0\n+x = 1\n")
+        };
+        let first = section("index 1111111..2222222 100644");
+        let identical = git_patch_targets(&format!("{first}{first}"));
+        assert_eq!(identical["a.py"].oid.as_deref(), Some("2222222"));
+
+        let second = section("index 1111111..3333333");
+        let conflicting = git_patch_targets(&format!("{first}{second}"));
+        assert_eq!(conflicting["a.py"].mode.as_deref(), Some("100644"));
+        assert_eq!(conflicting["a.py"].oid, None);
+    }
+
+    #[test]
+    fn binary_section_does_not_supply_metadata_to_following_text_patch() {
+        let patch = "\
+diff --git a/a.bin b/a.bin
+index 1111111..2222222 100644
+Binary files a/a.bin and b/a.bin differ
+--- b/next.py.orig
++++ b/next.py
+@@ -1 +1 @@
+-x = 0
++x = 1
+";
+        let parsed = DiffInput::parse_unified_diff(patch);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].file_path, "b/next.py");
+        assert!(git_patch_targets(patch).is_empty());
+    }
+
+    #[test]
+    fn explicit_new_mode_takes_precedence_over_the_index_mode() {
+        let patch = "\
+diff --git a/a.py b/a.py
+new mode 100755
+index 1111111..2222222 100644
+--- a/a.py
++++ b/a.py
+@@ -1 +1 @@
+-x = 0
++x = 1
+";
+        let targets = git_patch_targets(patch);
+        assert_eq!(targets["a.py"].mode.as_deref(), Some("100755"));
+        assert_eq!(targets["a.py"].oid.as_deref(), Some("2222222"));
+    }
+
+    #[test]
+    fn combined_boundary_drops_the_previous_deletion_anchor_path() {
+        let patch = "\
+--- a/prev.py
++++ b/prev.py
+@@ -1,2 +1 @@
+-old = 1
+ still_here = 2
+diff --cc merged.py
+@@ -4,2 +4 @@
+-orphan = 3
+ also_here = 4
+";
+        let deletions = deletion_anchors(patch);
+        assert_eq!(deletions["prev.py"].deleted, "old = 1\n");
+        assert_eq!(deletions[NO_FILE].deleted, "orphan = 3\n");
+    }
+
     fn anchors(diff: &str) -> Vec<(String, Vec<usize>)> {
         deletion_anchors(diff)
             .into_iter()

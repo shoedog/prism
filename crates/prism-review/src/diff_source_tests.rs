@@ -131,3 +131,66 @@ fn upfront_single_algorithm_validation_catches_missing_and_malformed_flags() {
     good_chop.chop_sink = Some("a.py:3".into());
     assert!(validate_single_algorithm_cli_params(SlicingAlgorithm::Chop, &good_chop).is_ok());
 }
+
+#[test]
+fn loaded_sources_must_match_the_captured_worktree_snapshot() {
+    let original = "x = 2\n";
+    let acquired = AcquiredDiff {
+        diff_text: String::new(),
+        expected_blob_sha256: Some(BTreeMap::from([(
+            "sample.py".into(),
+            Sha256::digest(original).into(),
+        )])),
+        snapshot_kind: Some(SnapshotKind::Worktree),
+    };
+    let mut sources = BTreeMap::from([("sample.py".into(), original.into())]);
+    acquired.verify_loaded_sources(&sources).unwrap();
+
+    sources.insert("sample.py".into(), "x = 3\n".into());
+    let error = acquired.verify_loaded_sources(&sources).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Cannot analyze --git diff because working-tree file(s) (sample.py) changed on disk while loading sources; re-run prism on a stable working tree"
+    );
+}
+
+#[test]
+fn public_diff_reader_returns_the_named_file_verbatim() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("review.patch");
+    let patch = "--- a/sample.py\n+++ b/sample.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n";
+    fs::write(&path, patch).unwrap();
+
+    assert_eq!(
+        read_diff_text(dir.path(), Some(&path), None, false).unwrap(),
+        patch
+    );
+    let missing = dir.path().join("missing.patch");
+    assert_eq!(
+        read_diff_text(dir.path(), Some(&missing), None, false)
+            .unwrap_err()
+            .to_string(),
+        format!("Failed to read diff: {missing:?}")
+    );
+}
+
+#[test]
+fn upfront_validation_names_bad_context_options_and_conditions() {
+    let mut params = AlgorithmParams::default();
+    params.taint_context.depth = 0;
+    assert_eq!(
+        validate_single_algorithm_cli_params(SlicingAlgorithm::Taint, &params)
+            .unwrap_err()
+            .to_string(),
+        "invalid taint-context options: depth must be in 1..=4"
+    );
+
+    params.taint_context = Default::default();
+    params.condition = Some("x".into());
+    assert_eq!(
+        validate_single_algorithm_cli_params(SlicingAlgorithm::ConditionedSlice, &params)
+            .unwrap_err()
+            .to_string(),
+        "Failed to parse condition: x"
+    );
+}
