@@ -102,9 +102,11 @@ pub(super) fn build_reference(
                     own_method_shapes,
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison,
                 unresolved: methods_uncertain || !unresolved_embedded_fields.is_empty(),
+                interface: false,
             });
         }
     }
@@ -154,6 +156,7 @@ pub(super) fn build_reference(
                     own_method_shapes: own_method_shapes.clone(),
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison: ComparisonKey {
                     embedded_fields: BTreeSet::new(),
@@ -163,6 +166,7 @@ pub(super) fn build_reference(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
+                interface: false,
             });
         }
     }
@@ -185,20 +189,20 @@ pub(super) fn build_reference(
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
-            let (promoted_methods, ambiguous_promoted_methods, selection_conflict) =
-                selector_resolution::promoted_for_profile(
-                    owner,
-                    raw_profile,
-                    &raw,
-                    &conflicts,
-                    methods,
-                    profiles,
-                );
-            if selection_conflict {
+            let selectors = selector_resolution::promoted_for_profile(
+                owner,
+                raw_profile,
+                &raw,
+                &conflicts,
+                methods,
+                profiles,
+            );
+            if selectors.conflict {
                 verdict = GoPromotedSnapshotVerdict::ProfileConflict;
             }
-            declaration.promoted_methods = promoted_methods;
-            declaration.ambiguous_promoted_methods = ambiguous_promoted_methods;
+            declaration.promoted_methods = selectors.promoted;
+            declaration.ambiguous_promoted_methods = selectors.ambiguous;
+            declaration.interface_methods = selectors.interface;
             declarations.push(declaration);
         }
         declarations.sort_by(|left, right| left.defining_file.cmp(&right.defining_file));
@@ -271,6 +275,7 @@ fn extend_interfaces(
                     own_method_shapes: BTreeSet::new(),
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison,
                 unresolved: declaration.generic
@@ -278,6 +283,7 @@ fn extend_interfaces(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
+                interface: true,
             });
         }
     }

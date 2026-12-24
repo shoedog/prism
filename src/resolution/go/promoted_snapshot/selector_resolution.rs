@@ -1,6 +1,8 @@
 use super::{
-    GoPromotedEmbeddedField, GoPromotedMethodSnapshot, GoPromotedProfileSnapshot, RawProfile,
+    GoEmbeddedInterfaceMethod, GoPromotedEmbeddedField, GoPromotedMethodSnapshot,
+    GoPromotedProfileSnapshot, RawProfile,
 };
+use crate::call_graph::FunctionId;
 use crate::resolution::go::build_profile::GoBuildProfile;
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoMethodDeclarations, GoOwnerReferenceMode,
@@ -8,10 +10,32 @@ use crate::resolution::go::owner_partition::{
 use crate::resolution::GoOwnerIdentity;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// What a type has by its embedded fields.
+#[derive(Default)]
+pub(super) struct PromotedSelectors {
+    pub(super) promoted: BTreeSet<GoPromotedMethodSnapshot>,
+    pub(super) ambiguous: BTreeSet<String>,
+    pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
+    pub(super) conflict: bool,
+}
+
+/// What an embedded field supplies: a method, or a method of an interface value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Supplier {
+    Method(FunctionId),
+    Interface(GoEmbeddedInterfaceMethod),
+}
+
+type Variants = BTreeMap<SelectionShape, BTreeSet<Supplier>>;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ProfiledCandidate {
     selector_path: Vec<GoPromotedEmbeddedField>,
-    snapshot: GoPromotedMethodSnapshot,
+    method: String,
+    supplier: Supplier,
+    target_owner: GoOwnerIdentity,
+    depth: usize,
+    value_method_set: bool,
     required_profiles: BTreeSet<String>,
 }
 
@@ -36,17 +60,17 @@ impl SelectionShape {
     fn from_candidate(candidate: &ProfiledCandidate, field_shadowed: bool) -> Self {
         Self {
             selector_path: candidate.selector_path.clone(),
-            method: candidate.snapshot.method.clone(),
-            target_owner: candidate.snapshot.target_owner.clone(),
-            depth: candidate.snapshot.depth,
+            method: candidate.method.clone(),
+            target_owner: candidate.target_owner.clone(),
+            depth: candidate.depth,
             field_shadowed,
-            value_method_set: candidate.snapshot.value_method_set,
+            value_method_set: candidate.value_method_set,
         }
     }
 
     fn into_snapshot(
         self,
-        profile_variants: BTreeSet<crate::call_graph::FunctionId>,
+        profile_variants: BTreeSet<FunctionId>,
     ) -> Option<GoPromotedMethodSnapshot> {
         let target = profile_variants.iter().next()?.clone();
         Some(GoPromotedMethodSnapshot {
@@ -72,7 +96,7 @@ enum OutcomeKind {
 
 struct WorldOutcome {
     kind: OutcomeKind,
-    variants: BTreeMap<SelectionShape, BTreeSet<crate::call_graph::FunctionId>>,
+    variants: Variants,
 }
 
 pub(super) fn promoted_for_profile(
@@ -82,7 +106,7 @@ pub(super) fn promoted_for_profile(
     conflicts: &BTreeMap<GoOwnerIdentity, bool>,
     methods: &GoMethodDeclarations,
     profiles: &BTreeMap<String, GoBuildProfile>,
-) -> (BTreeSet<GoPromotedMethodSnapshot>, BTreeSet<String>, bool) {
+) -> PromotedSelectors {
     let outer_file = outer_profile.snapshot.defining_file.clone();
     let outer_required = BTreeSet::from([outer_file.clone()]);
     let mut fields = BTreeSet::new();
@@ -116,14 +140,17 @@ pub(super) fn promoted_for_profile(
         !outer_profile
             .snapshot
             .own_methods
-            .contains(&candidate.snapshot.method)
+            .contains(&candidate.method)
     });
     let method_names = candidates
         .iter()
-        .map(|candidate| candidate.snapshot.method.clone())
+        .map(|candidate| candidate.method.clone())
         .collect::<BTreeSet<_>>();
     if method_names.is_empty() {
-        return (BTreeSet::new(), BTreeSet::new(), uncertain);
+        return PromotedSelectors {
+            conflict: uncertain,
+            ..Default::default()
+        };
     }
 
     let relevant_files = candidates
@@ -143,7 +170,10 @@ pub(super) fn promoted_for_profile(
     let Some(partitions) =
         crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
     else {
-        return (BTreeSet::new(), BTreeSet::new(), true);
+        return PromotedSelectors {
+            conflict: true,
+            ..Default::default()
+        };
     };
     let worlds = partitions
         .into_iter()
@@ -154,20 +184,23 @@ pub(super) fn promoted_for_profile(
         })
         .collect::<Vec<_>>();
     if worlds.is_empty() {
-        return (BTreeSet::new(), BTreeSet::new(), true);
+        return PromotedSelectors {
+            conflict: true,
+            ..Default::default()
+        };
     }
 
-    let mut promoted = BTreeSet::new();
-    let mut ambiguous = BTreeSet::new();
-    let mut selection_conflict = uncertain;
+    let mut out = PromotedSelectors {
+        conflict: uncertain,
+        ..Default::default()
+    };
     for method in method_names {
         let mut expected = None;
-        let mut variants =
-            BTreeMap::<SelectionShape, BTreeSet<crate::call_graph::FunctionId>>::new();
+        let mut variants = Variants::new();
         for world in &worlds {
             let outcome = select_in_world(&method, world, &candidates, &fields);
             if outcome.kind == OutcomeKind::Conflict {
-                selection_conflict = true;
+                out.conflict = true;
                 expected = None;
                 break;
             }
@@ -175,7 +208,7 @@ pub(super) fn promoted_for_profile(
                 .as_ref()
                 .is_some_and(|prior: &OutcomeKind| prior != &outcome.kind)
             {
-                selection_conflict = true;
+                out.conflict = true;
                 expected = None;
                 break;
             }
@@ -186,20 +219,29 @@ pub(super) fn promoted_for_profile(
         }
         match expected {
             Some(OutcomeKind::Ambiguous) => {
-                ambiguous.insert(method);
+                out.ambiguous.insert(method);
             }
             Some(OutcomeKind::Selected(_)) | Some(OutcomeKind::Shadowed) => {
-                promoted.extend(
-                    variants
-                        .into_iter()
-                        .filter_map(|(shape, targets)| shape.into_snapshot(targets)),
-                );
+                for (shape, suppliers) in variants {
+                    let mut targets = BTreeSet::new();
+                    let mut declared = BTreeSet::new();
+                    for supplier in suppliers {
+                        match supplier {
+                            Supplier::Method(target) => drop(targets.insert(target)),
+                            Supplier::Interface(method) => drop(declared.insert(method)),
+                        }
+                    }
+                    if !declared.is_empty() && !shape.field_shadowed {
+                        out.interface.insert(method.clone(), declared);
+                    }
+                    out.promoted.extend(shape.into_snapshot(targets));
+                }
             }
             Some(OutcomeKind::Absent) | None => {}
             Some(OutcomeKind::Conflict) => unreachable!("conflict handled above"),
         }
     }
-    (promoted, ambiguous, selection_conflict)
+    out
 }
 
 fn select_in_world(
@@ -211,12 +253,12 @@ fn select_in_world(
     let active_candidates = candidates
         .iter()
         .filter(|candidate| {
-            candidate.snapshot.method == method && candidate.required_profiles.is_subset(active)
+            candidate.method == method && candidate.required_profiles.is_subset(active)
         })
         .collect::<Vec<_>>();
     let Some(shallowest_depth) = active_candidates
         .iter()
-        .map(|candidate| candidate.snapshot.depth)
+        .map(|candidate| candidate.depth)
         .min()
     else {
         return WorldOutcome {
@@ -226,7 +268,7 @@ fn select_in_world(
     };
     let shallowest = active_candidates
         .into_iter()
-        .filter(|candidate| candidate.snapshot.depth == shallowest_depth)
+        .filter(|candidate| candidate.depth == shallowest_depth)
         .collect::<Vec<_>>();
     let field_depth = fields
         .iter()
@@ -267,12 +309,12 @@ fn outcome_for_shapes(
     field_shadowed: bool,
     kind: OutcomeKind,
 ) -> WorldOutcome {
-    let mut variants = BTreeMap::<SelectionShape, BTreeSet<crate::call_graph::FunctionId>>::new();
+    let mut variants = Variants::new();
     for candidate in candidates {
         variants
             .entry(SelectionShape::from_candidate(candidate, field_shadowed))
             .or_default()
-            .insert(candidate.snapshot.target.clone());
+            .insert(candidate.supplier.clone());
     }
     WorldOutcome { kind, variants }
 }
@@ -327,6 +369,21 @@ fn walk_target(
         if depth == 1 {
             root_alternatives.insert(next_required.clone());
         }
+        if target_profile.interface {
+            interface_methods(
+                &embedded.target,
+                target_profile,
+                depth,
+                raw,
+                profiles,
+                &mut BTreeSet::new(),
+                selector_path,
+                &next_required,
+                candidates,
+                uncertain,
+            );
+            continue;
+        }
         record_fields(&target_profile.snapshot, depth, &next_required, fields);
         let target_mode = reference_mode(target_file, &embedded.target, profiles);
         let (visible_methods, methods_uncertain) = super::visible_methods(
@@ -340,18 +397,13 @@ fn walk_target(
         for method in visible_methods {
             let mut method_profiles = next_required.clone();
             method_profiles.insert(method.defining_file.clone());
-            let target = method.function_id;
             candidates.insert(ProfiledCandidate {
                 selector_path: selector_path.clone(),
-                snapshot: GoPromotedMethodSnapshot {
-                    method: method.method_name,
-                    profile_variants: BTreeSet::from([target.clone()]),
-                    target,
-                    target_owner: embedded.target.clone(),
-                    depth,
-                    field_shadowed: false,
-                    value_method_set: !method.is_pointer_receiver || value_can_use_pointer_receiver,
-                },
+                method: method.method_name,
+                supplier: Supplier::Method(method.function_id),
+                target_owner: embedded.target.clone(),
+                depth,
+                value_method_set: !method.is_pointer_receiver || value_can_use_pointer_receiver,
                 required_profiles: method_profiles,
             });
         }
@@ -378,6 +430,66 @@ fn walk_target(
         }
     }
     path.remove(&embedded.target);
+}
+
+/// Every method of the embedded interface `outer`, those of the interfaces it embeds too: a
+/// value of it has them all at one depth.
+#[allow(clippy::too_many_arguments)]
+fn interface_methods(
+    outer: &GoOwnerIdentity,
+    profile: &RawProfile,
+    depth: usize,
+    raw: &BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+    seen: &mut BTreeSet<GoOwnerIdentity>,
+    selector_path: &[GoPromotedEmbeddedField],
+    required_profiles: &BTreeSet<String>,
+    candidates: &mut BTreeSet<ProfiledCandidate>,
+    uncertain: &mut bool,
+) {
+    let file = &profile.snapshot.defining_file;
+    for (method, signature) in &profile.comparison.interface_method_signatures {
+        candidates.insert(ProfiledCandidate {
+            selector_path: selector_path.to_vec(),
+            method: method.clone(),
+            supplier: Supplier::Interface(GoEmbeddedInterfaceMethod {
+                defining_file: file.clone(),
+                signature: signature.clone(),
+            }),
+            target_owner: outer.clone(),
+            depth,
+            value_method_set: true,
+            required_profiles: required_profiles.clone(),
+        });
+    }
+    for child in &profile.snapshot.embedded_fields {
+        if !seen.insert(child.target.clone()) {
+            continue;
+        }
+        let mode = reference_mode(file, &child.target, profiles);
+        for declared in raw.get(&child.target).into_iter().flatten() {
+            let target_file = &declared.snapshot.defining_file;
+            let (visible, exact) =
+                exact_declaration_visibility(&child.target, file, mode, target_file, profiles);
+            *uncertain |= visible && !exact;
+            if exact {
+                let mut required = required_profiles.clone();
+                required.insert(target_file.clone());
+                interface_methods(
+                    outer,
+                    declared,
+                    depth,
+                    raw,
+                    profiles,
+                    seen,
+                    selector_path,
+                    &required,
+                    candidates,
+                    uncertain,
+                );
+            }
+        }
+    }
 }
 
 fn reference_mode(

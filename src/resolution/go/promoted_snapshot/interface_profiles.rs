@@ -53,6 +53,7 @@ pub(super) fn extend(
                     own_method_shapes: BTreeSet::new(),
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison,
                 unresolved: declaration.generic
@@ -60,6 +61,7 @@ pub(super) fn extend(
                     || !unresolved_embedded_fields.is_empty()
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
+                interface: true,
             });
         }
     }

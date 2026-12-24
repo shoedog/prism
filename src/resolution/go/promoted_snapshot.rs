@@ -69,6 +69,17 @@ pub struct GoPromotedProfileSnapshot {
     pub promoted_methods: BTreeSet<GoPromotedMethodSnapshot>,
     #[serde(default)]
     pub ambiguous_promoted_methods: BTreeSet<String>,
+    /// Methods that an embedded interface has: the type of its value is not known, so they
+    /// have no target.
+    #[serde(default)]
+    pub interface_methods: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
+}
+
+/// One declaration of a method in an interface.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GoEmbeddedInterfaceMethod {
+    pub defining_file: String,
+    pub signature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -116,6 +127,8 @@ pub(crate) struct GoPromotedSnapshotMethod<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoPromotedSnapshotMethodConsult<'a> {
     Hit(GoPromotedSnapshotMethod<'a>),
+    /// An embedded interface has the method.
+    Interface(&'a BTreeSet<GoEmbeddedInterfaceMethod>),
     Miss,
     ConflictDrop,
     VariantDrop,
@@ -132,7 +145,9 @@ pub(crate) fn consult_promoted_snapshot<'a>(
         GoPromotedSnapshotMethodConsult::Hit(hit) => {
             GoPromotedSnapshotConsult::Hit(&hit.promoted.target)
         }
-        GoPromotedSnapshotMethodConsult::Miss => GoPromotedSnapshotConsult::Miss,
+        GoPromotedSnapshotMethodConsult::Miss | GoPromotedSnapshotMethodConsult::Interface(_) => {
+            GoPromotedSnapshotConsult::Miss
+        }
         GoPromotedSnapshotMethodConsult::ConflictDrop => GoPromotedSnapshotConsult::ConflictDrop,
         GoPromotedSnapshotMethodConsult::VariantDrop => GoPromotedSnapshotConsult::VariantDrop,
         GoPromotedSnapshotMethodConsult::InvariantDrop => GoPromotedSnapshotConsult::InvariantDrop,
@@ -158,6 +173,9 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     let declaration = &owner_snapshot.declarations[0];
     if declaration.ambiguous_promoted_methods.contains(method) {
         return GoPromotedSnapshotMethodConsult::Miss;
+    }
+    if let Some(declared) = declaration.interface_methods.get(method) {
+        return GoPromotedSnapshotMethodConsult::Interface(declared);
     }
     let Some(promoted) = declaration
         .promoted_methods
@@ -207,6 +225,7 @@ struct RawProfile {
     snapshot: GoPromotedProfileSnapshot,
     comparison: ComparisonKey,
     unresolved: bool,
+    interface: bool,
 }
 
 pub(crate) fn build(
@@ -307,9 +326,11 @@ pub(crate) fn build(
                     own_method_shapes,
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison,
                 unresolved: methods_uncertain || !unresolved_embedded_fields.is_empty(),
+                interface: false,
             });
         }
     }
@@ -358,6 +379,7 @@ pub(crate) fn build(
                     own_method_shapes: own_method_shapes.clone(),
                     promoted_methods: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
+                    interface_methods: BTreeMap::new(),
                 },
                 comparison: ComparisonKey {
                     embedded_fields: BTreeSet::new(),
@@ -367,6 +389,7 @@ pub(crate) fn build(
                     interface_method_signatures: BTreeMap::new(),
                 },
                 unresolved: methods_uncertain,
+                interface: false,
             });
         }
     }
@@ -389,20 +412,20 @@ pub(crate) fn build(
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
-            let (promoted_methods, ambiguous_promoted_methods, selection_conflict) =
-                selector_resolution::promoted_for_profile(
-                    owner,
-                    raw_profile,
-                    &raw,
-                    &conflicts,
-                    methods,
-                    profiles,
-                );
-            if selection_conflict {
+            let selectors = selector_resolution::promoted_for_profile(
+                owner,
+                raw_profile,
+                &raw,
+                &conflicts,
+                methods,
+                profiles,
+            );
+            if selectors.conflict {
                 verdict = GoPromotedSnapshotVerdict::ProfileConflict;
             }
-            declaration.promoted_methods = promoted_methods;
-            declaration.ambiguous_promoted_methods = ambiguous_promoted_methods;
+            declaration.promoted_methods = selectors.promoted;
+            declaration.ambiguous_promoted_methods = selectors.ambiguous;
+            declaration.interface_methods = selectors.interface;
             declarations.push(declaration);
         }
         declarations.sort_by(|left, right| left.defining_file.cmp(&right.defining_file));

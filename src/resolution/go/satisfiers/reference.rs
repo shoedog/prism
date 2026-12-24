@@ -1,6 +1,6 @@
 //! Frozen pre-memo computation; keep independent of the production implementation.
+use super::supply::PromotedSupply;
 use super::*;
-use crate::resolution::go::promoted_snapshot::GoPromotedSnapshotMethodConsult;
 
 impl CallGraph {
     pub(in crate::resolution) fn go_reference_caller_scoped_satisfiers<'a>(
@@ -47,6 +47,11 @@ impl CallGraph {
             if requires_interface_namespace
                 && (concrete_owner.package_dir != interface_owner.package_dir
                     || concrete_owner.package_clause != interface_owner.package_clause)
+                && !(include_promoted
+                    && self
+                        .go_promoted_selector_snapshot()
+                        .owners
+                        .contains_key(concrete_owner))
             {
                 continue;
             }
@@ -99,11 +104,11 @@ impl CallGraph {
                 continue;
             }
             let mut supplied: BTreeMap<&str, &'a FunctionId> = BTreeMap::new();
+            let mut by_interface: BTreeSet<&str> = BTreeSet::new();
             for (name, signature) in &required {
-                if let Some(method) = visible_methods
-                    .get(name.as_str())
-                    .and_then(|methods| methods.first())
-                {
+                let own = visible_methods.get(name.as_str());
+                let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
+                if let Some(method) = own.filter(|_| of_package).and_then(|own| own.first()) {
                     if !method.generic
                         && self.go_method_supplies(method, interface_owner, signature)
                     {
@@ -116,34 +121,22 @@ impl CallGraph {
                 if !include_promoted {
                     continue;
                 }
-                match crate::resolution::go::promoted_snapshot::consult_promoted_snapshot_method(
-                    self.go_promoted_selector_snapshot(),
-                    &self.go_method_declarations,
+                let wanted = (name.as_str(), signature.as_str());
+                match self.go_promoted_supply(
                     concrete_owner,
-                    name,
+                    interface_owner,
+                    wanted,
+                    caller_file,
+                    &mut promoted_telemetry,
                 ) {
-                    GoPromotedSnapshotMethodConsult::Hit(hit) => {
-                        if self.go_method_supplies(hit.declaration, interface_owner, signature) {
-                            supplied.insert(name, &hit.promoted.target);
-                        } else {
-                            promoted_telemetry.signature_drop += 1;
-                        }
-                    }
-                    GoPromotedSnapshotMethodConsult::ConflictDrop => {
-                        promoted_telemetry.conflict_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::VariantDrop => {
-                        promoted_telemetry.variant_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::InvariantDrop => {
-                        promoted_telemetry.invariant_drop += 1;
-                    }
-                    GoPromotedSnapshotMethodConsult::Miss => {}
+                    Some(PromotedSupply::Method(target)) => drop(supplied.insert(name, target)),
+                    Some(PromotedSupply::Interface) => drop(by_interface.insert(name)),
+                    None => {}
                 }
             }
-            let satisfies = required
-                .keys()
-                .all(|name| supplied.contains_key(name.as_str()));
+            let satisfies = required.keys().all(|name| {
+                supplied.contains_key(name.as_str()) || by_interface.contains(name.as_str())
+            });
             if let Some(target) = supplied.get(method_name).filter(|_| satisfies) {
                 all_satisfiers.insert(target);
             }

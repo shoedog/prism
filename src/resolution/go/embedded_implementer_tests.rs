@@ -79,7 +79,7 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
             wrong.insert(format!("extra {interface} {edge}"));
         }
     }
-    assert_eq!(calls, 37);
+    assert_eq!(calls, 39);
     let wrong: Vec<String> = wrong.into_iter().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -93,12 +93,12 @@ fn a_type_implements_with_the_methods_it_embeds() {
 }
 
 /// An ambiguous or hidden method is not promoted, and an unexported name of one package is not
-/// the same name in another.
+/// the same name in another. A type of a test file implements only for a test.
 #[test]
 fn an_embed_that_does_not_supply_the_method_makes_no_implementer() {
     assert_cases(
         |case| case.starts_with("no_") && case != "no_platform_mix",
-        12,
+        14,
     );
 }
 

@@ -1385,7 +1385,7 @@ impl CallGraph {
             package_clause: receiver_owner.package_clause,
             name: interface_name.to_string(),
         };
-        self.go_caller_scoped_satisfiers(&interface_owner, method_name, caller_file, false, memo)
+        self.go_caller_scoped_satisfiers(&interface_owner, method_name, caller_file, true, memo)
             .selection
     }
 
