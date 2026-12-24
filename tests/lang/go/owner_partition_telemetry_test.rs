@@ -306,7 +306,6 @@ fn round_trip_preserves_partition_snapshots_registration_provenance_and_telemetr
         s4.go_interface_declarations
     );
     assert_eq!(s4_round.go_method_declarations, s4.go_method_declarations);
-    assert_eq!(s4_round.go_interface_live_types, s4.go_interface_live_types);
     assert_eq!(
         s4_round.go_embedded_interface_methods,
         s4.go_embedded_interface_methods
@@ -391,10 +390,6 @@ fn assert_incremental_matches_full(
     assert_eq!(
         incremental.go_embedded_interface_methods,
         full.go_embedded_interface_methods
-    );
-    assert_eq!(
-        incremental.go_interface_live_types,
-        full.go_interface_live_types
     );
     assert_eq!(
         incremental.go_owner_identity_profile_conflict,

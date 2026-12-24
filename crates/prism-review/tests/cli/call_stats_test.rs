@@ -249,7 +249,6 @@ fn call_stats_reports_existing_concrete_promotion_and_ambiguity() {
     assert_eq!(v["go_concrete_receiver_promoted_deferred"], 0);
     assert_eq!(v["embedding_gaps"]["ambiguous"], 1);
     assert!(v["interface_gaps"].is_object());
-    assert!(v["interface_overapprox"].is_object());
     assert!(v["interface_fanout"].is_object());
 }
 

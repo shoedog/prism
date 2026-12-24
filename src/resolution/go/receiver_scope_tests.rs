@@ -43,10 +43,10 @@ fn misses(root: &Path) -> (usize, Vec<String>) {
         let right = match verb {
             "want" => found == [target(name)],
             "open" => exact.is_empty(),
-            // `own` and `K` implement `I` too, but are not seen as constructed (#1155).
+            // Every implementer of `I`.
             _ if name == "I" => {
-                let two = ["A", "B"].map(target);
-                exact.is_empty() || exact.iter().map(|edge| edge.as_str()).eq(two)
+                let all = ["own", "A", "B", "K"].map(target);
+                exact.is_empty() || exact.iter().map(|edge| edge.as_str()).eq(all)
             }
             _ => exact.iter().all(|edge| *edge == target(name)),
         };

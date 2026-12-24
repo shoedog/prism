@@ -31,7 +31,7 @@ def test_classify_sound_exact_equality():
 
 
 def test_classify_sound_strict_subset():
-    # prism ⊂ gopls (RTA pruned to live types) — every minted edge is real => sound.
+    # prism ⊂ gopls: every minted edge is real => sound; `summarize` counts the missing ones.
     assert do.classify({"Fast"}, {"Fast", "Slow", "Idle"}) == "sound"
 
 
@@ -47,9 +47,8 @@ def test_classify_over_approx_takes_precedence_over_recall_gap():
 
 
 def test_classify_nonempty_strict_subset_is_sound_not_recall_gap():
-    # prism ⊊ gopls with prism non-empty: RTA-pruned but every minted edge is real =>
-    # SOUND (the CaddyModule §4 verdict). The strict-subset coverage gap is recorded in
-    # gopls_only_types, but the *classification* is sound, never recall_gap.
+    # prism ⊊ gopls with prism non-empty: every minted edge is real => SOUND, never
+    # recall_gap. The missing satisfiers are in gopls_only_types and in dispatch_coverage.
     assert do.classify({"Fast"}, {"Fast", "Slow"}) == "sound"
 
 
@@ -314,7 +313,7 @@ def test_summarize_counts_and_overall_precision():
     sites = [
         # CaddyModule: prism = gopls exactly (sound). prism={Fast}, ∩=1, |prism|=1 -> 1.0
         _site("a.go", 1, "caddy.Module", "CaddyModule", {"Fast"}, {"Fast"}),
-        # Same group, a sound STRICT subset: prism={Fast} ⊊ gopls (RTA pruned) -> still sound
+        # Same group, a sound STRICT subset: prism={Fast} ⊊ gopls -> still sound, but incomplete
         _site("a.go", 2, "caddy.Module", "CaddyModule", {"Fast"}, {"Fast", "Slow", "X"}),
         # Handler.ServeHTTP: an over_approx site. prism={H, Bogus}, ∩=1, |prism|=2 -> 0.5
         _site("b.go", 3, "Handler", "ServeHTTP", {"H", "Bogus"}, {"H"}),
@@ -324,6 +323,9 @@ def test_summarize_counts_and_overall_precision():
     # overall: |prism ∩ gopls| summed / |prism| summed = (1 + 1 + 1) / (1 + 1 + 2) = 3/4
     assert summary["overall"]["dispatch_precision"] == pytest.approx(0.75)
     assert summary["overall"]["sound_site_rate"] == pytest.approx(2 / 3)
+    # satisfiers found: (1 + 1 + 1) / (1 + 3 + 1); the strict subset is the incomplete site.
+    assert summary["overall"]["dispatch_coverage"] == pytest.approx(3 / 5)
+    assert summary["overall"]["incomplete_sites"] == 1
     assert summary["overall"]["sites"] == 3
     assert summary["overall"]["sound"] == 2
     assert summary["overall"]["recall_gap"] == 0
@@ -380,6 +382,7 @@ def test_summarize_empty_sites():
     assert summary["overall"]["sites"] == 0
     assert summary["overall"]["scored_sites"] == 0
     assert summary["overall"]["dispatch_precision"] is None
+    assert summary["overall"]["dispatch_coverage"] is None
     assert summary["overall"]["sound_site_rate"] is None
     assert summary["groups"] == []
     assert summary["over_approx_sites"] == []

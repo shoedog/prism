@@ -219,7 +219,7 @@ The loop: hydrate → adjudicate (per `adjudicate-sample.md`) → append verdict
 The §8 **dispatch precision/recall regression gate** for prism's Go interface-dispatch
 resolution (Phase-IP). When prism resolves a Go dispatch site
 (`x.(caddy.Module).CaddyModule()`), it *mints an implementer set* — every in-repo type it
-believes satisfies the interface, RTA-pruned to live/constructed types. This tool checks
+believes satisfies the interface, whether or not a construction of it is seen. This tool checks
 that set against gopls `textDocument/implementation` (the ground truth for "what satisfies
 interface I") to decide whether prism's set is **sound** (a subset of the real satisfiers,
 no false edges) or **over-approximates** (mints a non-satisfier = a `prism_fp` candidate).

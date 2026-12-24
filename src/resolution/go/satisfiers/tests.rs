@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 fn files() -> BTreeMap<String, ParsedFile> {
     let mut rows = vec![
-        ("p/api.go", "package p\ntype I interface { M(int) int }\ntype Private interface { m() }\ntype Broken interface { Z() }\ntype A struct{}\nfunc (A) M(x int) int { return x }\nfunc (A) m() {}\ntype Pointer struct{}\nfunc (*Pointer) M(x int) int { return x }\ntype Embedded struct { A }\ntype Bad struct{}\nfunc (Bad) M(x string) string { return x }\ntype BadEmbedded struct { Bad }\ntype Conflict struct { A; Pointer }\n".to_string()),
+        ("p/api.go", "package p\ntype I interface { M(int) int }\ntype Private interface { m() }\ntype Broken interface { Z() }\ntype A struct{}\nfunc (A) M(x int) int { return x }\nfunc (A) m() {}\ntype Pointer struct{}\nfunc (*Pointer) M(x int) int { return x }\ntype Embedded struct { A }\ntype Pair interface { M(int) int; N() }\nfunc (Embedded) N() {}\ntype Bad struct{}\nfunc (Bad) M(x string) string { return x }\ntype BadEmbedded struct { Bad }\ntype Conflict struct { A; Pointer }\n".to_string()),
         ("q/types.go", "package q\ntype A struct{}\nfunc (A) M(x int) int { return x }\nfunc (A) m() {}\n".into()),
         ("p/variant_linux.go", "package p\ntype Variant struct{}\nfunc (Variant) M(x int) int { return x }\n".into()),
         ("p/variant_windows.go", "package p\ntype Variant struct{}\nfunc (Variant) M(x int) int { return x+1 }\n".into()),
@@ -53,14 +53,14 @@ fn owner(name: &str) -> GoOwnerIdentity {
     }
 }
 
-fn names(value: &GoCallerScopedSatisfiers<'_>) -> Vec<String> {
+fn targets(value: &GoCallerScopedSatisfiers<'_>) -> Vec<String> {
     value
         .selection
         .value
         .as_ref()
         .into_iter()
         .flatten()
-        .map(|(name, _)| name.clone())
+        .map(|target| format!("{}:{}", target.file, target.start_line))
         .collect()
 }
 
@@ -70,7 +70,7 @@ fn full_values_match_reference_and_repeated_queries_compute_once() {
     let graph = CallGraph::build(&files);
     let memo = GoSatisfierMemo::new(&graph);
     let mut queries = 0;
-    for name in ["I", "Private", "Broken", "Tagged", "Missing"] {
+    for name in ["I", "Pair", "Private", "Broken", "Tagged", "Missing"] {
         for method in ["M", "m", "Z", "absent"] {
             for file in files.keys().map(String::as_str).chain(["missing.go"]) {
                 for promoted in [false, true] {
@@ -103,13 +103,13 @@ fn full_values_match_reference_and_repeated_queries_compute_once() {
     assert!(broken.selection.evidence.conflict);
     assert!(broken.selection.evidence.uncertain);
     let private = memo.get(&owner("Private"), "m", "p/many.go", true);
-    assert!(!names(&private).is_empty());
+    assert!(!targets(&private).is_empty());
     assert!(private
         .selection
         .value
         .unwrap()
         .iter()
-        .all(|(_, target)| target.file.starts_with("p/")));
+        .all(|target| target.file.starts_with("p/")));
     assert!(
         memo.get(&owner("I"), "M", "p/many.go", true)
             .promoted
@@ -134,15 +134,16 @@ fn caller_file_and_promoted_and_method_and_owner_are_discriminators() {
     );
     let test = memo.get(&owner("I"), "M", "p/local_test.go", false);
     let external = memo.get(&owner("I"), "M", "p/external_test.go", false);
-    assert!(names(&test).contains(&"TestOnly".into()));
-    assert!(!names(&external).contains(&"TestOnly".into()));
-    let ordinary = memo.get(&owner("I"), "M", "p/many.go", false);
-    let promoted = memo.get(&owner("I"), "M", "p/many.go", true);
-    assert!(!names(&ordinary).contains(&"Embedded".into()));
-    assert!(names(&promoted).contains(&"Embedded".into()));
+    assert!(targets(&test).contains(&"p/local_test.go:3".into()));
+    assert!(!targets(&external).contains(&"p/local_test.go:3".into()));
+    // `Embedded` has `Pair`'s M from `A` alone, and no other type satisfies `Pair`.
+    let ordinary = memo.get(&owner("Pair"), "M", "p/many.go", false);
+    let promoted = memo.get(&owner("Pair"), "M", "p/many.go", true);
+    assert!(targets(&ordinary).is_empty());
+    assert_eq!(targets(&promoted), ["p/api.go:6"]);
     assert_eq!(
         promoted,
-        graph.go_reference_caller_scoped_satisfiers(&owner("I"), "M", "p/many.go", true)
+        graph.go_reference_caller_scoped_satisfiers(&owner("Pair"), "M", "p/many.go", true)
     );
     assert!(memo
         .get(&owner("I"), "absent", "p/many.go", true)

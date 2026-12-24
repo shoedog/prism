@@ -122,10 +122,6 @@ fn assert_call_graph_parity(actual: &CallGraph, expected: &CallGraph) {
         actual.go_method_declarations,
         expected.go_method_declarations
     );
-    assert_eq!(
-        actual.go_interface_live_types,
-        expected.go_interface_live_types
-    );
     assert_eq!(queries::call_stats(actual), queries::call_stats(expected));
     assert_eq!(
         queries::interface_dispatch_manifest(actual),

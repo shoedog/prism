@@ -194,7 +194,7 @@ fn has_dataflow_edge(
 }
 
 #[test]
-fn interface_fallback_edge_is_cpg_exact() {
+fn interface_edge_is_cpg_exact() {
     use prism::languages::Language::Go;
     let mut files = std::collections::BTreeMap::new();
     files.insert(
@@ -210,39 +210,15 @@ fn interface_fallback_edge_is_cpg_exact() {
         .unwrap(),
     );
     let ctx = CpgContext::build(&files, None);
-    // fallback fires (nothing constructed); the edge MUST be Exact to enter ExactOnly slices.
+    // The edge MUST be Exact to enter ExactOnly slices.
     assert!(
         exact_callee_names(&ctx, "run").iter().any(|n| n == "Go"),
-        "fallback interface edge must be Exact to survive ExactOnly"
+        "an interface edge must be Exact to survive ExactOnly"
     );
 }
 
 #[test]
-fn barrier_fanout_live_intersection_exact_no_leak() {
-    let src = format!(
-        "{BARRIER_FANOUT_SRC}{}",
-        "func use(){ _ = Fast{}; _ = Slow{}; _ = Other{} }\nfunc run(r Runner){ r.Go() }\n"
-    );
-    let mut files = BTreeMap::new();
-    files.insert(
-        "main.go".to_string(),
-        ParsedFile::parse("main.go", &src, Language::Go).unwrap(),
-    );
-    let ctx = CpgContext::build(&files, None);
-
-    let go: Vec<_> = exact_callee_names(&ctx, "run")
-        .into_iter()
-        .filter(|n| n == "Go")
-        .collect();
-    assert_eq!(
-        go.len(),
-        2,
-        "exactly the 2 satisfiers (Fast,Slow); Other leaked?"
-    );
-}
-
-#[test]
-fn barrier_fanout_empty_live_fallback_exact_no_leak() {
+fn barrier_fanout_exact_no_leak() {
     let src = format!("{BARRIER_FANOUT_SRC}{}", "func run(r Runner){ r.Go() }\n");
     let mut files = BTreeMap::new();
     files.insert(
@@ -258,7 +234,7 @@ fn barrier_fanout_empty_live_fallback_exact_no_leak() {
     assert_eq!(
         go.len(),
         2,
-        "fallback -> full satisfier set; Other (wrong sig) must not leak"
+        "the two satisfiers; Other (wrong sig) must not leak"
     );
 
     let df = dataflow_callee_funcs(&ctx, "run");

@@ -912,7 +912,10 @@ Prism includes a multi-language type system for resolving virtual/dynamic
 dispatch during call graph construction. Without type information, a call to
 `animal.speak()` could resolve to any `speak()` function in the codebase.
 With type information, Prism narrows this to concrete implementations using
-Rapid Type Analysis (RTA).
+Rapid Type Analysis (RTA). Go is the exception: it converts to an interface
+implicitly, so a call on an interface value goes to every implementer Prism finds,
+whether or not a construction of it is seen. Which ones it does not find is in
+[docs/architecture/call-resolution.md](docs/architecture/call-resolution.md).
 
 | Language   | Provider          | Dispatch Resolution                    |
 |------------|-------------------|----------------------------------------|
@@ -949,7 +952,7 @@ Cache behavior:
   rebuild only changed files, merge results
 - **Miss:** Cache stale or absent → full rebuild
 
-The current CPG cache format is v229. DataFlow confidence labels and reaching-definition function
+The current CPG cache format is v230. DataFlow confidence labels and reaching-definition function
 statistics survive cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
 callable-timing work.

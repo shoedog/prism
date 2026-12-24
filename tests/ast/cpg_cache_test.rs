@@ -225,10 +225,6 @@ fn normalized_cpg_behavior(cpg: &CodePropertyGraph) -> Vec<String> {
         cpg.call_graph.interface_gaps
     ));
     out.push(format!(
-        "cg-index interface_overapprox {:?}",
-        cpg.call_graph.interface_overapprox
-    ));
-    out.push(format!(
         "cg-index interface_method_names {:?}",
         cpg.call_graph.interface_method_names
     ));
@@ -2248,7 +2244,7 @@ fn incremental_matches_full_for_mixed_recompute_ordering() {
         ),
         (
             "live.go",
-            "package p\nfunc use() { _ = Fast{} }\n",
+            "package p\ntype Live struct{}\nfunc (l Live) Go() {}\n",
             Language::Go,
         ),
         ("device.c", c_device_src, Language::C),
@@ -2281,8 +2277,8 @@ fn incremental_matches_full_for_mixed_recompute_ordering() {
         .contains_key(&("Wrap".to_string(), "Ping".to_string())));
     let go_site = call_site_in_file(&incremental, "iface.go", "runGo", "Go");
     let go_resolved = incremental.call_graph.resolve_call_site(&go_site);
-    assert_eq!(go_resolved.len(), 1);
-    assert_eq!(go_resolved[0].target.file, "fast.go");
+    let files: Vec<_> = go_resolved.iter().map(|r| r.target.file.as_str()).collect();
+    assert_eq!(files, ["fast.go", "live.go", "slow.go"]);
 
     assert!(has_indirect_call_in_file(
         &incremental,
@@ -2352,7 +2348,7 @@ fn incremental_matches_full_for_go_embedding_and_interface_dispatch() {
         ),
         (
             "live.go",
-            "package p\nfunc use() { _ = Fast{} }\n",
+            "package p\ntype Live struct{}\nfunc (l Live) Go() {}\n",
             Language::Go,
         ),
     ]);
@@ -2369,12 +2365,8 @@ fn incremental_matches_full_for_go_embedding_and_interface_dispatch() {
 
     let site = call_site(&incremental, "run", "Go");
     let resolved = incremental.call_graph.resolve_call_site(&site);
-    assert_eq!(
-        resolved.len(),
-        1,
-        "RTA should prune Slow after Fast is live"
-    );
-    assert_eq!(resolved[0].target.file, "fast.go");
+    let files: Vec<_> = resolved.iter().map(|r| r.target.file.as_str()).collect();
+    assert_eq!(files, ["fast.go", "live.go", "slow.go"]);
 }
 
 #[test]

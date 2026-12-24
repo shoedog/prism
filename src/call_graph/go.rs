@@ -1,5 +1,6 @@
 //! Go call-graph construction: callbacks, receiver indices, the module graph.
 
+pub(crate) mod asserted_operand;
 pub(crate) mod callback;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;

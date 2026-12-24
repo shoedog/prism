@@ -1043,11 +1043,6 @@ mod tests {
         let refreshed = incremental_session(&v1, dir.path(), &["app/other.go"]);
         let full = full_session(dir.path());
 
-        assert!(refreshed
-            .index
-            .call_graph()
-            .go_interface_live_types
-            .contains("S"));
         let refreshed_edges =
             queries::callees(&refreshed, Some("invoke"), Some("app/use.go"), None, 1).unwrap();
         let full_edges =

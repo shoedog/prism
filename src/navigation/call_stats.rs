@@ -602,7 +602,6 @@ pub(crate) fn call_stats_with_go_import_trace(
             .sum::<usize>(),
         "embedding_gaps": cg.embedding_gaps,
         "interface_gaps": cg.interface_gaps,
-        "interface_overapprox": cg.interface_overapprox,
         "interface_fanout": interface_fanout,
         "kind_exact": kind_exact,
         "kind_nameonly": kind_nameonly,

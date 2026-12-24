@@ -611,8 +611,6 @@ pub struct CallGraph {
     pub interface_impls: BTreeMap<(String, String), Vec<FunctionId>>,
     #[serde(default)]
     pub interface_gaps: BTreeMap<String, usize>,
-    #[serde(default)]
-    pub interface_overapprox: BTreeMap<String, usize>,
     /// Phase-IP PR-2 (manifest §8a): method names declared on some known Go
     /// interface, captured at build (the GoTypeProvider is not retained). The
     /// denominator predicate for the interface-dispatch in-scope manifest.
@@ -927,9 +925,6 @@ pub struct CallGraph {
     pub go_interface_declarations: crate::resolution::go::owner_partition::GoInterfaceDeclarations,
     #[serde(default)]
     pub go_method_declarations: crate::resolution::go::owner_partition::GoMethodDeclarations,
-    /// P10 S4: RTA admission keys used by snapshot-derived interface dispatch.
-    #[serde(default)]
-    pub go_interface_live_types: BTreeSet<String>,
     /// Compatibility projection retained for downstream callers. Production
     /// S4 routing consults the declaration snapshots above.
     #[serde(default)]
@@ -1016,7 +1011,6 @@ impl CallGraph {
             embedding_gaps: BTreeMap::new(),
             interface_impls: BTreeMap::new(),
             interface_gaps: BTreeMap::new(),
-            interface_overapprox: BTreeMap::new(),
             interface_method_names: BTreeSet::new(),
             interface_dispatch_computed: false,
             method_arity: BTreeMap::new(),
@@ -1078,7 +1072,6 @@ impl CallGraph {
             go_promoted_concrete_selectors: BTreeSet::new(),
             go_interface_declarations: BTreeMap::new(),
             go_method_declarations: BTreeMap::new(),
-            go_interface_live_types: BTreeSet::new(),
             go_embedded_interface_methods: BTreeMap::new(),
             go_package_vars: BTreeMap::new(),
             shared_plain_go_provider: None,
@@ -1312,7 +1305,6 @@ impl CallGraph {
             embedding_gaps: BTreeMap::new(),
             interface_impls: BTreeMap::new(),
             interface_gaps: BTreeMap::new(),
-            interface_overapprox: BTreeMap::new(),
             interface_method_names: BTreeSet::new(),
             interface_dispatch_computed: false,
             method_arity: BTreeMap::new(),
@@ -1379,7 +1371,6 @@ impl CallGraph {
             go_promoted_concrete_selectors: BTreeSet::new(),
             go_interface_declarations: BTreeMap::new(),
             go_method_declarations: BTreeMap::new(),
-            go_interface_live_types: BTreeSet::new(),
             go_embedded_interface_methods: BTreeMap::new(),
             go_package_vars: BTreeMap::new(),
             shared_plain_go_provider: None,
@@ -1764,7 +1755,6 @@ impl CallGraph {
             embedding_gaps: BTreeMap::new(),
             interface_impls: BTreeMap::new(),
             interface_gaps: BTreeMap::new(),
-            interface_overapprox: BTreeMap::new(),
             interface_method_names: BTreeSet::new(),
             interface_dispatch_computed: false,
             method_arity: BTreeMap::new(),
@@ -1830,7 +1820,6 @@ impl CallGraph {
             go_promoted_concrete_selectors: BTreeSet::new(),
             go_interface_declarations: BTreeMap::new(),
             go_method_declarations: BTreeMap::new(),
-            go_interface_live_types: BTreeSet::new(),
             go_embedded_interface_methods: BTreeMap::new(),
             go_package_vars: BTreeMap::new(),
             shared_plain_go_provider: None,
@@ -3126,7 +3115,6 @@ impl CallGraph {
     fn clear_interface_dispatch(&mut self) {
         self.interface_impls.clear();
         self.interface_gaps.clear();
-        self.interface_overapprox.clear();
         self.interface_method_names.clear();
         self.interface_dispatch_computed = false;
         self.method_arity.clear();
@@ -3139,7 +3127,6 @@ impl CallGraph {
         self.go_promoted_concrete_selectors.clear();
         self.go_interface_declarations.clear();
         self.go_method_declarations.clear();
-        self.go_interface_live_types.clear();
         self.go_embedded_interface_methods.clear();
         self.go_package_basenames.clear();
         self.go_owner_identity_profile_conflict = 0;
@@ -3345,8 +3332,6 @@ impl CallGraph {
         }
         self.go_owner_identity_profile_conflict =
             self.count_go_owner_identity_profile_conflicts(files);
-        let live = crate::live_types::go_admission_live_set(files);
-        self.go_interface_live_types = live.clone();
         let package_import_paths = Self::go_package_import_paths(files, scope_inputs);
         self.go_module_graph = package_import_paths.graph.clone();
         self.go_import_path_proven_files = package_import_paths.proven_files;
@@ -3365,7 +3350,7 @@ impl CallGraph {
         let alias_telemetry = provider.alias_telemetry();
         self.go_alias_expanded = alias_telemetry.expanded;
         self.go_alias_unresolved = alias_telemetry.unresolved;
-        let table = provider.compute_interface_dispatch(&live);
+        let table = provider.compute_interface_dispatch();
         self.interface_impls = table.impls;
         // Capture per-method arity for later arity-filtered dispatch (Task 2).
         self.method_arity = provider.method_arities();
@@ -3404,12 +3389,6 @@ impl CallGraph {
             .collect();
         for g in &table.gaps {
             *self.interface_gaps.entry(format!("{g:?}")).or_insert(0) += 1;
-        }
-        for o in &table.overapprox {
-            *self
-                .interface_overapprox
-                .entry(format!("{o:?}"))
-                .or_insert(0) += 1;
         }
     }
 
@@ -3835,7 +3814,7 @@ impl CallGraph {
             crate::resolution::GoFieldTarget,
         >,
     ) {
-        let updates = {
+        let (updates, asserted) = {
             let facts = go::receiver_index::GoReceiverFacts {
                 return_types: &self.go_return_types,
                 package_vars: &self.go_package_vars,
@@ -3845,8 +3824,12 @@ impl CallGraph {
                 declaration_kinds: &self.go_declaration_kind_index,
                 dot_import_files: &self.go_dot_import_files,
             };
-            self.compute_go_receiver_updates(files, &facts, receiver_config)
+            (
+                self.compute_go_receiver_updates(files, &facts, receiver_config),
+                self.go_asserted_operands(files, &facts, receiver_config),
+            )
         };
+        self.go_import_facts.asserted = asserted;
         for (caller, old_site, classification, evidence, prereq_drop) in updates {
             if let Some(reason) = prereq_drop {
                 *self
@@ -4490,7 +4473,6 @@ impl CallGraph {
             embedding_gaps: BTreeMap::new(),
             interface_impls: BTreeMap::new(),
             interface_gaps: BTreeMap::new(),
-            interface_overapprox: BTreeMap::new(),
             interface_method_names: BTreeSet::new(),
             interface_dispatch_computed: false,
             method_arity: BTreeMap::new(),
@@ -4581,7 +4563,6 @@ impl CallGraph {
             go_promoted_concrete_selectors: BTreeSet::new(),
             go_interface_declarations: BTreeMap::new(),
             go_method_declarations: BTreeMap::new(),
-            go_interface_live_types: BTreeSet::new(),
             go_embedded_interface_methods: BTreeMap::new(),
             go_package_vars: BTreeMap::new(),
             shared_plain_go_provider: None,

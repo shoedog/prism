@@ -397,7 +397,10 @@ mod stream;
 /// - v228: a certified Python pair takes its own graph's label also in a function with a loop (#1085 S4.3). Labels only, same layout.
 /// - v229: a Go field chain on the method's receiver has the field's declared type, and a type-switch clause the
 ///   concrete type it lists (#1088 PR 4b-1); resolved Go edges and their argument, return and callback flow change. Same layout.
-const CACHE_VERSION: u32 = 229;
+/// - v230: a call on a Go interface value goes to each implementer found, constructed or not (#1155); resolved Go
+///   edges and their argument, return and callback flow change, and `CallGraph` loses the Go live types and
+///   the counters of their choice and gains the types of asserted operands, so its layout changes.
+const CACHE_VERSION: u32 = 230;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -931,7 +934,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 229);
+        assert_eq!(super::CACHE_VERSION, 230);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
