@@ -85,7 +85,7 @@ impl DiffInput {
         let mut files = Vec::new();
         let mut current: Option<DiffInfo> = None;
         walk_hunks(diff_text, |event| match event {
-            HunkEvent::File(path) => {
+            HunkEvent::File { path, .. } => {
                 files.extend(current.take());
                 current = path.map(|file_path| DiffInfo {
                     file_path: file_path.into_owned(),
@@ -129,10 +129,26 @@ impl DiffInput {
     }
 }
 
+/// Destination file mode and blob OID recorded in a `diff --git` section header.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitPatchTarget {
+    /// Destination Git file mode (for example `"100644"`, `"100755"`, `"120000"`, `"160000"`).
+    pub mode: Option<String>,
+    /// Destination Git blob OID from `index <old>..<new>` (lowercase/uppercase hex).
+    pub oid: Option<String>,
+}
+
 /// One step of [`walk_hunks`].
 enum HunkEvent<'a> {
     /// The hunks of this file follow (`None` for `/dev/null` or a malformed/non-UTF-8 header).
-    File(Option<Cow<'a, str>>),
+    File {
+        path: Option<Cow<'a, str>>,
+        git_section: bool,
+        target_mode: Option<&'a str>,
+        target_oid: Option<&'a str>,
+    },
+    /// Combined merge diff header (`diff --cc`, `diff --combined`, or `@@@ -`).
+    CombinedDiff,
     /// An added line, by its number in the new file.
     Added { line: usize },
     /// The text of a deleted line.
@@ -141,13 +157,23 @@ enum HunkEvent<'a> {
     Unchanged { next: usize },
 }
 
-/// Extract the repository-relative file path from a `+++ ` header payload.
+#[derive(Default)]
+struct SectionMeta<'a> {
+    in_git_section: bool,
+    git_has_ab_prefix: bool,
+    seen_plus: bool,
+    minus_header: Option<(Cow<'a, str>, bool)>,
+    target_mode: Option<&'a str>,
+    target_oid: Option<&'a str>,
+}
+
+/// Decode a raw `--- ` or `+++ ` header payload into `(path, had_timestamp)`.
 ///
-/// Strips POSIX `diff -u` tab-separated timestamps (`b/foo.py\t2026-...`) and decodes C-quoted
-/// Git paths (`"b/dir with spaces/foo.py"`, including standard backslash and 3-digit octal UTF-8
-/// byte escapes). Returns `None` for `/dev/null` (deleted file) and for malformed or non-UTF-8
-/// quoted headers so neither `parse_unified_diff` nor `deletion_anchors` binds to a wrong file.
-fn parse_plus_header_path(raw: &str) -> Option<Cow<'_, str>> {
+/// Decodes C-quoted paths (`"b/dir\twith\ttab/foo.py"`, including standard backslash and 3-digit
+/// octal UTF-8 byte escapes) and strips any trailing tab-separated POSIX `diff -u` timestamp.
+/// Does NOT strip `a/` or `b/` prefixes; prefix stripping is decided jointly from the section's
+/// `diff --git`, `--- `, and `+++ ` headers in [`resolve_plus_header_path`].
+fn decode_header_raw(raw: &str) -> Option<(Cow<'_, str>, bool)> {
     if let Some(rest) = raw.strip_prefix('"') {
         let mut bytes = Vec::with_capacity(rest.len());
         let src = rest.as_bytes();
@@ -204,22 +230,105 @@ fn parse_plus_header_path(raw: &str) -> Option<Cow<'_, str>> {
         if !suffix.is_empty() && !suffix.starts_with('\t') {
             return None;
         }
-        let mut decoded = String::from_utf8(bytes).ok()?;
-        if decoded == "/dev/null" {
-            return None;
-        }
-        if let Some(stripped) = decoded.strip_prefix("b/") {
-            decoded = stripped.to_owned();
-        }
-        (!decoded.is_empty()).then_some(Cow::Owned(decoded))
+        let decoded = String::from_utf8(bytes).ok()?;
+        (!decoded.is_empty()).then_some((Cow::Owned(decoded), suffix.starts_with('\t')))
     } else {
-        let without_ts = raw.split_once('\t').map_or(raw, |(path, _)| path);
-        if without_ts == "/dev/null" {
-            return None;
-        }
-        let stripped = without_ts.strip_prefix("b/").unwrap_or(without_ts);
-        (!stripped.is_empty()).then_some(Cow::Borrowed(stripped))
+        let (path, had_ts) = match raw.split_once('\t') {
+            Some((p, _)) => (p, true),
+            None => (raw, false),
+        };
+        (!path.is_empty()).then_some((Cow::Borrowed(path), had_ts))
     }
+}
+
+/// Resolve the repository-relative destination path from a `+++ ` header payload using the
+/// surrounding section metadata so synthetic Git `b/` prefixes are stripped while real `b/`
+/// directories in plain POSIX `diff -u` or `git diff --no-prefix` patches are preserved.
+fn resolve_plus_header_path<'a>(raw_plus: &'a str, meta: &SectionMeta<'a>) -> Option<Cow<'a, str>> {
+    let (decoded, plus_had_ts) = decode_header_raw(raw_plus)?;
+    if decoded.as_ref() == "/dev/null" {
+        return None;
+    }
+    let strip_b = match &meta.minus_header {
+        Some((minus_path, minus_had_ts)) => {
+            if meta.in_git_section {
+                minus_path.starts_with("a/")
+                    || (minus_path.as_ref() == "/dev/null" && meta.git_has_ab_prefix)
+            } else {
+                !minus_had_ts
+                    && !plus_had_ts
+                    && (minus_path.starts_with("a/") || minus_path.as_ref() == "/dev/null")
+            }
+        }
+        None => meta.in_git_section && meta.git_has_ab_prefix,
+    };
+    if strip_b {
+        match decoded {
+            Cow::Borrowed(s) => {
+                let stripped = s.strip_prefix("b/").unwrap_or(s);
+                (!stripped.is_empty()).then_some(Cow::Borrowed(stripped))
+            }
+            Cow::Owned(mut s) => {
+                if let Some(stripped) = s.strip_prefix("b/") {
+                    s = stripped.to_owned();
+                }
+                (!s.is_empty()).then_some(Cow::Owned(s))
+            }
+        }
+    } else {
+        Some(decoded)
+    }
+}
+
+/// Whether `diff_text` contains a Git combined merge diff (`diff --cc`, `diff --combined`, or
+/// top-level `@@@ -` hunk headers), which unified-diff hunk parsing does not support.
+pub fn contains_combined_merge_diff(diff_text: &str) -> bool {
+    if diff_text.trim_start().starts_with('{') {
+        return false;
+    }
+    let mut found = false;
+    walk_hunks(diff_text, |event| {
+        if matches!(event, HunkEvent::CombinedDiff) {
+            found = true;
+        }
+    });
+    found
+}
+
+/// Extract destination file modes and blob OIDs for each `diff --git` file section with a
+/// non-`/dev/null` `+++ ` target path, using the same header decoder and hunk row counter as
+/// [`DiffInput::parse_unified_diff`] and [`deletion_anchors`].
+pub fn git_patch_targets(diff_text: &str) -> BTreeMap<String, GitPatchTarget> {
+    let mut targets: BTreeMap<String, GitPatchTarget> = BTreeMap::new();
+    walk_hunks(diff_text, |event| {
+        if let HunkEvent::File {
+            path: Some(path),
+            git_section: true,
+            target_mode,
+            target_oid,
+        } = event
+        {
+            let next = GitPatchTarget {
+                mode: target_mode.map(str::to_owned),
+                oid: target_oid.map(str::to_owned),
+            };
+            match targets.entry(path.into_owned()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(next);
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    if *slot.get() != next {
+                        // Conflicting duplicate target sections fail closed during snapshot verification.
+                        slot.insert(GitPatchTarget {
+                            mode: next.mode.or_else(|| slot.get().mode.clone()),
+                            oid: None,
+                        });
+                    }
+                }
+            }
+        }
+    });
+    targets
 }
 
 /// Walk the hunk lines of a unified diff: the one reader of its line numbers.
@@ -230,19 +339,89 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
     let lines: Vec<&str> = diff_text.lines().collect();
     // The current hunk, its lines still to come, and the new-file line that comes next.
     let mut hunk: Option<Hunk> = None;
+    let mut meta = SectionMeta::default();
     let (mut old_left, mut new_left, mut next) = (0usize, 0usize, 0usize);
     for (at, &line) in lines.iter().enumerate() {
         if ends_early(&lines[at..], (old_left, new_left)) {
             visit(HunkEvent::Unchanged { next });
             (hunk, old_left, new_left) = (None, 0, 0);
-            continue;
+            meta = SectionMeta::default();
         }
         let counted = old_left > 0 || new_left > 0;
-        if let Some(path) = line.strip_prefix("+++ ").filter(|_| !counted) {
-            visit(HunkEvent::Unchanged { next });
-            visit(HunkEvent::File(parse_plus_header_path(path)));
-            hunk = None;
-            continue;
+        if !counted {
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                visit(HunkEvent::Unchanged { next });
+                hunk = None;
+                meta = SectionMeta {
+                    in_git_section: true,
+                    git_has_ab_prefix: rest.starts_with("a/") || rest.starts_with("\"a/"),
+                    ..SectionMeta::default()
+                };
+                continue;
+            }
+            if line.starts_with("diff --cc ")
+                || line.starts_with("diff --combined ")
+                || (hunk.is_none() && line.starts_with("@@@ -"))
+            {
+                visit(HunkEvent::Unchanged { next });
+                visit(HunkEvent::CombinedDiff);
+                hunk = None;
+                meta = SectionMeta::default();
+                continue;
+            }
+            if meta.in_git_section && hunk.is_none() && !meta.seen_plus {
+                if line.starts_with("Binary files ") {
+                    meta = SectionMeta::default();
+                    continue;
+                }
+                if let Some(mode) = line
+                    .strip_prefix("new file mode ")
+                    .or_else(|| line.strip_prefix("new mode "))
+                {
+                    meta.target_mode = Some(mode.trim());
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("index ") {
+                    let mut parts = rest.split_whitespace();
+                    if let Some(oids) = parts.next() {
+                        if let Some((_, new_oid)) = oids.split_once("..") {
+                            if !new_oid.is_empty() && new_oid.bytes().all(|b| b.is_ascii_hexdigit())
+                            {
+                                meta.target_oid = Some(new_oid);
+                            }
+                        }
+                    }
+                    if let Some(mode) = parts.next() {
+                        if meta.target_mode.is_none() {
+                            meta.target_mode = Some(mode);
+                        }
+                    }
+                    continue;
+                }
+            }
+            if let Some(raw_minus) = line.strip_prefix("--- ") {
+                visit(HunkEvent::Unchanged { next });
+                if hunk.is_some() || meta.seen_plus {
+                    // Starting a new non-`diff --git` file section after an earlier section.
+                    meta = SectionMeta::default();
+                }
+                hunk = None;
+                meta.minus_header = decode_header_raw(raw_minus);
+                continue;
+            }
+            if let Some(raw_plus) = line.strip_prefix("+++ ") {
+                visit(HunkEvent::Unchanged { next });
+                let path = resolve_plus_header_path(raw_plus, &meta);
+                meta.seen_plus = true;
+                visit(HunkEvent::File {
+                    path,
+                    git_section: meta.in_git_section,
+                    target_mode: meta.target_mode,
+                    target_oid: meta.target_oid,
+                });
+                hunk = None;
+                continue;
+            }
         }
         if line.starts_with("@@ ") {
             if let Some(header) = parse_hunk_header(line) {
@@ -288,7 +467,11 @@ fn walk_hunks<'a>(diff_text: &'a str, mut visit: impl FnMut(HunkEvent<'a>)) {
 fn ends_early(lines: &[&str], owed: (usize, usize)) -> bool {
     let starts = |at: usize, mark: &str| lines.get(at).is_some_and(|line| line.starts_with(mark));
     let header = starts(0, "--- ") && starts(1, "+++ ") && starts(2, "@@ ");
-    owed != (0, 0) && (starts(0, "diff --git ") || header && owed != (1, 1))
+    owed != (0, 0)
+        && (starts(0, "diff --git ")
+            || starts(0, "diff --cc ")
+            || starts(0, "diff --combined ")
+            || header && owed != (1, 1))
 }
 
 /// Where a unified diff deleted text, as lines of the new file.
@@ -305,7 +488,8 @@ pub fn deletion_anchors(diff_text: &str) -> DeletionAnchors {
     let mut file: Option<Cow<'_, str>> = None;
     let mut run = DeletionRun::default();
     walk_hunks(diff_text, |event| match event {
-        HunkEvent::File(path) => file = path,
+        HunkEvent::File { path, .. } => file = path,
+        HunkEvent::CombinedDiff => file = None,
         HunkEvent::Added { .. } => run.added = true,
         HunkEvent::Deleted(text) => {
             if file.is_some() {
@@ -617,5 +801,77 @@ mod tests {
         };
         input.filter_files(None);
         assert_eq!(input.files.len(), 2);
+    }
+
+    #[test]
+    fn test_posix_timestamped_b_directory_preserved_while_git_prefix_stripped() {
+        // Plain `diff -u` on a real `b/module.py` directory with timestamps must NOT strip `b/`.
+        let posix = "\
+--- b/module.py.orig\t2026-12-23 03:01:00.000000000 -0700
++++ b/module.py\t2026-12-23 03:02:00.000000000 -0700
+@@ -1,3 +1,3 @@
+ def f():
+-@guard
++    x = 1
+     return 0
+@@ -5,2 +5,1 @@
+-    gone()
+     return 1
+";
+        let parsed = DiffInput::parse_unified_diff(posix);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].file_path, "b/module.py");
+        let del = deletion_anchors(posix);
+        assert!(
+            del.contains_key("b/module.py") && !del.contains_key("module.py"),
+            "POSIX diff -u deletion anchors must bind to b/module.py, got {del:?}"
+        );
+
+        // Git diff on a real `b/module.py` directory emits `+++ b/b/module.py` and strips one `b/`.
+        let git_b = "\
+diff --git a/b/module.py b/b/module.py
+index 1111111..2222222 100644
+--- a/b/module.py
++++ b/b/module.py
+@@ -1 +1 @@
+-old = 1
++new = 2
+";
+        let git_parsed = DiffInput::parse_unified_diff(git_b);
+        assert_eq!(git_parsed.files[0].file_path, "b/module.py");
+        let targets = git_patch_targets(git_b);
+        assert_eq!(
+            targets.get("b/module.py"),
+            Some(&GitPatchTarget {
+                mode: Some("100644".into()),
+                oid: Some("2222222".into()),
+            })
+        );
+
+        // C-quoted path with tab + backslash + combined-diff detection ignoring hunk bodies.
+        let quoted = "\
+diff --git \"a/dir\\ttab/q\\\\file.py\" \"b/dir\\ttab/q\\\\file.py\"
+new file mode 100755
+index 0000000..abcdef0123456789
+--- /dev/null
++++ \"b/dir\\ttab/q\\\\file.py\"
+@@ -0,0 +1,2 @@
++@@@ MACRO_CHAOS @@@
++x = 1
+";
+        assert!(!contains_combined_merge_diff(quoted));
+        let q_parsed = DiffInput::parse_unified_diff(quoted);
+        assert_eq!(q_parsed.files[0].file_path, "dir\ttab/q\\file.py");
+        let q_targets = git_patch_targets(quoted);
+        assert_eq!(
+            q_targets.get("dir\ttab/q\\file.py"),
+            Some(&GitPatchTarget {
+                mode: Some("100755".into()),
+                oid: Some("abcdef0123456789".into()),
+            })
+        );
+
+        let combined = "diff --cc a.py\nindex 11,22..33\n--- a/a.py\n+++ b/a.py\n@@@ -1,1 -1,1 +1,1 @@@\n++x = 1\n";
+        assert!(contains_combined_merge_diff(combined));
     }
 }

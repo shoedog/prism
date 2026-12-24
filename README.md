@@ -525,8 +525,8 @@ git show abc123 --format="" > changes.patch
 |---|---|---|
 | `--repo`, `-r` | (required) | Path to the repository root |
 | `--diff`, `-d` | (required unless `--git`/`--staged`) | Path to unified diff or JSON diff file, or `-` for stdin |
-| `--git [REV]` | | Read diff directly via `git -C <repo> diff [REV]` (`REV` defaults to `HEAD`; conflicts with `--diff`) |
-| `--staged` | off | Read staged diff via `git -C <repo> diff --cached [REV]` (conflicts with `--diff`) |
+| `--git [REV]` | | Read a two-tree unified diff directly via `git -C <repo> diff [REV]` (`REV` defaults to `HEAD`; conflicts with `--diff`). Selected working-tree files must match the target snapshot; combined merge diffs (`<merge>^!`) are rejected (use `<merge>^1..<merge>` or `<merge>^-`). |
+| `--staged` | off | Read staged diff via `git -C <repo> diff --cached [REV]` (conflicts with `--diff` and commit ranges). Selected working-tree files must match the staged index. |
 | `--algorithm`, `-a` | `leftflow` | Algorithm name (see `--list-algorithms`) |
 | `--format`, `-f` | `text` | `text`, `json`, `paper`, `review`, `callers`, `mermaid`, `sarif` |
 | `--list-algorithms` | | Print all algorithms and exit |

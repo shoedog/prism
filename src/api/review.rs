@@ -91,7 +91,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
     let observed_root = super::review_loading::observe_root(&repo_root);
     crate::build_pool::install(|| {
         let profile_load = crate::profile::Phase::serial("load_parse");
-        let (mut diff_input, deletion_anchors) = if diff_text.trim_start().starts_with('{') {
+        let (mut diff_input, mut deletion_anchors) = if diff_text.trim_start().starts_with('{') {
             (DiffInput::from_json(diff_text)?, DeletionAnchors::new())
         } else {
             (
@@ -102,6 +102,9 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
 
         // Apply --files filter early so algorithms only see the selected files
         diff_input.filter_files(opts.files_filter.as_ref());
+        if let Some(filter) = opts.files_filter.as_ref() {
+            deletion_anchors.retain(|path, _| filter.contains(path));
+        }
 
         // Parse all referenced source files
         let mut files: BTreeMap<String, ParsedFile> = BTreeMap::new();
@@ -109,11 +112,10 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
         // Files the loader skipped (design §2.3.2). Distinct from `parse_warnings`,
         // which grade files prism DID parse. Only `--format sarif` reads this
         // today; the stderr text above is unchanged. An unreadable file stays
-        // fatal (the `?` on `fs::read_to_string` below).
+        // fatal (the `?` on `read_regular_source_file` below).
         let mut load_warnings: Vec<String> = Vec::new();
 
         for diff_info in &diff_input.files {
-            let file_path = repo_root.join(&diff_info.file_path);
             let language = match Language::from_path(&diff_info.file_path) {
                 Some(l) => l,
                 None => {
@@ -129,8 +131,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
                 }
             };
 
-            let source = fs::read_to_string(&file_path)
-                .context(format!("Failed to read source: {:?}", file_path))?;
+            let source = read_regular_source_file(&repo_root, &diff_info.file_path)?;
 
             let parsed = ParsedFile::parse(&diff_info.file_path, &source, language)?;
             sources.insert(diff_info.file_path.clone(), source);
@@ -139,8 +140,16 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
 
         let mut build_warnings = Vec::new();
 
-        // Load type database if compile_commands.json is provided (skipped on AST-only fast path)
+        // Load type database if compile_commands.json is provided. On the AST-only fast path,
+        // still validate an explicit `--compile-commands` path so missing/corrupt databases emit
+        // the expected build warning without spawning unused `clang` subprocesses.
         let type_db: Option<TypeDatabase> = if opts.skip_cpg {
+            if let Some(cc_path) = &opts.compile_commands {
+                if let Err(e) = TypeDatabase::validate_compile_commands(cc_path) {
+                    eprintln!("Warning: failed to load type database: {}", e);
+                    build_warnings.push(format!("Warning: failed to load type database: {}", e));
+                }
+            }
             None
         } else if let Some(cc_path) = &opts.compile_commands {
             let diff_files: Vec<&str> = diff_input
@@ -264,6 +273,73 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
             request_reads: std::sync::OnceLock::new(),
         })
     })
+}
+
+/// Read `raw_path` under `repo_root` while refusing symlinks and non-regular files.
+fn read_regular_source_file(repo_root: &std::path::Path, raw_path: &str) -> Result<String> {
+    use std::io::Read;
+    use std::path::{Component, Path};
+
+    let rel = Path::new(raw_path);
+    let joined = repo_root.join(raw_path);
+    let target_path = if rel.is_absolute() {
+        rel.to_path_buf()
+    } else {
+        let mut current = repo_root.to_path_buf();
+        let mut comps = rel.components().peekable();
+        while let Some(comp) = comps.next() {
+            current.push(comp);
+            let is_last = comps.peek().is_none();
+            if !is_last && matches!(comp, Component::Normal(_)) {
+                let dir_meta = fs::symlink_metadata(&current)
+                    .with_context(|| format!("Failed to read source: {:?}", joined))?;
+                if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+                    anyhow::bail!(
+                        "Failed to read source: {:?} traverses a symlink or non-directory component {:?}",
+                        joined,
+                        current
+                    );
+                }
+            }
+        }
+        current
+    };
+
+    let lstat = fs::symlink_metadata(&target_path)
+        .with_context(|| format!("Failed to read source: {:?}", target_path))?;
+    if lstat.file_type().is_symlink() || !lstat.file_type().is_file() {
+        anyhow::bail!(
+            "Failed to read source: {:?} is not a regular file",
+            target_path
+        );
+    }
+
+    let mut file = fs::File::open(&target_path)
+        .with_context(|| format!("Failed to read source: {:?}", target_path))?;
+    let fstat = file
+        .metadata()
+        .with_context(|| format!("Failed to read source: {:?}", target_path))?;
+    if !fstat.file_type().is_file() {
+        anyhow::bail!(
+            "Failed to read source: {:?} is not a regular file",
+            target_path
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (lstat.dev(), lstat.ino()) != (fstat.dev(), fstat.ino()) {
+            anyhow::bail!(
+                "Failed to read source: {:?} changed inode during open",
+                target_path
+            );
+        }
+    }
+
+    let mut source = String::new();
+    file.read_to_string(&mut source)
+        .with_context(|| format!("Failed to read source: {:?}", target_path))?;
+    Ok(source)
 }
 
 #[non_exhaustive]

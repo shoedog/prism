@@ -150,19 +150,19 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
         )?;
     }
 
-    // Read diff input (`--diff <PATH|->`, `--git [REV]`, or `--staged`).
-    let diff_text = prism_review::diff_source::read_diff_text(
+    let files_filter = prism_review::diff_source::parse_files_filter(cli.files.as_deref());
+
+    // Read diff input (`--diff <PATH|->`, `--git [REV]`, or `--staged`) and verify snapshot targets.
+    let acquired = prism_review::diff_source::acquire_diff(
         repo,
         cli.diff.as_deref(),
         cli.git.as_deref(),
         cli.staged,
+        files_filter.as_ref(),
     )?;
 
     let mut review_options = prism::api::ReviewOptions::new(repo);
-    review_options.files_filter = cli
-        .files
-        .as_ref()
-        .map(|f| f.split(',').map(|s| s.trim().to_string()).collect());
+    review_options.files_filter = files_filter;
     review_options.compile_commands = cli.compile_commands.clone();
     review_options.scoped_cpg = cli.scoped_cpg;
     review_options.cache_dir = cli.cache_dir.clone();
@@ -214,7 +214,8 @@ fn run_review(cli: &ReviewArgs) -> Result<()> {
         }
     }
 
-    let inputs = prism::api::load_review_inputs(&review_options, &diff_text)?;
+    let inputs = prism::api::load_review_inputs(&review_options, &acquired.diff_text)?;
+    acquired.verify_loaded_sources(&inputs.sources)?;
     let built = prism::api::build_context(&inputs, &review_options)?;
 
     // --format callers: emit raw call graph without running any algorithm.

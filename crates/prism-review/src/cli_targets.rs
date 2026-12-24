@@ -157,20 +157,17 @@ fn run_review(args: &TargetsArgs, inventory: Option<&InventoryOptions>) -> Resul
 
     let algorithms = prism_review::api::parse_algorithms(&requested.join(","))?;
     let repo = canonical_repo(args)?;
-    let diff_text = prism_review::diff_source::read_diff_text(
+    let files_filter = prism_review::diff_source::parse_files_filter(args.files.as_deref());
+    let acquired = prism_review::diff_source::acquire_diff(
         &repo,
         args.diff.as_deref(),
         args.git.as_deref(),
         args.staged,
+        files_filter.as_ref(),
     )?;
 
     let mut review_options = prism::api::ReviewOptions::new(&repo);
-    review_options.files_filter = args.files.as_ref().map(|files| {
-        files
-            .split(',')
-            .map(|file| file.trim().to_string())
-            .collect()
-    });
+    review_options.files_filter = files_filter;
     review_options.compile_commands = args.compile_commands.clone();
     review_options.scoped_cpg = args.scoped_cpg;
     review_options.cache_dir = args.cache_dir.clone();
@@ -189,11 +186,12 @@ fn run_review(args: &TargetsArgs, inventory: Option<&InventoryOptions>) -> Resul
     };
     let outcome = prism_review::api::review(
         &review_options,
-        &diff_text,
+        &acquired.diff_text,
         &algorithms,
         &config,
         &algorithm_params,
     )?;
+    acquired.verify_loaded_sources(&outcome.inputs.sources)?;
 
     let mut run_warnings = outcome.inputs.parse_warnings.clone();
     run_warnings.extend(outcome.inputs.load_warnings.clone());
