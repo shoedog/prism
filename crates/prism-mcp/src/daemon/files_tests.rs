@@ -44,10 +44,17 @@ fn the_first_claim_owns_the_key_and_a_second_is_told_it_is_taken() {
     let first = owned(&dir, &key);
     assert!(taken(&dir, &key));
     assert!(taken(&dir, &key), "and again");
+    // A child about to exec can still hold a copy when the daemon releases the key.
+    let inherited = first
+        ._owner
+        .0
+        .try_clone()
+        .expect("duplicate the owner lock");
     first.release();
     let again = owned(&dir, &key);
     drop(again);
     let _third = owned(&dir, &key);
+    drop(inherited);
 }
 
 /// Spec §4.1 step 6 and §9 test 4, the daemon's half: a daemon that finds the owner lock held
