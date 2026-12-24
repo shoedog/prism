@@ -622,8 +622,9 @@ Enum member lookups and known generated construction paths are excluded. For a
 known ABC lineage, each abstract name needs a concrete binding in Python's method
 resolution order. Decorated overrides and class-body assignments can supply that binding.
 The class needs one plain, unconditional, synchronous, non-generator initializer. Each
-decorator on it must be identified through an external import on the S7 allowlist.
-External non-enum bases are evaluated under the static model in the S7 ruling.
+decorator on it must be identified through its import from outside the repository and be one of a short list (`dataclass`, `final`, `total_ordering`, ...).
+A base from outside the repository, other than an enum, is taken not to replace `__init__`
+or the way an instance is made.
 
 The target-keyed incoming index serves navigation and the scoped CPG planner. Call and
 reverse Return edges carry structural reachability. The separate binding resolver supplies
