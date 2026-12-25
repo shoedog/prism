@@ -109,3 +109,10 @@ fn receiver_results_cgo_red() {
 fn receiver_results_cgo_stay() {
     results_table("go_receiver_results_r2", "STAY", 3);
 }
+
+/// Known limit (#1220): every file of the library needs cgo, so the builds of the caller that lack
+/// it do not compile. Beside it, the same call on a value with a written type.
+#[test]
+fn receiver_results_known_limit_cgo_only_library() {
+    results_table("go_receiver_results_r2", "LIMIT", 2);
+}

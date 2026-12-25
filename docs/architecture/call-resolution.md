@@ -337,6 +337,8 @@ call, callee or result type, and comments inside a selector or before a call can
 undiscovered, as on main. Go-ignored files such as `_x.go` and `.x.go` can still affect result
 lookup. Coverage can miss implications that depend on Go release tags (`go1.N`) or on architecture
 feature levels such as `GOAMD64` and its equivalents on other architectures.
+A caller without a constraint gets no type from a library that builds only with `cgo` or on one
+platform, although its other builds cannot compile (#1220).
 
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
