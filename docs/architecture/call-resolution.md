@@ -262,8 +262,8 @@ a parse error. A class whose premises are not all proved (below) makes nothing E
 edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
 (`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
-requires a single `Exact` target or a Go interface pool of two to five distinct `Exact` dispatch
-targets. A pool with mixed grades omits the entire return set.
+requires a single `Exact` target or a pool of `Exact` Go interface dispatch bodies from at most
+five declaring types. A pool with mixed grades omits the entire return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
@@ -316,9 +316,14 @@ version path the older scan can type a receiver there by a wrong declaration.
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
-element, a zero value, a generic or `reflect`. A set has no size limit. Declared methods are checked
-in builds visible to the caller. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it.
+element, a zero value, a generic or `reflect`. Dispatch has no size limit. Prism checks each build
+that contains the caller. Every required method needs one active declaration with the matching
+signature or a proved promotion. The call keeps the bodies from builds that satisfy the interface.
+Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
+share a slot. The build model uses file names and explicit build lines, treats optional tags as free
+within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
+embeddings and interfaces, and implicit cgo constraints remain outside this rule. Test-file
+implementers are visible only to tests of their package.
 
 Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
 methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so

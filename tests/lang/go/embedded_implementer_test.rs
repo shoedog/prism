@@ -114,14 +114,12 @@ fn a_shallower_method_is_proved_beside_an_unread_embed() {
 }
 
 #[test]
-#[ignore = "slice 2: per platform"]
 fn a_type_declared_per_platform_implements_where_one_build_has_every_method() {
     assert_cases(|case| case.starts_with("platform"), 5);
 }
 
 /// linux has `Do` and windows has `Name`: no build has both.
 #[test]
-#[ignore = "slice 2: per platform"]
 fn two_platforms_together_make_no_implementer() {
     assert_cases(|case| case == "no_platform_mix", 2);
 }

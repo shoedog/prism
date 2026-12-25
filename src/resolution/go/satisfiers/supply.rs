@@ -18,6 +18,15 @@ pub(super) enum Supply<'a> {
     Interface,
 }
 
+impl<'a> Supply<'a> {
+    pub(super) fn target(&self) -> Option<&'a FunctionId> {
+        match self {
+            Self::Method(target) => Some(*target),
+            Self::Interface => None,
+        }
+    }
+}
+
 impl CallGraph {
     /// A type outside the package of an interface with the unexported method `name` can have it
     /// only by an embed.
@@ -38,7 +47,7 @@ impl CallGraph {
         owner: &GoOwnerIdentity,
         interface: &GoOwnerIdentity,
         (name, required, defining_files): (&str, &str, Option<&BTreeSet<&str>>),
-        path_is_visible: &mut impl FnMut(&'a BTreeSet<String>) -> bool,
+        mut paths_match: impl FnMut(&mut dyn Iterator<Item = &'a BTreeSet<String>>) -> bool,
         telemetry: &mut GoProvenPromotedSupplyTelemetry,
     ) -> Option<Supply<'a>> {
         let snapshot = self.go_promoted_selector_snapshot();
@@ -52,7 +61,7 @@ impl CallGraph {
         match consult_promoted_snapshot_method(snapshot, methods, owner, name) {
             GoPromotedSnapshotMethodConsult::Hit(hit)
                 if of_package(&hit.declaration.defining_file)
-                    && hit.promoted.profile_paths.iter().any(&mut *path_is_visible) =>
+                    && paths_match(&mut hit.promoted.profile_paths.iter()) =>
             {
                 let file = &hit.declaration.defining_file;
                 if !hit.declaration.signature.as_deref().is_some_and(|written| {
@@ -71,20 +80,22 @@ impl CallGraph {
                 Some(Supply::Method(&hit.promoted.target))
             }
             GoPromotedSnapshotMethodConsult::Interface(declared) => {
-                let supplies = declared.iter().any(|declared| {
-                    let (file, written) = (&declared.defining_file, &declared.signature);
-                    of_package(file)
-                        && !declared.alias_array_length
-                        && self.go_promoted_signatures_match(
-                            written,
-                            file,
-                            required,
-                            defining_files,
-                        )
-                        && !self.go_signature_names_two_types(file, interface, required)
-                        && path_is_visible(&declared.required_profiles)
-                });
-                supplies.then_some(Supply::Interface)
+                let mut paths = declared
+                    .iter()
+                    .filter(|declared| {
+                        let (file, written) = (&declared.defining_file, &declared.signature);
+                        of_package(file)
+                            && !declared.alias_array_length
+                            && self.go_promoted_signatures_match(
+                                written,
+                                file,
+                                required,
+                                defining_files,
+                            )
+                            && !self.go_signature_names_two_types(file, interface, required)
+                    })
+                    .map(|declared| &declared.required_profiles);
+                paths_match(&mut paths).then_some(Supply::Interface)
             }
             GoPromotedSnapshotMethodConsult::ConflictDrop => {
                 telemetry.conflict_drop += 1;
@@ -106,7 +117,7 @@ impl CallGraph {
     pub(super) fn go_path_visibility<'a, 'caller>(
         &'a self,
         caller_file: &'caller str,
-    ) -> impl FnMut(&'a BTreeSet<String>) -> bool + 'caller
+    ) -> impl FnMut(&'a BTreeSet<String>) -> (bool, bool) + 'caller
     where
         'a: 'caller,
     {
@@ -118,12 +129,12 @@ impl CallGraph {
                     .get(caller_file)
                     .filter(|p| profile_allows_exact(Some(p)))
                 else {
-                    return false;
+                    return (false, false);
                 };
                 let mut active = vec![caller];
                 for file in path {
                     let Some(profile) = profiles.get(file) else {
-                        return false;
+                        return (false, false);
                     };
                     if !profile_allows_exact(Some(profile))
                         || profile.is_test_file
@@ -131,13 +142,16 @@ impl CallGraph {
                                 || caller.package_clause != profile.package_clause
                                 || dir_of(caller_file) != dir_of(file))
                     {
-                        return false;
+                        return (false, false);
                     }
                     if profile.is_constrained() && file != caller_file {
                         active.push(profile);
                     }
                 }
-                !path.is_empty() && profiles_share_build(&active)
+                (
+                    !path.is_empty() && profiles_share_build(&active),
+                    active.len() > 1,
+                )
             })
         }
     }

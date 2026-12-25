@@ -1,5 +1,5 @@
 //! Pre-memo selection and visibility reference, with shared supplier checks.
-use super::supply::Supply;
+use super::builds::{GoSatisfierBuilds, VisibleMethods};
 use super::*;
 
 impl CallGraph {
@@ -26,6 +26,14 @@ impl CallGraph {
                 promoted: promoted_telemetry,
             };
         };
+        let mut builds = GoSatisfierBuilds::new(
+            self,
+            caller_file,
+            interface_owner,
+            method_name,
+            &required,
+            &defining_files,
+        );
         let requires_interface_namespace = required
             .keys()
             .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
@@ -49,10 +57,8 @@ impl CallGraph {
             {
                 continue;
             }
-            let mut visible_methods: BTreeMap<
-                &str,
-                Vec<&crate::resolution::go::owner_partition::GoMethodDeclaration>,
-            > = BTreeMap::new();
+            let mut visible_methods = VisibleMethods::new();
+            let mut constrained_own = false;
             let mut owner_uncertain = false;
             for declaration in self
                 .go_method_declarations
@@ -73,10 +79,13 @@ impl CallGraph {
                     owner_uncertain = true;
                     break;
                 }
-                visible_methods
-                    .entry(&declaration.method_name)
-                    .or_default()
-                    .push(declaration);
+                if required.contains_key(&declaration.method_name) {
+                    constrained_own |= builds.constrained(&declaration.defining_file);
+                    visible_methods
+                        .entry(&declaration.method_name)
+                        .or_default()
+                        .push(declaration);
+                }
             }
             if owner_uncertain {
                 // Exactness belongs to this concrete owner's method set. An
@@ -85,46 +94,15 @@ impl CallGraph {
                 uncertain_owners += 1;
                 continue;
             }
-            if required.keys().any(|name| {
-                visible_methods
-                    .get(name.as_str())
-                    .is_some_and(|methods| methods.len() > 1)
-            }) {
-                // Conflict belongs to this concrete owner's method set, not
-                // to every independently-proven structural satisfier. Keep
-                // this owner excluded; if no exact owner survives, preserve
-                // the existing site-level conflict drop below.
-                conflicting_owners += 1;
-                continue;
-            }
-            let mut target = None;
-            let satisfies = required.iter().all(|(name, signature)| {
-                let own = visible_methods.get(name.as_str());
-                let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
-                let supply =
-                    if let Some(method) = own.filter(|_| of_package).and_then(|own| own.first()) {
-                        // An own method shadows a promoted method even when its
-                        // signature does not satisfy this interface.
-                        let supplies = !method.generic
-                            && self.go_method_supplies(method, interface_owner, signature);
-                        supplies.then_some(Supply::Method(&method.function_id))
-                    } else if include_promoted {
-                        self.go_promoted_supply(
-                            concrete_owner,
-                            interface_owner,
-                            (name, signature, defining_files[name.as_str()].as_ref()),
-                            &mut path_is_visible,
-                            &mut promoted_telemetry,
-                        )
-                    } else {
-                        None
-                    };
-                if let (Some(Supply::Method(method)), true) = (&supply, name == method_name) {
-                    target = Some(*method);
-                }
-                supply.is_some()
-            });
-            all_satisfiers.extend(target.filter(|_| satisfies));
+            conflicting_owners += usize::from(builds.record_owner(
+                concrete_owner,
+                &visible_methods,
+                constrained_own,
+                include_promoted,
+                &mut path_is_visible,
+                &mut promoted_telemetry,
+                &mut all_satisfiers,
+            ));
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;

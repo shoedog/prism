@@ -1,0 +1,213 @@
+//! Join the files that supply an interface's methods in a single build.
+use super::supply::Supply;
+use super::*;
+use crate::resolution::go::build_profile::{active_profile_partitions, GoBuildProfile};
+use crate::resolution::go::owner_partition::GoMethodDeclaration;
+
+pub(super) type VisibleMethods<'a> = BTreeMap<&'a str, Vec<&'a GoMethodDeclaration>>;
+type Files = BTreeSet<String>;
+
+pub(super) struct GoSatisfierBuilds<'a, 'query> {
+    graph: &'a CallGraph,
+    caller: &'query str,
+    interface: &'query GoOwnerIdentity,
+    called_method: &'query str,
+    required: &'query BTreeMap<String, String>,
+    promoted_files: &'query PromotedRequirementFiles<'a>,
+    partitions: BTreeMap<Files, Option<Vec<Files>>>,
+}
+
+impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
+    pub(super) fn new(
+        graph: &'a CallGraph,
+        caller: &'query str,
+        interface: &'query GoOwnerIdentity,
+        called_method: &'query str,
+        required: &'query BTreeMap<String, String>,
+        promoted_files: &'query PromotedRequirementFiles<'a>,
+    ) -> Self {
+        Self {
+            graph,
+            caller,
+            interface,
+            called_method,
+            required,
+            promoted_files,
+            partitions: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn constrained(&self, file: &str) -> bool {
+        self.graph
+            .go_file_profiles
+            .get(file)
+            .is_some_and(GoBuildProfile::is_constrained)
+    }
+
+    /// Append the owner's targets and report whether conflict prevented a proof.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_owner(
+        &mut self,
+        owner: &GoOwnerIdentity,
+        visible: &VisibleMethods<'a>,
+        constrained_own: bool,
+        include_promoted: bool,
+        path_visibility: &mut impl FnMut(&'a Files) -> (bool, bool),
+        telemetry: &mut GoProvenPromotedSupplyTelemetry,
+        targets: &mut BTreeSet<&'a FunctionId>,
+    ) -> bool {
+        if !constrained_own {
+            // With no constrained declarations, every visible own body is active.
+            if visible.values().any(|methods| methods.len() > 1) {
+                return true;
+            }
+            let mut constrained_path = false;
+            let mut target = None;
+            let satisfies = self.required.iter().all(|(name, signature)| {
+                let of_package = self.graph.go_may_supply_name(owner, self.interface, name);
+                let supply = if let Some(method) = visible.get(name.as_str()).filter(|_| of_package)
+                {
+                    self.own_supply(method[0], signature)
+                } else if include_promoted {
+                    self.graph.go_promoted_supply(
+                        owner,
+                        self.interface,
+                        (name, signature, self.promoted_files[name.as_str()].as_ref()),
+                        |mut paths| {
+                            Iterator::any(&mut paths, |path| {
+                                let (visible, constrained) = path_visibility(path);
+                                constrained_path |= visible && constrained;
+                                visible
+                            })
+                        },
+                        telemetry,
+                    )
+                } else {
+                    None
+                };
+                if name == self.called_method {
+                    target = supply.as_ref().and_then(Supply::target);
+                }
+                supply.is_some()
+            });
+            if !satisfies {
+                return false;
+            }
+            if !constrained_path {
+                targets.extend(target);
+                return false;
+            }
+        }
+
+        let mut methods = Vec::with_capacity(self.required.len());
+        let mut deciding = BTreeSet::from([self.caller.to_owned()]);
+        for (name, signature) in self.required {
+            let own = visible.get(name.as_str()).map_or(&[][..], Vec::as_slice);
+            deciding.extend(own.iter().map(|method| method.defining_file.clone()));
+            let of_package = self.graph.go_may_supply_name(owner, self.interface, name);
+            let mut paths = Vec::new();
+            let promoted = if include_promoted
+                && (!of_package
+                    || own
+                        .iter()
+                        .all(|method| self.constrained(&method.defining_file)))
+            {
+                self.graph.go_promoted_supply(
+                    owner,
+                    self.interface,
+                    (name, signature, self.promoted_files[name.as_str()].as_ref()),
+                    |candidates| {
+                        paths.extend(candidates.filter(|path| path_visibility(path).0));
+                        !paths.is_empty()
+                    },
+                    telemetry,
+                )
+            } else {
+                None
+            };
+            if own.is_empty() && promoted.is_none() {
+                return false;
+            }
+            if promoted.is_some() {
+                deciding.extend(paths.iter().flat_map(|path| path.iter().cloned()));
+            }
+            let own = own
+                .iter()
+                .map(|method| {
+                    (
+                        method.defining_file.as_str(),
+                        of_package
+                            .then(|| self.own_supply(method, signature))
+                            .flatten(),
+                    )
+                })
+                .collect();
+            methods.push(BuildSuppliers {
+                own,
+                promoted,
+                paths,
+                of_package,
+                called: name == self.called_method,
+            });
+        }
+
+        let Some(builds) = self.partitions.entry(deciding.clone()).or_insert_with(|| {
+            active_profile_partitions(&self.graph.go_file_profiles, &deciding).map(|partitions| {
+                partitions
+                    .into_iter()
+                    .filter(|build| build.contains(self.caller))
+                    .collect()
+            })
+        }) else {
+            return true;
+        };
+
+        let mut conflict = false;
+        let mut has_valid_build = false;
+        for build in builds {
+            let mut target = None;
+            let satisfies = methods.iter().all(|method| {
+                let mut own = method.own.iter().filter(|(file, _)| build.contains(*file));
+                let first = own.next();
+                if own.next().is_some() {
+                    conflict = true;
+                    return false;
+                }
+                let supply = if let Some((_, supply)) = first.filter(|_| method.of_package) {
+                    // A declaration shadows a promotion even if its signature disagrees.
+                    supply.as_ref()
+                } else {
+                    method
+                        .promoted
+                        .as_ref()
+                        .filter(|_| method.paths.iter().any(|path| path.is_subset(build)))
+                };
+                if method.called {
+                    target = supply.and_then(Supply::target);
+                }
+                supply.is_some()
+            });
+            if satisfies {
+                has_valid_build = true;
+                targets.extend(target);
+            }
+        }
+        conflict && !has_valid_build
+    }
+
+    fn own_supply(&self, method: &'a GoMethodDeclaration, signature: &str) -> Option<Supply<'a>> {
+        (!method.generic
+            && self
+                .graph
+                .go_method_supplies(method, self.interface, signature))
+        .then_some(Supply::Method(&method.function_id))
+    }
+}
+
+struct BuildSuppliers<'a> {
+    own: Vec<(&'a str, Option<Supply<'a>>)>,
+    promoted: Option<Supply<'a>>,
+    paths: Vec<&'a Files>,
+    of_package: bool,
+    called: bool,
+}

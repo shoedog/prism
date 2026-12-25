@@ -65,7 +65,8 @@ impl CodePropertyGraph {
             let caller = &files[&caller_id.file];
             let interface_site = metadata.interface.get(&index).copied();
 
-            let pool = ReturnPool::classify(caller, interface_site, candidates);
+            let pool =
+                ReturnPool::classify(go_satisfiers.graph(), caller, interface_site, candidates);
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;

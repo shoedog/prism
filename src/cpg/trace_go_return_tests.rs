@@ -413,11 +413,12 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
     assert_eq!(outcome.resolved.len(), 2);
     let parsed = &case.files["a.go"];
     assert!(
-        matches!(ReturnPool::classify(parsed, Some(site), &outcome.resolved),
+        matches!(ReturnPool::classify(&case.cpg.call_graph, parsed, Some(site), &outcome.resolved),
         ReturnPool::Interface(targets) if targets.len() == 2)
     );
     outcome.resolved[1].confidence = crate::resolution::ResolutionConfidence::NameOnly;
-    let ReturnPool::Skipped(reason) = ReturnPool::classify(parsed, Some(site), &outcome.resolved)
+    let ReturnPool::Skipped(reason) =
+        ReturnPool::classify(&case.cpg.call_graph, parsed, Some(site), &outcome.resolved)
     else {
         panic!("mixed Go dispatch pool must omit every return");
     };
@@ -426,7 +427,8 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
     assert_eq!(stats.return_flow_skipped_mixed, 1);
     assert_eq!(stats.return_flow_skipped_go_target_limit, 0);
 
-    let ReturnPool::Skipped(untracked) = ReturnPool::classify(parsed, None, &outcome.resolved)
+    let ReturnPool::Skipped(untracked) =
+        ReturnPool::classify(&case.cpg.call_graph, parsed, None, &outcome.resolved)
     else {
         panic!("mixed grades must still be refused without a tracked site");
     };
@@ -450,15 +452,18 @@ fn go_multi_return_rejects_unmatched_call_syntax() {
     let outcome = case.cpg.call_graph.resolve_call_site_binding(site);
     let parsed = &case.files["a.go"];
     assert!(
-        matches!(ReturnPool::classify(parsed, Some(site), &outcome.resolved),
+        matches!(ReturnPool::classify(&case.cpg.call_graph, parsed, Some(site), &outcome.resolved),
         ReturnPool::Interface(targets) if targets.len() == 2)
     );
 
     let mut mismatched = site.clone();
     mismatched.start_byte += 1;
-    let ReturnPool::Skipped(reason) =
-        ReturnPool::classify(parsed, Some(&mismatched), &outcome.resolved)
-    else {
+    let ReturnPool::Skipped(reason) = ReturnPool::classify(
+        &case.cpg.call_graph,
+        parsed,
+        Some(&mismatched),
+        &outcome.resolved,
+    ) else {
         panic!("a span that is not the source call cannot admit the dispatch pool");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
@@ -658,3 +663,6 @@ func Run(i I, j J) {
     }
     assert_eq!(projections(), 1);
 }
+
+#[path = "trace_go_platform_return_tests.rs"]
+mod platform;

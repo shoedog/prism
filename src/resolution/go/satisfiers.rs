@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod array_lengths;
 pub(crate) use array_lengths::is_length_literal;
+mod builds;
 mod compute;
 #[cfg(test)]
 mod reference;

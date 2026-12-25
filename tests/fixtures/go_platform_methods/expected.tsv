@@ -1,0 +1,29 @@
+# Per-call Exact interface_dispatch targets. Empty sets use a dash.
+# p13 pins the explicit-constraint model; import "C" alone does not imply cgo.
+# p21 pins the current Cartesian GOOS/GOARCH model; p27 exceeds the free-tag cap.
+p01	a.go:9 Do01 = t_linux.go:3 t_windows.go:3; a.go:10 Name01 = t_linux.go:4 t_windows.go:4
+p02	a.go:9 Do02 = one.go:5 two.go:5; a.go:10 Name02 = one.go:6 two.go:6
+p03	a.go:9 Do03 = t_linux.go:5 t_linux_arm64.go:5 t_windows.go:5; a.go:10 Name03 = t_linux.go:6 t_linux_arm64.go:6 t_windows.go:6
+p04	a.go:9 Do04 = one.go:5 t_windows.go:3; a.go:10 Name04 = one.go:6 t_windows.go:4
+p05	a.go:9 Do05 = other.go:5 t_linux.go:3; a.go:10 Name05 = other.go:6 t_linux.go:4
+p06	a.go:9 Do06 = t_darwin.go:3 t_linux.go:3 t_windows.go:3; a.go:10 Name06 = a.go:15
+p07	a.go:9 Do07 = t_linux.go:5 t_windows.go:5; a.go:10 Name07 = t_linux.go:6 t_windows.go:6
+p08	a.go:9 Do08 = t_linux.go:3; a.go:10 Name08 = t_linux.go:4
+p09	a.go:9 Do09 = a.go:16; a.go:10 Name09 = a.go:17
+p10	a.go:9 Do10 = one.go:5; a.go:10 Name10 = two.go:5
+p11	a.go:9 Do11 = one.go:5 two.go:5; a.go:10 Name11 = a.go:15
+p12	a.go:9 Do12 = one.go:5; a.go:10 Name12 = a.go:15
+p13	a.go:9 Do13 = one.go:5; a.go:10 Name13 = a.go:15
+p16	a.go:9 Do16 = -; a.go:10 Name16 = -; b_test.go:4 Do16 = t_linux_test.go:5 t_windows_test.go:5
+p17	a.go:9 Do17 = -; a.go:10 Name17 = -
+p18	a.go:9 Do18 = one.go:5 two.go:5; a.go:10 Name18 = a.go:15
+p19	a.go:9 Do19 = t_linux.go:3; a.go:10 Name19 = a.go:15
+p20	a.go:9 Do20 = t_linux.go:3 t_windows.go:3; a.go:10 Name20 = t_linux.go:4 t_windows.go:4; call_linux.go:4 Do20 = t_linux.go:3; call_linux.go:5 Name20 = t_linux.go:4
+p21	a.go:9 Do21 = a.go:16 t_windows.go:3; a.go:10 Name21 = a.go:17 t_s390x.go:3
+p22	a.go:9 Do22 = a.go:16 t_linux.go:3 t_windows.go:3; a.go:10 Name22 = a.go:17 t_linux.go:4 t_windows.go:4
+p23	a.go:9 Do23 = a.go:16 a.go:21 t_darwin.go:3 t_freebsd.go:3 t_linux.go:3 t_windows.go:3; a.go:10 Name23 = a.go:17 a.go:22 t_darwin.go:4 t_freebsd.go:4 t_linux.go:4 t_windows.go:4
+p27	a.go:9 Do27 = -; a.go:10 Name27 = -
+p28	a.go:9 Do28 = t_linux_amd64.go:3 t_linux_arm64.go:3 t_windows.go:3; a.go:10 Name28 = t_linux.go:3 t_windows.go:4
+p29	a.go:9 Do29 = one.go:5 two.go:5; a.go:10 Name29 = a.go:13
+tag_split	main.go:17 Run = main.go:12; main.go:18 Run = main.go:12
+tag_promoted	a.go:13 Run = a.go:10; a.go:13 Ready = a.go:11; a.go:20 Ready = other.go:8

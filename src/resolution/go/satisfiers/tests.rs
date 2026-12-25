@@ -119,7 +119,7 @@ fn full_values_match_reference_and_repeated_queries_compute_once() {
 }
 
 #[test]
-fn caller_file_and_promoted_and_method_and_owner_are_discriminators() {
+fn platform_caller_file_and_promoted_and_method_and_owner_are_discriminators() {
     let graph = CallGraph::build(&files());
     let memo = GoSatisfierMemo::new(&graph);
     let linux = memo.get(&owner("I"), "M", "p/use_linux.go", false);
@@ -132,6 +132,10 @@ fn caller_file_and_promoted_and_method_and_owner_are_discriminators() {
         windows,
         graph.go_reference_caller_scoped_satisfiers(&owner("I"), "M", "p/use_windows.go", false)
     );
+    let all = targets(&memo.get(&owner("I"), "M", "p/many.go", false));
+    for target in ["p/variant_linux.go:3", "p/variant_windows.go:3"] {
+        assert!(all.iter().any(|hit| hit == target), "{target}: {all:?}");
+    }
     let test = memo.get(&owner("I"), "M", "p/local_test.go", false);
     let external = memo.get(&owner("I"), "M", "p/external_test.go", false);
     assert!(targets(&test).contains(&"p/local_test.go:3".into()));

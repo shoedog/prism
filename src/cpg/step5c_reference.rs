@@ -56,7 +56,7 @@ impl CodePropertyGraph {
             let caller = caller_parsed;
             let interface_site = tracked_site(caller, site, &candidates);
 
-            let pool = ReturnPool::classify(caller, interface_site, &candidates);
+            let pool = ReturnPool::classify(cg, caller, interface_site, &candidates);
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;

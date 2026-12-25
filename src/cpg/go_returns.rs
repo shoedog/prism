@@ -12,10 +12,10 @@ use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
-use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
+use crate::resolution::{dir_of, ResolutionConfidence, ResolutionKind, ResolvedCallee};
 use petgraph::visit::EdgeRef;
 
-pub(super) const MAX_GO_INTERFACE_RETURN_TARGETS: usize = 5;
+pub(super) const MAX_GO_INTERFACE_RETURN_TYPES: usize = 5;
 
 pub(super) fn source_call<'a>(
     parsed: &'a ParsedFile,
@@ -83,6 +83,7 @@ impl Skipped {
 
 impl<'a> ReturnPool<'a> {
     pub(super) fn classify(
+        graph: &CallGraph,
         parsed: &ParsedFile,
         interface_site: Option<&CallSite>,
         candidates: &'a [ResolvedCallee<'a>],
@@ -110,12 +111,23 @@ impl<'a> ReturnPool<'a> {
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed);
             }
-            match targets.len() {
-                2..=MAX_GO_INTERFACE_RETURN_TARGETS => return Self::Interface(targets),
-                count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
-                    return Self::Skipped(Skipped::GoTargetLimit)
+            if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
+                let mut types = BTreeSet::new();
+                let distinct = targets.iter().filter(|entry| {
+                    graph
+                        .method_owners
+                        .get(entry.target)
+                        .is_none_or(|owner| types.insert((dir_of(&entry.target.file), owner)))
+                });
+                // An unrecorded owner counts separately rather than merging unrelated bodies.
+                if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
+                    > MAX_GO_INTERFACE_RETURN_TYPES
+                {
+                    return Self::Skipped(Skipped::GoTargetLimit);
                 }
-                _ => {}
+            }
+            if targets.len() > 1 {
+                return Self::Interface(targets);
             }
         }
         Self::Skipped(if mixed {
