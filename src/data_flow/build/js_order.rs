@@ -381,7 +381,8 @@ fn html_close_prefix(parsed: &ParsedFile, line_start: usize, at: usize) -> bool 
     let root = parsed.tree.root_node();
     let mut end = at;
     loop {
-        let prefix = source[line_start..end].trim_end();
+        let prefix = source[line_start..end]
+            .trim_end_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         if prefix.is_empty() {
             return !root
                 .descendant_for_byte_range(at, at + 3)

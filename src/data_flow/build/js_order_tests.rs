@@ -240,6 +240,20 @@ fn js_order_checks_statement_start_scope_line_and_terminators() {
             false,
         ),
         (
+            "shadow_on_write_line",
+            "function f(x) {\n use(x);\n { let x = 1; } x = 2;\n}\n",
+            3,
+            2,
+            false,
+        ),
+        (
+            "same_named_functions",
+            "function f(x) {\n use(x);\n x = 2; function f() { let x = 1; }\n}\n",
+            3,
+            2,
+            false,
+        ),
+        (
             "crlf",
             "function f() {\r\n let x = 0;\r\n use(x);\r\n x = 1;\r\n}\r\n",
             4,
@@ -358,9 +372,20 @@ fn js_order_review_html_close_markers() {
             ("line_comment", "// -->\n", true),
             ("block_comment", "/*\n -->\n*/\n", true),
             ("html_close", "  --> legacy comment\n", false),
+            ("html_close_feff", " \u{feff}--> legacy comment\n", false),
             (
                 "after_comment",
                 "/* lead\n tail */ /* second */ --> legacy comment\n",
+                false,
+            ),
+            (
+                "after_multiline_comment",
+                "/* lead\n tail */ --> legacy comment\n",
+                false,
+            ),
+            (
+                "after_multiline_comment_feff",
+                "/* lead\n tail */\u{feff}--> legacy comment\n",
                 false,
             ),
         ] {
