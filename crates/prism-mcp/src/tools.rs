@@ -817,6 +817,32 @@ mod tests {
     }
 
     #[test]
+    fn callees_names_the_python_class_behind_an_alias() {
+        let s = test_support::session(&[
+            ("model.py", "class Model:\n    def __init__(self): pass\n"),
+            (
+                "app.py",
+                "from model import Model as Alias\ndef run(): return Alias()\n",
+            ),
+        ]);
+        let out = (ToolRegistry::nav_v1().get("nav_callees").unwrap().handler)(
+            &ToolContext::for_test(&s),
+            &json!({
+                "seed":{"kind":"symbol","name":"run","file":"app.py"},
+                "format":"agent_json",
+                "profile":"dependencies",
+                "group_by":"none"
+            }),
+        );
+        let view: serde_json::Value = serde_json::from_str(&out.content_text).unwrap();
+        assert_eq!(view["items"][0]["constructor_class"], "Model");
+        assert_eq!(
+            view["items"][0]["symbol_ref"]["Function"]["name"],
+            "__init__"
+        );
+    }
+
+    #[test]
     fn callees_next_queries_keep_call_site_on_seed_file() {
         let s = test_support::session(&[
             ("util.py", "def helper():\n    return 1\n"),

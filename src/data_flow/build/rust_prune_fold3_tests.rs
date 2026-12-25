@@ -74,7 +74,7 @@ fn scoped_build_reads_the_census_from_the_whole_repository() {
         .filter(|(k, _)| *k == "a.rs")
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let scoped = CodePropertyGraph::build_scoped_subset(&subset, &all, None, None, None);
+    let scoped = CodePropertyGraph::build_scoped_subset(&subset, &all, None, None, None, None);
     assert!(
         has_pair(&scoped.dfg),
         "scoped build refuses as the full build does"

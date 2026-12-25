@@ -575,3 +575,102 @@ fn callers_of_a_wrapped_export_are_its_jsx_import_sites() {
         .iter()
         .any(|r| matches!(r, Reason::Resolution { kind } if kind == "import_member")));
 }
+
+#[test]
+fn python_constructor_alias_is_indexed_by_initializer_identity() {
+    let s = session(&[
+        ("model.py", "class C:\n    def __init__(self, x): self.x = x\nclass Other:\n    def __init__(self, x): self.x = x\n"),
+        ("app.py", "from model import C as Alias\ndef run(t):\n    return Alias(t), Alias(t)\n"),
+    ]);
+    let edges = queries::callees(&s, Some("run"), Some("app.py"), None, 1).unwrap();
+    assert_eq!(edges.items.len(), 2);
+    for item in &edges.items {
+        assert_eq!(item.location.start_line, 2);
+        assert!(item.why.iter().any(|r| matches!(
+            r, Reason::Resolution { kind } if kind == "python_constructor_call"
+        )));
+    }
+    let incoming = queries::callers(&s, None, None, Some("model.py:2"), 1).unwrap();
+    assert_eq!(incoming.items.len(), 2);
+    assert!(queries::callers(&s, None, None, Some("model.py:4"), 1)
+        .unwrap()
+        .items
+        .is_empty());
+
+    let cg = s.index.call_graph();
+    assert_eq!(cg.resolve_callers("__init__", "model.py").len(), 2);
+    assert_eq!(
+        cg.callers_of_in_file("__init__", 1, Some("model.py")).len(),
+        1
+    );
+    let graph = s.index.cpg();
+    let (init, _) = graph.function_at("model.py", 2).unwrap();
+    assert_eq!(
+        graph
+            .callers_of_node(init, 1, prism::cpg::query::ConfidenceFilter::ExactOnly)
+            .len(),
+        1
+    );
+    assert!(graph.callers_of_node_for_flow(init).is_empty());
+}
+
+#[test]
+fn python_constructor_rebuilds_after_only_the_declaring_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let class_path = dir.path().join("model.py");
+    let stable = "class C:\n    def __init__(self, x): self.x = x\n";
+    std::fs::write(&class_path, stable).unwrap();
+    std::fs::write(
+        dir.path().join("app.py"),
+        "from model import C\ndef run(t):\n    return C(t)\n",
+    )
+    .unwrap();
+    let repo = load_repo(dir.path()).unwrap();
+    let cold = NavigationIndex::build_cached_under(&repo, cache.path());
+    let warm = NavigationIndex::build_cached_under(&repo, cache.path());
+    let count = |index: &NavigationIndex| {
+        index
+            .call_graph()
+            .resolve_callers("__init__", "model.py")
+            .len()
+    };
+    assert_eq!(count(&cold), 1);
+    assert_eq!(count(&warm), 1);
+
+    std::fs::write(&class_path, format!("{stable}C.__init__ = other\n")).unwrap();
+    let edited = load_repo(dir.path()).unwrap();
+    let incremental = NavigationIndex::build_incremental_from_previous(
+        &warm,
+        &edited,
+        &["model.py".into()].into_iter().collect(),
+    );
+    let fresh = NavigationIndex::build(&edited);
+    assert_eq!(count(&incremental), 0);
+    assert_eq!(count(&fresh), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn python_constructor_import_refuses_a_symlinked_module_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("m")).unwrap();
+    std::fs::write(
+        dir.path().join("m/__init__.py"),
+        "class C:\n    def __init__(self): pass\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("outside.py"), "def C(): pass\n").unwrap();
+    std::os::unix::fs::symlink("outside.py", dir.path().join("m.py")).unwrap();
+    std::fs::write(
+        dir.path().join("app.py"),
+        "from m import C\ndef run(): C()\n",
+    )
+    .unwrap();
+    let repo = load_repo(dir.path()).unwrap();
+    let index = NavigationIndex::build(&repo);
+    assert!(index
+        .call_graph()
+        .resolve_callers("__init__", "m/__init__.py")
+        .is_empty());
+}

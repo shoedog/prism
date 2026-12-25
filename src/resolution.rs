@@ -3309,7 +3309,7 @@ impl CallGraph {
         for sites in self.calls.values() {
             for site in sites {
                 for r in self.resolve_call_site(site) {
-                    if r.target == callee {
+                    if r.target == callee && r.kind != ResolutionKind::PythonConstructorCall {
                         out.push(ResolvedCallEdge {
                             caller: site.caller.clone(),
                             call_site_line: site.line,
@@ -3320,6 +3320,16 @@ impl CallGraph {
                 }
             }
         }
+        out.extend(
+            self.python_constructors
+                .callers(callee)
+                .map(|site| ResolvedCallEdge {
+                    caller: site.caller.clone(),
+                    call_site_line: site.line,
+                    confidence: ResolutionConfidence::Exact,
+                    kind: ResolutionKind::PythonConstructorCall,
+                }),
+        );
         out
     }
 }

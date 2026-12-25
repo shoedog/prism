@@ -370,6 +370,9 @@ impl NavigationIndex {
                     idx.multi_owner_collision_sites.insert(key);
                 }
                 for resolved in &outcome.resolved {
+                    if resolved.kind == ResolutionKind::PythonConstructorCall {
+                        continue; // Incoming constructor sites are indexed by target identity.
+                    }
                     // P5 S3: `func_value_field` deliberately breaks the
                     // name-correlation invariant every other `ResolutionKind`
                     // upholds (`cmd.Run()` legitimately resolves to a target
@@ -445,6 +448,22 @@ impl NavigationIndex {
                         resolved: outcome.resolved.clone(),
                     });
             }
+        }
+
+        for (target, site) in cg.python_constructors.incoming() {
+            idx.incoming_by_target
+                .entry(target.clone())
+                .or_default()
+                .push(IndexedIncomingCall {
+                    caller: site.caller.clone(),
+                    callee_name: site.callee_name.clone(),
+                    call_site_line: site.line,
+                    start_byte: site.start_byte,
+                    end_byte: site.end_byte,
+                    qualifier: None,
+                    confidence: ResolutionConfidence::Exact,
+                    kind: ResolutionKind::PythonConstructorCall,
+                });
         }
 
         // P5 S2 (re-review MINOR-3): merge Go function-value registrations in

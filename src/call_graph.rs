@@ -353,6 +353,9 @@ pub struct ScopeGraphBuildInputs {
     /// `None` for every other builder: the Go import class then has a partial build.
     #[serde(skip)]
     pub go_inventory: Option<crate::repo_loader::GoInventory>,
+    /// Repository source inventory used to prove Python constructor import routes.
+    #[serde(skip)]
+    pub python_source_paths: Option<std::sync::Arc<BTreeSet<String>>>,
     /// The unloaded `.go` siblings a review build read for their inventory (#1088 PR 1c).
     #[serde(skip)]
     pub go_siblings: Option<crate::repo_loader::go_siblings::GoSiblings>,
@@ -370,6 +373,7 @@ impl ScopeGraphBuildInputs {
             js_paths_snapshot: Default::default(),
             skipped_go_testdata_files: 0,
             go_inventory: None,
+            python_source_paths: None,
             go_siblings: None,
             cfg: RustCrateConfig::from_convention(files),
             complete: true,
@@ -686,6 +690,9 @@ pub struct CallGraph {
     /// JS/TS R4c: caller function -> conservative parameter/local binding names.
     #[serde(default)]
     pub js_ts_function_locals: BTreeMap<FunctionId, BTreeSet<String>>,
+    /// Proved Python constructor execution links and class-only call sites.
+    #[serde(default)]
+    pub(crate) python_constructors: crate::resolution::python::constructors::ConstructorCalls,
     /// Python lexical scope and binding facts at source byte positions, keyed by file.
     #[serde(default)]
     pub(crate) python_local_names:
@@ -1028,6 +1035,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals: BTreeMap::new(),
+            python_constructors: Default::default(),
             python_local_names: BTreeMap::new(),
             js_anonymous: Default::default(),
             js_ts_return_facts: BTreeMap::new(),
@@ -1322,6 +1330,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals: BTreeMap::new(),
+            python_constructors: Default::default(),
             python_local_names: BTreeMap::new(),
             js_anonymous: crate::resolution::js_ts::anonymous::ProofIndex::build(files),
             js_ts_return_facts: BTreeMap::new(),
@@ -1772,6 +1781,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals,
+            python_constructors: Default::default(),
             python_local_names: crate::resolution::python::local_names::extract(files.iter()),
             js_anonymous: initial.proofs,
             js_ts_return_facts,
@@ -1870,6 +1880,7 @@ impl CallGraph {
         // so it runs last, same rationale as the Go passes.
         profile.next("call_graph.python_properties");
         cg.apply_python_property_accesses(files);
+        cg.apply_python_constructor_calls(files, scope_inputs);
         // P9: framework-entry state (Flask/FastAPI/Express route
         // registrations) needs the complete `functions`/
         // `js_ts_function_locals` index already populated above (Express
@@ -2210,6 +2221,7 @@ impl CallGraph {
         // `apply_go_interface_dispatch`).
         self.clear_go_receiver_indices();
 
+        self.python_constructors = Default::default();
         // P7: Python property-access state is ALSO whole-program derived —
         // same rationale as the Go func-value state directly above: a
         // getter's owner class can live in an unchanged file, and unknown-
@@ -2337,6 +2349,7 @@ impl CallGraph {
         // on the merged graph immediately after, exactly like the embedding/
         // interface passes. Extending here would just be overwritten.
         //
+        self.python_constructors = Default::default();
         // P7 (Python property accesses): deliberately NOT merged here either,
         // same reasoning — `apply_python_property_accesses` re-applies on the
         // merged graph right after `apply_go_registrations` in
@@ -4495,6 +4508,7 @@ impl CallGraph {
             js_export_chain_unresolved: 0,
             js_export_barrel_conflicts: 0,
             js_ts_function_locals,
+            python_constructors: Default::default(),
             python_local_names: crate::resolution::python::local_names::extract(
                 subset_files.iter().map(|(fp, parsed)| (fp, *parsed)),
             ),
@@ -5021,7 +5035,11 @@ impl CallGraph {
                 continue;
             }
 
-            for site in self.caller_sites_scoped(&target.name) {
+            for site in self
+                .caller_sites_scoped(&target.name)
+                .into_iter()
+                .chain(self.python_constructors.callers(&target))
+            {
                 let resolved = self.resolve_call_site(site);
                 let hit = resolved.iter().any(|c| c.target == &target);
                 if !hit {
@@ -5046,8 +5064,19 @@ impl CallGraph {
             .into_iter()
             .filter(|site| {
                 let resolved = self.resolve_call_site(site);
-                resolved.iter().any(|c| c.target.file == target_file)
+                resolved.iter().any(|c| {
+                    c.target.file == target_file
+                        && c.kind != crate::resolution::ResolutionKind::PythonConstructorCall
+                })
             })
+            .chain(
+                self.functions
+                    .get(callee_name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|id| id.file == target_file)
+                    .flat_map(|id| self.python_constructors.callers(id)),
+            )
             .collect()
     }
 

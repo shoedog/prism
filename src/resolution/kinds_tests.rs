@@ -37,6 +37,7 @@ fn every_resolution_kind_has_its_exact_wire_name() {
         (ArgumentFollow, "argument_follow"),
         (ContextualOwner, "contextual_owner"),
         (BuildAlternative, "build_alternative"),
+        (PythonConstructorCall, "python_constructor_call"),
     ];
     for (kind, name) in table {
         assert_eq!(kind.as_str(), name, "{kind:?}");

@@ -6,7 +6,7 @@ use crate::languages::Language;
 use crate::resolution::{DropReason, GoSatisfierMemo, ResolutionOutcome};
 use std::collections::BTreeMap;
 
-mod extract;
+pub(super) mod extract;
 
 type ScopeId = usize;
 
@@ -34,6 +34,7 @@ enum Binding {
     Class,
     // A global, import or mixed binding stops lookup without certifying a target.
     Keep,
+    Global,
     Nonlocal,
     // `nonlocal n` followed by a plain write: lookup defers, and the cell is stored to.
     NonlocalWrite,
@@ -49,6 +50,24 @@ pub(super) enum Verdict<'a> {
 }
 
 impl FileScopes {
+    pub(super) fn looks_up_module(&self, at: usize, name: &str) -> bool {
+        let idx = self.positions.partition_point(|&(start, _)| start <= at);
+        let Some(mut id) = self.positions[..idx].last().and_then(|&(_, scope)| scope) else {
+            return false;
+        };
+        loop {
+            let scope = &self.scopes[id];
+            match scope.bindings.get(name) {
+                Some(Binding::Global) => return true,
+                Some(_) => return false,
+                None => match scope.parent {
+                    Some(parent) => id = parent,
+                    None => return true,
+                },
+            }
+        }
+    }
+
     pub(super) fn verdict(&self, at: usize, name: &str) -> Option<Verdict<'_>> {
         let idx = self.positions.partition_point(|&(start, _)| start <= at);
         let mut scope = &self.scopes[self.positions[..idx].last()?.1?];
@@ -61,7 +80,7 @@ impl FileScopes {
                 Some(Binding::Local) => return Some(Verdict::Local),
                 Some(Binding::Def(id)) => return Some(Verdict::Def(id)),
                 Some(Binding::Class) => return Some(Verdict::Class),
-                Some(Binding::Keep | Binding::NonlocalKeep) => return None,
+                Some(Binding::Keep | Binding::Global | Binding::NonlocalKeep) => return None,
                 Some(Binding::Nonlocal | Binding::NonlocalWrite) | None => {
                     scope = &self.scopes[scope.parent?]
                 }
@@ -91,6 +110,11 @@ impl CallGraph {
         site: &CallSite,
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> ResolutionOutcome<'a> {
+        // A source-proved module class binding excludes the ordinary callable
+        // ladder. The execution view alone may add an initializer link.
+        if self.python_constructors.class_binding(site) {
+            return ResolutionOutcome::dropped(DropReason::UnknownName);
+        }
         let binding = if site.qualifier.is_none() && site.start_byte < site.end_byte {
             self.python_local_names
                 .get(&site.caller.file)
