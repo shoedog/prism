@@ -16,6 +16,28 @@ fn direct_result_enters_fixed_formal_with_two_crossings() {
 }
 
 #[test]
+fn direct_python_result_uses_explicit_receiver_offset() {
+    let source = "class B:\n    def g(self, a, b=None):\n        print(a)\n        print(b)\n\ndef read():\n    token = 'tracked'\n    return token\n\ndef run():\n    o = B()\n    B.g(o, read())\n";
+    let files = &[("main.py", Language::Python, source)];
+    assert_flow_between(
+        "explicit receiver",
+        files,
+        "main.py",
+        "main.py",
+        "print(a)",
+        true,
+    );
+    assert_flow_between(
+        "following formal",
+        files,
+        "main.py",
+        "main.py",
+        "print(b)",
+        false,
+    );
+}
+
+#[test]
 fn direct_result_keeps_the_two_crossing_limit() {
     assert_flow(
         "main.py",

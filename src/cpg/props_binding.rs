@@ -49,11 +49,13 @@ impl Counters {
 pub(super) struct Step5bOutput {
     pub(super) flows: Vec<PendingArgumentFlow>,
     pub(super) props: Counters,
+    pub(super) python_receiver_fallback: usize,
 }
 
 impl Step5bOutput {
     pub(super) fn merge(&mut self, caller: Self) {
         self.flows.extend(caller.flows);
+        self.python_receiver_fallback += caller.python_receiver_fallback;
         #[cfg(test)]
         {
             self.props.attempts.extend(caller.props.attempts);
@@ -74,6 +76,9 @@ impl Step5bOutput {
             observer.literal_proofs(self.props.attempts, self.props.witnesses);
         }
         stats.dfg_props = self.props.counts;
+        if std::env::var("PRISM_PYTHON_RECEIVER_STATS").is_ok_and(|value| value == "1") {
+            eprintln!("python_receiver_fallback={}", self.python_receiver_fallback);
+        }
         self.flows
     }
 }

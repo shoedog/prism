@@ -46,8 +46,7 @@ impl CodePropertyGraph {
         let Some(caller_parsed) = files.get(&caller_id.file) else {
             return output;
         };
-        let mut param_cache: BTreeMap<FunctionId, Option<Vec<Option<callee_params::ParamDef>>>> =
-            BTreeMap::new();
+        let mut param_cache = BTreeMap::new();
         let mut rest_cache = BTreeMap::new();
         let mut pattern_cache = BTreeMap::new();
         let trace_builtin = builtin_callbacks::diagnostic::enabled();
@@ -105,16 +104,18 @@ impl CodePropertyGraph {
                     Some(p) => p,
                     None => continue,
                 };
-                let param_nodes = callee_params::admit_anonymous_slots(
-                    callee_id,
-                    resolved.kind,
+                let param_nodes = callee_params::site_slots(
                     param_cache
                         .entry(callee_id.clone())
                         .or_insert_with(|| {
-                            compute_param_def_nodes(callee_parsed, callee_id, var_index, graph)
+                            param_def_slots(callee_parsed, callee_id, var_index, graph)
                         })
-                        .as_deref()
-                        .unwrap_or_default(),
+                        .as_ref(),
+                    caller_parsed,
+                    site,
+                    callee_parsed,
+                    &resolved,
+                    &mut output.python_receiver_fallback,
                     |target| target.bare.is_some(),
                 );
                 let inputs = object_literal_args::SiteInputs {

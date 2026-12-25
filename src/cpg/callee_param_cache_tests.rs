@@ -10,7 +10,9 @@ fn parameter_targets_resolve_coordinates_after_graph_relocation() {
     let callee = &cpg.call_graph.functions["helper"][0];
     let cache = ParamCache::new(&files);
     let cell = cache.get(callee, &files["coords.js"], &cpg.var_index, &cpg.graph);
-    let target = cell.get().unwrap().as_ref().unwrap()[0].as_ref().unwrap();
+    let target = cell.get().unwrap().as_ref().unwrap().slots[0]
+        .as_ref()
+        .unwrap();
     let original = target.resolve(&cpg.var_index, &cpg.graph).unwrap();
     let mut relocated = DiGraph::new();
     relocated.add_node(CpgNode::Statement {

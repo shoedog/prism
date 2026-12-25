@@ -319,7 +319,7 @@ fn binding_with_descriptor(
     Ok(binding)
 }
 
-/// Use the positional receiver proof and the positional producer's receiver convention.
+/// Preserve the keyword producer's existing admission rule.
 pub(in crate::cpg) fn keyword_receiver(
     caller: &ParsedFile,
     call: Node<'_>,
@@ -327,6 +327,131 @@ pub(in crate::cpg) fn keyword_receiver(
     function: Node<'_>,
 ) -> Option<usize> {
     KeywordReceiver::read(target, function, None)?.offset(caller, call, target, function)
+}
+
+/// The positional collectors share the descriptor proof with keyword arguments.
+pub(in crate::cpg) enum PositionalCall<'a> {
+    CertifiedConstructor,
+    Ordinary {
+        caller: &'a ParsedFile,
+        call: Node<'a>,
+        target: &'a ParsedFile,
+        function: Node<'a>,
+        names: Option<&'a ScopeNames<'a>>,
+    },
+}
+
+impl PositionalCall<'_> {
+    pub(in crate::cpg) fn offset(self) -> Option<usize> {
+        let Self::Ordinary {
+            caller,
+            call,
+            target,
+            function,
+            names,
+        } = self
+        else {
+            // The constructor resolver has already certified an instance-creating call.
+            return Some(1);
+        };
+        let proof = KeywordReceiver::read(target, function, names)?;
+        let offset = proof.proven_offset(caller, call, target, function)?;
+        if offset != usize::from(proof.strips_first)
+            && !positional_change_is_stable(caller, call, target, function, names)
+        {
+            return None;
+        }
+        Some(offset)
+    }
+}
+
+/// The newly admitted offsets must also survive lexical and member rebinding.
+fn positional_change_is_stable(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+    names: Option<&ScopeNames<'_>>,
+) -> bool {
+    let Some(class) = python_class(function) else {
+        return false;
+    };
+    let Some(class_name) = txt(target, field(Some(class), &["name"])) else {
+        return false;
+    };
+    let Some(member) = txt(target, field(Some(function), &["name"])) else {
+        return false;
+    };
+    if matches!(
+        member,
+        "__new__" | "__init_subclass__" | "__class_getitem__"
+    ) || class
+        .parent()
+        .is_some_and(|parent| parent.kind() == "decorated_definition")
+        || field(Some(class), &["superclasses"]).is_some_and(|bases| {
+            children(bases)
+                .into_iter()
+                .any(|base| matches!(base.kind(), "keyword_argument" | "dictionary_splat"))
+        })
+    {
+        return false;
+    }
+    let target_names;
+    let names = if let Some(names) = names {
+        names
+    } else {
+        target_names = ScopeNames::read(target);
+        if KeywordReceiver::read(target, function, Some(&target_names)).is_none() {
+            return false;
+        }
+        &target_names
+    };
+    if !names
+        .scope_names(keyword_names::lexical_scope(class), class_name)
+        .eq([class])
+        || !names.scope_names(class, member).eq([function])
+        || !names.attribute_stores(member).is_empty()
+        || ["__getattribute__", "__getattr__", "__new__"]
+            .into_iter()
+            .any(|hook| names.scope_names(class, hook).next().is_some())
+    {
+        return false;
+    }
+    if caller.path != target.path {
+        return ScopeNames::read(caller).attribute_stores(member).is_empty();
+    }
+    let Some(calling_function) = owner(Some(call)) else {
+        return false;
+    };
+    let recv_name = unwrap_wrappers(receiver(call))
+        .filter(|node| node.kind() == "identifier")
+        .map(|node| caller.node_text(&node));
+    for scope in ancestors(Some(calling_function)).filter(|node| FUNCTIONS.contains(&node.kind())) {
+        if formals(scope).unwrap_or_default().iter().any(|formal| {
+            txt(caller, formal.binding) == Some(class_name)
+                || (scope != calling_function && txt(caller, formal.binding) == recv_name)
+        }) {
+            return false;
+        }
+        if scope != keyword_names::lexical_scope(class)
+            && names.scope_names(scope, class_name).next().is_some()
+        {
+            return false;
+        }
+        if let Some(name) = recv_name.filter(|name| *name != class_name) {
+            let mut bindings = names.scope_names(scope, name);
+            if let Some(binding) = bindings.next() {
+                if scope != calling_function
+                    || binding.kind() != "assignment"
+                    || binding.start_byte() >= call.start_byte()
+                    || bindings.next().is_some()
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Target-side descriptor and signature proof shared by all calls into one target.
@@ -379,7 +504,18 @@ impl<'tree> KeywordReceiver<'tree> {
         target: &ParsedFile,
         function: Node<'_>,
     ) -> Option<usize> {
-        let implicit = matches!(
+        let offset = self.proven_offset(caller, call, target, function)?;
+        (offset == usize::from(self.strips_first)).then_some(offset)
+    }
+
+    fn proven_offset(
+        &self,
+        caller: &ParsedFile,
+        call: Node<'_>,
+        target: &ParsedFile,
+        function: Node<'_>,
+    ) -> Option<usize> {
+        Some(usize::from(matches!(
             binding_with_descriptor(
                 caller,
                 call,
@@ -390,8 +526,7 @@ impl<'tree> KeywordReceiver<'tree> {
             )
             .ok()?,
             Binding::Offset(_)
-        );
-        (implicit == self.strips_first).then_some(usize::from(implicit))
+        )))
     }
 
     pub(in crate::cpg) fn binds_receiver(&self, parsed: &ParsedFile, name: &str) -> bool {

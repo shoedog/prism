@@ -421,7 +421,8 @@ mod stream;
 /// - v249: Python keyword bindings and keyword value read occurrences.
 /// - v250: Go assertion initializers can supply receiver types and change call and flow edges.
 /// - v251: Single call results passed to fixed positional formals.
-const CACHE_VERSION: u32 = 251;
+/// - v253: Python positional receiver offsets follow descriptor and call-site proof (#1228).
+const CACHE_VERSION: u32 = 253;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -967,7 +968,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 251);
+        assert_eq!(super::CACHE_VERSION, 253);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

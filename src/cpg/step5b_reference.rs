@@ -48,8 +48,7 @@ impl CodePropertyGraph {
         // (it is no longer a frozen pre-edge-steps original; that byte-identity is
         // intentionally superseded by the field-sensitivity change).
         let mut output = props_binding::Step5bOutput::default();
-        let mut param_cache: BTreeMap<FunctionId, Option<Vec<Option<callee_params::ParamDef>>>> =
-            BTreeMap::new();
+        let mut param_cache = BTreeMap::new();
         let mut rest_cache = BTreeMap::new();
         let mut pattern_cache = BTreeMap::new();
         let trace_builtin = builtin_callbacks::diagnostic::enabled();
@@ -110,16 +109,18 @@ impl CodePropertyGraph {
                     let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
                         && resolved.confidence == ResolutionConfidence::Exact
                         && callee_id.file != caller_id.file;
-                    let param_nodes = callee_params::admit_anonymous_slots(
-                        callee_id,
-                        resolved.kind,
+                    let param_nodes = callee_params::site_slots(
                         param_cache
                             .entry(callee_id.clone())
                             .or_insert_with(|| {
-                                compute_param_def_nodes(callee_parsed, callee_id, var_index, graph)
+                                param_def_slots(callee_parsed, callee_id, var_index, graph)
                             })
-                            .as_deref()
-                            .unwrap_or_default(),
+                            .as_ref(),
+                        caller_parsed,
+                        site,
+                        callee_parsed,
+                        &resolved,
+                        &mut caller_output.python_receiver_fallback,
                         |target| target.bare.is_some(),
                     );
                     let inputs = object_literal_args::SiteInputs {

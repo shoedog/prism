@@ -10,6 +10,7 @@ pub(in crate::cpg) mod signature;
 use super::*;
 use crate::cpg::trace_cuts::CrossingSite;
 use crate::cpg::trace_frames::Frame;
+use crate::cpg::walk_proofs::python_binding::PositionalCall;
 use crate::cpg::walk_proofs::SiteCert;
 use crate::data_flow::VarLocation;
 
@@ -79,6 +80,9 @@ pub(super) fn collect(
     let mut class_rebindings = BTreeMap::new();
     let mut rebindings =
         crate::cpg::python_keyword_arguments::rebindings::Rebindings::new(cg, files);
+    let receiver = PositionalCall::CertifiedConstructor
+        .offset()
+        .expect("certified constructor receiver");
     for (target, site) in cg.python_constructors.incoming() {
         let (Some(caller), Some(callee)) = (files.get(&site.caller.file), files.get(&target.file))
         else {
@@ -92,11 +96,11 @@ pub(super) fn collect(
         };
         let Some((function, signature, formals)) = signatures
             .entry(target)
-            .or_insert_with(|| initializer(callee, target, lookup, graph))
+            .or_insert_with(|| initializer(callee, target, receiver, lookup, graph))
         else {
             continue;
         };
-        if !signature.accepts(&actuals, 1) {
+        if !signature.accepts(&actuals, receiver) {
             continue;
         }
         let mut record = |from: NodeIndex, formal, position| match formal {
@@ -117,7 +121,7 @@ pub(super) fn collect(
                 record(from, formal, position);
             }
         }
-        for (position, actual, formal) in signature.named_bindings(&actuals, 1) {
+        for (position, actual, formal) in signature.named_bindings(&actuals, receiver) {
             let (class_name, rebound) = class_rebindings.entry(target).or_insert_with(|| {
                 let class = crate::cpg::walk_proofs::python_binding::keyword_names::lexical_scope(
                     *function,
@@ -160,6 +164,7 @@ enum FormalTarget {
 fn initializer<'tree>(
     parsed: &'tree ParsedFile,
     target: &FunctionId,
+    receiver: usize,
     lookup: &VarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
 ) -> Option<(
@@ -172,7 +177,7 @@ fn initializer<'tree>(
     let formals = signature
         .fixed
         .iter()
-        .skip(1)
+        .skip(receiver)
         .map(|formal| formal_target(parsed, target, function, formal.name, lookup, graph))
         .collect();
     Some((function, signature, formals))

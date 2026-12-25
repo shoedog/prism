@@ -7,7 +7,7 @@
   ["reordered keywords", "def g(p, q):\n    return p\n", "g(x, 1)", "g(q=1, p=x)", "p", [true,true], ["7","7"]],
   ["comments and multiline", "def g(q, # q\n      p):\n    return p\n", "g(1, # q\n        x)", "g(1, # q\n        p=x)", "p", [true,true], ["7","7"]],
   ["instance method", "class C:\n    def g(self, p):\n        return p\n", "c.g(x)", "c.g(p=x)", "p", [true,true], ["7","7"]],
-  ["explicit receiver", "class C:\n    def g(self, p):\n        return p\n", "C.g(C(), x)", "C.g(C(), p=x)", "p", [false,false], ["7","7"]],
+  ["explicit receiver", "class C:\n    def g(self, p):\n        return p\n", "C.g(C(), x)", "C.g(C(), p=x)", "p", [true,false], ["7","7"]],
   ["staticmethod", "class C:\n    @staticmethod\n    def g(p):\n        return p\n", "C.g(x)", "C.g(p=x)", "p", [true,true], ["7","7"]],
   ["classmethod", "class C:\n    @classmethod\n    def g(cls, p):\n        return p\n", "C.g(x)", "C.g(p=x)", "p", [true,true], ["7","7"]],
   ["constructor", "class C:\n    def __init__(self, p):\n        self.result = p\n", "C(x).result", "C(p=x).result", "p", [true,true], ["7","7"]],

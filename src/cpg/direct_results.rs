@@ -10,7 +10,7 @@ use super::trace_frames::Frame;
 use super::var_index::{VarIndex, VarKeyRef};
 use super::walk_proofs::{
     formals::formals,
-    python_binding::{keyword_names::lexical_scope, KeywordReceiver},
+    python_binding::{keyword_names::lexical_scope, PositionalCall},
     syntax,
 };
 use super::{CpgEdge, CpgNode, Relation, VarAccess};
@@ -510,9 +510,12 @@ fn python_offset<'a>(
     }
     if constructor {
         let name = scope.child_by_field_name("name")?;
-        return (!rebindings.declaration_rebound(target_file, scope)
-            && !rebindings.import_rebound(site, (&target.file, target_file.node_text(&name))))
-        .then_some(1);
+        if rebindings.declaration_rebound(target_file, scope)
+            || rebindings.import_rebound(site, (&target.file, target_file.node_text(&name)))
+        {
+            return None;
+        }
+        return PositionalCall::CertifiedConstructor.offset();
     }
     if scope.kind() == "class_definition" {
         if rebindings.attribute_rebound(target_file, target_file, scope, &target.name)
@@ -523,10 +526,12 @@ fn python_offset<'a>(
     } else if rebindings.import_rebound(site, (&target.file, &target.name)) {
         return None;
     }
-    KeywordReceiver::read(target_file, function, Some(rebindings.names(target_file)))?.offset(
+    PositionalCall::Ordinary {
         caller,
         call,
-        target_file,
+        target: target_file,
         function,
-    )
+        names: Some(rebindings.names(target_file)),
+    }
+    .offset()
 }

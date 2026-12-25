@@ -1,0 +1,338 @@
+[
+  {
+    "id": "explicit-init",
+    "files": {"app.py": "class B:\n    def __init__(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\nclass C(B):\n    tag = 'object'\n    def __init__(self, x):\n        B.__init__(self, x)  # site\nC('payload')\n"},
+    "truth": {"self": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["self", "a", "exact"], ["x", "b", "exact"]],
+    "expected": [["self", "self", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "explicit-method",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["o", "a", "exact"], ["x", "b", "exact"]],
+    "expected": [["o", "self", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "imported-class",
+    "files": {"app.py": "from impl import B\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n", "impl.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "module-class",
+    "files": {"app.py": "import impl\ndef run():\n    o = impl.B()\n    x = 'payload'\n    impl.B.g(o, x)  # site\nrun()\n", "impl.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["o", "a", "nameonly"], ["x", "b", "nameonly"]],
+    "expected": [["o", "a", "nameonly"], ["x", "b", "nameonly"]]
+  },
+  {
+    "id": "inherited-class",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\nclass C(B):\n    pass\ndef run():\n    o = B()\n    x = 'payload'\n    C.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["o", "a", "nameonly"], ["x", "b", "nameonly"]],
+    "expected": [["o", "a", "nameonly"], ["x", "b", "nameonly"]]
+  },
+  {
+    "id": "super-instance",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\nclass C(B):\n    def run(self):\n        x = 'payload'\n        super().g(x)  # site\nC().run()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "a", "nameonly"]]
+  },
+  {
+    "id": "bound-instance",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "bound-self",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\n    def run(self):\n        x = 'payload'\n        self.g(x)  # site\nB().run()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "class-method-class",
+    "files": {"app.py": "class B:\n    @classmethod\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:cls B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "class-method-instance",
+    "files": {"app.py": "class B:\n    @classmethod\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:cls B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "class-method-cls",
+    "files": {"app.py": "class B:\n    @classmethod\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\n    @classmethod\n    def run(cls):\n        x = 'payload'\n        cls.g(x)  # site\nB.run()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:cls B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "class-method-other-name",
+    "files": {"app.py": "class B:\n    @classmethod\n    def g(klass, a, b='default'):  # target\n        print('0:klass', klass.__name__, klass, '1:a', a, '2:b', b)\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:klass B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["x", "klass", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "static-self",
+    "files": {"app.py": "class B:\n    @staticmethod\n    def g(self, a='default'):  # target\n        print('0:self', self, '1:a', a)\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "self"},
+    "runtime": "0:self payload 1:a default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "self", "exact"]]
+  },
+  {
+    "id": "static-self-instance",
+    "files": {"app.py": "class B:\n    @staticmethod\n    def g(self, a='default'):  # target\n        print('0:self', self, '1:a', a)\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "self"},
+    "runtime": "0:self payload 1:a default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "self", "exact"]]
+  },
+  {
+    "id": "static-control",
+    "files": {"app.py": "class B:\n    @staticmethod\n    def g(a, b='default'):  # target\n        print('0:a', a, '1:b', b)\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:a payload 1:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "bound-this",
+    "files": {"app.py": "class B:\n    def g(this, a, b='default'):  # target\n        print('0:this', this.tag, this, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:this object 1:a payload 2:b default",
+    "base": [["x", "this", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "explicit-this",
+    "files": {"app.py": "class B:\n    def g(this, a, b='default'):  # target\n        print('0:this', this.tag, this, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "this", "x": "a"},
+    "runtime": "0:this object 1:a payload 2:b default",
+    "base": [["o", "this", "exact"], ["x", "a", "exact"]],
+    "expected": [["o", "this", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "bound-_",
+    "files": {"app.py": "class B:\n    def g(_, a, b='default'):  # target\n        print('0:_', _.tag, _, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:_ object 1:a payload 2:b default",
+    "base": [["x", "_", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "explicit-_",
+    "files": {"app.py": "class B:\n    def g(_, a, b='default'):  # target\n        print('0:_', _.tag, _, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "_", "x": "a"},
+    "runtime": "0:_ object 1:a payload 2:b default",
+    "base": [["o", "_", "exact"], ["x", "a", "exact"]],
+    "expected": [["o", "_", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "constructor",
+    "files": {"app.py": "class B:\n    def __init__(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    x = 'payload'\n    B(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "constructor-other-name",
+    "files": {"app.py": "class B:\n    def __init__(this, a):  # target\n        print('0:this', this.tag, this, '1:a', a)\n    tag = 'object'\ndef run():\n    x = 'payload'\n    B(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:this object 1:a payload",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "stored-function-instance",
+    "files": {"app.py": "def stored(self, a, b='default'):  # target\n    print('0:self', self.tag, self, '1:a', a, '2:b', b)\nclass B:\n    tag = 'object'\n    g = stored\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "stored-function-class",
+    "files": {"app.py": "def stored(self, a, b='default'):  # target\n    print('0:self', self.tag, self, '1:a', a, '2:b', b)\nclass B:\n    tag = 'object'\n    g = stored\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "uppercase-instance",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    C = B()\n    x = 'payload'\n    C.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "shadowed-class-parameter",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run(B):\n    y = 'second'\n    x = 'payload'\n    B.g(x, y)  # site\nrun(B())\n"},
+    "truth": {"x": "a", "y": "b"},
+    "runtime": "0:self object 1:a payload 2:b second",
+    "base": [["x", "a", "nameonly"], ["y", "b", "nameonly"]],
+    "expected": [["x", "a", "nameonly"], ["y", "b", "nameonly"]]
+  },
+  {
+    "id": "metaclass",
+    "files": {"app.py": "class Meta(type):\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\nclass B(metaclass=Meta):\n    pass\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:cls B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "a", "nameonly"]]
+  },
+  {
+    "id": "metaclass-explicit",
+    "files": {"app.py": "class Meta(type):\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\nclass B(metaclass=Meta):\n    pass\ndef run():\n    x = 'payload'\n    Meta.g(B, x)  # site\nrun()\n"},
+    "truth": {"B": "cls", "x": "a"},
+    "runtime": "0:cls B <class '__main__.B'> 1:a payload 2:b default",
+    "base": [["B", "a", "exact"], ["x", "b", "exact"]],
+    "expected": [["B", "cls", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "decorated-identity",
+    "files": {"app.py": "def decorate(f):\n    return f\nclass B:\n    @decorate\n    def g(self, a):  # target\n        print('0:self', self.tag, self, '1:a', a)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload",
+    "base": [["o", "a", "exact"]],
+    "expected": [["o", "a", "exact"]]
+  },
+  {
+    "id": "decorated-static",
+    "files": {"app.py": "def decorate(f):\n    return staticmethod(f)\nclass B:\n    @decorate\n    def g(self, a='default'):  # target\n        print('0:self', self, '1:a', a)\ndef run():\n    x = 'payload'\n    B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "self"},
+    "runtime": "0:self payload 1:a default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "method-value",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    f = o.g\n    x = 'payload'\n    f(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "getattr-class",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    getattr(B, 'g')(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "super-classmethod",
+    "files": {"app.py": "class B:\n    @classmethod\n    def g(cls, a, b='default'):  # target\n        print('0:cls', cls.__name__, cls, '1:a', a, '2:b', b)\nclass C(B):\n    @classmethod\n    def run(cls):\n        x = 'payload'\n        super().g(x)  # site\nC.run()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:cls C <class '__main__.C'> 1:a payload 2:b default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "a", "nameonly"]]
+  },
+  {
+    "id": "module-scope",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\no = B()\nx = 'payload'\nB.g(o, x)  # site\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [],
+    "expected": []
+  },
+  {
+    "id": "class-alias",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef run():\n    o = B()\n    Alias = B\n    x = 'payload'\n    Alias.g(o, x)  # site\nrun()\n"},
+    "truth": {"o": "self", "x": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["o", "a", "nameonly"], ["x", "b", "nameonly"]],
+    "expected": [["o", "self", "nameonly"], ["x", "a", "nameonly"]]
+  },
+  {
+    "id": "staticmethod-shadow",
+    "files": {"app.py": "def staticmethod(f):\n    return f\nclass B:\n    @staticmethod\n    def g(self, a):  # target\n        print('0:self', self.tag, self, '1:a', a)\n    tag = 'object'\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self object 1:a payload",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "explicit-result",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', self.tag, self, '1:a', a, '2:b', b)\n    tag = 'object'\ndef read():\n    v = 'payload'\n    return v\ndef run():\n    o = B()\n    x = 'payload'\n    B.g(o, read())  # site\nrun()\n"},
+    "truth": {"o": "self", "read()": "a"},
+    "runtime": "0:self object 1:a payload 2:b default",
+    "base": [["o", "a", "exact"]],
+    "expected": [["o", "self", "exact"]]
+  },
+  {
+    "id": "metaclass-lookup",
+    "files": {"app.py": "class Meta(type):\n    def __getattribute__(cls, name):\n        if name == 'g':\n            return object.__getattribute__(object.__new__(cls), name)\n        return type.__getattribute__(cls, name)\n\nclass B(metaclass=Meta):\n    def g(self, a, b='default'):  # target\n        print('0:self', type(self).__name__, self, '1:a', a, '2:b', b)\n\ndef run():\n    x = 'payload'\n    B.g(x)  # site\n\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self B 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "instance-lookup",
+    "files": {"app.py": "class B:\n    def __getattribute__(self, name):\n        if name == 'g':\n            return type(self).g\n        return object.__getattribute__(self, name)\n\n    def g(this, a, b='default'):  # target\n        print('0:this', type(this).__name__, this, '1:a', a, '2:b', b)\n\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(o, x)  # site\n\nrun()\n"},
+    "truth": {"o": "this", "x": "a"},
+    "runtime": "0:this B 1:a payload 2:b default",
+    "base": [["o", "this", "exact"], ["x", "a", "exact"]],
+    "expected": [["o", "this", "exact"], ["x", "a", "exact"]]
+  },
+  {
+    "id": "constructor-returning-class",
+    "files": {"app.py": "class B:\n    def __new__(cls):\n        return cls\n\n    def g(this, a, b='default'):  # target\n        print('0:this', this.__name__, '1:a', a, '2:b', b)\n\ndef run():\n    o = B()\n    x = 'payload'\n    o.g(o, x)  # site\n\nrun()\n"},
+    "truth": {"o": "this", "x": "a"},
+    "runtime": "0:this B 1:a payload 2:b default",
+    "base": [["x", "a", "exact"]],
+    "expected": [["x", "a", "exact"]]
+  },
+  {
+    "id": "qualified-static-self",
+    "files": {"app.py": "import impl\ndef run():\n    x = 'payload'\n    impl.B.g(x)  # site\nrun()\n", "impl.py": "class B:\n    @staticmethod\n    def g(self, a='default'):  # target\n        print('0:self', self, '1:a', a)\n"},
+    "truth": {"x": "self"},
+    "runtime": "0:self payload 1:a default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "self", "nameonly"]]
+  },
+  {
+    "id": "loop-shadows-class",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', type(self).__name__, self, '1:a', a, '2:b', b)\ndef run(o=B()):\n    x = 'payload'\n    for B in (o,):\n        B.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self B 1:a payload 2:b default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "a", "nameonly"]]
+  },
+  {
+    "id": "loop-rebinds-class-alias",
+    "files": {"app.py": "class B:\n    def g(self, a, b='default'):  # target\n        print('0:self', type(self).__name__, self, '1:a', a, '2:b', b)\ndef run():\n    Alias = B\n    x = 'payload'\n    for Alias in (B(),):\n        Alias.g(x)  # site\nrun()\n"},
+    "truth": {"x": "a"},
+    "runtime": "0:self B 1:a payload 2:b default",
+    "base": [["x", "a", "nameonly"]],
+    "expected": [["x", "a", "nameonly"]]
+  }
+]

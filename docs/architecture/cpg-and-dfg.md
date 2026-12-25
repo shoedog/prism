@@ -175,7 +175,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v251) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v253) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, and direct call result bindings.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -192,6 +192,11 @@ names withhold edges. Starred operands and values packed into a variadic tuple h
 certified position. Python retains its line-keyed occurrence index, so a later use of the same
 path on a line can lack a node. Computed arguments and formals without a parameter Def can also
 lack an edge. See [constructor execution links](call-resolution.md#python-constructor-execution-links-1087-s7).
+
+Python positional arguments (#1228) use the keyword binder's receiver proof to select their
+starting formal, including formal zero for an explicit class-qualified call to a plain method.
+When the proof is unavailable, ordinary positional edges use the previous name-based offset,
+counted by `PRISM_PYTHON_RECEIVER_STATS=1`.
 
 Python keyword arguments (#1223) can feed a fixed formal from a bare variable value.
 The binder shares the constructor signature reader and the positional receiver proof.

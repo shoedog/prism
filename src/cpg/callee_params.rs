@@ -1,6 +1,9 @@
 //! Demand-only parameter targets shared across callers within one assembly.
 use super::*;
+use crate::cpg::go_returns::source_call;
+use crate::cpg::walk_proofs::python_binding::PositionalCall;
 use crate::languages::js_inferred_name::{js_inferred_name_source, JsInferredNameSource};
+use crate::languages::Language;
 use std::sync::{Arc, Mutex, OnceLock};
 use tree_sitter::Node;
 
@@ -70,7 +73,7 @@ impl ParamTarget {
     }
 }
 
-type Facts = Option<Vec<Option<ParamTarget>>>;
+type Facts = Option<ParameterSlots<Option<ParamTarget>>>;
 pub(super) type FactCell = Arc<OnceLock<Facts>>;
 type RestCell = Arc<OnceLock<Option<(usize, ParamTarget)>>>;
 
@@ -246,11 +249,8 @@ impl<'a> ParamCache<'a> {
         // Do not hold the map lock during discovery. The per-owner cell also
         // memoizes refusals; concurrent first demand cannot duplicate the walk.
         cell.get_or_init(|| {
-            compute_param_def_nodes(parsed, callee, index, graph).map(|nodes| {
-                nodes
-                    .into_iter()
-                    .map(|node| node.map(|def| ParamTarget::from_node(&graph[def.node], def.bare)))
-                    .collect()
+            param_def_slots(parsed, callee, index, graph).map(|facts| {
+                facts.map(|node| node.map(|def| ParamTarget::from_node(&graph[def.node], def.bare)))
             })
         });
         cell
@@ -313,14 +313,133 @@ impl<'a> ParamCache<'a> {
     }
 }
 
-/// Per-build positional targets. Holes are unsupported slots, not removed args.
-/// The graph and source inputs are immutable for both Step-5b traversals.
+/// Per-build positional targets in declaration order, including unsupported slots.
+pub(super) struct ParameterSlots<T> {
+    slots: Vec<T>,
+    python: Option<PythonMethod>,
+}
+
+#[derive(Clone, Copy)]
+struct PythonMethod {
+    declaration: Option<(usize, usize)>,
+    fallback: usize,
+}
+
+impl<T> ParameterSlots<T> {
+    fn map<U>(self, f: impl FnMut(T) -> U) -> ParameterSlots<U> {
+        ParameterSlots {
+            slots: self.slots.into_iter().map(f).collect(),
+            python: self.python,
+        }
+    }
+
+    #[cfg(test)]
+    fn legacy_slots(self) -> Vec<T> {
+        self.slots
+            .into_iter()
+            .skip(self.python.map_or(0, |method| method.fallback))
+            .collect()
+    }
+}
+
+pub(super) fn site_slots<'a, T>(
+    facts: Option<&'a ParameterSlots<Option<T>>>,
+    caller: &ParsedFile,
+    site: &CallSite,
+    callee: &ParsedFile,
+    resolved: &crate::resolution::ResolvedCallee<'_>,
+    fallbacks: &mut usize,
+    bare: impl Fn(&T) -> bool,
+) -> &'a [Option<T>] {
+    let Some(facts) = facts else { return &[] };
+    let offset = facts.python.map_or(0, |method| {
+        method.offset(caller, site, callee).unwrap_or_else(|| {
+            *fallbacks += 1;
+            method.fallback
+        })
+    });
+    admit_anonymous_slots(
+        resolved.target,
+        resolved.kind,
+        facts.slots.get(offset..).unwrap_or_default(),
+        bare,
+    )
+}
+
+impl PythonMethod {
+    fn function(self, target: &ParsedFile) -> Option<Node<'_>> {
+        let (start, end) = self.declaration?;
+        let declaration = target
+            .tree
+            .root_node()
+            .descendant_for_byte_range(start, end)?;
+        if declaration.byte_range() != (start..end) || declaration.has_error() {
+            return None;
+        }
+        Some(target.unwrap_decorated(declaration))
+    }
+
+    fn offset(self, caller: &ParsedFile, site: &CallSite, target: &ParsedFile) -> Option<usize> {
+        if caller.language != Language::Python {
+            return None;
+        }
+        PositionalCall::Ordinary {
+            caller,
+            call: source_call(caller, site)?,
+            target,
+            function: self.function(target)?,
+            names: None,
+        }
+        .offset()
+    }
+}
+
+fn parameter_names(parsed: &ParsedFile, callee: &FunctionId) -> Option<ParameterSlots<String>> {
+    let info = parsed.functions().iter().find(|f| {
+        f.name.as_deref() == Some(callee.name.as_str()) && f.start_line == callee.start_line
+    })?;
+    let declaration = parsed.all_functions().into_iter().find(|node| {
+        parsed.language.function_name(node).is_some_and(|name| {
+            parsed.node_text(&name) == callee.name
+                && parsed.node_line_range(node).0 == callee.start_line
+        })
+    });
+    let slots = declaration
+        .and_then(|node| parsed.function_parameter_slots(&node))
+        .or_else(|| info.param_names.clone())?;
+    let python =
+        (parsed.language == Language::Python && info.owner.is_some()).then(|| PythonMethod {
+            declaration: declaration.map(|node| (node.start_byte(), node.end_byte())),
+            fallback: usize::from(matches!(
+                slots.first().map(String::as_str),
+                Some("self" | "cls")
+            )),
+        });
+    Some(ParameterSlots { slots, python })
+}
+
+#[cfg(test)]
+pub(crate) fn compute_param_names(parsed: &ParsedFile, callee: &FunctionId) -> Option<Vec<String>> {
+    parameter_names(parsed, callee).map(ParameterSlots::legacy_slots)
+}
+
+#[cfg(test)]
 pub(super) fn compute_param_def_nodes(
     parsed: &ParsedFile,
     callee: &FunctionId,
     var_index: &VarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
 ) -> Option<Vec<Option<ParamDef>>> {
+    param_def_slots(parsed, callee, var_index, graph).map(ParameterSlots::legacy_slots)
+}
+
+/// The graph and source inputs are immutable for both Step-5b traversals.
+pub(super) fn param_def_slots(
+    parsed: &ParsedFile,
+    callee: &FunctionId,
+    var_index: &VarIndex,
+    graph: &DiGraph<CpgNode, CpgEdge>,
+) -> Option<ParameterSlots<Option<ParamDef>>> {
     #[cfg(test)]
     super::callee_cost_tests::record("parameters", callee);
     if !matches!(
@@ -330,41 +449,60 @@ pub(super) fn compute_param_def_nodes(
             | crate::languages::Language::Tsx
     ) {
         // Preserve other languages' existing normalization and lookup contract.
-        return Some(
-            compute_param_names(parsed, callee)?
-                .into_iter()
-                .map(|name| {
-                    let path = AccessPath::simple(name);
-                    (callee.start_line..=callee.end_line)
-                        .find_map(|line| {
-                            var_index.get_ref(
-                                graph,
-                                VarKeyRef {
-                                    file: &callee.file,
-                                    function: &callee.name,
-                                    function_start_line: callee.start_line,
-                                    line,
-                                    path: &path,
-                                    access: VarAccess::Def,
-                                },
-                            )
-                        })
-                        .map(|node| ParamDef { node, bare: None })
+        let mut facts = parameter_names(parsed, callee)?.map(|name| {
+            let path = AccessPath::simple(name);
+            (callee.start_line..=callee.end_line)
+                .find_map(|line| {
+                    var_index.get_ref(
+                        graph,
+                        VarKeyRef {
+                            file: &callee.file,
+                            function: &callee.name,
+                            function_start_line: callee.start_line,
+                            line,
+                            path: &path,
+                            access: VarAccess::Def,
+                        },
+                    )
                 })
-                .collect(),
-        );
+                .map(|node| ParamDef { node, bare: None })
+        });
+        if let Some(method) = facts.python.filter(|method| method.fallback == 1) {
+            // The previously skipped slot must point to the formal itself.
+            use crate::cpg::build::python_constructor_arguments::{
+                formal_def, signature::Signature,
+            };
+            facts.slots[0] = method
+                .function(parsed)
+                .and_then(|function| Signature::read(parsed, function))
+                .and_then(|signature| {
+                    formal_def(
+                        parsed,
+                        callee,
+                        signature.fixed.first()?.name,
+                        var_index,
+                        graph,
+                    )
+                })
+                .map(|node| ParamDef { node, bare: None });
+        }
+        return Some(facts);
     }
 
     let function = locate_function(parsed, callee)?;
     let slots = parsed.function_parameter_slot_occurrences(&function)?;
-    Some(lookup_formal_defs(
+    let slots = lookup_formal_defs(
         parsed,
         callee,
         &function,
         slots.into_iter().map(Some),
         var_index,
         graph,
-    ))
+    );
+    Some(ParameterSlots {
+        slots,
+        python: None,
+    })
 }
 
 pub(in crate::cpg) fn locate_function<'a>(

@@ -80,6 +80,9 @@ mod callee_cases;
 #[cfg(test)]
 #[path = "callee_legacy.rs"]
 mod callee_legacy;
+#[cfg(test)]
+#[path = "python_positional_receiver_tests.rs"]
+mod python_positional_receiver_tests;
 
 #[cfg(test)]
 #[path = "param_binding_parity_tests.rs"]
@@ -290,48 +293,11 @@ pub(crate) fn singleton_exact<'a>(
         .then(|| &outcome.resolved[0])
 }
 
-/// The normalized parameter-name list for a resolved callee, as Step 5b computes it.
-/// Pure function of `(callee.file, callee.name, callee.start_line)` + the immutable
-/// `callee_parsed` - memoizable per callee. `None` mirrors the current
-/// `let Some(info) = ... else { continue }` (callee FunctionInfo not found -> skip the site).
-pub(crate) fn compute_param_names(
-    callee_parsed: &ParsedFile,
-    callee_id: &FunctionId,
-) -> Option<Vec<String>> {
-    let info = callee_parsed.functions().iter().find(|f| {
-        f.name.as_deref() == Some(callee_id.name.as_str()) && f.start_line == callee_id.start_line
-    })?;
-    // S3 (spec §3.3): a Python METHOD's self/cls receiver never binds to an explicit
-    // call arg. Gate on actual ownership — a free function whose first param merely
-    // happens to be named `self` must keep all its params.
-    let normalized: Vec<String> = callee_parsed
-        .all_functions()
-        .into_iter()
-        .find(|node| {
-            callee_parsed
-                .language
-                .function_name(node)
-                .map(|name| callee_parsed.node_text(&name) == callee_id.name.as_str())
-                .unwrap_or(false)
-                && callee_parsed.node_line_range(node).0 == callee_id.start_line
-        })
-        .and_then(|node| callee_parsed.function_parameter_slots(&node))
-        .or_else(|| info.param_names.clone())?;
-    let final_names = match normalized.first().map(String::as_str) {
-        Some("self") | Some("cls")
-            if info.owner.is_some()
-                && callee_parsed.language == crate::languages::Language::Python =>
-        {
-            normalized[1..].to_vec()
-        }
-        _ => normalized,
-    };
-    Some(final_names)
-}
-
 #[cfg(test)]
-use callee_params::compute_param_def_nodes;
+pub(crate) use callee_params::compute_param_names;
 use callee_params::ParamCache;
+#[cfg(test)]
+use callee_params::{compute_param_def_nodes, param_def_slots};
 
 struct PendingStatement {
     line: usize,
@@ -1790,13 +1756,14 @@ impl CodePropertyGraph {
                 let cell = param_cache.entry(callee_id.clone()).or_insert_with(|| {
                     shared_params.get(callee_id, callee_parsed, var_index, graph)
                 });
-                let param_nodes = callee_params::admit_anonymous_slots(
-                    callee_id,
-                    resolved.kind,
-                    cell.get()
-                        .expect("initialized parameter facts")
-                        .as_deref()
-                        .unwrap_or_default(),
+                let params = cell.get().expect("initialized parameter facts");
+                let param_nodes = callee_params::site_slots(
+                    params.as_ref(),
+                    caller_parsed,
+                    site,
+                    callee_parsed,
+                    &resolved,
+                    &mut output.python_receiver_fallback,
                     |target| target.bare.is_some(),
                 );
                 let inputs = object_literal_args::SiteInputs {
