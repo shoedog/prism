@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn python_order_runtime_rows() {
+    let mut failures = Vec::new();
     for row in include_str!("../../../tests/fixtures/dfg_prune/python_order.jsonl").lines() {
         let (case, source, start, end, use_line, path, drop): (
             String,
@@ -29,9 +30,18 @@ fn python_order_runtime_rows() {
         let owner = if case == "module" || case == "class_level" {
             root
         } else {
-            std::iter::successors(Some(written), tree_sitter::Node::parent)
-                .find(|n| n.kind() == "function_definition")
-                .unwrap()
+            let mut functions = std::iter::successors(Some(written), tree_sitter::Node::parent)
+                .filter(|n| n.kind() == "function_definition");
+            let function = if case.starts_with("nested_") {
+                functions.last()
+            } else {
+                functions.next()
+            }
+            .unwrap();
+            function
+                .parent()
+                .filter(|node| node.kind() == "decorated_definition")
+                .unwrap_or(function)
         };
         let path = AccessPath::from_expr(&path);
         let loc = VarLocation {
@@ -56,23 +66,44 @@ fn python_order_runtime_rows() {
             },
         };
         let key = (file, loc.function.clone(), loc.function_start_line, path);
-        let defs = BTreeMap::from([(key, vec![loc])]);
+        let mut writes = vec![loc.clone()];
+        if case == "same_line_mixed_writes" {
+            let start_byte = source.find("x +=").unwrap();
+            writes.push(VarLocation {
+                start_byte,
+                end_byte: start_byte + 1,
+                ..loc
+            });
+        }
+        let defs = BTreeMap::from([(key, writes)]);
         for label in [
-            FlowConfidence::Exact,
             FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete),
+            FlowConfidence::Exact,
+            FlowConfidence::NameOnly(FlowDoubt::Killed { kill_line: 1 }),
+            FlowConfidence::NameOnly(FlowDoubt::SameLine),
+            FlowConfidence::NameOnly(FlowDoubt::AliasUnstable),
         ] {
-            let should_drop = drop && !label.is_exact();
-            let mut labels = BTreeMap::from([((edge.from.clone(), edge.to.clone()), label)]);
+            let should_drop = drop && label == FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+            let key = (edge.from.clone(), edge.to.clone());
+            let mut labels = BTreeMap::from([(key.clone(), label)]);
             let mut edges = vec![edge.clone()];
-            assert_eq!(
-                FileFacts::default().prune(&parsed, owner, &mut edges, 0, &defs, &mut labels),
-                usize::from(should_drop),
-                "{case} {label:?}"
-            );
-            assert_eq!(edges.is_empty(), should_drop, "{case} {label:?}");
-            assert_eq!(labels.is_empty(), should_drop, "{case} {label:?}");
+            let removed =
+                FileFacts::default().prune(&parsed, owner, &mut edges, 0, &defs, &mut labels);
+            if (removed, edges.is_empty(), labels.get(&key).copied())
+                != (
+                    usize::from(should_drop),
+                    should_drop,
+                    (!should_drop).then_some(label),
+                )
+            {
+                failures.push(format!(
+                    "{case} {label:?}: removed {removed}, remaining label {:?}, expected drop {should_drop}",
+                    labels.get(&key)
+                ));
+            }
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]

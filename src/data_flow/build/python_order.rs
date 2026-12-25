@@ -31,13 +31,13 @@ pub(super) fn without_rule<T>(run: impl FnOnce() -> T) -> T {
 
 #[derive(Default)]
 pub(super) struct FileFacts {
-    reflective: OnceCell<bool>,
+    hazard: OnceCell<bool>,
 }
 
 impl FileFacts {
-    fn reflective(&self, parsed: &ParsedFile) -> bool {
-        *self.reflective.get_or_init(|| {
-            if parsed.python_file_hidden_hazard() {
+    fn has_hazard(&self, parsed: &ParsedFile) -> bool {
+        *self.hazard.get_or_init(|| {
+            if uncertain_indentation(&parsed.source) || parsed.python_file_hidden_hazard() {
                 return true;
             }
             // Python's debugger protocol can jump an active frame to an
@@ -53,6 +53,9 @@ impl FileFacts {
                             | "f_lineno"
                             | "settrace"
                             | "set_trace"
+                            | "pdb"
+                            | "bdb"
+                            | "breakpoint"
                     )
                 {
                     return true;
@@ -76,7 +79,7 @@ impl FileFacts {
         if DISABLED.with(|disabled| disabled.get()) {
             return 0;
         }
-        if owner.has_error() || !edges[start..].iter().any(backward_name) || self.reflective(parsed)
+        if owner.has_error() || !edges[start..].iter().any(backward_name) || self.has_hazard(parsed)
         {
             return 0;
         }
@@ -109,6 +112,34 @@ impl FileFacts {
         }
         count
     }
+}
+
+fn uncertain_indentation(source: &str) -> bool {
+    source
+        .as_bytes()
+        .split_inclusive(|&byte| byte == b'\n')
+        .any(|line| {
+            let line = line
+                .strip_suffix(b"\r\n")
+                .or_else(|| line.strip_suffix(b"\n"))
+                .unwrap_or(line);
+            if line.contains(&b'\r') {
+                return true;
+            }
+            // The grammar adds eight per tab and accumulates indentation across
+            // leading continuations. Python can put a statement in a different suite.
+            let mut space = false;
+            for (index, byte) in line.iter().enumerate() {
+                match byte {
+                    b' ' => space = true,
+                    b'\t' if space => return true,
+                    b'\\' => return index + 1 == line.len(),
+                    b'\t' | b'\x0c' => {}
+                    _ => break,
+                }
+            }
+            false
+        })
 }
 
 fn backward_name(edge: &FlowEdge) -> bool {
@@ -160,7 +191,15 @@ impl<'a> OwnerFacts<'a> {
         let Some(reads) = self.identifiers.get(&(name, line)) else {
             return false;
         };
-        if !reads.iter().copied().any(reads_name) || !reads.iter().all(|&node| self.direct(node)) {
+        let write_only = !reads.iter().copied().any(reads_name);
+        // An enclosing owner can publish a use anchor on a nested assignment
+        // target that rule U did not classify as a write in that owner.
+        if write_only
+            && (edge.to.start_byte != edge.to.end_byte
+                || !reads
+                    .iter()
+                    .all(|&node| self.parsed.is_python_assignment_binding(node)))
+        {
             return false;
         }
         let key = (
@@ -183,10 +222,19 @@ impl<'a> OwnerFacts<'a> {
                 let Some(stmt) = self.plain_assignment(def) else {
                     return false;
                 };
-                if stmt.start_position().row + 1 <= line {
+                let Some(body) = direct_function_body(stmt) else {
+                    return false;
+                };
+                if stmt.start_position().row + 1 <= line
+                    || (write_only && body == self.body)
+                    || !reads
+                        .iter()
+                        .all(|&node| direct_function_body(node) == Some(body))
+                {
                     return false;
                 }
-                self.ancestors(stmt)
+                std::iter::successors(Some(stmt), Node::parent)
+                    .take_while(|&node| node != body)
                     .filter(|node| matches!(node.kind(), "for_statement" | "while_statement"))
                     .last()
                     .is_none_or(|outer_loop| {
@@ -206,7 +254,6 @@ impl<'a> OwnerFacts<'a> {
             || node.start_byte() != def.start_byte
             || node.end_byte() != def.end_byte
             || self.parsed.node_text(&node) != def.var_name()
-            || !self.direct(node)
         {
             return None;
         }
@@ -221,23 +268,23 @@ impl<'a> OwnerFacts<'a> {
             .parent()
             .filter(|stmt| stmt.kind() == "expression_statement")
     }
+}
 
-    fn direct(&self, node: Node<'a>) -> bool {
-        self.ancestors(node).all(|ancestor| {
-            !matches!(
-                ancestor.kind(),
-                "function_definition"
-                    | "lambda"
-                    | "decorated_definition"
-                    | "type"
-                    | "type_alias_statement"
-                    | "type_parameter"
-            ) && !super::python_prune::NESTED_SCOPES.contains(&ancestor.kind())
-        })
+// An enclosing owner can also emit a nested function's local pair. A function's
+// header and decorators cannot use its locals, and outer loops run across calls.
+fn direct_function_body(node: Node<'_>) -> Option<Node<'_>> {
+    for ancestor in std::iter::successors(Some(node), Node::parent) {
+        let parent = ancestor.parent()?;
+        if parent.kind() == "function_definition" {
+            return (parent.child_by_field_name("body") == Some(ancestor)).then_some(ancestor);
+        }
+        if matches!(
+            ancestor.kind(),
+            "lambda" | "decorated_definition" | "type" | "type_alias_statement" | "type_parameter"
+        ) || super::python_prune::NESTED_SCOPES.contains(&ancestor.kind())
+        {
+            return None;
+        }
     }
-
-    fn ancestors(&self, node: Node<'a>) -> impl Iterator<Item = Node<'a>> {
-        let body = self.body;
-        std::iter::successors(Some(node), Node::parent).take_while(move |node| *node != body)
-    }
+    None
 }

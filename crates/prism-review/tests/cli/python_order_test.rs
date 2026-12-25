@@ -39,38 +39,37 @@ fn python_order_review_does_not_taint_an_earlier_sink() {
         r#"{"files":[{"file_path":"v.py","modify_type":"Modified","diff_lines":[10]}]}"#,
     )
     .unwrap();
-    let review = || {
+    let review = |return_flow| {
         let mut command = crate::prism_bin().unwrap();
         command
             .arg("--repo")
             .arg(dir.path())
             .arg("--diff")
             .arg(&diff)
-            .args([
-                "--algorithm",
-                "taint",
-                "--taint-return-flow",
-                "--format",
-                "review",
-            ]);
+            .args(["--algorithm", "taint", "--format", "review"]);
+        if return_flow {
+            command.arg("--taint-return-flow");
+        }
         json(command)
     };
-    let result = review();
-    assert!(
-        result["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|finding| finding["category"] != "taint_sink"),
-        "{result}"
-    );
+    for return_flow in [false, true] {
+        let result = review(return_flow);
+        assert!(
+            result["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|finding| finding["category"] != "taint_sink"),
+            "{return_flow} {result}"
+        );
+    }
 
     std::fs::write(
         dir.path().join("v.py"),
         SOURCE.replace("print(cmd)", "os.system(cmd)"),
     )
     .unwrap();
-    let result = review();
+    let result = review(true);
     assert!(
         result["findings"]
             .as_array()
@@ -84,14 +83,96 @@ fn python_order_review_does_not_taint_an_earlier_sink() {
 #[test]
 fn python_order_taint_reaches_respects_the_direction_of_the_write() {
     let dir = issue();
-    let reaches = |sink| {
+    assert_eq!(reaches(&dir, "v.py:10", "v.py:9"), "NotReached");
+    assert_eq!(reaches(&dir, "v.py:10", "v.py:12"), "Reached");
+}
+
+fn reaches(dir: &tempfile::TempDir, source: &str, sink: &str) -> Value {
+    let mut command = crate::prism_bin().unwrap();
+    command
+        .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+        .arg(dir.path())
+        .args(["--source", source, "--sink", sink, "--format", "json"]);
+    json(command)["reasoning"]["reachability"].clone()
+}
+
+#[test]
+fn python_order_nested_function_removes_the_outer_owners_copy() {
+    let dir = issue();
+    let (helper, body) = SOURCE.split_once("def run").unwrap();
+    let nested = format!(
+        "{helper}def make():\n    def run{}\n    return run\n\nmake()(True)\n",
+        body.replace('\n', "\n    ").trim_end()
+    );
+    std::fs::write(dir.path().join("v.py"), nested).unwrap();
+    assert_eq!(reaches(&dir, "v.py:11", "v.py:10"), "NotReached");
+    assert_eq!(reaches(&dir, "v.py:11", "v.py:13"), "Reached");
+}
+
+#[test]
+fn python_order_rebinding_a_name_keeps_the_old_value() {
+    let dir = tempfile::tempdir().unwrap();
+    for (case, initial, update, read) in [
+        // Known limit: Python's list iadd mutates the object visible through a.
+        ("list_iadd", "[]", "[value]", "a"),
+        // Python's str iadd produces a new object and a still names the old one.
+        ("immutable", "\"\"", "value", "repr(a)"),
+    ] {
+        std::fs::write(
+            dir.path().join("v.py"),
+            format!(
+                r#"def fill(obj, value):
+    obj += {update}
+    return obj
+
+def run(flag):
+    x = {initial}
+    if flag:
+        a = x
+        t = input()
+        x = fill(a, t)
+        print({read})
+
+run(True)
+"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(reaches(&dir, "v.py:9", "v.py:11"), "NotReached", "{case}");
+    }
+}
+
+#[test]
+fn python_order_dfg_matches_full_cache_hits_and_partial_rebuilds() {
+    let dir = issue();
+    let cache = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other.py");
+    std::fs::write(&other, "def f():\n    return 0\n").unwrap();
+    let edges = |cached| {
         let mut command = crate::prism_bin().unwrap();
         command
-            .args(["nav", "--no-cache", "taint-reaches", "--repo"])
-            .arg(dir.path())
-            .args(["--source", "v.py:10", "--sink", sink, "--format", "json"]);
-        json(command)["reasoning"]["reachability"].clone()
+            .env("PRISM_NAV_EDGE_CACHE_LOAD_DIRTY", "1")
+            .arg("nav");
+        if cached {
+            command.arg("--cache-dir").arg(cache.path());
+        } else {
+            command.arg("--no-cache");
+        }
+        command
+            .args(["dfg-stats", "--edges", "--repo"])
+            .arg(dir.path());
+        command.assert().success().get_output().clone()
     };
-    assert_eq!(reaches("v.py:9"), "NotReached");
-    assert_eq!(reaches("v.py:12"), "Reached");
+    let cold = edges(true);
+    assert!(String::from_utf8_lossy(&cold.stderr).contains("CPG cache miss"));
+    let warm = edges(true);
+    assert!(!String::from_utf8_lossy(&warm.stderr).contains("rebuilding"));
+    assert_eq!(cold.stdout, warm.stdout);
+    assert_eq!(cold.stdout, edges(false).stdout);
+
+    std::fs::write(dir.path().join("v.py"), format!("# edit\n{SOURCE}")).unwrap();
+    let partial = edges(true);
+    assert!(String::from_utf8_lossy(&partial.stderr).contains("partial CPG cache hit"));
+    assert_ne!(cold.stdout, partial.stdout);
+    assert_eq!(partial.stdout, edges(false).stdout);
 }
