@@ -56,7 +56,13 @@ impl CodePropertyGraph {
             let caller = caller_parsed;
             let interface_site = tracked_site(caller, site, &candidates);
 
-            let pool = ReturnPool::classify(cg, caller, interface_site, &candidates);
+            let pool = ReturnPool::classify(
+                cg,
+                caller,
+                interface_site,
+                &candidates,
+                outcome.preserved_return_target,
+            );
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;
@@ -84,9 +90,16 @@ impl CodePropertyGraph {
                 }
             }
 
-            let (callees, multi) = match pool {
-                ReturnPool::Single(target) => (vec![target], false),
-                ReturnPool::Interface(targets) => (targets, true),
+            let (callees, ordinary, tracked) = match pool {
+                ReturnPool::Single(target) => (vec![target], Some(target), false),
+                ReturnPool::Interface {
+                    targets,
+                    ordinary,
+                    capped,
+                } => {
+                    stats.return_flow_skipped_go_target_limit += usize::from(capped);
+                    (targets, ordinary, true)
+                }
                 ReturnPool::Skipped(reason) => {
                     reason.record(&mut stats);
                     continue;
@@ -95,13 +108,14 @@ impl CodePropertyGraph {
 
             let mut partial = false;
             for &resolved in &callees {
+                let additive = Some(resolved) != ordinary;
                 let Some(callee_parsed) = files.get(&resolved.target.file) else {
-                    partial = true;
+                    partial |= additive;
                     continue;
                 };
                 let cell = shared_returns.get(resolved.target);
                 let Some(returns) = cell.get().expect("initialized return facts").as_ref() else {
-                    partial = true;
+                    partial |= additive;
                     continue;
                 };
 
@@ -258,7 +272,7 @@ impl CodePropertyGraph {
                             }
                         };
                         if matches!(graph[endpoint], CpgNode::ReturnValue { .. }) {
-                            if multi {
+                            if additive {
                                 go_sites.extra_inputs.insert(endpoint.index());
                             } else {
                                 singleton_inputs.insert(endpoint.index());
@@ -309,10 +323,10 @@ impl CodePropertyGraph {
                     })
                 });
                 let certified = complete_returns && all_rhs_uses_bound && !modeled.is_empty();
-                partial |= !complete_returns;
-                if certified && !multi {
+                partial |= additive && !complete_returns;
+                if certified && !additive {
                     stats.return_flow_suppression_certified += 1;
-                } else if !multi {
+                } else if !additive {
                     if !complete_returns {
                         stats.return_flow_suppression_void_incomplete_returns += 1;
                     }
@@ -320,11 +334,12 @@ impl CodePropertyGraph {
                         stats.return_flow_suppression_void_unbound_uses += 1;
                     }
                 }
-                if multi && !modeled.is_empty() {
+                if tracked && !modeled.is_empty() {
                     go_sites.record(
                         site,
                         &callees,
                         resolved.target,
+                        additive,
                         certified,
                         modeled.iter().map(|&(_, to)| to),
                     );
@@ -334,13 +349,13 @@ impl CodePropertyGraph {
                         from,
                         to,
                         CpgEdge::ReturnFlow {
-                            suppress_shortcut: certified && !multi,
+                            suppress_shortcut: certified && !additive,
                         },
                     );
                     stats.return_flow_edges += 1;
                 }
             }
-            if multi && partial {
+            if partial {
                 stats.return_flow_go_partial += 1;
             }
         }

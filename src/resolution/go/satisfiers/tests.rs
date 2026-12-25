@@ -65,6 +65,52 @@ fn targets(value: &GoCallerScopedSatisfiers<'_>) -> Vec<String> {
 }
 
 #[test]
+fn platform_proven_interface_outcome_preserves_the_sole_promoted_target() {
+    let mut files = files();
+    for (path, source) in [
+        (
+            "p/return_pair.go",
+            "package p\ntype PlatformPair struct{}\nfunc (PlatformPair) N() {}\nfunc load(i Pair) int { return i.M(1) }",
+        ),
+        (
+            "p/return_pair_linux.go",
+            "package p\nfunc (PlatformPair) M(x int) int { return x }",
+        ),
+        (
+            "p/return_pair_windows.go",
+            "package p\nfunc (PlatformPair) M(x int) int { return x+1 }",
+        ),
+    ] {
+        files.insert(
+            path.into(),
+            ParsedFile::parse(path, source, Language::Go).unwrap(),
+        );
+    }
+    let graph = CallGraph::build(&files);
+    let site = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "load" && site.callee_name == "M")
+        .unwrap();
+    let (consult, outcome) = graph.go_proven_interface_outcome(site, &owner("Pair"));
+    assert_eq!(consult.route, GoProvenInterfaceRoute::Hit);
+    assert_eq!(outcome.resolved.len(), 3);
+    let preserved = outcome.preserved_return_target.unwrap();
+    assert_eq!(
+        (preserved.file.as_str(), preserved.start_line),
+        ("p/api.go", 6)
+    );
+
+    let mut wrong_arity = site.clone();
+    wrong_arity.arg_count = Some(2);
+    let (consult, outcome) = graph.go_proven_interface_outcome(&wrong_arity, &owner("Pair"));
+    assert_eq!(consult.route, GoProvenInterfaceRoute::ArityDrop);
+    assert!(outcome.resolved.is_empty());
+    assert!(outcome.preserved_return_target.is_none());
+}
+
+#[test]
 fn full_values_match_reference_and_repeated_queries_compute_once() {
     let files = files();
     let graph = CallGraph::build(&files);

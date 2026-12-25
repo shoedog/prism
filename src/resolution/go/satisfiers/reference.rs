@@ -1,5 +1,5 @@
 //! Pre-memo selection and visibility reference, with shared supplier checks.
-use super::builds::{GoSatisfierBuilds, VisibleMethods};
+use super::builds::{GoSatisfierBuilds, SatisfierTargets, VisibleMethods};
 use super::*;
 
 impl CallGraph {
@@ -24,6 +24,8 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                previous: Vec::new(),
+                direct: Vec::new(),
             };
         };
         let mut builds = GoSatisfierBuilds::new(
@@ -37,7 +39,7 @@ impl CallGraph {
         let requires_interface_namespace = required
             .keys()
             .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
-        let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
+        let mut targets = SatisfierTargets::default();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
         let mut concrete_owners: BTreeSet<&GoOwnerIdentity> =
@@ -101,10 +103,10 @@ impl CallGraph {
                 include_promoted,
                 &mut path_is_visible,
                 &mut promoted_telemetry,
-                &mut all_satisfiers,
+                &mut targets,
             ));
         }
-        if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
+        if targets.current.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;
             evidence.uncertain |= uncertain_owners > 0;
             return GoCallerScopedSatisfiers {
@@ -114,17 +116,21 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                previous: Vec::new(),
+                direct: Vec::new(),
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
-        evidence.distinct_visible_values = all_satisfiers.len();
+        evidence.distinct_visible_values = targets.current.len();
         GoCallerScopedSatisfiers {
             interface_selected: true,
             selection: crate::resolution::go::owner_partition::GoPartitionSelection {
-                value: Some(all_satisfiers.into_iter().collect()),
+                value: Some(targets.current.into_iter().collect()),
                 evidence,
             },
             promoted: promoted_telemetry,
+            previous: targets.previous.into_iter().collect(),
+            direct: targets.direct.into_iter().collect(),
         }
     }
 }

@@ -7,6 +7,13 @@ use crate::resolution::go::owner_partition::GoMethodDeclaration;
 pub(super) type VisibleMethods<'a> = BTreeMap<&'a str, Vec<&'a GoMethodDeclaration>>;
 type Files = BTreeSet<String>;
 
+#[derive(Default)]
+pub(super) struct SatisfierTargets<'a> {
+    pub(super) current: BTreeSet<&'a FunctionId>,
+    pub(super) previous: BTreeSet<&'a FunctionId>,
+    pub(super) direct: BTreeSet<&'a FunctionId>,
+}
+
 pub(super) struct GoSatisfierBuilds<'a, 'query> {
     graph: &'a CallGraph,
     caller: &'query str,
@@ -54,14 +61,23 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
         include_promoted: bool,
         path_visibility: &mut impl FnMut(&'a Files) -> (bool, bool),
         telemetry: &mut GoProvenPromotedSupplyTelemetry,
-        targets: &mut BTreeSet<&'a FunctionId>,
+        targets: &mut SatisfierTargets<'a>,
     ) -> bool {
-        if !constrained_own {
-            // With no constrained declarations, every visible own body is active.
-            if visible.values().any(|methods| methods.len() > 1) {
-                return true;
-            }
+        let duplicate = visible.values().any(|methods| methods.len() > 1);
+        if duplicate && !constrained_own {
+            return true;
+        }
+        if !duplicate {
+            // Main checked caller visibility method by method. Keep its complete set
+            // for the uniqueness check, including competitors rejected per build.
+            let mut previous_telemetry = GoProvenPromotedSupplyTelemetry::default();
+            let supplier_telemetry = if constrained_own {
+                &mut previous_telemetry
+            } else {
+                &mut *telemetry
+            };
             let mut constrained_path = false;
+            let mut direct = true;
             let mut target = None;
             let satisfies = self.required.iter().all(|(name, signature)| {
                 let of_package = self.graph.go_may_supply_name(owner, self.interface, name);
@@ -69,6 +85,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                 {
                     self.own_supply(method[0], signature)
                 } else if include_promoted {
+                    direct = false;
                     self.graph.go_promoted_supply(
                         owner,
                         self.interface,
@@ -80,7 +97,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                                 visible
                             })
                         },
-                        telemetry,
+                        supplier_telemetry,
                     )
                 } else {
                     None
@@ -90,11 +107,13 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                 }
                 supply.is_some()
             });
-            if !satisfies {
-                return false;
+            let target = target.filter(|_| satisfies);
+            targets.previous.extend(target);
+            if direct {
+                targets.direct.extend(target);
             }
-            if !constrained_path {
-                targets.extend(target);
+            if !constrained_own && (!satisfies || !constrained_path) {
+                targets.current.extend(target);
                 return false;
             }
         }
@@ -189,7 +208,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             });
             if satisfies {
                 has_valid_build = true;
-                targets.extend(target);
+                targets.current.extend(target);
             }
         }
         conflict && !has_valid_build

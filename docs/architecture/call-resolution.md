@@ -263,7 +263,11 @@ edges are the identity targets, those of other builds included, and the ladder's
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
 (`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
 requires a single `Exact` target or a pool of `Exact` Go interface dispatch bodies from at most
-five declaring types. A pool with mixed grades omits the entire return set.
+five declaring types. The sole target under the previous caller-visible method rules keeps
+ordinary return flow if it is still present, even above the limit. Those rules require one
+visible body per required method and exclude promoted suppliers on calls through embedded
+interfaces. Other targets use additive return flow within the five-type limit. Mixed grades
+omit the return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
@@ -357,13 +361,14 @@ The remaining embedding cases are tracked in #1179.
 
 - An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
 - An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
-- Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
+- The selector snapshot can miss promoted methods whose declarations vary by platform.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
 - A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
+- A call `s.M()` to an embedded interface method from the embedding struct's own method has no target.
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
 - A promoted signature or its interface requirement with a nonliteral array length introduced by

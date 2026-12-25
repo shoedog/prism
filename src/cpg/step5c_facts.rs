@@ -16,8 +16,8 @@ pub(super) type CallerFacts<'a> = (&'a FunctionId, Vec<SiteFacts<'a>>, SiteMetad
 pub(super) struct SiteMetadata<'a> {
     /// A collection-time snapshot. An off trace needs no per-site allocation.
     pub(super) traced: Option<Vec<&'a CallSite>>,
-    /// Only potential Go interface returns need retained sites.
-    pub(super) interface: BTreeMap<usize, &'a CallSite>,
+    /// Potential Go interface returns retain the source site and any preserved singleton.
+    pub(super) interface: BTreeMap<usize, (&'a CallSite, Option<&'a FunctionId>)>,
 }
 
 pub(super) fn collect<'a>(
@@ -64,7 +64,9 @@ pub(super) fn collect<'a>(
                             };
                             let outcome = resolver.resolve_call_site_full(site);
                             if let Some(site) = tracked_site(parsed, site, &outcome.resolved) {
-                                metadata.interface.insert(facts.len(), site);
+                                metadata
+                                    .interface
+                                    .insert(facts.len(), (site, outcome.preserved_return_target));
                             }
                             if let Some(traced) = metadata.traced.as_mut() {
                                 traced.push(site);
