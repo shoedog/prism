@@ -30,7 +30,9 @@ pub struct BoundaryEdge {
     pub depth: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct CrossingSite {
     pub start_byte: usize,
     pub end_byte: usize,
@@ -205,6 +207,12 @@ impl CodePropertyGraph {
         relation: Relation,
         view: Option<&dyn SameLineOrderView>,
     ) -> Option<SiteEvidence> {
+        if let Some(frame) = self.direct_results.crossing(from, to, relation) {
+            return Some(SiteEvidence {
+                location: frame.site,
+                grades: vec![ResolutionConfidence::Exact],
+            });
+        }
         let view = view?;
         let receiver = self.to_var_location(to)?;
         if receiver.kind != VarAccessKind::Def {

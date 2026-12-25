@@ -143,7 +143,7 @@ run(True)
 }
 
 #[test]
-fn python_order_nested_calls_need_a_variable_to_carry_the_result() {
+fn python_order_nested_calls_follow_the_result_that_feeds_the_second_call() {
     let dir = tempfile::tempdir().unwrap();
     let step = r#"import os
 
@@ -155,11 +155,10 @@ def run():
         return x
 "#;
     for (case, calls, expected) in [
-        // #1222: The graph misses a return value passed directly into another call.
         (
             "direct result",
             "    return step(step(\"original\", 0), 1)\n",
-            "NotReached",
+            "Reached",
         ),
         (
             "unrelated calls",

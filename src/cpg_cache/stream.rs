@@ -131,6 +131,7 @@ pub(super) struct SerializedCpgRef<'a> {
     pub(super) return_flow_stats: &'a ReturnFlowStats,
     pub(super) go_return_sites: &'a crate::cpg::go_returns::GoReturnSites,
     pub(super) constructor_arguments: &'a crate::cpg::ConstructorArgumentBindings,
+    pub(super) direct_results: &'a crate::cpg::DirectResults,
     pub(super) dfg_label_stats: &'a DfgLabelStats,
 }
 

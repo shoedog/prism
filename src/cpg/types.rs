@@ -44,8 +44,8 @@ pub enum CpgNode {
         end_byte: usize,
     },
 
-    /// A non-seedable endpoint for a non-simple returned expression. Identity
-    /// is the fenced function plus return-statement span and child slot.
+    /// A non-seedable return operand or direct call result. Identity is the
+    /// executing owner, return statement or call span, and result component.
     ReturnValue {
         file: String,
         function: String,

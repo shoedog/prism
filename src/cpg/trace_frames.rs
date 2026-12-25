@@ -63,7 +63,7 @@ pub(super) mod trace_frames_rule2_tests;
 pub(super) type StackId = u32;
 
 /// A call frame: the call `site` in `caller` that entered `callee`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub(super) struct Frame {
     pub caller: FunctionId,
     pub site: CrossingSite,
@@ -399,6 +399,22 @@ impl WalkRun for FramedRun {
             self.vetoes.record(hop, ReturnStep::Mismatch);
             return Some(ReturnStep::Mismatch);
         }
+        if let Some(frame) = cpg
+            .direct_results
+            .crossing(hop.0, hop.1, Relation::ReturnFlow)
+        {
+            return Some(match key.1 {
+                Stacks::ROOT => ReturnStep::Next(Stacks::ROOT),
+                stack => {
+                    let popped = self.stacks.pop_matching(stack, frame);
+                    if popped == stack {
+                        ReturnStep::Mismatch
+                    } else {
+                        ReturnStep::Next(popped)
+                    }
+                }
+            });
+        }
         let ret = if cpg.is_additive_go_return(hop.0, hop.1) {
             view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
                 .map(|(cert, _)| frame_from_certificate(cert))
@@ -477,12 +493,19 @@ impl WalkState for FramedState {
             // mismatch before here and only a cross-function return reaches the rule's gate.
             (true, Relation::ReturnFlow) => hop.ret.unwrap_or(Stacks::UNKNOWN),
             (true, _) => {
-                let frame = descent_frame(
-                    hop.cpg,
-                    hop.view,
-                    (hop.from, hop.to, hop.label),
-                    hop.go_variant,
-                );
+                let frame = hop
+                    .cpg
+                    .direct_results
+                    .crossing(hop.from, hop.to, hop.relation)
+                    .cloned()
+                    .or_else(|| {
+                        descent_frame(
+                            hop.cpg,
+                            hop.view,
+                            (hop.from, hop.to, hop.label),
+                            hop.go_variant,
+                        )
+                    });
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
                     Some(frame) => run.stacks.push(self.stack, frame),

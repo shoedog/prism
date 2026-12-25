@@ -12,7 +12,7 @@ mod destructure;
 pub(super) mod dispatch;
 mod emission;
 mod fence;
-mod formals;
+pub(super) mod formals;
 mod occurrence;
 pub(super) mod python_binding;
 mod return_flow;

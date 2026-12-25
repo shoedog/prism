@@ -75,6 +75,7 @@ pub(in crate::cpg_cache) fn owned_encoding(
             return_flow_stats: cpg.return_flow_stats.clone(),
             go_return_sites: cpg.go_return_sites.clone(),
             constructor_arguments: cpg.constructor_arguments.clone(),
+            direct_results: cpg.direct_results.clone(),
             dfg_label_stats: cpg.dfg_label_stats.clone(),
         },
     };

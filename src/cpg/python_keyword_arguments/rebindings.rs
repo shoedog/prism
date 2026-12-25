@@ -110,7 +110,7 @@ impl<'a> Rebindings<'a> {
             .any(|node| node != declaration)
     }
 
-    pub(super) fn attribute_rebound(
+    pub(in crate::cpg) fn attribute_rebound(
         &mut self,
         parsed: &'a ParsedFile,
         target: &'a ParsedFile,

@@ -94,7 +94,10 @@ pub(super) fn check_returns_enter_their_site(
                     .into_iter()
                     .find(|&(next, r, _, shortcut)| next == cur && !shortcut && r != RF)
                     .and_then(|(_, _, label, _)| label);
-                match view.and_then(|_| frame_for_descent(cpg, view, (prev, cur, label))) {
+                let direct = cpg.direct_results.crossing(prev, cur, CD).cloned();
+                match direct
+                    .or_else(|| view.and_then(|_| frame_for_descent(cpg, view, (prev, cur, label))))
+                {
                     Some(frame) if known => stack.push((
                         (frame.site.start_byte, frame.site.end_byte),
                         (
@@ -106,22 +109,40 @@ pub(super) fn check_returns_enter_their_site(
                     _ => known = false,
                 }
             }
-            RF if known => {
-                let cert = view.and_then(|v| match prove_return_flow(cpg, v, prev, cur) {
-                    Verdict::Proved(cert) => Some(cert),
-                    _ => None,
-                });
+            RF if known || cpg.direct_results.crossing(prev, cur, RF).is_some() => {
+                let direct = cpg.direct_results.crossing(prev, cur, RF);
+                if direct.is_some() && !known {
+                    return Err(format!(
+                        "unproven prefix for direct return {prev:?} -> {cur:?}"
+                    ));
+                }
+                let cert = direct
+                    .map(|frame| {
+                        let callee = &frame.callee;
+                        (
+                            (frame.site.start_byte, frame.site.end_byte),
+                            (callee.file.clone(), callee.name.clone(), callee.start_line),
+                        )
+                    })
+                    .or_else(|| {
+                        view.and_then(|v| match prove_return_flow(cpg, v, prev, cur) {
+                            Verdict::Proved(cert) => Some((cert.site, cert.target)),
+                            _ => None,
+                        })
+                    });
                 match (cert, stack.last()) {
-                    (Some(cert), Some((site, callee))) if *callee == cert.target => {
-                        if *site != cert.site {
+                    (Some((returned_at, target)), Some((site, callee))) if *callee == target => {
+                        if *site != returned_at {
                             return Err(format!(
-                                "{prev:?} -> {cur:?}: returns to {:?}, the descent entered {site:?}",
-                                cert.site
+                                "{prev:?} -> {cur:?}: returns to {returned_at:?}, the descent entered {site:?}",
                             ));
                         }
                         stack.pop();
                     }
-                    (Some(_), None) => {}
+                    (Some(_), None) if known => {}
+                    _ if direct.is_some() => {
+                        return Err(format!("unproven direct return {prev:?} -> {cur:?}"))
+                    }
                     _ => known = false,
                 }
             }
@@ -214,6 +235,13 @@ fn witness_neighbors(
     from: NodeIndex,
 ) -> Vec<NeighborHop> {
     let mut neighbors = cpg.taint_neighbors(from, ReturnFlowMode::On);
+    if trace.added.contains(root, node) {
+        neighbors.extend(
+            cpg.direct_results
+                .targets(from)
+                .map(|(to, relation)| (to, relation, Some(FlowConfidence::Exact), false)),
+        );
+    }
     if trace.added.constructor(root, node) {
         neighbors.extend(cpg.graph.edges(from).filter_map(|edge| {
             let to = edge.target();
