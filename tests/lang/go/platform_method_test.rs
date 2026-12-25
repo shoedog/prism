@@ -156,3 +156,88 @@ fn platform_asserted_operand_must_exist_with_the_target_body() {
     );
     assert_eq!(restricted, BTreeSet::from([shared, win]));
 }
+
+#[test]
+fn platform_asserted_operand_keeps_sonnet_promoted_supplier() {
+    let rows = [
+        ("a.go", "package p\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\nfunc Call(o Op) { o.(Asserted).Do() }"),
+        ("g.go", "package p\ntype Helper struct{}\nfunc (Helper) Ready() {}\ntype G struct{ Helper }"),
+        ("do_linux.go", "package p\nfunc (G) Do() {}\nvar _ interface{ Op; Asserted } = G{}"),
+        ("ready_windows.go", "package p\nfunc (G) Ready() {}"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([("do_linux.go".into(), 2)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_keeps_embedded_interface_supplier() {
+    let rows = [
+        ("a.go", "package p\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\nfunc Call(o Op) { o.(Asserted).Do() }"),
+        ("g.go", "package p\ntype G struct{ Op }"),
+        ("do_linux.go", "package p\nfunc (G) Do() {}\nvar _ interface{ Op; Asserted } = G{}"),
+        ("ready_windows.go", "package p\nfunc (G) Ready() {}"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([("do_linux.go".into(), 2)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_keeps_helium_promoted_supplier() {
+    let rows = [
+        ("p/iface.go", "package p\ntype Op interface{ F() }\ntype T interface{ M() }\ntype E struct{}\nfunc (E) F() {}"),
+        ("p/d.go", "package p\ntype D struct{ E }"),
+        ("p/d_linux.go", "//go:build linux\n\npackage p\nfunc (D) M() {}\nvar _ interface{ Op; T } = D{}"),
+        ("p/d_windows.go", "//go:build windows\n\npackage p\nfunc (D) F() {}"),
+        ("p/caller.go", "package p\nfunc use(x Op) { x.(T).M() }"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "use", "M"),
+        BTreeSet::from([("p/d_linux.go".into(), 4)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_keeps_helium_private_supplier() {
+    let rows = [
+        ("p/iface.go", "package p\ntype Op interface{ m() }\ntype T interface{ M() }\ntype Base struct{}\nfunc (Base) m() {}"),
+        ("q/d.go", "package q\nimport \"example/p\"\ntype D struct{ p.Base }"),
+        ("q/d_linux.go", "//go:build linux\n\npackage q\nimport \"example/p\"\nfunc (D) M() {}\nvar _ interface{ p.Op; p.T } = D{}"),
+        ("q/d_windows.go", "//go:build windows\n\npackage q\nfunc (D) m() {}"),
+        ("p/caller.go", "package p\nfunc use(x Op) { x.(T).M() }"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "use", "M"),
+        BTreeSet::from([("q/d_linux.go".into(), 5)])
+    );
+}
+
+fn assert_platform_private_operand(receiver: &str, shared_embed: &str, value: &str) {
+    let caller = format!("package demo\nimport \"example/token\"\ntype Asserted interface{{ Do() string }}\ntype G struct{{ {shared_embed}token.Token }}\nfunc (G) Do() string {{ return \"shared\" }}\ntype T struct{{ token.Token }}\nfunc Call(o token.Operand) string {{ return o.(Asserted).Do() }}\nfunc Live() string {{ return Call(G{{}}) }}");
+    let token = format!("package token\ntype Operand interface{{ ready() }}\ntype Token struct{{}}\nfunc ({receiver}Token) ready() {{}}");
+    let linux = format!("package demo\nimport \"example/token\"\nfunc ({receiver}T) ready() {{}}\nvar _ token.Operand = {value}\nvar _ interface{{ ready() }} = {value}");
+    let windows = format!("package demo\nimport \"example/token\"\nfunc ({receiver}T) Do() string {{ return \"windows\" }}\nvar _ Asserted = {value}\nvar _ token.Operand = {value}\nfunc OnWindows() string {{ return Call({value}) }}");
+    let rows = [
+        ("a.go", caller.as_str()),
+        ("token/token.go", token.as_str()),
+        ("method_linux.go", linux.as_str()),
+        ("body_windows.go", windows.as_str()),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([("a.go".into(), 5), ("body_windows.go".into(), 3)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_keeps_sol_private_value_supplier() {
+    assert_platform_private_operand("", "", "T{}");
+}
+
+#[test]
+fn platform_asserted_operand_keeps_sol_private_pointer_supplier() {
+    assert_platform_private_operand("*", "*", "&T{}");
+}

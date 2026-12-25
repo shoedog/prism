@@ -366,6 +366,8 @@ The remaining embedding cases are tracked in #1179.
 - An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
 - An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
 - The selector snapshot can miss promoted methods whose declarations vary by platform.
+- With an embedded field, an outer type that embeds the declaring type, or a method signature that varies by platform,
+  assertion admission compares method names and can keep a body on a platform where the value does not satisfy both interfaces.
 - A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
@@ -386,8 +388,10 @@ Return flow for a call with several targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names
-(`src/resolution/go/asserted_operand.rs`). This prunes where prism can tell and proves nothing about the targets
-that stay. The type of `x` is
+(`src/resolution/go/asserted_operand.rs`). When both interfaces are known and the declaring type has one read
+declaration with no embedded fields, Prism checks whether one build can contain the call, the target body and a
+declaration for each required name. This prunes where prism can tell and proves nothing about the targets that stay.
+The type of `x` is
 the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A

@@ -86,7 +86,7 @@ impl CallGraph {
         });
     }
 
-    /// Refine the name check when one declaring type supplies all the required names itself.
+    /// Refine the name check when one read declaration proves the type has only its own methods.
     fn go_assertion_body_shares_build<'a>(
         &self,
         owner: &GoOwnerIdentity,
@@ -94,6 +94,20 @@ impl CallGraph {
         target: &FunctionId,
         required: impl Iterator<Item = &'a String>,
     ) -> bool {
+        let Some(entry) = self.go_declaration_kind_index.get(owner) else {
+            return true;
+        };
+        if !entry.fieldless {
+            let snapshot = self.go_promoted_selector_snapshot().owners.get(owner);
+            if !matches!(
+                (&entry.kind, snapshot.map(|s| s.declarations.as_slice())),
+                (GoDeclarationKind::Struct { .. }, Some([declaration]))
+                    if declaration.embedded_fields.is_empty()
+                        && declaration.unresolved_embedded_fields.is_empty()
+            ) {
+                return true;
+            }
+        }
         let own = &self.go_method_declarations[owner];
         let mut deciding = BTreeSet::from([caller_file.to_owned(), target.file.clone()]);
         let mut requirements = Vec::new();
