@@ -1,23 +1,49 @@
 //! The implementers that a call `x.(T).M()` can reach: a value in `x` has the methods of the
 //! type of `x` too (#1155).
 
-use super::build_profile::{active_profile_partitions, GoBuildProfile};
+use super::build_profile::{
+    active_profile_partitions, build_profile_implies, GoBuildImplication, GoBuildProfile,
+};
 use super::concrete_receiver::GoDeclarationKind;
 use super::owner_partition::{exact_declaration_visibility, select_interface_signatures_with_mode};
+use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::{arity_admits, dir_of, GoOwnerIdentity};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// By type, the structs that embed it.
 type Embedders<'a> = BTreeMap<&'a GoOwnerIdentity, BTreeSet<&'a GoOwnerIdentity>>;
 
+pub(super) type OperandMethods = Arc<BTreeSet<String>>;
+pub(super) type OperandMethodCache = BTreeMap<(GoOwnerIdentity, String), Option<OperandMethods>>;
+
 impl CallGraph {
-    /// Read the operand interface and any repository-local embeds in their declaration scopes.
-    pub(crate) fn go_local_operand_methods(
+    /// Read the operand interface and its embeds in their declaration scopes.
+    pub(super) fn go_operand_methods(
         &self,
         owner: &GoOwnerIdentity,
         caller: &str,
-        visiting: &mut BTreeSet<GoOwnerIdentity>,
+        cache: &mut OperandMethodCache,
+    ) -> Option<OperandMethods> {
+        let key = (owner.clone(), caller.to_owned());
+        if let Some(cached) = cache.get(&key) {
+            return cached.clone();
+        }
+        // In-progress entries also break cycles in incomplete source.
+        cache.insert(key.clone(), None);
+        let methods = self
+            .read_operand_methods(owner, caller, cache)
+            .map(Arc::new);
+        cache.insert(key, methods.clone());
+        methods
+    }
+
+    fn read_operand_methods(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller: &str,
+        cache: &mut OperandMethodCache,
     ) -> Option<BTreeSet<String>> {
         let entry = self.go_declaration_kind_index.get(owner)?;
         let canonical = match &entry.kind {
@@ -28,12 +54,6 @@ impl CallGraph {
         let mode = self.go_owner_reference_mode(canonical, caller);
         let declarations = &self.go_interface_declarations;
         let profiles = &self.go_file_profiles;
-        if let Some(methods) =
-            select_interface_signatures_with_mode(canonical, caller, mode, declarations, profiles)
-                .value
-        {
-            return Some(methods.into_keys().collect());
-        }
         let choices = declarations.get(canonical)?;
         let declaration = choices
             .first()
@@ -45,7 +65,12 @@ impl CallGraph {
             &declaration.defining_file,
             profiles,
         );
-        if !exact || !visiting.insert(canonical.clone()) {
+        if !exact
+            || build_profile_implies(
+                profiles.get(caller)?,
+                profiles.get(&declaration.defining_file)?,
+            ) != GoBuildImplication::Proven
+        {
             return None;
         }
         let mut methods = declaration.methods.clone();
@@ -59,13 +84,12 @@ impl CallGraph {
                     ..canonical.clone()
                 }
             };
-            methods.extend(self.go_local_operand_methods(
-                &owner,
-                &declaration.defining_file,
-                visiting,
-            )?);
+            methods.extend(
+                self.go_operand_methods(&owner, &declaration.defining_file, cache)?
+                    .iter()
+                    .cloned(),
+            );
         }
-        visiting.remove(canonical);
         Some(methods)
     }
 
@@ -75,6 +99,7 @@ impl CallGraph {
         site: &CallSite,
         asserted: Option<&GoOwnerIdentity>,
         mut targets: Vec<&'a FunctionId>,
+        memo: Option<&GoSatisfierMemo<'a>>,
     ) -> Vec<&'a FunctionId> {
         targets.retain(|target| {
             let arity = self.method_arity.get(*target);
@@ -83,7 +108,7 @@ impl CallGraph {
         let file = self.go_import_facts.asserted.get(&site.caller.file);
         let operand = file.and_then(|calls| calls.get(&(site.start_byte, site.end_byte)));
         if let Some(Some(operand)) = operand {
-            self.retain_of_operand(operand, asserted, site, &mut targets);
+            self.retain_of_operand(operand, asserted, site, &mut targets, memo);
         }
         targets
     }
@@ -95,6 +120,7 @@ impl CallGraph {
         asserted: Option<&GoOwnerIdentity>,
         site: &CallSite,
         targets: &mut Vec<&FunctionId>,
+        memo: Option<&GoSatisfierMemo<'_>>,
     ) {
         let caller_file = &site.caller.file;
         let signatures = |owner| {
@@ -107,16 +133,20 @@ impl CallGraph {
             )
             .value
         };
-        let methods = if site
+        let direct = site
             .qualifier
             .as_deref()
-            .is_some_and(crate::call_graph::go::import_sites::is_bare_identifier)
-        {
-            self.go_local_operand_methods(operand, caller_file, &mut BTreeSet::new())
-        } else {
-            signatures(operand).map(|methods| methods.into_keys().collect())
+            .is_some_and(|text| text.contains(".("));
+        let operand_methods = match memo {
+            Some(memo) => memo.operand_methods(operand, caller_file),
+            None => self.go_operand_methods(operand, caller_file, &mut OperandMethodCache::new()),
         };
-        let Some(operand_methods) = methods else {
+        let operand_methods = operand_methods.or_else(|| {
+            direct
+                .then(|| signatures(operand).map(|methods| Arc::new(methods.into_keys().collect())))
+                .flatten()
+        });
+        let Some(operand_methods) = operand_methods else {
             return;
         };
         let asserted_methods = asserted.and_then(signatures);
@@ -130,24 +160,62 @@ impl CallGraph {
                     .iter()
                     .chain(asserted_methods.iter().flat_map(|methods| methods.keys()))
             };
-            let (mut seen, mut open) = (BTreeSet::from([declaring]), vec![declaring]);
-            while let Some(owner) = open.pop() {
-                let may_have = |method| self.go_may_have(owner, method, &mut BTreeSet::new());
-                if required().all(may_have)
-                    && (owner != declaring
-                        || asserted_methods.is_none()
-                        || self.go_assertion_body_shares_build(
-                            owner,
-                            caller_file,
-                            target,
-                            required(),
-                        ))
+            let root = (declaring, false);
+            let (mut seen, mut open) = (BTreeSet::from([root]), vec![root]);
+            while let Some((owner, through_defined)) = open.pop() {
+                let defined = self
+                    .go_declaration_kind_index
+                    .get(owner)
+                    .is_some_and(|entry| {
+                        matches!(entry.kind, GoDeclarationKind::DefinedNonInterface { .. })
+                    });
+                let through_defined = through_defined || (defined && owner != declaring);
+                let check_selection = defined || through_defined;
+                let legacy = direct && owner == declaring;
+                let selector =
+                    |name| self.go_assertion_selector_proof(owner, name, caller_file, true);
+                if check_selection
+                    && !selector(&site.callee_name).map_or(legacy, |selected| {
+                        selected.is_some_and(|(body, _)| body == *target)
+                    })
                 {
+                    continue;
+                }
+                if direct
+                    && self
+                        .go_promoted_selector_snapshot()
+                        .assertion_carrier_embeds
+                        .contains(owner)
+                {
+                    return true;
+                }
+                let admitted = if check_selection {
+                    // An outer struct cannot recover a body hidden by a field or
+                    // override in the defined carrier it embeds.
+                    required().all(|method| {
+                        selector(method).map_or(legacy, |selected| selected.is_some())
+                    })
+                } else {
+                    required().all(|method| self.go_may_have(owner, method, &mut BTreeSet::new()))
+                        && (owner != declaring
+                            || asserted_methods.is_none()
+                            || self.go_assertion_body_shares_build(
+                                owner,
+                                caller_file,
+                                target,
+                                required(),
+                            ))
+                };
+                if admitted {
                     return true;
                 }
                 let embedders = embedders.get_or_insert_with(|| self.go_embedders());
                 let outer = embedders.get(owner).into_iter().flatten();
-                open.extend(outer.filter(|outer| seen.insert(outer)));
+                open.extend(
+                    outer
+                        .map(|outer| (*outer, through_defined))
+                        .filter(|hop| seen.insert(*hop)),
+                );
             }
             false
         });

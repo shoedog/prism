@@ -318,18 +318,21 @@ name; a syntax error in the caller's own file drops the type of `x := q.F()`, an
 version path the older scan can type a receiver there by a wrong declaration.
 
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
-`x, ok := v.(T)`, or `var x, ok = v.(T)`) takes the written type `T` (#1180).
-The local binder identifies the declaration, and the written-type checks run in its
-scope. Package variables use the type and imports of their declaring file. The same type
-can start a field or method-result chain. A call through a local assertion to a concrete
-type uses the written type. A call through a local assertion to an interface uses that
-interface only when Prism can read the operand's full method set. This includes readable
-embeds from other packages in the repository and `any`, which has no required methods.
-An unknown operand or unread embed leaves the pre-#1180 answer, including NameOnly targets.
-A direct assertion still uses the full set for `T` in those cases. A write anywhere in the
-local binding's scope, including in a closure or after the call, or taking its address
-discards the operand's method requirements. Channel receives and map lookups follow their
-existing rules.
+`x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
+The binder checks the written type in the declaration's lexical scope, including enclosing
+functions. For a concrete local, the selector must be readable and select the same body in
+every build of the caller. Selection uses the resolved owner and follows a defined type's
+underlying struct fields. The defined type supplies its own methods. Package-level
+assertion initializers recover concrete types from the declaring file's imports and leave
+interface assertions on the pre-#1180 path.
+
+An assertion local of interface type uses the operand's method set when it can be read in
+full. This includes `any`, literal `interface{}`, and readable embeds from other packages
+in the repository. An unknown operand or unread embed leaves the pre-#1180 local answer, including
+NameOnly targets. Direct assertions use their existing dispatch path when the operand
+cannot be read. A write anywhere in the local binding's scope, including in a closure or
+after the call, or taking its address discards the operand's method requirements.
+Channel receives and map lookups follow their existing rules.
 
 For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism reads the result at the
 name's position in the declaration. The call must be the sole right-hand expression, and the result
@@ -448,25 +451,21 @@ The remaining embedding cases are tracked in #1179.
 
 Return flow for a call with several targets is tracked in #1172.
 
-A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
-nor a struct known to embed it can have a method of each of their names
-(`src/resolution/go/asserted_operand.rs`). When both interfaces are known and the declaring type is a struct with
-one read declaration and no embedded fields, Prism checks whether one build can contain the call, the target body and a
-declaration for each required name. This prunes where prism can tell and proves nothing about the targets that stay.
-The operand reader uses the type a receiver `x` would have or the `I` of `x := v.(I)`
-(`src/call_graph/go/asserted_operand.rs`). For an assertion on one or two written fields of the
-method's own receiver, it starts from the type in the method header once the lexical binding
-identifies that receiver. For the second variable of `for k, x := range xs`, it reads the element
-type of a written slice, array or map type on the field, parameter or local. The full set for `T`
-remains when the reader has no type, including a call `f().(T)`, a map lookup or a field of a generic
-receiver. An interface with an unread embed can also leave the full set. For a defined type,
-Prism follows a chain of uniquely read declarations in the repository. When the underlying type
-has no fields, only the defined type's own methods count. When it ends at a fully read struct,
-its embedded fields can supply methods. Unread declarations or embedded fields leave the supply
-check open. The operand filter compares required method names. A same-name method with a
-different signature can survive this filter (#1175).
-Other limits in #1175 include wrappers that forward through an embedded interface and embedders
-declared as anonymous, local or generic types.
+A value in `x` of `x.(T).M()` must also have the methods required by the written type of
+`x` (`src/resolution/go/asserted_operand.rs`). The operand reader starts from the method
+header for fields only when the lexical binding identifies its receiver. It reads a
+shadowing binding through the general reader. For the second variable of
+`for k, x := range xs`, it reads the element of a written slice, array, or map type on a
+field, parameter, or local. Calls, map lookups, and fields of generic receivers may leave
+the operand unread.
+
+A defined carrier must select the candidate body and supply the required methods in a
+common build. The selector walk respects own methods, fields, and ambiguity at the
+same depth. It can prove supply across the caller's builds when every needed declaration
+and selector is stable. Direct filtering preserves candidates whose owner can be embedded
+by an indexed anonymous, local, or generic struct. These facts preserve potential bodies
+without proving the wrapper's complete method set. Signature differences between
+same-name methods and forwarding through embedded interfaces remain limits (#1175).
 
 A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
 declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is

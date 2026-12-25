@@ -83,6 +83,7 @@ impl CallGraph {
             declaration_kinds: &self.go_declaration_kind_index,
             dot_import_files: &self.go_dot_import_files,
             satisfiers: GoSatisfierMemo::for_receiver_pass(self),
+            collection_elements: Default::default(),
         }
     }
 
@@ -164,7 +165,7 @@ impl CallGraph {
         facts: &GoReceiverFacts<'_>,
         mut owner: GoOwnerIdentity,
         hops: &[String],
-        project_last: Option<fn(&str) -> Option<&str>>,
+        project_last: Option<&crate::call_graph::go::receiver_index_visibility::ProjectGoField<'_>>,
     ) -> Result<GoOwnerIdentity, &'static str> {
         for (index, hop) in hops.iter().enumerate() {
             if !self.sole_type_declaration(&owner, facts) {

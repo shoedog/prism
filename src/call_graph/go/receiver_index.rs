@@ -43,6 +43,7 @@ use tree_sitter::Node;
 pub struct GoTypedFact {
     pub ty: String,
     pub defining_file: String,
+    pub from_assertion: bool,
 }
 
 /// S3: extract `(package_dir, var_name) -> declared type` for every
@@ -64,12 +65,20 @@ pub fn extract_go_package_vars(
             if child.kind() != "var_declaration" {
                 continue;
             }
-            let mut vcur = child.walk();
-            for spec in child.children(&mut vcur) {
+            let list = child
+                .named_child(0)
+                .filter(|node| node.kind() == "var_spec_list");
+            let group = list.unwrap_or(child);
+            let mut vcur = group.walk();
+            for spec in group.named_children(&mut vcur) {
                 if spec.kind() != "var_spec" {
                     continue;
                 }
                 let explicit = spec.child_by_field_name("type");
+                // Only assertion initializers opt in to grouped recovery.
+                if list.is_some() && explicit.is_some() {
+                    continue;
+                }
                 let mut ncur = spec.walk();
                 for name_node in spec.children_by_field_name("name", &mut ncur) {
                     let name = parsed.node_text(&name_node).trim().to_string();
@@ -94,6 +103,7 @@ pub fn extract_go_package_vars(
                         .insert(GoTypedFact {
                             ty: ty_text,
                             defining_file: path.clone(),
+                            from_assertion: explicit.is_none(),
                         });
                 }
             }
@@ -154,6 +164,7 @@ pub struct GoReceiverFacts<'a> {
     pub declaration_kinds: &'a crate::resolution::go::concrete_receiver::GoDeclarationKindIndex,
     pub dot_import_files: &'a BTreeSet<String>,
     pub(crate) satisfiers: crate::resolution::go::satisfiers::GoSatisfierMemo<'a>,
+    pub(crate) collection_elements: std::sync::Mutex<super::assertion_range::CollectionElements>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use super::method_result_receiver::declaration_root;
 use super::receiver_index::GoReceiverFacts;
 use crate::ast::go::qualifier_scope::{Descent, GoFileBindings};
 use crate::ast::ParsedFile;
-use crate::resolution::{dir_of, GoOwnerIdentity, ReceiverClassifier};
+use crate::resolution::ReceiverClassifier;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -52,21 +52,17 @@ pub(super) fn read_local_operands(
             let Some(root) = declaration_root(parsed.tree.root_node(), at) else {
                 continue;
             };
-            let Some(fn_node) = enclosing_callable(assertion) else {
-                continue;
-            };
             let scope = (
                 path.as_str(),
                 parsed,
-                fn_node,
+                root,
                 assertion.start_position().row + 1,
             );
-            let graph = facts.satisfiers.graph();
-            if let Some(owner) = operand_type(scope, operand, facts, classifier, true) {
-                if graph
-                    .go_local_operand_methods(&owner, path, &mut BTreeSet::new())
-                    .is_none()
-                {
+            let Some(owner) = operand_type(scope, operand, facts, classifier, true) else {
+                continue;
+            };
+            if let Some(owner) = owner {
+                if facts.satisfiers.operand_methods(&owner, path).is_none() {
                     continue;
                 }
                 let Some(name) = root.descendant_for_byte_range(at, at + 1) else {
@@ -79,25 +75,8 @@ pub(super) fn read_local_operands(
                     .or_insert_with(|| (root, BTreeSet::new()))
                     .1
                     .insert(name);
-            } else if let Some(source) =
-                imports.operands.get(&operand.1).and_then(local_declaration)
-            {
-                let declared = parsed.go_declared_local(source);
-                let builtin = operand.0.kind() == "identifier"
-                    && declared.written.is_some_and(|(ty, _)| ty.trim() == "any")
-                    && !parsed.go_type_parameter_binds_receiver(&fn_node, "any")
-                    && !parsed.go_local_type_shadows(&fn_node, "any", source)
-                    && !facts.dot_import_files.contains(path)
-                    && facts.names.profiles.get(path).is_some_and(|profile| {
-                        !facts.declaration_kinds.contains_key(&GoOwnerIdentity {
-                            package_dir: dir_of(path).to_owned(),
-                            package_clause: profile.package_clause.clone(),
-                            name: "any".to_owned(),
-                        })
-                    });
-                if builtin {
-                    owners.insert(at, None);
-                }
+            } else {
+                owners.insert(at, None);
             }
         }
         if owners.is_empty() {
@@ -128,18 +107,6 @@ pub(super) fn read_local_operands(
                     .insert(*span, owner.clone());
             }
         }
-    }
-}
-
-fn enclosing_callable(mut node: Node<'_>) -> Option<Node<'_>> {
-    loop {
-        if matches!(
-            node.kind(),
-            "function_declaration" | "method_declaration" | "func_literal"
-        ) {
-            return Some(node);
-        }
-        node = node.parent()?;
     }
 }
 

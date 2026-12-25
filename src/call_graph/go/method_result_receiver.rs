@@ -86,7 +86,9 @@ pub(super) fn package_var_owner(
     {
         return None;
     }
-    let resolved = unique_visible_package_var_type(file, entries, facts.names).value?;
+    let resolved = unique_visible_package_var_type(file, entries, facts.names)
+        .value
+        .filter(|resolved| resolved.usable_for_receiver(facts))?;
     let profiles: Vec<_> = entries
         .iter()
         .filter_map(|entry| facts.names.profiles.get(&entry.defining_file))

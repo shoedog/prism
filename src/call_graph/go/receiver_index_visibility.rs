@@ -86,6 +86,8 @@ pub(crate) fn resolve_go_struct_field_owner(
     )
 }
 
+pub(crate) type ProjectGoField<'a> = dyn for<'r> Fn(&'r str) -> Option<&'r str> + 'a;
+
 /// Resolve either the written field type or a type inside it, in the field's namespace.
 pub(crate) fn resolve_go_struct_field_type(
     owner: &GoOwnerIdentity,
@@ -94,7 +96,7 @@ pub(crate) fn resolve_go_struct_field_type(
     field_name: &str,
     declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
     names: GoTypeNames<'_>,
-    project: Option<fn(&str) -> Option<&str>>,
+    project: Option<&ProjectGoField<'_>>,
 ) -> GoPartitionSelection<GoResolvedStructField> {
     let all_values: BTreeSet<Option<String>> = declarations
         .iter()
@@ -221,6 +223,28 @@ pub(super) fn unique_visible_return_owner<'a>(
 pub(crate) struct GoResolvedPackageVarType {
     pub owner: GoOwnerIdentity,
     pub raw_type: String,
+    pub from_assertion: bool,
+}
+
+impl GoResolvedPackageVarType {
+    pub(super) fn usable_for_receiver(
+        &self,
+        facts: &super::receiver_index::GoReceiverFacts<'_>,
+    ) -> bool {
+        use crate::resolution::go::concrete_receiver::GoDeclarationKind;
+        !self.from_assertion
+            || facts
+                .declaration_kinds
+                .get(&self.owner)
+                .is_some_and(|entry| {
+                    matches!(
+                        entry.kind,
+                        GoDeclarationKind::Struct { .. }
+                            | GoDeclarationKind::DefinedNonInterface { .. }
+                            | GoDeclarationKind::AliasToConcrete { .. }
+                    )
+                })
+    }
 }
 
 pub(crate) fn unique_visible_package_var_type(
@@ -296,9 +320,12 @@ pub(crate) fn unique_visible_package_var_type(
         resolved.insert(GoResolvedPackageVarType {
             owner,
             raw_type: fact.ty.clone(),
+            from_assertion: fact.from_assertion,
         });
     }
     evidence.distinct_visible_values = visible_types.len().max(owners.len());
+    // Equal written types agree even when one build gets its type from an
+    // assertion. The ordered facts prefer the explicit declaration.
     evidence.conflict = visible_types.len() > 1 || owners.len() > 1;
     if evidence.conflict {
         return GoPartitionSelection {

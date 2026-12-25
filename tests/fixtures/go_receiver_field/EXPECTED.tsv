@@ -5,7 +5,7 @@ file	line	caller	call	go/types	today	line_that_stops_it	mark	expected
 assertf/assertf.go	40	AssertedField	MoreAssert	assertf.go:32	exact assertf.go:32,assertf.go:36	operand	RED	exact assertf.go:32
 assign/assign.go	34	FieldAssigned	GetAssign	assign.go:10,assign.go:15,assign.go:24	drop MultiOwnerCollision	interface	RED	exact assign.go:10,assign.go:15,assign.go:24
 assign/assign.go	39	WholeAssigned	GetAssign	assign.go:10,assign.go:15,assign.go:24	drop MultiOwnerCollision	interface	RED	exact assign.go:10,assign.go:15,assign.go:24
-assign/assign.go	44	FieldChecked	GetAssign	assign.go:10	drop MultiOwnerCollision	-	STAY	exact assign.go:10
+assign/assign.go	44	FieldChecked	GetAssign	assign.go:10	drop MultiOwnerCollision	-	RED	exact assign.go:10
 beside/beside.go	37	Interface	GetBeside	beside.go:10,beside.go:15,beside.go:24	drop MultiOwnerCollision	interface	RED	exact beside.go:10,beside.go:15,beside.go:24
 beside/beside.go	38	Concrete	GetBeside	beside.go:10	exact beside.go:10	-	STAY	exact beside.go:10
 beside/beside.go	39	ConcretePointer	GetBeside	beside.go:15	exact beside.go:15	-	STAY	exact beside.go:15

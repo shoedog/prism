@@ -74,14 +74,6 @@ impl ParsedFile {
         GoDeclaredLocal::default()
     }
 
-    /// The `T` of `x := v.(T)` and `x, ok := v.(T)`, for the `x` that starts at byte `at`.
-    pub(crate) fn go_asserted_type(&self, at: usize) -> Option<String> {
-        let name = self.tree.root_node().descendant_for_byte_range(at, at)?;
-        let names = name.parent().filter(|up| up.kind() == "expression_list")?;
-        let ty = short_var_assertion(names.parent()?, at)?.child_by_field_name("type")?;
-        names_a_type(ty).then(|| self.node_text(&ty).to_string())
-    }
-
     /// The single assertion initializing the first name of a short declaration or var spec.
     pub(crate) fn go_assertion_initializer(&self, at: usize) -> Option<Node<'_>> {
         let name = self.tree.root_node().descendant_for_byte_range(at, at)?;

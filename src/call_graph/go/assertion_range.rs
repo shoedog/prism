@@ -10,6 +10,10 @@ use super::receiver_index::{
 use crate::ast::go::qualifier_scope::{binding_at, GoBindingKind};
 use crate::languages::Language;
 use crate::resolution::{GoOwnerIdentity, ReceiverRecovery};
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+pub(crate) type CollectionElements = BTreeMap<String, Option<Range<usize>>>;
 
 pub(super) fn range_value_owner(
     ctx: &GoReceiverCtx<'_>,
@@ -49,7 +53,11 @@ pub(super) fn range_value_owner(
         if recovery == ReceiverRecovery::VarDecl && !var_local {
             return None;
         }
-        let element = typed(collection_element(&written)?.to_owned(), None, recovery);
+        let element = typed(
+            collection_element(facts, &written)?.to_owned(),
+            None,
+            recovery,
+        );
         return screen_go_receiver_prerequisites(
             ctx,
             element,
@@ -66,15 +74,25 @@ pub(super) fn range_value_owner(
     } else {
         written_owner(ctx, facts, at, var_local)?
     };
+    let project: &super::receiver_index_visibility::ProjectGoField<'_> =
+        &|raw| collection_element(facts, raw);
     let element = graph
-        .go_walk_written_fields(ctx, facts, owner, &hops, Some(collection_element))
+        .go_walk_written_fields(ctx, facts, owner, &hops, Some(project))
         .ok()?;
     carried_operand(ctx, facts, element)
 }
 
-/// Use the Go grammar for the element, including keys and lengths with nested brackets.
-fn collection_element(raw: &str) -> Option<&str> {
+fn collection_element<'a>(facts: &GoReceiverFacts<'_>, raw: &'a str) -> Option<&'a str> {
     let raw = raw.trim();
+    let mut entries = facts.collection_elements.lock().unwrap();
+    let range = entries
+        .entry(raw.to_owned())
+        .or_insert_with(|| parse_element(raw));
+    raw.get(range.clone()?)
+}
+
+/// Use the Go grammar for the element, including keys and lengths with nested brackets.
+fn parse_element(raw: &str) -> Option<Range<usize>> {
     if !raw.starts_with('[') && !raw.starts_with("map") {
         return None;
     }
@@ -102,5 +120,5 @@ fn collection_element(raw: &str) -> Option<&str> {
     if !matches!(element.kind(), "type_identifier" | "qualified_type") {
         return None;
     }
-    raw.get(element.start_byte() - prefix.len()..element.end_byte() - prefix.len())
+    Some(element.start_byte() - prefix.len()..element.end_byte() - prefix.len())
 }

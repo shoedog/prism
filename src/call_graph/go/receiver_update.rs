@@ -59,6 +59,32 @@ impl CallGraph {
                 return Some(Default::default());
             }
         }
+        if ctx.receiver_expr.kind() == "identifier"
+            && classification.recovered.as_ref().is_some_and(|r| {
+                r.recovery == crate::resolution::ReceiverRecovery::TypeAssertion
+                    && r.owner_identity.as_ref().is_some_and(|owner| {
+                        let entry = &facts.declaration_kinds[owner];
+                        matches!(
+                            entry.kind,
+                            GoDeclarationKind::Struct { .. }
+                                | GoDeclarationKind::DefinedNonInterface { .. }
+                                | GoDeclarationKind::AliasToConcrete { .. }
+                        ) && self
+                            .go_assertion_concrete_owner(owner, ctx.caller_file)
+                            .and_then(|(owner, _)| {
+                                self.go_assertion_selector(
+                                    owner,
+                                    &site.callee_name,
+                                    ctx.caller_file,
+                                    true,
+                                )
+                            })
+                            .is_none()
+                    })
+            })
+        {
+            return Some(Default::default());
+        }
         // A clause of a type that does not declare the method itself, once, says no more than a
         // name without a type.
         if origin == GoReceiverPrereqOrigin::Clause

@@ -795,7 +795,7 @@ fn interface_dispatch_manifest_inner(
                 let asserted = visibility_interface
                     .as_ref()
                     .and_then(|(owner, _, direct)| direct.then_some(owner.as_ref()).flatten());
-                cg.go_admitted_implementers(site, asserted, kept)
+                cg.go_admitted_implementers(site, asserted, kept, None)
             };
             if let Some(current_outcome) = p16_current_outcome
                 .as_ref()

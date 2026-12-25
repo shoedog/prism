@@ -15,6 +15,7 @@ use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod assertion_carriers;
 #[cfg(test)]
 mod import_memo_tests;
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
+    pub(super) assertion_carrier_embeds: BTreeSet<GoOwnerIdentity>,
 }
 
 impl GoPromotedSelectorSnapshot {
@@ -48,6 +50,7 @@ impl GoPromotedSelectorSnapshot {
             owners,
             interface_owners,
             supply_owners,
+            assertion_carrier_embeds: BTreeSet::new(),
         }
     }
 
@@ -488,7 +491,9 @@ pub(crate) fn build(
         }
     }
 
-    publish(&mut raw, structs, methods, profiles)
+    let mut snapshot = publish(&mut raw, structs, methods, profiles);
+    snapshot.assertion_carrier_embeds = assertion_carriers::embeds(files, &imports, &aliases);
+    snapshot
 }
 
 fn publish(
