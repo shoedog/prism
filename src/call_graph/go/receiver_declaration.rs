@@ -78,6 +78,13 @@ fn classify_local(
         .written
         .filter(|(_, how)| var_local || *how != ReceiverRecovery::VarDecl)
         .map(|(ty, how)| (owner_key(&peel_type(&ty)), how));
+    if let Some((ty, _)) = written.as_ref().filter(|_| declared.assertion) {
+        return (
+            typed(ty.clone(), None, ReceiverRecovery::TypeAssertion),
+            Default::default(),
+            GoReceiverPrereqOrigin::AssertionDeclaration(at),
+        );
+    }
     // No type: the rungs for an untyped receiver follow.
     let open = |evidence| {
         let none = ReceiverClassification::default();
@@ -203,11 +210,16 @@ pub(super) fn classify_package_var(
             selection.evidence,
             GoReceiverPrereqOrigin::CrossFileUncarried,
         ),
+        Some(resolved) if !resolved.usable_for_receiver(facts) => GoClassified::default(),
         Some(resolved) => (
             typed(
                 owner_key(&peel_type(&resolved.raw_type)),
                 Some(resolved.owner),
-                ReceiverRecovery::VarDecl,
+                if resolved.from_assertion {
+                    ReceiverRecovery::TypeAssertion
+                } else {
+                    ReceiverRecovery::VarDecl
+                },
             ),
             selection.evidence,
             GoReceiverPrereqOrigin::CarriedOwner,

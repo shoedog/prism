@@ -273,7 +273,7 @@ fn platform_asserted_operand_keeps_dot_imported_type_supplier() {
 }
 
 #[test]
-fn platform_asserted_operand_uses_names_for_defined_scalar() {
+fn platform_asserted_operand_joins_defined_scalar_methods_in_one_build() {
     let rows = [
         ("a.go", "package p\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\ntype G struct{}\nfunc (G) Ready() {}\nfunc (G) Do() {}\ntype T int\nfunc Call(o Op) { o.(Asserted).Do() }\nfunc Live() { Call(G{}) }"),
         ("do_linux.go", "package p\nfunc (T) Do() {}"),
@@ -281,10 +281,6 @@ fn platform_asserted_operand_uses_names_for_defined_scalar() {
     ];
     assert_eq!(
         call_targets(&rows, "Call", "Do"),
-        BTreeSet::from([
-            ("a.go".into(), 6),
-            ("do_linux.go".into(), 2),
-            ("do_windows.go".into(), 2),
-        ])
+        BTreeSet::from([("a.go".into(), 6), ("do_windows.go".into(), 2),])
     );
 }

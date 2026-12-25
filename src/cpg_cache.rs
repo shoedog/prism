@@ -419,6 +419,7 @@ mod stream;
 /// - v247: JS/TS rule O removes impossible backward local-name data-flow edges (#1219).
 /// - v248: Go method result types can supply receiver types and change call and flow edges.
 /// - v249: Python keyword bindings and keyword value read occurrences.
+/// - v250: Go assertion initializers can supply receiver types and change call and flow edges.
 /// - v251: Single call results passed to fixed positional formals.
 const CACHE_VERSION: u32 = 251;
 

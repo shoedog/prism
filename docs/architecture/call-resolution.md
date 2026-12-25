@@ -317,6 +317,28 @@ type under a version path is not followed; `x := &T[A]{}` has no type and keeps 
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
 
+The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
+`x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
+The binder checks the written type in the declaration's lexical scope, including enclosing
+functions. For a concrete local, the selector must be readable and select the same body in
+every build of the caller. Selection uses the resolved owner and follows a defined type's
+underlying struct fields. The defined type supplies its own methods. Package-level
+assertion initializers recover concrete types from the declaring file's imports and leave
+interface assertions on the pre-#1180 path.
+
+For an interface assertion, Prism asks whether one type selects the body and supplies
+the asserted and operand interfaces in one build of the caller. A proved local target
+is Exact and can contribute return flow. A disproved target is absent. Disproved is relative
+to what the caller can see: a declaration in `_test.go` is invisible to a call in a file
+that is not a test file, also where Go includes both in a test build (#1237). An unread
+carrier or signature keeps a possible local target at NameOnly. If no local target
+can be proved or the asserted interface cannot be selected, Prism uses the pre-#1180
+answer. Direct assertions start from the pre-#1180 candidate set and remove a body
+only when the proof rules it out. A write anywhere in the local binding's scope,
+including in a closure or after the call, or taking its address discards the operand's
+method requirements.
+Channel receives and map lookups follow their existing rules.
+
 For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism reads the result at the
 name's position in the declaration. The call must be the sole right-hand expression, and the result
 and name counts must agree. Blanks occupy positions, and grouped result names each occupy one slot.
@@ -434,20 +456,21 @@ The remaining embedding cases are tracked in #1179.
 
 Return flow for a call with several targets is tracked in #1172.
 
-A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
-nor a struct known to embed it can have a method of each of their names
-(`src/resolution/go/asserted_operand.rs`). When both interfaces are known and the declaring type is a struct with
-one read declaration and no embedded fields, Prism checks whether one build can contain the call, the target body and a
-declaration for each required name. This prunes where prism can tell and proves nothing about the targets that stay.
-The type of `x` is
-the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
-set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
-receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
-target stays when its type was not read in full, for example when it embeds a type of another module or
-is defined by a named type whose underlying shape is unknown.
-Not seen (#1175): a wrapper that forwards to the target through an embedded interface, and an embedder that
-is anonymous, local, a defined type of a struct or an instance of a generic one; such a target can go although
-it runs.
+A value in `x` of `x.(T).M()` must also have the methods required by the written type of
+`x` (`src/resolution/go/asserted_operand.rs`). The operand reader starts from the method
+header for fields only when the lexical binding identifies its receiver. It reads a
+shadowing binding through the general reader. For the second variable of
+`for k, x := range xs`, it reads the element of a written slice, array, or map type on a
+field, parameter, or local. Calls, map lookups, and fields of generic receivers may leave
+the operand unread.
+
+A defined carrier must select the candidate body and supply the required methods in a
+common build. The selector walk respects own methods, fields, and ambiguity at the
+same depth. It can prove supply across the caller's builds when every needed declaration
+and selector is stable. Direct filtering preserves candidates whose owner can be embedded
+by an indexed anonymous, local, or generic struct. These facts preserve potential bodies
+without proving the wrapper's complete method set. Signature differences between
+same-name methods and forwarding through embedded interfaces remain limits (#1175).
 
 A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method around it gets its edge from the
 declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is

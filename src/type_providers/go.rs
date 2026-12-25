@@ -15,6 +15,7 @@ use crate::type_provider::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod assertion_struct_alias;
 mod selector_fields;
 mod signature_inputs;
 mod signature_names;
@@ -1132,16 +1133,11 @@ impl GoTypeProvider {
         let target = parsed.node_text(&type_node).trim().to_string();
         if !name.is_empty() && !target.is_empty() {
             if let Some(owner) = Self::record_type_declaration(data, path, &name, parsed) {
+                let form = Self::alias_form(data, &owner, path, parsed, type_node, &target);
                 data.type_declarations.entry(owner).or_default().insert(
                     concrete_receiver::GoTypeDeclaration {
                         defining_file: path.to_string(),
-                        form: if type_node.kind() == "interface_type" {
-                            concrete_receiver::GoTypeDeclarationForm::Interface
-                        } else {
-                            concrete_receiver::GoTypeDeclarationForm::Alias {
-                                target: target.clone(),
-                            }
-                        },
+                        form,
                     },
                 );
             }

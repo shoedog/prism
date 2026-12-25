@@ -46,7 +46,7 @@ func KnownParens(p api.Peer) { (p).(api.Named).Name() }
 // The interface of the operand has its Close from another one.
 func KnownWide(p api.Wide) { p.(api.Named).Name() }
 
-func OpenRange(h holder) {
+func KnownRange(h holder) {
 	for _, p := range h.peers {
 		p.(api.Named).Name()
 	}
@@ -61,8 +61,8 @@ func OpenIndex(h holder) {
 
 func OpenAny(v any) { v.(api.Named).Name() }
 
-// The name is another one inside the block: its type is not the parameter's.
-func OpenShadowed(p api.Peer, h holder) {
+// The range value has the map element type, even when it shadows a parameter.
+func KnownShadowedRange(p api.Named, h holder) {
 	for _, p := range h.byID {
 		p.(api.Named).Name()
 	}

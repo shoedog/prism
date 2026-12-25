@@ -1,4 +1,5 @@
 //! Go satisfier memo scoped to a borrowed call graph.
+use super::asserted_operand::{OperandMethodCache, OperandMethods};
 use crate::resolution::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -116,8 +117,23 @@ impl CallGraph {
             selection: visible,
             previous,
             direct,
+            interface_selected,
             ..
         } = satisfiers;
+        if self.go_is_assertion_local(site) {
+            return asserted
+                .filter(|_| interface_selected)
+                .and_then(|asserted| self.go_local_assertion_targets(site, asserted, memo))
+                .map_or_else(
+                    || ResolutionOutcome::dropped(DropReason::ExternalReceiver),
+                    |targets| {
+                        ResolutionOutcome::hit_with_telemetry(
+                            targets,
+                            ResolutionTelemetry::with_go_owner_partition(evidence, 0),
+                        )
+                    },
+                );
+        }
         evidence.merge(visible.evidence);
         if evidence.uncertain || evidence.conflict {
             return ResolutionOutcome::dropped_with_telemetry(
@@ -125,7 +141,8 @@ impl CallGraph {
                 ResolutionTelemetry::with_go_owner_partition(evidence, 1),
             );
         }
-        let kept = self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default());
+        let kept =
+            self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default(), memo);
         if kept.is_empty() {
             ResolutionOutcome::dropped_with_telemetry(
                 DropReason::ExternalReceiver,
@@ -138,10 +155,10 @@ impl CallGraph {
                 ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
             );
             if affected_edges > 1 {
-                let mut previous = self.go_admitted_implementers(site, asserted, previous);
+                let mut previous = self.go_admitted_implementers(site, asserted, previous, memo);
                 if asserted.is_none() && previous.len() != 1 {
                     // The embedded-interface routes also kept a sole direct supplier.
-                    previous = self.go_admitted_implementers(site, asserted, direct);
+                    previous = self.go_admitted_implementers(site, asserted, direct, memo);
                 }
                 preserve_previous_target(&mut outcome, &previous);
             }
@@ -267,6 +284,7 @@ const SHARDS: usize = 16;
 pub(crate) struct GoSatisfierMemo<'a> {
     graph: &'a CallGraph,
     entries: [Shard<'a>; SHARDS],
+    operand_methods: Mutex<OperandMethodCache>,
     #[cfg(test)]
     computations: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -292,6 +310,7 @@ impl<'a> GoSatisfierMemo<'a> {
         Self {
             graph,
             entries: std::array::from_fn(|_| Mutex::new(BTreeMap::new())),
+            operand_methods: Mutex::new(OperandMethodCache::new()),
             #[cfg(test)]
             computations: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -303,6 +322,19 @@ impl<'a> GoSatisfierMemo<'a> {
             #[cfg(test)]
             requests: std::array::from_fn(|_| std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    pub(super) fn operand_methods(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller: &str,
+    ) -> Option<OperandMethods> {
+        self.graph
+            .go_operand_methods(owner, caller, &mut self.operand_methods.lock().unwrap())
+    }
+
+    pub(crate) fn operand_is_readable(&self, owner: &GoOwnerIdentity, caller: &str) -> bool {
+        self.operand_methods(owner, caller).is_some()
     }
 
     pub(crate) fn graph(&self) -> &'a CallGraph {
