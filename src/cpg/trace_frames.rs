@@ -162,7 +162,19 @@ fn descent_frame(
                 .resolved
                 .retain(|entry| entry.target == &variant.kept);
         }
-        let callee = super::build::singleton_exact(&resolved)?;
+        let callee = super::go_returns::ordinary_return_target(&resolved)?;
+        if resolved.preserved_return_target == Some(callee.target)
+            && !cpg.node_owner(to).is_some_and(|owner| {
+                owner
+                    == (
+                        callee.target.file.as_str(),
+                        callee.target.name.as_str(),
+                        callee.target.start_line,
+                    )
+            })
+        {
+            return None;
+        }
         Some(Frame {
             caller: site.caller.clone(),
             site: CrossingSite {
@@ -374,7 +386,7 @@ impl WalkRun for FramedRun {
         proofs: &mut super::walk_proofs::ProofCache,
         projecting_go: bool,
     ) -> Option<ReturnStep> {
-        let ret = if cpg.go_return_sites.is_result(hop.1) {
+        let ret = if cpg.is_additive_go_return(hop.0, hop.1) {
             view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
                 .map(|(cert, _)| frame_from_certificate(cert))
         } else if projecting_go {

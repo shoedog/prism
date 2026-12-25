@@ -772,3 +772,177 @@ fn go_multi_return_multi_review_uses_the_same_note_in_both_copies() {
         assert_eq!(sink(&doc["all_findings"]), result);
     }
 }
+
+const GO_EMBEDDED_RETURN: &str = r#"package main
+import ("net/http"; "os"; "os/exec")
+type Repo interface { Get(x string) string; Extra() }
+type Full struct{}
+func (Full) Get(x string) string {
+    y := os.Getenv("Q")
+    return y
+}
+func (Full) Extra() {}
+type base struct{}
+func (base) Get(x string) string { return "c" }
+type Wrapped struct{ base }
+func (Wrapped) Extra() {}
+type S struct{ Repo }
+func H(s *S, w http.ResponseWriter, r *http.Request) {
+    v := load(s)
+    exec.Command("sh", "-c", v).Run()
+}
+func load(s *S) string {
+    t := s.Get("a")
+    return t
+}
+func main() {}
+"#;
+
+fn go_embedded_return_case(source: &str, changed: &str, sink: &str, warning: bool, reached: bool) {
+    let line = |fragment: &str| {
+        source
+            .lines()
+            .position(|line| line.contains(fragment))
+            .unwrap()
+            + 1
+    };
+    let source_line = line(changed);
+    let sink_line = line(sink);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.go"), source).unwrap();
+    let diff = dir.path().join("diff.json");
+    std::fs::write(
+        &diff,
+        serde_json::json!({"files":[{"file_path":"main.go","modify_type":"Modified","diff_lines":[source_line]}]}).to_string(),
+    )
+    .unwrap();
+    let review = crate::prism_bin()
+        .unwrap()
+        .arg("--repo")
+        .arg(dir.path())
+        .arg("--diff")
+        .arg(diff)
+        .args([
+            "--algorithm",
+            "taint",
+            "--taint-return-flow",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    let walk = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+        .arg(dir.path())
+        .args([
+            "--source",
+            &format!("main.go:{source_line}"),
+            "--sink",
+            &format!("main.go:{sink_line}"),
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    let json = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let review = json(review);
+    let walk = json(walk);
+    let has_warning = review["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["category"] == "taint_sink" && f["severity"] == "warning");
+    assert_eq!(
+        (has_warning, walk["reasoning"]["reachability"].as_str()),
+        (
+            warning,
+            Some(if reached { "Reached" } else { "NotReached" })
+        ),
+        "review={review}\nwalk={walk}"
+    );
+    if warning {
+        assert!(!walk.to_string().contains("possible targets"), "{walk}");
+    }
+}
+
+#[test]
+fn go_embedded_return_two_targets_keep_walk_and_warning() {
+    go_embedded_return_case(GO_EMBEDDED_RETURN, "os.Getenv", "exec.Command", true, true);
+}
+
+#[test]
+fn go_embedded_return_three_targets_keep_walk_and_warning() {
+    let source = format!("{GO_EMBEDDED_RETURN}\ntype Other struct{{ Repo }}\nfunc (Other) Get(x string) string {{ return x }}\n");
+    go_embedded_return_case(&source, "os.Getenv", "exec.Command", true, true);
+}
+
+#[test]
+fn go_embedded_return_preserves_diff_dependence_beside_unchanged_source() {
+    let source = GO_EMBEDDED_RETURN.replace(
+        "v := load(s)",
+        "in := r.FormValue(\"q\")\n    v := s.Get(in)",
+    );
+    go_embedded_return_case(&source, "os.Getenv", "exec.Command", true, true);
+}
+
+const GO_EMBEDDED_LIMIT: &str = r#"package main
+import "os"
+type API interface { Run() string; Ready() }
+type Wrapped struct { API }
+type Good struct{}
+func (Good) Ready() {}
+func (Good) Run() string {
+    input := "example"
+    return input
+}
+type A struct { API }
+func (A) Run() string { return "a" }
+type B struct { API }
+func (B) Run() string { return "b" }
+type C struct { API }
+func (C) Run() string { return "c" }
+type D struct { API }
+func (D) Run() string { return "d" }
+type E struct { API }
+func (E) Run() string { return "e" }
+func Consume(w Wrapped) {
+    path := w.Run()
+    f, err := os.Open(path)
+    if err == nil { f.Close() }
+}
+func main() { Consume(Wrapped{Good{}}) }
+"#;
+
+#[test]
+fn go_embedded_return_six_targets_keep_walk_and_warning() {
+    go_embedded_return_case(GO_EMBEDDED_LIMIT, "input :=", "os.Open", true, true);
+}
+
+#[test]
+fn go_embedded_return_five_targets_keep_walk_and_warning() {
+    let source = GO_EMBEDDED_LIMIT.replace("(E) Run", "(E) Other");
+    go_embedded_return_case(&source, "input :=", "os.Open", true, true);
+}
+
+#[test]
+fn go_embedded_return_empty_or_multiple_direct_targets_stay_additive() {
+    let empty = GO_EMBEDDED_RETURN
+        .replace("func (Full) Extra() {}", "")
+        .replace("type Full struct{}", "type Full struct{ Repo }");
+    let two = format!("{GO_EMBEDDED_RETURN}\ntype Direct struct{{}}\nfunc (Direct) Extra() {{}}\nfunc (Direct) Get(x string) string {{ return x }}\n");
+    let param = GO_EMBEDDED_RETURN.replace("s *S", "s Repo").replace(
+        "type Wrapped struct{ base }",
+        "type Wrapped struct{}\nfunc (Wrapped) Get(x string) string { return x }",
+    );
+    for source in [empty, two, param] {
+        go_embedded_return_case(&source, "os.Getenv", "exec.Command", false, false);
+    }
+}

@@ -26,12 +26,14 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         };
         let requires_interface_namespace = required
             .keys()
             .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
         let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
+        let mut direct_satisfiers = BTreeSet::new();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
         // Visibility depends only on the two files and their profiles. The caller
@@ -107,6 +109,7 @@ impl CallGraph {
                 continue;
             }
             let mut target = None;
+            let mut direct = true;
             let satisfies = required.iter().all(|(name, signature)| {
                 let own = visible_methods.get(name.as_str());
                 let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
@@ -118,6 +121,7 @@ impl CallGraph {
                             && self.go_method_supplies(method, interface_owner, signature);
                         supplies.then_some(Supply::Method(&method.function_id))
                     } else if include_promoted {
+                        direct = false;
                         self.go_promoted_supply(
                             concrete_owner,
                             interface_owner,
@@ -133,7 +137,12 @@ impl CallGraph {
                 }
                 supply.is_some()
             });
-            all_satisfiers.extend(target.filter(|_| satisfies));
+            if let Some(target) = target.filter(|_| satisfies) {
+                all_satisfiers.insert(target);
+                if include_promoted && direct {
+                    direct_satisfiers.insert(target);
+                }
+            }
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;
@@ -145,6 +154,7 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
@@ -156,6 +166,7 @@ impl CallGraph {
                 evidence,
             },
             promoted: promoted_telemetry,
+            direct: direct_satisfiers.into_iter().collect(),
         }
     }
 }

@@ -63,9 +63,11 @@ impl CodePropertyGraph {
                 rhs_uses,
             } = facts;
             let caller = &files[&caller_id.file];
-            let interface_site = metadata.interface.get(&index).copied();
-
-            let pool = ReturnPool::classify(caller, interface_site, candidates);
+            let interface = metadata.interface.get(&index).copied();
+            let interface_site = interface.map(|(site, _)| site);
+            let preserved_return_target = interface.and_then(|(_, target)| target);
+            let pool =
+                ReturnPool::classify(caller, interface_site, candidates, preserved_return_target);
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;
@@ -95,14 +97,19 @@ impl CodePropertyGraph {
 
             let singleton;
             let interface;
-            let (callees, multi) = match pool {
+            let (callees, ordinary, tracked) = match pool {
                 ReturnPool::Single(target) => {
                     singleton = [target];
-                    (singleton.as_slice(), false)
+                    (singleton.as_slice(), Some(target), false)
                 }
-                ReturnPool::Interface(targets) => {
+                ReturnPool::Interface {
+                    targets,
+                    ordinary,
+                    capped,
+                } => {
+                    stats.return_flow_skipped_go_target_limit += usize::from(capped);
                     interface = targets;
-                    (interface.as_slice(), true)
+                    (interface.as_slice(), ordinary, true)
                 }
                 ReturnPool::Skipped(reason) => {
                     reason.record(&mut stats);
@@ -112,13 +119,14 @@ impl CodePropertyGraph {
 
             let mut partial = false;
             for &resolved in callees {
+                let additive = Some(resolved) != ordinary;
                 let Some(callee_parsed) = files.get(&resolved.target.file) else {
-                    partial = true;
+                    partial |= additive;
                     continue;
                 };
                 let cell = shared_returns.get(resolved.target);
                 let Some(returns) = cell.get().expect("initialized return facts").as_ref() else {
-                    partial = true;
+                    partial |= additive;
                     continue;
                 };
 
@@ -260,7 +268,7 @@ impl CodePropertyGraph {
                             }
                         };
                         if matches!(graph[endpoint], CpgNode::ReturnValue { .. }) {
-                            if multi {
+                            if additive {
                                 go_sites.extra_inputs.insert(endpoint.index());
                             } else {
                                 singleton_inputs.insert(endpoint.index());
@@ -288,8 +296,8 @@ impl CodePropertyGraph {
                     })
                 });
                 let certified = complete_returns && all_rhs_uses_bound && !modeled.is_empty();
-                partial |= !complete_returns;
-                if let Some(traced) = metadata.traced.as_ref().filter(|_| !multi) {
+                partial |= additive && !complete_returns;
+                if let Some(traced) = metadata.traced.as_ref().filter(|_| !additive) {
                     crate::cpg::s1_trace::suppression(
                         traced[index],
                         resolved.target,
@@ -298,9 +306,9 @@ impl CodePropertyGraph {
                         all_rhs_uses_bound,
                     );
                 }
-                if certified && !multi {
+                if certified && !additive {
                     stats.return_flow_suppression_certified += 1;
-                } else if !multi {
+                } else if !additive {
                     if !complete_returns {
                         stats.return_flow_suppression_void_incomplete_returns += 1;
                     }
@@ -308,11 +316,12 @@ impl CodePropertyGraph {
                         stats.return_flow_suppression_void_unbound_uses += 1;
                     }
                 }
-                if multi && !modeled.is_empty() {
+                if tracked && !modeled.is_empty() {
                     go_sites.record(
                         interface_site.expect("interface call"),
                         callees,
                         resolved.target,
+                        additive,
                         certified,
                         modeled.iter().map(|&(_, to)| to),
                     );
@@ -322,13 +331,13 @@ impl CodePropertyGraph {
                         from,
                         to,
                         CpgEdge::ReturnFlow {
-                            suppress_shortcut: certified && !multi,
+                            suppress_shortcut: certified && !additive,
                         },
                     );
                     stats.return_flow_edges += 1;
                 }
             }
-            if multi && partial {
+            if partial {
                 stats.return_flow_go_partial += 1;
             }
         }

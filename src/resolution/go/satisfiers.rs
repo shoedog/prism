@@ -50,12 +50,14 @@ impl CallGraph {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
     pub(in crate::resolution) interface_selected: bool,
     pub(in crate::resolution) selection:
         super::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>>,
     pub(in crate::resolution) promoted: GoProvenPromotedSupplyTelemetry,
+    // Target bodies whose entire required method set was supplied by direct declarations.
+    direct: Vec<&'a FunctionId>,
 }
 
 impl CallGraph {
@@ -67,10 +69,10 @@ impl CallGraph {
         method_name: &str,
         caller_file: &str,
         (include_promoted, memo): (bool, Option<&GoSatisfierMemo<'a>>),
-    ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
+    ) -> GoCallerScopedSatisfiers<'a> {
         let Some(receiver_owner) = self.go_receiver_owner(recv_ty, caller_file, proven_owner)
         else {
-            return go::owner_partition::GoPartitionSelection::default();
+            return GoCallerScopedSatisfiers::default();
         };
         let interface_owner = GoOwnerIdentity {
             package_dir: receiver_owner.package_dir,
@@ -84,7 +86,64 @@ impl CallGraph {
             include_promoted,
             memo,
         )
-        .selection
+    }
+
+    pub(in crate::resolution) fn go_interface_dispatch_outcome<'a>(
+        &'a self,
+        recv_ty: &str,
+        receiver_owner: Option<&GoOwnerIdentity>,
+        interface_name: &str,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'a>>,
+        (asserted, mut evidence): (
+            Option<&GoOwnerIdentity>,
+            go::owner_partition::GoPartitionEvidence,
+        ),
+    ) -> ResolutionOutcome<'a> {
+        let method_name = site.callee_name.as_str();
+        let satisfiers = self.go_visible_s4_implementers_with_memo(
+            recv_ty,
+            receiver_owner,
+            interface_name,
+            method_name,
+            &site.caller.file,
+            (true, memo),
+        );
+        let GoCallerScopedSatisfiers {
+            selection: visible,
+            direct,
+            ..
+        } = satisfiers;
+        evidence.merge(visible.evidence);
+        if evidence.uncertain || evidence.conflict {
+            return ResolutionOutcome::dropped_with_telemetry(
+                DropReason::ExternalReceiver,
+                ResolutionTelemetry::with_go_owner_partition(evidence, 1),
+            );
+        }
+        let kept = self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default());
+        if kept.is_empty() {
+            ResolutionOutcome::dropped_with_telemetry(
+                DropReason::ExternalReceiver,
+                ResolutionTelemetry::with_go_owner_partition(evidence, 0),
+            )
+        } else {
+            let affected_edges = kept.len();
+            // Only the two embedded-interface routes gained promoted suppliers in #1207.
+            let mut outcome = ResolutionOutcome::hit_with_telemetry(
+                exact(kept, ResolutionKind::InterfaceDispatch),
+                ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
+            );
+            if asserted.is_none() && affected_edges > 1 {
+                if let [only] = self
+                    .go_admitted_implementers(site, asserted, direct)
+                    .as_slice()
+                {
+                    outcome.preserved_return_target = Some(*only);
+                }
+            }
+            outcome
+        }
     }
 }
 

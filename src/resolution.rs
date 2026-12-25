@@ -891,6 +891,8 @@ pub struct ResolutionOutcome<'a> {
     pub telemetry: ResolutionTelemetry,
     /// Positive producer evidence, never inferred from a route kind or singleton pool.
     pub(crate) anonymous_certificate: Option<js_ts::anonymous::Certificate>,
+    /// A previously unique Exact target that keeps ordinary return flow after expansion.
+    pub(crate) preserved_return_target: Option<&'a FunctionId>,
     /// The candidate came from a followed binding.
     pub via_alias_route: bool,
 }
@@ -902,6 +904,7 @@ impl<'a> ResolutionOutcome<'a> {
             drop: None,
             telemetry: ResolutionTelemetry::default(),
             anonymous_certificate: None,
+            preserved_return_target: None,
             via_alias_route: false,
         }
     }
@@ -922,6 +925,7 @@ impl<'a> ResolutionOutcome<'a> {
             drop: Some(reason),
             telemetry: ResolutionTelemetry::default(),
             anonymous_certificate: None,
+            preserved_return_target: None,
             via_alias_route: false,
         }
     }
@@ -1365,6 +1369,7 @@ impl CallGraph {
             caller_file,
             (include_promoted, None),
         )
+        .selection
     }
 
     pub(crate) fn go_proven_interface_consult<'a>(
@@ -1390,6 +1395,7 @@ impl CallGraph {
             interface_selected,
             mut selection,
             promoted,
+            ..
         } = satisfiers;
         let all_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
         if let Some(targets) = selection.value.as_mut() {
@@ -1461,49 +1467,6 @@ impl CallGraph {
             ResolutionOutcome::hit(exact(targets, ResolutionKind::InterfaceDispatch))
         };
         (consult, outcome)
-    }
-
-    fn go_interface_dispatch_outcome<'a>(
-        &'a self,
-        recv_ty: &str,
-        receiver_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        site: &CallSite,
-        memo: Option<&GoSatisfierMemo<'a>>,
-        (asserted, mut evidence): (
-            Option<&GoOwnerIdentity>,
-            go::owner_partition::GoPartitionEvidence,
-        ),
-    ) -> ResolutionOutcome<'a> {
-        let method_name = site.callee_name.as_str();
-        let visible = self.go_visible_s4_implementers_with_memo(
-            recv_ty,
-            receiver_owner,
-            interface_name,
-            method_name,
-            &site.caller.file,
-            (true, memo),
-        );
-        evidence.merge(visible.evidence);
-        if evidence.uncertain || evidence.conflict {
-            return ResolutionOutcome::dropped_with_telemetry(
-                DropReason::ExternalReceiver,
-                ResolutionTelemetry::with_go_owner_partition(evidence, 1),
-            );
-        }
-        let kept = self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default());
-        if kept.is_empty() {
-            ResolutionOutcome::dropped_with_telemetry(
-                DropReason::ExternalReceiver,
-                ResolutionTelemetry::with_go_owner_partition(evidence, 0),
-            )
-        } else {
-            let affected_edges = kept.len();
-            ResolutionOutcome::hit_with_telemetry(
-                exact(kept, ResolutionKind::InterfaceDispatch),
-                ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
-            )
-        }
     }
 
     pub(crate) fn go_own_method_partition(

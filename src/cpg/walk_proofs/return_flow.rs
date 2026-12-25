@@ -90,6 +90,9 @@ pub(in crate::cpg) fn return_flow_certificate(
             .ok_or("no_site")?;
         let slot = receiver_slot(&assignment).ok_or("no_site")?;
         let cert = certify(call.span, target, slot, assignment.lvalues.len()).ok_or("no_site")?;
+        if !cpg.is_additive_go_return(from, to) {
+            return Ok((cert, None));
+        }
         let method = method_name(&cpg.call_graph, target);
         let note = format!(
             "Go interface return via `{method}` (one of {} possible targets) from {}:{} into {}:{}, result slot {}",
@@ -105,7 +108,7 @@ pub(in crate::cpg) fn return_flow_certificate(
         let assignment = caller.assignment_for_exact_call(span.0, span.1)?;
         let slot = receiver_slot(&assignment)?;
         let resolved = cpg.call_graph.resolve_call_site_binding(site);
-        let entry = crate::cpg::build::singleton_exact(&resolved)?;
+        let entry = crate::cpg::go_returns::ordinary_return_target(&resolved)?;
         if !matches_owner(entry.target, &callee_owner) {
             return None;
         }

@@ -263,7 +263,10 @@ edges are the identity targets, those of other builds included, and the ladder's
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
 (`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
 requires a single `Exact` target or a Go interface pool of two to five distinct `Exact` dispatch
-targets. A pool with mixed grades omits the entire return set.
+targets. When a Go call through an embedded interface gains implementers through embedding,
+its sole previous Exact target keeps ordinary return flow even above five targets. The added
+targets use additive return flow only when the full pool has two to five targets. A pool with
+mixed grades omits the entire return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
@@ -359,6 +362,7 @@ The remaining embedding cases are tracked in #1179.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
+- A call `s.M()` to an embedded interface method from the embedding struct's own method has no target.
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
 - A promoted signature or its interface requirement with a nonliteral array length introduced by
