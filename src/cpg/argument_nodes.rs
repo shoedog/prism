@@ -1,8 +1,9 @@
-use super::{CodePropertyGraph, CpgEdge, CpgNode, ExactVarIndex, VarIndex};
+use super::{CodePropertyGraph, CpgEdge, CpgNode, ExactVarIndex, VarAccess, VarIndex};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::call_graph::FunctionId;
 use petgraph::graph::{DiGraph, NodeIndex};
+use std::collections::BTreeSet;
 
 impl CodePropertyGraph {
     pub(super) fn argument_nodes(
@@ -44,5 +45,118 @@ impl CodePropertyGraph {
                 )
             })
             .collect()
+    }
+
+    /// Select the caller variable occurrence for one call argument. JavaScript,
+    /// TypeScript, and TSX use byte-distinct occurrences; other languages retain
+    /// the legacy first-wins line key. A zero or multi-match is ambiguous and
+    /// fails closed.
+    #[cfg(test)]
+    pub(in crate::cpg) fn argument_var_node_in_span(
+        caller_id: &FunctionId,
+        caller_parsed: &ParsedFile,
+        arg_path: &AccessPath,
+        arg_span: &std::ops::Range<usize>,
+        var_index: &VarIndex,
+        graph: &DiGraph<CpgNode, CpgEdge>,
+    ) -> Option<NodeIndex> {
+        let exact_var_index = Self::exact_var_index_from_graph(graph);
+        Self::argument_var_node_in_span_with_exact(
+            caller_id,
+            caller_parsed,
+            arg_path,
+            arg_span,
+            var_index,
+            &exact_var_index,
+            graph,
+        )
+    }
+
+    pub(in crate::cpg) fn argument_var_node_in_span_with_exact(
+        caller_id: &FunctionId,
+        caller_parsed: &ParsedFile,
+        arg_path: &AccessPath,
+        arg_span: &std::ops::Range<usize>,
+        var_index: &VarIndex,
+        exact_var_index: &ExactVarIndex,
+        graph: &DiGraph<CpgNode, CpgEdge>,
+    ) -> Option<NodeIndex> {
+        if arg_span.start >= arg_span.end {
+            return None;
+        }
+        let first_line = caller_parsed.line_for_byte(arg_span.start);
+        let last_line = caller_parsed.line_for_byte(arg_span.end - 1);
+        let contains_arg_occurrence = |idx: NodeIndex| {
+            matches!(
+                &graph[idx],
+                CpgNode::Variable {
+                    start_byte,
+                    end_byte,
+                    ..
+                } if arg_span.start <= *start_byte && *end_byte <= arg_span.end
+            )
+        };
+        if matches!(
+            caller_parsed.language,
+            crate::languages::Language::JavaScript
+                | crate::languages::Language::TypeScript
+                | crate::languages::Language::Tsx
+        ) {
+            let candidates_for_access = |access| {
+                let mut candidates = BTreeSet::new();
+                for line in first_line..=last_line {
+                    let key = (
+                        caller_id.file.clone(),
+                        caller_id.name.clone(),
+                        caller_id.start_line,
+                        line,
+                        arg_path.clone(),
+                        access,
+                    );
+                    for idx in Self::validated_exact_nodes(exact_var_index, &key, graph) {
+                        if contains_arg_occurrence(idx) {
+                            candidates.insert(idx);
+                        }
+                    }
+                }
+                candidates
+            };
+            let uses = candidates_for_access(VarAccess::Use);
+            if !uses.is_empty() {
+                return (uses.len() == 1).then(|| *uses.first().unwrap());
+            }
+            let defs = candidates_for_access(VarAccess::Def);
+            return (defs.len() == 1).then(|| *defs.first().unwrap());
+        }
+
+        let mut candidates = Vec::new();
+        for line in first_line..=last_line {
+            let key = |access| {
+                (
+                    caller_id.file.clone(),
+                    caller_id.name.clone(),
+                    caller_id.start_line,
+                    line,
+                    arg_path.clone(),
+                    access,
+                )
+            };
+            let candidate = var_index
+                .get(graph, &key(VarAccess::Use))
+                .filter(|&idx| contains_arg_occurrence(idx))
+                .or_else(|| {
+                    var_index
+                        .get(graph, &key(VarAccess::Def))
+                        .filter(|&idx| contains_arg_occurrence(idx))
+                });
+            if let Some(idx) = candidate {
+                candidates.push(idx);
+            }
+        }
+        if candidates.len() == 1 {
+            Some(candidates[0])
+        } else {
+            None
+        }
     }
 }

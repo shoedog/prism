@@ -421,7 +421,8 @@ mod stream;
 /// - v249: Python keyword bindings and keyword value read occurrences.
 /// - v250: Go assertion initializers can supply receiver types and change call and flow edges.
 /// - v251: Single call results passed to fixed positional formals.
-const CACHE_VERSION: u32 = 251;
+/// - v252: Python and Go physical later-argument read bindings.
+const CACHE_VERSION: u32 = 252;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -477,6 +478,7 @@ struct SerializedCpg {
     go_return_sites: crate::cpg::go_returns::GoReturnSites,
     constructor_arguments: crate::cpg::ConstructorArgumentBindings,
     direct_results: crate::cpg::DirectResults,
+    later_reads: BTreeMap<usize, crate::cpg::later_reads::Read>,
     /// DFG label counters survive cold/cache-hit parity.
     dfg_label_stats: DfgLabelStats,
 }
@@ -622,6 +624,7 @@ pub fn save_cache_with_topology(
             go_return_sites: &cpg.go_return_sites,
             constructor_arguments: &cpg.constructor_arguments,
             direct_results: &cpg.direct_results,
+            later_reads: &cpg.later_reads,
             dfg_label_stats: &cpg.dfg_label_stats,
         },
     };
@@ -848,13 +851,14 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
                     .or_default()
                     .push(idx);
             }
-            CpgNode::Variable { file, line, .. } => {
+            CpgNode::Variable { file, line, .. } if !ser.later_reads.contains_key(&idx.index()) => {
                 var_index.insert_first_wins(&graph, idx);
                 location_index
                     .entry((file.clone(), *line))
                     .or_default()
                     .push(idx);
             }
+            CpgNode::Variable { .. } => {}
             CpgNode::Statement { file, line, .. } => {
                 location_index
                     .entry((file.clone(), *line))
@@ -911,6 +915,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     cpg.go_return_sites = ser.go_return_sites;
     cpg.constructor_arguments = ser.constructor_arguments;
     cpg.direct_results = ser.direct_results;
+    cpg.later_reads = ser.later_reads;
     cpg.prepare_go_return_index();
     cpg.dfg_label_stats = ser.dfg_label_stats;
     cpg
@@ -967,7 +972,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 251);
+        assert_eq!(super::CACHE_VERSION, 252);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
@@ -1898,6 +1903,7 @@ mod tests {
                 go_return_sites: Default::default(),
                 constructor_arguments: Default::default(),
                 direct_results: Default::default(),
+                later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };
@@ -1936,6 +1942,7 @@ mod tests {
                 go_return_sites: Default::default(),
                 constructor_arguments: Default::default(),
                 direct_results: Default::default(),
+                later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };

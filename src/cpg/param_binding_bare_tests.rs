@@ -74,6 +74,7 @@ fn run(
         &cpg.graph,
         &ParamCache::new(files),
         spread_args::for_call,
+        &Default::default(),
     )
     .flows
 }

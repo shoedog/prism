@@ -24,6 +24,9 @@ pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
 mod bare_arrow_cross_file_tests;
 mod build;
+pub(crate) mod later_reads;
+#[cfg(test)]
+mod later_reads_tests;
 pub(crate) use build::python_constructor_arguments::Bindings as ConstructorArgumentBindings;
 #[cfg(test)]
 mod callback_identity_tests;

@@ -28,11 +28,18 @@ impl CodePropertyGraph {
         files: &BTreeMap<String, ParsedFile>,
     ) -> Vec<PendingEdge> {
         let exact = Self::exact_var_index_from_graph(graph);
-        Self::collect_step5b_flows_reference(cg, var_index, &exact, graph, files)
-            .flows
-            .into_iter()
-            .map(|flow| flow.edge)
-            .collect()
+        Self::collect_step5b_flows_reference(
+            cg,
+            var_index,
+            &exact,
+            graph,
+            files,
+            &Default::default(),
+        )
+        .flows
+        .into_iter()
+        .map(|flow| flow.edge)
+        .collect()
     }
 
     pub(super) fn collect_step5b_flows_reference(
@@ -41,6 +48,7 @@ impl CodePropertyGraph {
         exact_var_index: &ExactVarIndex,
         graph: &DiGraph<CpgNode, CpgEdge>,
         files: &BTreeMap<String, ParsedFile>,
+        later: &crate::cpg::later_reads::Candidates<'_>,
     ) -> props_binding::Step5bOutput {
         // Serial twin of Step-5b (global lazy param_cache, no prewarm) — the par==serial
         // reference for the oracle. The arg→param binding mirrors the production helper's
@@ -192,7 +200,7 @@ impl CodePropertyGraph {
                         // Supplement, not replace (mirrors the production helper) — both the
                         // field path and the base get an arg→param edge so object-level taint
                         // is preserved alongside field-level precision.
-                        let arg_idxs: Vec<NodeIndex> = arg_paths
+                        let mut arg_idxs: Vec<NodeIndex> = arg_paths
                             .into_iter()
                             .filter_map(|arg_path| {
                                 Self::argument_var_node_in_span_with_exact(
@@ -206,6 +214,9 @@ impl CodePropertyGraph {
                                 )
                             })
                             .collect();
+                        if arg_idxs.is_empty() {
+                            arg_idxs.extend(later.lookup(site, arg_span));
+                        }
                         for from in arg_idxs {
                             caller_output.flows.push(PendingArgumentFlow {
                                 edge: (

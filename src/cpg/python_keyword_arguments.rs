@@ -35,6 +35,7 @@ pub(super) fn collect(
     lookup: &VarIndex,
     exact: &ExactVarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
+    later: &super::later_reads::Candidates<'_>,
 ) -> PairClaims {
     let mut claims = PairClaims::default();
     let mut signatures = BTreeMap::new();
@@ -118,14 +119,13 @@ pub(super) fn collect(
                 continue;
             };
             for (position, value, formal) in signature.named_bindings(&actuals, receiver) {
-                if !sites_by_name.unique(cg, site, &target.name, value) {
-                    continue;
-                }
                 if let (Some(from), Some(to)) = (
-                    bare_use(site, caller, value, lookup, exact, graph),
+                    bare_use(site, caller, value, lookup, exact, graph, later),
                     formal_def(target_file, target, formal, lookup, graph),
                 ) {
-                    claims.claim(graph, from, to, site, position);
+                    if later.contains(from) || sites_by_name.unique(cg, site, &target.name, value) {
+                        claims.claim(graph, from, to, site, position);
+                    }
                 }
             }
         }
@@ -134,11 +134,13 @@ pub(super) fn collect(
 }
 
 pub(super) fn insert_edges(
-    claims: PairClaims,
+    bindings: BTreeMap<(usize, usize), super::build::python_constructor_arguments::Binding>,
+    remap: &BTreeMap<usize, usize>,
     graph: &mut DiGraph<CpgNode, CpgEdge>,
     stats: &mut DfgLabelStats,
 ) {
-    for (from, to) in claims.finish().into_keys() {
+    for (from, to) in bindings.into_keys() {
+        let from = remap.get(&from).copied().unwrap_or(from);
         stats.record_label(FlowConfidence::Exact);
         graph.add_edge(
             NodeIndex::new(from),
@@ -155,6 +157,7 @@ pub(super) fn bare_use(
     lookup: &VarIndex,
     exact: &ExactVarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
+    later: &super::later_reads::Candidates<'_>,
 ) -> Option<NodeIndex> {
     let owner = syntax::owner(Some(value));
     let (start, end) = syntax::span(value);
@@ -175,7 +178,8 @@ pub(super) fn bare_use(
         lookup,
         exact,
         graph,
-    )?;
+    )
+    .or_else(|| later.lookup(site, &value.byte_range()))?;
     matches!(graph[from], CpgNode::Variable { access: VarAccess::Use, start_byte, end_byte, .. }
         if (start_byte, end_byte) == (start, end))
     .then_some(from)

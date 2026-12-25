@@ -50,6 +50,29 @@ impl Bindings {
             .map(|(&(_, to), _)| NodeIndex::new(to))
     }
 
+    pub(super) fn source_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.edges
+            .keys()
+            .map(|&(from, _)| from)
+            .chain(self.unused.keys().copied())
+    }
+
+    pub(super) fn remap_sources(&mut self, indices: &BTreeMap<usize, usize>) {
+        if indices.is_empty() {
+            return;
+        }
+        self.edges = std::mem::take(&mut self.edges)
+            .into_iter()
+            .map(|((from, to), binding)| {
+                ((indices.get(&from).copied().unwrap_or(from), to), binding)
+            })
+            .collect();
+        self.unused = std::mem::take(&mut self.unused)
+            .into_iter()
+            .map(|(from, sites)| (indices.get(&from).copied().unwrap_or(from), sites))
+            .collect();
+    }
+
     pub(super) fn insert_edges(
         &self,
         graph: &mut DiGraph<CpgNode, CpgEdge>,
@@ -72,6 +95,7 @@ pub(super) fn collect(
     lookup: &VarIndex,
     exact: &ExactVarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
+    later: &crate::cpg::later_reads::Candidates<'_>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
     let mut pairs = pairs::PairClaims::default();
@@ -113,7 +137,11 @@ pub(super) fn collect(
             if formal == FormalTarget::Unmodeled {
                 continue;
             }
-            for from in operands::argument_nodes(site, caller, actual, lookup, exact, graph) {
+            let mut nodes = operands::argument_nodes(site, caller, actual, lookup, exact, graph);
+            if nodes.is_empty() {
+                nodes.extend(later.lookup(site, &actual.byte_range()));
+            }
+            for from in nodes {
                 record(from, formal, position);
             }
         }
@@ -136,7 +164,7 @@ pub(super) fn collect(
                 break;
             }
             if let Some(from) = crate::cpg::python_keyword_arguments::bare_use(
-                site, caller, actual, lookup, exact, graph,
+                site, caller, actual, lookup, exact, graph, later,
             ) {
                 record(
                     from,
@@ -240,14 +268,25 @@ impl CodePropertyGraph {
         if self.call_graph.python_constructors.target(site).is_none() {
             return false;
         }
-        let Some(from) = self.var_node_for_location(actual) else {
-            return false;
-        };
-        if !matches!(self.node(from), CpgNode::Variable { start_byte, end_byte, .. }
+        let matches_bytes = |node| {
+            matches!(self.node(node), CpgNode::Variable { start_byte, end_byte, .. }
             if (*start_byte, *end_byte) == (actual.start_byte, actual.end_byte))
-        {
-            return false;
-        }
+        };
+        let from = self
+            .var_node_for_location(actual)
+            .filter(|&node| matches_bytes(node))
+            .or_else(|| {
+                self.later_reads.iter().find_map(|(&index, read)| {
+                    let node = NodeIndex::new(index);
+                    (read.site.caller == site.caller
+                        && (read.site.start_byte, read.site.end_byte)
+                            == (site.start_byte, site.end_byte)
+                        && matches_bytes(node)
+                        && self.to_var_location(node).as_ref() == Some(actual))
+                    .then_some(node)
+                })
+            });
+        let Some(from) = from else { return false };
         self.constructor_arguments
             .edges
             .range((from.index(), 0)..=(from.index(), usize::MAX))

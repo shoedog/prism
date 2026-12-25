@@ -707,7 +707,7 @@ impl CodePropertyGraph {
             };
             let mut targets: Vec<_> = frontier
                 .iter()
-                .filter(|&&node| node != *root)
+                .filter(|&&node| node != *root && !self.is_later_argument_read(node))
                 .filter_map(|&node| {
                     let location = self.to_var_location(node)?;
                     if trace.added.go_return(*root, node).is_some() {

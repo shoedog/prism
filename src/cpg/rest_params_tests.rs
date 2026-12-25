@@ -64,6 +64,7 @@ fn run_site(
         &cpg.graph,
         &ParamCache::new(files),
         read_arguments,
+        &Default::default(),
     )
     .flows
 }

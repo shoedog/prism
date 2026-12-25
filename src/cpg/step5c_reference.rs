@@ -23,6 +23,7 @@ impl CodePropertyGraph {
     pub(super) fn assemble_step5c_return_flow_reference(
         cg: &CallGraph,
         var_index: &VarIndex,
+        hidden: &BTreeSet<NodeIndex>,
         func_index: &BTreeMap<(String, String, usize), NodeIndex>,
         graph: &mut DiGraph<CpgNode, CpgEdge>,
         location_index: &mut BTreeMap<(String, usize), Vec<NodeIndex>>,
@@ -242,6 +243,7 @@ impl CodePropertyGraph {
                                 step5c::tests::record_work(graph.node_count());
                                 let mut inputs: Vec<NodeIndex> = graph
                                 .node_indices()
+                                .filter(|idx| !hidden.contains(idx))
                                 .filter(|&idx| {
                                     matches!(
                                         &graph[idx],
@@ -285,6 +287,7 @@ impl CodePropertyGraph {
                 step5c::tests::record_work(graph.node_count());
                 let rhs_uses: Vec<NodeIndex> = graph
                     .node_indices()
+                    .filter(|idx| !hidden.contains(idx))
                     .filter(|&idx| {
                         matches!(
                             &graph[idx],

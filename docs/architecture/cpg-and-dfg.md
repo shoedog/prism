@@ -175,12 +175,19 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v251) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v252) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
-provenance, and direct call result bindings.
+provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
+
+Python and Go later bare arguments (#1232) can reuse the first graph read's incoming definitions
+when the reads share a callable and binding and no overlapping statement writes that name
+or storage reached through its fields, indices, or dereferences. Each added Use
+carries the physical call span and argument slot. Argument edges use the existing positional,
+keyword and constructor binders. Line indexes, assignment propagation, and return input assembly
+read the ordinary Use projection. The added Use remains available in the physical crossing witness.
 
 Python class calls with an Exact `python_constructor_call` link can feed fixed positional
 parameters of the selected initializer. The binder reserves parameter zero for the instance,

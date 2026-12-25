@@ -97,6 +97,9 @@ fn frontier_mode(
     let mut notes = BTreeSet::new();
     let mut items = Vec::new();
     for node in trace.frontier() {
+        if session.index.cpg.is_later_argument_read(node) {
+            continue;
+        }
         let graph_node = node_to_graph_node(&session.index.cpg, node);
         let Some((source, depth, go_return)) = nearest_source(trace, sources, node) else {
             continue;
