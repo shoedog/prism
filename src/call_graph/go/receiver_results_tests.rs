@@ -99,3 +99,13 @@ fn receiver_results_review() {
     results_table("go_receiver_results_r1", "RED", 9);
     results_table("go_receiver_results_r1", "STAY", 1);
 }
+
+#[test]
+fn receiver_results_cgo_red() {
+    results_table("go_receiver_results_r2", "RED", 4);
+}
+
+#[test]
+fn receiver_results_cgo_stay() {
+    results_table("go_receiver_results_r2", "STAY", 3);
+}

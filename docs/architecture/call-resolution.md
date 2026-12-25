@@ -321,7 +321,9 @@ For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism read
 name's position in the declaration. The call must be the sole right-hand expression, and the result
 and name counts must agree. Blanks occupy positions, and grouped result names each occupy one slot.
 The signature's file supplies the imports for the type. A dot-imported function needs one readable
-provider. Positional recovery excludes method results, assignments with `=`, package variables, generic
+provider, which a same-named declaration in the caller's package can hide even when that declaration
+is outside the caller's build. Prism does not look up a bare type in a signature through a dot import.
+Positional recovery excludes method results, assignments with `=`, package variables, generic
 functions, and unnamed or generic types. An unread list gives no positional type. Visible declarations
 must agree at the selected position, and the callee declarations and the selected type declaration must
 each cover every build of the caller. A one-name declaration keeps any type the original lookup or
@@ -332,7 +334,9 @@ Coverage checks declaration files. A signature name or callee that binds differe
 beyond those checks can still give a partial answer. Multiple dot-import providers or an unread dot
 import, equivalent types spelled through different aliases across builds, parentheses around the
 call, callee or result type, and comments inside a selector or before a call can still leave targets
-undiscovered, as on main.
+undiscovered, as on main. Go-ignored files such as `_x.go` and `.x.go` can still affect result
+lookup. Coverage can miss implications that depend on Go release tags (`go1.N`) or on architecture
+feature levels such as `GOAMD64` and its equivalents on other architectures.
 
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
@@ -344,10 +348,10 @@ When the build join exceeds its tag budget, a type with at most one visible decl
 required method uses the previous caller-visible rule. A type with multiple declarations for a
 required method stays out.
 Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
-share a slot. The build model uses file names and explicit build lines, treats optional tags as free
-within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
-embeddings and interfaces, and implicit cgo constraints remain outside this rule. Test-file
-implementers are visible only to tests of their package.
+share a slot. The build model uses file names, explicit build lines and the implicit `cgo`
+constraint from `import "C"`. It treats optional tags as free within the tag budget and pairs
+every known OS and architecture. Platform-varying aliases, embeddings and interfaces remain
+outside this rule. Test-file implementers are visible only to tests of their package.
 
 Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
 methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
