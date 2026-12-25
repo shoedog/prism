@@ -111,6 +111,9 @@ mod go_literal_fold3_tests;
 mod go_literal_gate_tests;
 #[cfg(test)]
 mod go_nodef_defs_tests;
+mod js_order;
+#[cfg(test)]
+mod js_order_tests;
 mod js_prune;
 #[cfg(test)]
 mod js_prune_tests;
@@ -127,6 +130,16 @@ mod lexical_prune_tests;
 #[cfg(test)]
 mod loop_refusal_cap_tests;
 mod order_prune;
+
+// Tree-sitter and the runtime can place a statement in different suites when
+// they disagree on where a physical line ends.
+fn line_without_bare_cr(line: &[u8]) -> Option<&[u8]> {
+    let line = line
+        .strip_suffix(b"\r\n")
+        .or_else(|| line.strip_suffix(b"\n"))
+        .unwrap_or(line);
+    (!line.contains(&b'\r')).then_some(line)
+}
 #[cfg(test)]
 mod order_prune_tests;
 mod owner_labels;

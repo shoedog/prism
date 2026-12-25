@@ -218,7 +218,8 @@ fn prune_subset_and_labels_across_fixture_tree() {
             let language = Language::from_path(&file).unwrap();
             let parsed = ParsedFile::parse(&file, &source, language).unwrap();
             let before = Producer::file_refs_frozen(&file, &parsed);
-            let policy_on = without_recall(Producer::file_refs(&file, &parsed));
+            let refs = || super::js_order::without_rule(|| Producer::file_refs(&file, &parsed));
+            let policy_on = without_recall(refs());
             let twin_lane = matches!(
                 language,
                 Language::Java
@@ -234,9 +235,7 @@ fn prune_subset_and_labels_across_fixture_tree() {
             // Rule R (#1090) with the production alias policy on: every surviving edge keeps its
             // label and its supplemental exact label (presence and value).
             if language.is_js_family() {
-                let base_on = without_recall(super::js_roles::without_rule(|| {
-                    Producer::file_refs(&file, &parsed)
-                }));
+                let base_on = without_recall(super::js_roles::without_rule(refs));
                 assert_rule_r_labels(&file, &policy_on, &base_on, "policy on");
             }
             // Alias-twin lane (Java slice 1; Go, Rust, Python slice 2a; C, C++ slice 2b; JS, TS, TSX slice 4c): the policy removes twins at
@@ -244,9 +243,7 @@ fn prune_subset_and_labels_across_fixture_tree() {
             // policy off; the policy-on result must stay removal-only (edges and uses).
             let after = if twin_lane && language != Language::Java {
                 without_recall(super::alias_occurrence::without_policy(|| {
-                    super::js_roles::without_rule(|| {
-                        super::python_order::without_rule(|| Producer::file_refs(&file, &parsed))
-                    })
+                    super::js_roles::without_rule(|| super::python_order::without_rule(refs))
                 }))
             } else {
                 policy_on
@@ -255,9 +252,7 @@ fn prune_subset_and_labels_across_fixture_tree() {
             // U and D with R off; R itself must be removal-only with the base's Uses, Defs, labels
             // and statistics.
             if language.is_js_family() {
-                let with_r = without_recall(super::alias_occurrence::without_policy(|| {
-                    Producer::file_refs(&file, &parsed)
-                }));
+                let with_r = without_recall(super::alias_occurrence::without_policy(refs));
                 assert!(
                     with_r.edges.iter().all(|e| after.edges.contains(e)),
                     "rule R added an edge in {file}"
@@ -284,7 +279,7 @@ fn prune_subset_and_labels_across_fixture_tree() {
                 && language != Language::Java
                 && !matches!(language, Language::C | Language::Cpp)
             {
-                let on = without_recall(Producer::file_refs(&file, &parsed));
+                let on = without_recall(refs());
                 for edge in &on.edges {
                     assert!(
                         after.edges.contains(edge),

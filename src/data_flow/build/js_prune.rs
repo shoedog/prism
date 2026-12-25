@@ -43,9 +43,13 @@ pub(super) const EXTRA_BOUNDARIES: [&str; 2] = ["public_field_definition", "fiel
 /// * a `with` statement in the owner, or the owner inside a `with` body (`inside_with_body`);
 /// * an escaped identifier spelling anywhere in the owner (S1b-1 census `precondition`).
 pub(super) fn owner_enabled(parsed: &ParsedFile, owner: Node<'_>) -> bool {
-    if owner.has_error() || parsed.language.function_name(&owner).is_none() {
-        return false;
-    }
+    !owner.has_error()
+        && parsed.language.function_name(&owner).is_some()
+        && !owner_has_dynamic_scope(parsed, owner)
+}
+
+/// Scope hazards shared by the JS lexical rules, including synthetic owners for O.
+pub(super) fn owner_has_dynamic_scope(parsed: &ParsedFile, owner: Node<'_>) -> bool {
     let tables = crate::js_write_census::tables::Tables::shared();
     if parsed.js_ts_direct_eval_anywhere(&owner)
         || parsed.js_ts_mapped_arguments_possible(&owner)
@@ -54,17 +58,17 @@ pub(super) fn owner_enabled(parsed: &ParsedFile, owner: Node<'_>) -> bool {
         || crate::js_write_census::walk::precondition(tables, owner, parsed.source.as_bytes())
             .is_some()
     {
-        return false;
+        return true;
     }
     let mut stack = vec![owner];
     while let Some(node) = stack.pop() {
         if node.kind() == "with_statement" {
-            return false;
+            return true;
         }
         let mut cursor = node.walk();
         stack.extend(node.named_children(&mut cursor));
     }
-    true
+    false
 }
 
 /// Single-entry region: a block, or one `switch` case (fallthrough enters at its top).
@@ -243,7 +247,7 @@ fn owner_formals(owner: Node<'_>, node: Node<'_>) -> bool {
 }
 
 /// Conservative: any position that can bind or write the identifier counts.
-fn is_binding_or_write(ident: Node<'_>) -> bool {
+pub(super) fn is_binding_or_write(ident: Node<'_>) -> bool {
     let mut node = ident;
     while let Some(parent) = node.parent() {
         match parent.kind() {
