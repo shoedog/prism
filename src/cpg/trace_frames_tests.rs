@@ -5,19 +5,21 @@
 use std::collections::BTreeSet;
 
 use petgraph::graph::NodeIndex;
+use petgraph::visit::EdgeRef;
 
 use super::object_literal_arg_tests::parse_files;
 use super::trace::MAX_TAINT_DESCENT_DEPTH;
 use super::trace_cuts::CrossingSite;
 use super::trace_descent_tests::occurrence;
+use super::trace_feeds::NeighborHop;
 use super::trace_frames::{
     chain_of, frame_for_descent, project, Frame, FramedState, Projection, Stacks, Visit,
 };
 use super::trace_proofs::{with_walk_proofs, Rule, WalkProofs};
 use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
-    CodePropertyGraph, CpgNode, FlowConfidence, FlowDoubt, ReturnFlowMode, SameLineOrderView,
-    Trace, VarAccess,
+    CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowDoubt, ReturnFlowMode,
+    SameLineOrderView, Trace, VarAccess,
 };
 use crate::ast::ParsedFile;
 use crate::call_graph::FunctionId;
@@ -88,8 +90,7 @@ pub(super) fn check_returns_enter_their_site(
     for (cur, rel) in chain_of(trace, root, node) {
         match rel {
             CD => {
-                let label = cpg
-                    .taint_neighbors(prev, ReturnFlowMode::On)
+                let label = witness_neighbors(cpg, trace, root, node, prev)
                     .into_iter()
                     .find(|&(next, r, _, shortcut)| next == cur && !shortcut && r != RF)
                     .and_then(|(_, _, label, _)| label);
@@ -133,8 +134,8 @@ pub(super) fn check_returns_enter_their_site(
 
 /// Checks the witness chain of `node` under `root` hop by hop against the walk's own neighbour
 /// function (an edge the walk invented cannot pass), strictly: acyclic (`chain_of` panics
-/// otherwise), every hop a `taint_neighbors` edge of its admitted relation or a cross-line hop of
-/// a wrapped assignment (`value_feed.rs`), at most
+/// otherwise), every hop an ordinary, wrapped-assignment or certified constructor edge of its
+/// admitted relation, at most
 /// `MAX_TAINT_DESCENT_DEPTH` crossings over the whole chain, and EVERY hop before the first
 /// crossing (the hops the walk took at depth 0) satisfies the depth-0 `cfg_valid` gate for the
 /// root's seed line scope. A chain that runs through a depth-0 prefix and a hop that gate prunes
@@ -149,8 +150,7 @@ pub(super) fn check_chain(
     let chain = chain_of(trace, root, node);
     let (mut prev, mut crossings) = (root, 0);
     for &(cur, rel) in &chain {
-        let admitted = cpg
-            .taint_neighbors(prev, ReturnFlowMode::On)
+        let admitted = witness_neighbors(cpg, trace, root, node, prev)
             .into_iter()
             .any(|(next, r, _, shortcut)| {
                 next == cur && !shortcut && (r == rel || (rel == CD && r != RF))
@@ -204,6 +204,25 @@ pub(super) fn check_chain(
         }
     }
     Ok(())
+}
+
+fn witness_neighbors(
+    cpg: &CodePropertyGraph,
+    trace: &Trace,
+    root: NodeIndex,
+    node: NodeIndex,
+    from: NodeIndex,
+) -> Vec<NeighborHop> {
+    let mut neighbors = cpg.taint_neighbors(from, ReturnFlowMode::On);
+    if trace.added.constructor(root, node) {
+        neighbors.extend(cpg.graph.edges(from).filter_map(|edge| {
+            let to = edge.target();
+            (matches!(edge.weight(), CpgEdge::DataFlow(FlowConfidence::Exact))
+                && cpg.constructor_argument(from, to).is_some())
+            .then_some((to, DF, Some(FlowConfidence::Exact), false))
+        }));
+    }
+    neighbors
 }
 
 // ---- the stack interner ----------------------------------------------------------------------

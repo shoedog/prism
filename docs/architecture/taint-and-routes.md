@@ -48,11 +48,21 @@
 ## Taint Context Rounds, Callable Entry Scope, Try Exits & Flat Sink Classification (`crates/prism-review/src/algorithms/taint*`)
 
 Exact Python constructor bindings enter the initializer through the class call's own frame.
+The taint walks publish their ordinary and wrapped-assignment routes first. Constructor
+continuation gives newly reached nodes their own witnesses and keeps the existing parents
+and refusals. Review evaluates constructor-only paths after the existing finding stages,
+including paths from framework request sources.
 Argument edges are inserted after return-flow construction. The ordinary caller-local assignment
 and wrapped value feed continue to carry the operand into the constructed result. The initializer
 has no semantic return edge to that result, including for `return None`. Field stores and
 sanitization inside the initializer stay in its body. A loaded constructor link resolves import
-expansion. A reached occurrence without a binding edge retains its review boundary note.
+expansion. A reached occurrence without a modeled binding retains its review boundary note.
+A modeled positional slot whose formal has no reads in the DFG needs no argument edge or note.
+
+As with ordinary calls, the model can admit arguments of a call Python rejects with `TypeError`
+or `SyntaxError`, and `C(t.value)` and `C(t[0])` also take the bare `t`. The node-keyed walk selected
+by `PRISM_TAINT_WALK_PROOFS_REAL=off` can return through another call, and an initializer loaded
+from the start produces no unbound-argument note.
 
 - `algorithms/taint/` — `boundary/` collects tainted call sites and renders diagnostics.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds

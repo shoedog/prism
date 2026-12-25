@@ -84,11 +84,17 @@ fn constructor_descent_spends_the_ordinary_depth_budget_and_respects_recursion()
     assert!(trace
         .boundary
         .iter()
+        .chain(&trace.added.boundary)
         .any(|edge| edge.reason == super::super::LossReason::DepthCap));
-    assert!(trace
-        .boundary
-        .iter()
-        .any(|edge| edge.reason == super::super::LossReason::SelfParam));
+    assert!(trace.frontier_by_root[&root].iter().all(|&node| {
+        trace
+            .witness_hops(root, node)
+            .iter()
+            .all(|&(from, to, relation)| {
+                relation != super::super::Relation::CallDescent
+                    || cpg.node_owner(from) != cpg.node_owner(to)
+            })
+    }));
 }
 
 #[test]
@@ -141,16 +147,21 @@ fn constructor_arguments_recompute_after_signature_and_caller_edits() {
         })
     };
     for (path, source, expected_formal) in [
-        (None, "", "p"),
+        (None, "", Some("p")),
         (
             Some("model.py"),
             "class C:\n    def __init__(receiver, renamed, q='q'):\n        print(renamed, q)\n",
-            "renamed",
+            Some("renamed"),
         ),
         (
             Some("app.py"),
             "from model import C as D\ndef run(t):\n    return D('literal', t)\n",
-            "q",
+            Some("q"),
+        ),
+        (
+            Some("model.py"),
+            "class C:\n    def __init__(receiver, renamed, q='q'):\n        pass\n",
+            None,
         ),
     ] {
         if let Some(path) = path {
@@ -160,17 +171,20 @@ fn constructor_arguments_recompute_after_signature_and_caller_edits() {
         let cold = NavigationIndex::build(&repo);
         let expected = snapshot(&cold);
         let expected_reach = reached(&repo, &cold);
-        assert!(expected_reach
-            .iter()
-            .any(|(file, _, _, path, kind)| file == "model.py"
-                && path.base == expected_formal
-                && *kind == VarAccessKind::Use));
+        assert_eq!(
+            expected_reach
+                .iter()
+                .any(|(file, _, _, path, kind)| file == "model.py"
+                    && Some(path.base.as_str()) == expected_formal
+                    && *kind == VarAccessKind::Use),
+            expected_formal.is_some()
+        );
         assert_eq!(
             expected
                 .iter()
                 .map(|(_, formal, _)| formal.as_str())
                 .collect::<Vec<_>>(),
-            [expected_formal]
+            expected_formal.into_iter().collect::<Vec<_>>()
         );
         let cached = NavigationIndex::build_cached_under(&repo, cache.path());
         assert_eq!(snapshot(&cached), expected);
@@ -179,6 +193,25 @@ fn constructor_arguments_recompute_after_signature_and_caller_edits() {
         assert_eq!(warm.cpg_loaded_from_cache(), Some(true));
         assert_eq!(snapshot(&warm), expected);
         assert_eq!(reached(&repo, &warm), expected_reach);
+        let check_binding = |index: &NavigationIndex| {
+            let cpg = index.cpg();
+            let call = cpg
+                .call_graph
+                .calls
+                .values()
+                .flatten()
+                .find(|site| cpg.call_graph.python_constructors.target(site).is_some())
+                .unwrap();
+            let value = cpg
+                .nodes_at("app.py", 3)
+                .into_iter()
+                .filter_map(|node| cpg.to_var_location(node))
+                .find(|loc| loc.path.base == "t" && loc.kind == VarAccessKind::Use)
+                .unwrap();
+            assert!(cpg.python_constructor_argument_bound(call, &value));
+        };
+        check_binding(&cold);
+        check_binding(&warm);
         if let Some(path) = path {
             let incremental = NavigationIndex::build_incremental_from_previous(
                 &previous,
@@ -187,6 +220,7 @@ fn constructor_arguments_recompute_after_signature_and_caller_edits() {
             );
             assert_eq!(snapshot(&incremental), expected);
             assert_eq!(reached(&repo, &incremental), expected_reach);
+            check_binding(&incremental);
             let canonical_edges = |index: &NavigationIndex| {
                 let mut edges = index.cpg().edge_dump();
                 edges.sort_unstable();

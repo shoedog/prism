@@ -53,6 +53,8 @@ use super::{
 };
 use crate::call_graph::FunctionId;
 
+#[path = "trace_frames/constructor_resume.rs"]
+mod constructor_resume;
 #[cfg(test)]
 #[path = "trace_frames_rule2_tests.rs"]
 pub(super) mod trace_frames_rule2_tests;
@@ -412,6 +414,16 @@ impl FramedRun {
         to: &FramedState,
         entry: Option<(usize, Relation)>,
     ) {
+        let visit = self.append_visit(cpg, to, entry);
+        self.best.insert(to.key(), visit);
+    }
+
+    fn append_visit(
+        &mut self,
+        cpg: &CodePropertyGraph,
+        to: &FramedState,
+        entry: Option<(usize, Relation)>,
+    ) -> usize {
         let node = cpg.node(to.node);
         let (start, end) = byte_span(node);
         self.visits.push(Visit {
@@ -422,7 +434,7 @@ impl FramedRun {
             path_len: entry.map_or(0, |(pred, _)| self.visits[pred].path_len + 1),
             place: (node.file().to_owned(), start, end),
         });
-        self.best.insert(to.key(), self.visits.len() - 1);
+        self.visits.len() - 1
     }
 }
 
@@ -563,7 +575,7 @@ impl WalkState for FramedState {
             run.vetoes.go_entries = std::mem::take(&mut vetoes.go_entries);
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
-            vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
+            vetoes.framed = cpg.has_additive_feeds().then(|| Box::new(run));
             return true;
         }
         let frontier = trace.frontier_by_root.entry(root).or_default();
@@ -579,7 +591,7 @@ impl WalkState for FramedState {
         }
         run.publish_buffers(cpg, trace, root, ledger, &reached);
         // The second stage goes on from the states of this walk (`trace_feeds`).
-        vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
+        vetoes.framed = cpg.has_additive_feeds().then(|| Box::new(run));
         false
     }
 }

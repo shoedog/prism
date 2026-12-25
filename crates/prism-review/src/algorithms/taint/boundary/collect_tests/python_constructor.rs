@@ -2,15 +2,16 @@ use super::*;
 
 #[test]
 fn constructor_import_resolution_and_argument_boundary_are_independent() {
-    for (call, has_boundary) in [
-        ("Alias(t)", false),
-        ("Alias(p=t)", true),
-        ("Alias(t, q=u)", true),
+    for (call, body, has_boundary) in [
+        ("Alias(t)", "print(p, q)", false),
+        ("Alias(p=t)", "print(p, q)", true),
+        ("Alias(t, q=u)", "print(p, q)", true),
+        ("Alias(t)", "pass", false),
     ] {
         let app = format!("from model import C as Alias\ndef run(t, u):\n    {call}\n");
-        let model = "class C:\n    def __init__(receiver, p, q=None):\n        print(p, q)\n";
+        let model = format!("class C:\n    def __init__(receiver, p, q=None):\n        {body}\n");
         let fixture = Fixture::new(
-            &[("app.py", &app), ("model.py", model)],
+            &[("app.py", &app), ("model.py", &model)],
             &["app.py", "model.py"],
             &[("app.py", 3)],
         );
@@ -31,7 +32,7 @@ fn constructor_import_resolution_and_argument_boundary_are_independent() {
             "{call}: the initializer is loaded"
         );
         let baseline = Fixture::new(
-            &[("app.py", &app), ("model.py", model)],
+            &[("app.py", &app), ("model.py", &model)],
             &["app.py"],
             &[("app.py", 3)],
         );

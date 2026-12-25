@@ -1,5 +1,9 @@
 //! Fixed positional bindings for the separately certified constructor sites.
 
+#[path = "python_constructor_arguments/operands.rs"]
+mod operands;
+#[path = "python_constructor_arguments/pairs.rs"]
+mod pairs;
 #[path = "python_constructor_arguments/signature.rs"]
 mod signature;
 
@@ -8,10 +12,12 @@ use crate::cpg::trace_cuts::CrossingSite;
 use crate::cpg::trace_frames::Frame;
 use crate::cpg::walk_proofs::SiteCert;
 use crate::data_flow::VarLocation;
-use tree_sitter::Node;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Bindings(BTreeMap<(usize, usize), Binding>);
+pub(crate) struct Bindings {
+    edges: BTreeMap<(usize, usize), Binding>,
+    unused: BTreeMap<usize, Vec<CallSite>>,
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::cpg) struct Binding {
@@ -34,12 +40,22 @@ impl Binding {
 }
 
 impl Bindings {
+    pub(in crate::cpg) fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    pub(in crate::cpg) fn targets(&self, from: NodeIndex) -> impl Iterator<Item = NodeIndex> + '_ {
+        self.edges
+            .range((from.index(), 0)..=(from.index(), usize::MAX))
+            .map(|(&(_, to), _)| NodeIndex::new(to))
+    }
+
     pub(super) fn insert_edges(
         &self,
         graph: &mut DiGraph<CpgNode, CpgEdge>,
         stats: &mut DfgLabelStats,
     ) {
-        for &(from, to) in self.0.keys() {
+        for &(from, to) in self.edges.keys() {
             stats.record_label(FlowConfidence::Exact);
             graph.add_edge(
                 NodeIndex::new(from),
@@ -58,6 +74,7 @@ pub(super) fn collect(
     graph: &DiGraph<CpgNode, CpgEdge>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
+    let mut pairs = pairs::PairClaims::default();
     let mut signatures = BTreeMap::new();
     for (target, site) in cg.python_constructors.incoming() {
         let (Some(caller), Some(callee)) = (files.get(&site.caller.file), files.get(&target.file))
@@ -79,38 +96,35 @@ pub(super) fn collect(
         if !signature.accepts(&actuals) {
             continue;
         }
-        for (position, (actual, formal)) in actuals.prefix.iter().zip(formals).enumerate() {
-            let Some(to) = *formal else { continue };
-            let Some(value) = value_occurrence(*actual) else {
+        for (position, (&actual, &formal)) in actuals.prefix.iter().zip(formals.iter()).enumerate()
+        {
+            if formal == FormalTarget::Unmodeled {
                 continue;
-            };
-            let span = value.byte_range();
-            let text = caller.node_text(&value);
-            for from in CodePropertyGraph::argument_nodes(
-                &site.caller,
-                caller,
-                text,
-                &span,
-                lookup,
-                exact,
-                graph,
-            ) {
-                if matches!(&graph[from], CpgNode::Variable {
-                    access: VarAccess::Use, start_byte, end_byte, ..
-                } if start_byte < end_byte)
-                {
-                    bindings
-                        .0
-                        .entry((from.index(), to.index()))
-                        .or_insert_with(|| Binding {
-                            site: site.clone(),
-                            position,
-                        });
+            }
+            for from in operands::argument_nodes(site, caller, actual, lookup, exact, graph) {
+                match formal {
+                    FormalTarget::Def(to) => pairs.claim(graph, from, to, site, position),
+                    FormalTarget::Unused => {
+                        bindings
+                            .unused
+                            .entry(from.index())
+                            .or_default()
+                            .push(site.clone());
+                    }
+                    FormalTarget::Unmodeled => {}
                 }
             }
         }
     }
+    bindings.edges = pairs.finish();
     bindings
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormalTarget {
+    Def(NodeIndex),
+    Unused,
+    Unmodeled,
 }
 
 fn initializer<'tree>(
@@ -118,7 +132,7 @@ fn initializer<'tree>(
     target: &FunctionId,
     lookup: &VarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
-) -> Option<(signature::Signature<'tree>, Vec<Option<NodeIndex>>)> {
+) -> Option<(signature::Signature<'tree>, Vec<FormalTarget>)> {
     let function = callee_params::locate_function(parsed, target)?;
     let signature = signature::Signature::read(parsed, function)?;
     let formals = signature
@@ -126,7 +140,8 @@ fn initializer<'tree>(
         .iter()
         .skip(1)
         .map(|formal| {
-            let path = AccessPath::simple(parsed.node_text(&formal.name));
+            let name = parsed.node_text(&formal.name);
+            let path = AccessPath::simple(name);
             let def = lookup.get_ref(
                 graph,
                 VarKeyRef {
@@ -137,34 +152,21 @@ fn initializer<'tree>(
                     path: &path,
                     access: VarAccess::Def,
                 },
-            )?;
+            );
             // The line key can also name a body-local definition. Require the formal's bytes.
-            matches!(&graph[def], CpgNode::Variable { start_byte, end_byte, .. }
-            if (*start_byte, *end_byte) == (formal.name.start_byte(), formal.name.end_byte()))
-            .then_some(def)
+            if let Some(def) = def.filter(|&def| {
+                matches!(&graph[def], CpgNode::Variable { start_byte, end_byte, .. }
+                    if (*start_byte, *end_byte) == (formal.name.start_byte(), formal.name.end_byte()))
+            }) {
+                FormalTarget::Def(def)
+            } else if parsed.classify_parameter_use(&function, name) == crate::ast::ParameterUse::Unused {
+                FormalTarget::Unused
+            } else {
+                FormalTarget::Unmodeled
+            }
         })
         .collect();
     Some((signature, formals))
-}
-
-fn value_occurrence(mut node: Node<'_>) -> Option<Node<'_>> {
-    while node.kind() == "parenthesized_expression" {
-        let mut cursor = node.walk();
-        node = node
-            .named_children(&mut cursor)
-            .find(|child| !child.is_extra())?;
-    }
-    // A projected access path is a value operand. A nested call or an operator's
-    // inputs do not by themselves prove what the enclosing expression supplies.
-    let mut base = node;
-    while matches!(base.kind(), "attribute" | "subscript") {
-        base = base.child_by_field_name(if base.kind() == "attribute" {
-            "object"
-        } else {
-            "value"
-        })?;
-    }
-    (base.kind() == "identifier").then_some(node)
 }
 
 impl CodePropertyGraph {
@@ -174,11 +176,11 @@ impl CodePropertyGraph {
         to: NodeIndex,
     ) -> Option<&Binding> {
         self.constructor_arguments
-            .0
+            .edges
             .get(&(from.index(), to.index()))
     }
 
-    /// Whether this physical class call has a binding edge for this source occurrence.
+    /// Whether this physical class call binds the occurrence, including an unused formal.
     pub fn python_constructor_argument_bound(&self, site: &CallSite, actual: &VarLocation) -> bool {
         if self.call_graph.python_constructors.target(site).is_none() {
             return false;
@@ -192,10 +194,14 @@ impl CodePropertyGraph {
             return false;
         }
         self.constructor_arguments
-            .0
-            .range((from.index(), 0)..)
-            .take_while(|((source, _), _)| *source == from.index())
+            .edges
+            .range((from.index(), 0)..=(from.index(), usize::MAX))
             .any(|(_, binding)| binding.site == *site)
+            || self
+                .constructor_arguments
+                .unused
+                .get(&from.index())
+                .is_some_and(|sites| sites.contains(site))
     }
 
     pub(in crate::cpg) fn constructor_frame(&self, binding: &Binding) -> Option<Frame> {

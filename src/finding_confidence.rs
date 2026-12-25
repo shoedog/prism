@@ -280,9 +280,11 @@ pub struct EvidencePath {
     pub hops: Vec<EvidenceHop>,
     pub go_return_notes: Vec<String>,
     pub crossed_unlabeled: bool,
-    /// The target was added by a wrapped assignment or a Go interface return.
+    /// The target was added by an additive walk.
     /// Says how it was reached, never how good the evidence is.
     pub added: bool,
+    /// The target was first reached during Python constructor continuation.
+    pub constructor: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -317,6 +319,7 @@ impl EvidencePath {
             hops,
             crossed_unlabeled: false,
             added: false,
+            constructor: false,
             go_return_notes: Vec::new(),
         }
     }
@@ -330,6 +333,7 @@ impl EvidencePath {
             hops: Vec::new(),
             crossed_unlabeled,
             added: false,
+            constructor: false,
             go_return_notes: Vec::new(),
         }
     }
@@ -338,6 +342,7 @@ impl EvidencePath {
     pub fn from_trace(trace: &Trace, root: NodeIndex, sink: NodeIndex) -> Self {
         let mut evidence = Self {
             added: trace.added.contains(root, sink),
+            constructor: trace.added.constructor(root, sink),
             ..Self::default()
         };
         let mut current = sink;

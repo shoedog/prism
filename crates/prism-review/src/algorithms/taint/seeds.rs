@@ -16,7 +16,7 @@ use crate::algorithms::taint::python::sources::{
     detect_python_framework_sources, python_is_inner_decorated_function,
 };
 use crate::algorithms::taint::source_scope::admission::RunScope;
-use crate::algorithms::taint::stages::AddedHops;
+use crate::algorithms::taint::stages::{take_constructors, TargetSeedHops};
 use crate::algorithms::taint::{TaintSeed, TargetSeedSynthesisContext};
 use prism::access_path::AccessPath;
 use prism::ast::tree_helpers::is_js_ts_language;
@@ -48,7 +48,7 @@ pub(super) fn synthesize_target_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
     paths: &mut Vec<FlowPath>,
-    added: &mut AddedHops,
+    added: &mut TargetSeedHops,
     scope: RunScope<'_>,
 ) {
     synthesize_with(seeds, ctx, paths, added, scope, None);
@@ -59,10 +59,21 @@ pub(super) fn synthesize_exit_seed_paths(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
     paths: &mut [Vec<FlowPath>],
+    constructors: &mut Vec<FlowPath>,
     scope: RunScope<'_>,
 ) {
     for (walk, paths) in ExitWalk::EACH.into_iter().zip(paths) {
-        synthesize_with(seeds, ctx, paths, &mut AddedHops::new(), scope, Some(walk));
+        let start = paths.len();
+        let mut added = TargetSeedHops::default();
+        synthesize_with(seeds, ctx, paths, &mut added, scope, Some(walk));
+        if !added.constructors.is_empty() {
+            constructors.extend(take_constructors(&mut paths[start..], |edge| {
+                added
+                    .constructors
+                    .contains(&(edge.from.clone(), edge.to.clone()))
+            }));
+            paths.retain(|path| !path.edges.is_empty());
+        }
     }
 }
 
@@ -70,7 +81,7 @@ fn synthesize_with(
     seeds: &[TaintSeed],
     ctx: &CpgContext,
     paths: &mut Vec<FlowPath>,
-    added: &mut AddedHops,
+    added: &mut TargetSeedHops,
     scope: RunScope<'_>,
     walk: Option<ExitWalk>,
 ) {
@@ -135,9 +146,9 @@ fn synthesize_with(
         };
         // A crossing ceiling refuses the context-entering edges of this plain DFG walk exactly as
         // it does for the ordinary route; the same-file synthesis below never consults it.
-        let [reachable_dfg, across_lines] = ctx
+        let [reachable_dfg, across_lines, via_constructor] = ctx
             .cpg
-            .dfg_forward_reachable_in_stages(&from, scope.crossing());
+            .dfg_forward_reachable_by_stage(&from, scope.crossing());
         let admitted = |target_loc: &VarLocation| {
             if !js_ts_seed_scope_contains(seed, target_loc.line) {
                 return false;
@@ -183,10 +194,15 @@ fn synthesize_with(
         };
         synthesize_js_ts_assignment_alias_edges(&synth_ctx, &mut edges);
         synthesize_direct_target_reference_edges(&synth_ctx, &mut edges);
-        for edge in admit(across_lines) {
-            if !edges.contains(&edge) {
-                added.insert((edge.from.clone(), edge.to.clone()));
-                edges.push(edge);
+        for (targets, added) in [
+            (across_lines, &mut added.wrapped),
+            (via_constructor, &mut added.constructors),
+        ] {
+            for edge in admit(targets) {
+                if !edges.contains(&edge) {
+                    added.insert((edge.from.clone(), edge.to.clone()));
+                    edges.push(edge);
+                }
             }
         }
         if !edges.is_empty() {

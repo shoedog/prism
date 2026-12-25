@@ -147,6 +147,16 @@ impl<'tree> Signature<'tree> {
             return false;
         }
         let (only, either) = self.fixed.split_at(self.positional_only);
+        let private = |name: &str| name.starts_with("__") && !name.ends_with("__");
+        if !actuals.keywords.is_empty()
+            && (actuals.keywords.iter().any(|name| private(name))
+                || either
+                    .iter()
+                    .chain(&self.keyword_only)
+                    .any(|formal| private(&formal.keyword)))
+        {
+            return false;
+        }
         let assigned = positional.saturating_sub(only.len()).min(either.len());
         let (assigned_by_position, remaining) = either.split_at(assigned);
         let available_keywords = remaining.iter().chain(&self.keyword_only);

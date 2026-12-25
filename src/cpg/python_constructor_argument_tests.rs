@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "python_constructor_argument_tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "python_constructor_argument_tests/review_fold.rs"]
+mod review_fold;
 
 #[derive(serde::Deserialize)]
 struct Row {

@@ -81,8 +81,8 @@ pub(super) struct CaptureSources<'a> {
     pub(super) ipc: &'a BTreeSet<(String, usize)>,
     pub(super) framework: &'a [TaintSeed],
     pub(super) scope: RunScope<'a>,
-    /// Receives the target-seed hops that only a wrapped assignment gives (`stages`).
-    pub(super) added: &'a mut super::stages::AddedHops,
+    /// Receives the target-seed hops added by wrapped assignments or constructors.
+    pub(super) added: &'a mut super::stages::TargetSeedHops,
 }
 
 pub(super) fn capture(
@@ -142,8 +142,14 @@ pub(super) fn capture(
     }
     // Every frontier, including a single synthetic seed's subset, sees the
     // complete collision population. A subset cannot revive an overwritten label.
-    // A hop that only a wrapped assignment gives a seed is new: it unlabels no other.
-    let added_hop = |edge: &FlowEdge| added_hops.contains(&(edge.from.clone(), edge.to.clone()));
+    // A hop only an additive stage gives a seed unlabels no other hop.
+    let seed_stage = |edge: &FlowEdge| {
+        let key = (edge.from.clone(), edge.to.clone());
+        (
+            added_hops.wrapped.contains(&key),
+            added_hops.constructors.contains(&key),
+        )
+    };
     let (walked, synthetic) = paths.split_at(original_len);
     let synthetic_edges = synthetic.iter().flat_map(|path| &path.edges);
     // Import admission must see the same roots and crossings as the ordinary run.
@@ -154,8 +160,20 @@ pub(super) fn capture(
                 .is_none_or(|path| path.go_return_notes.is_empty())
         })
     };
-    let population = walked.iter().filter(ordinary).flat_map(|path| &path.edges);
-    let ambiguous = ambiguous_pairs(population.chain(synthetic_edges.filter(|e| !added_hop(e))));
+    let has_constructors = evidence.values().any(|path| path.constructor);
+    let population = walked
+        .iter()
+        .filter(ordinary)
+        .flat_map(|path| &path.edges)
+        .filter(|edge| {
+            !has_constructors
+                || !evidence
+                    .get(&(edge.from.clone(), edge.to.clone()))
+                    .is_some_and(|path| path.constructor)
+        });
+    let ambiguous = ambiguous_pairs(
+        population.chain(synthetic_edges.filter(|e| seed_stage(e) == (false, false))),
+    );
     let frontiers = index_frontiers(
         walked
             .iter()
@@ -187,7 +205,10 @@ pub(super) fn capture(
             locations,
             // A seed takes the walk's evidence for a hop of the same stage only.
             &index_frontiers(added.iter(), evidence, &ambiguous, |edge, path| {
-                path.go_return_notes.is_empty() && path.added == added_hop(edge)
+                let (wrapped, constructor) = seed_stage(edge);
+                path.go_return_notes.is_empty()
+                    && path.constructor == constructor
+                    && path.added == (wrapped || constructor)
             }),
         );
     }

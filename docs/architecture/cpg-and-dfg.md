@@ -178,7 +178,10 @@ sources, including for callers in retained files. The B8 rule that capture reads
 Python class calls with an Exact `python_constructor_call` link can feed fixed positional
 parameters of the selected initializer. The binder reserves parameter zero for the instance,
 respects `/`, defaults and the end of the fixed prefix, and checks the caller Use and formal Def by
-source span. Visible argument binding errors withhold edges. Starred and keyword operands and
+source span. A projected operand supplies its bare base only from the base's own bytes.
+An existing DataFlow edge owns its node pair, and a pair claimed by different constructor sites
+gets no constructor edge. Visible argument binding errors and keyword checks involving private
+names withhold edges. Starred and keyword operands and
 values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
 certified position. Python retains its line-keyed occurrence index, so a later use of the same
 path on a line can lack a node. Computed arguments and formals without a parameter Def can also

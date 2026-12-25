@@ -424,7 +424,9 @@ impl CodePropertyGraph {
             .graph
             .edges(node)
             .filter_map(|edge| match edge.weight() {
-                CpgEdge::DataFlow(label) => {
+                CpgEdge::DataFlow(label)
+                    if self.constructor_argument(node, edge.target()).is_none() =>
+                {
                     Some((edge.target(), Relation::DataFlow, Some(*label), false))
                 }
                 _ => None,

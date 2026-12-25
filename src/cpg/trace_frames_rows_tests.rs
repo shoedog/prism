@@ -2,8 +2,8 @@
 //! walk reaches except a line cut by a return to a call site the walk did not enter, directly or
 //! downstream of one (the node-keyed chain to a lost node passes a `return_not_entered_site` cut
 //! of the root), and every witness chain it publishes is a valid walk path
-//! (acyclic, every hop a `taint_neighbors` edge, within the crossing budget, first hop through the
-//! depth-0 CFG gate). The edge oracle is the walk's own neighbour function.
+//! (acyclic, every hop admitted by its walk stage, within the crossing budget, first hop through
+//! the depth-0 CFG gate).
 
 use std::path::Path;
 use std::sync::Arc;
