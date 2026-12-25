@@ -37,21 +37,21 @@ pub(super) fn written_owner(
         call_start_byte: at,
         ..*ctx
     };
-    screen_go_receiver_prerequisites(
-        &declaration,
-        typed(ty, None, recovery),
-        GoReceiverPrereqOrigin::CallerFile,
-        facts,
-    )
-    .0
-    .recovered?
-    .owner_identity
+    let origin = if declared.assertion {
+        GoReceiverPrereqOrigin::AssertionDeclaration(at)
+    } else {
+        GoReceiverPrereqOrigin::CallerFile
+    };
+    screen_go_receiver_prerequisites(&declaration, typed(ty, None, recovery), origin, facts)
+        .0
+        .recovered?
+        .owner_identity
 }
 
 /// The outermost callable containing the declaration. Its type parameters
 /// enclose literals, and the local-type check filters its walk by the byte
 /// of the declaration and the blocks that contain it.
-fn declaration_root(root: Node<'_>, at: usize) -> Option<Node<'_>> {
+pub(super) fn declaration_root(root: Node<'_>, at: usize) -> Option<Node<'_>> {
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
@@ -86,7 +86,9 @@ pub(super) fn package_var_owner(
     {
         return None;
     }
-    let resolved = unique_visible_package_var_type(file, entries, facts.names).value?;
+    let resolved = unique_visible_package_var_type(file, entries, facts.names)
+        .value
+        .filter(|resolved| resolved.usable_for_receiver(facts))?;
     let profiles: Vec<_> = entries
         .iter()
         .filter_map(|entry| facts.names.profiles.get(&entry.defining_file))

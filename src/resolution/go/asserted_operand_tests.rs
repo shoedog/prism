@@ -44,7 +44,7 @@ fn an_asserted_call_reaches_only_types_that_have_the_methods_of_the_operand() {
     let want: BTreeSet<_> = marks.iter().filter(|m| *m.1).map(|m| m.0.clone()).collect();
     assert_eq!((want.len(), marks.len()), (8, 11));
     let known: Vec<_> = calls.iter().filter(|c| c.0.starts_with("Known")).collect();
-    assert_eq!(known.len(), 9);
+    assert_eq!(known.len(), 11);
     let wrong: Vec<String> = known
         .iter()
         .filter(|(_, got)| **got != want)
@@ -63,7 +63,7 @@ fn an_operand_without_a_known_type_leaves_every_implementer() {
     let (marks, calls) = read();
     let all: BTreeSet<_> = marks.into_keys().collect();
     let open: Vec<_> = calls.iter().filter(|c| c.0.starts_with("Open")).collect();
-    assert_eq!(open.len(), 7);
+    assert_eq!(open.len(), 5);
     for (caller, got) in open {
         assert_eq!(*got, all, "{caller}");
     }

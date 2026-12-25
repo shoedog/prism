@@ -33,28 +33,6 @@ impl GoTypeDeclarationForm {
                     .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
             })
     }
-
-    /// A same-package chain of single definitions can prove a fieldless embed.
-    fn embed_is_fieldless(owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
-        let mut owner = owner.clone();
-        let mut seen = BTreeSet::new();
-        while seen.insert(owner.name.clone()) {
-            let Some(definitions) = declarations.get(&owner) else {
-                return false;
-            };
-            let Some(declaration) = definitions.first().filter(|_| definitions.len() == 1) else {
-                return false;
-            };
-            let Self::Defined { target } = &declaration.form else {
-                return false;
-            };
-            owner.name.clone_from(target);
-            if !declarations.contains_key(&owner) {
-                return target.starts_with("chan<-") || declaration.form.is_fieldless();
-            }
-        }
-        false
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,6 +72,7 @@ pub struct GoDeclarationKindEntry {
     pub fieldless: bool,
     #[serde(default)]
     pub(super) embed_fieldless: bool,
+    pub(super) underlying_struct: Option<GoOwnerIdentity>,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -104,6 +83,13 @@ pub(crate) fn declaration_kind_index(
     package_basenames: &BTreeMap<String, BTreeSet<String>>,
     file_profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
 ) -> GoDeclarationKindIndex {
+    let mut resolver = DeclarationResolver {
+        declarations,
+        imports,
+        package_basenames,
+        file_profiles,
+        resolved: BTreeMap::new(),
+    };
     declarations
         .iter()
         .map(|(owner, owner_declarations)| {
@@ -111,6 +97,7 @@ pub(crate) fn declaration_kind_index(
                 .iter()
                 .map(|declaration| declaration.defining_file.clone())
                 .collect();
+            let mut underlying = ConcreteShape::Unknown;
             let (declaring_file, kind) = if declaring_files.len() > 1 {
                 (None, GoDeclarationKind::AmbiguousProfileConflict)
             } else if owner_declarations.len() != 1 {
@@ -124,46 +111,31 @@ pub(crate) fn declaration_kind_index(
                     GoTypeDeclarationForm::Interface => GoDeclarationKind::Interface {
                         interface_of: canonical_target(owner, declaration),
                     },
-                    GoTypeDeclarationForm::Defined { target } => resolve_target_text(
-                        target,
-                        owner,
-                        &declaration.defining_file,
-                        declarations,
-                        imports,
-                        package_basenames,
-                        file_profiles,
-                        &mut BTreeSet::from([owner.clone()]),
-                    )
-                    .map(|resolved| match resolved {
-                        ResolvedDeclaration::Interface(interface_of) => {
-                            GoDeclarationKind::Interface { interface_of }
-                        }
-                        ResolvedDeclaration::Concrete(_) => {
-                            GoDeclarationKind::DefinedNonInterface {
-                                target: canonical_target(owner, declaration),
+                    GoTypeDeclarationForm::Defined { .. } => resolver
+                        .resolve(owner)
+                        .map(|resolved| match resolved {
+                            ResolvedDeclaration::Interface(interface_of) => {
+                                GoDeclarationKind::Interface { interface_of }
                             }
-                        }
-                    })
-                    .unwrap_or(GoDeclarationKind::AliasCyclicOrUnresolved),
-                    GoTypeDeclarationForm::Alias { target } => resolve_target_text(
-                        target,
-                        owner,
-                        &declaration.defining_file,
-                        declarations,
-                        imports,
-                        package_basenames,
-                        file_profiles,
-                        &mut BTreeSet::from([owner.clone()]),
-                    )
-                    .map(|resolved| match resolved {
-                        ResolvedDeclaration::Interface(target) => {
-                            GoDeclarationKind::AliasToInterface { target }
-                        }
-                        ResolvedDeclaration::Concrete(target) => {
-                            GoDeclarationKind::AliasToConcrete { target }
-                        }
-                    })
-                    .unwrap_or(GoDeclarationKind::AliasCyclicOrUnresolved),
+                            ResolvedDeclaration::Concrete(_, shape) => {
+                                underlying = shape;
+                                GoDeclarationKind::DefinedNonInterface {
+                                    target: canonical_target(owner, declaration),
+                                }
+                            }
+                        })
+                        .unwrap_or(GoDeclarationKind::AliasCyclicOrUnresolved),
+                    GoTypeDeclarationForm::Alias { .. } => resolver
+                        .resolve(owner)
+                        .map(|resolved| match resolved {
+                            ResolvedDeclaration::Interface(target) => {
+                                GoDeclarationKind::AliasToInterface { target }
+                            }
+                            ResolvedDeclaration::Concrete(target, _) => {
+                                GoDeclarationKind::AliasToConcrete { target }
+                            }
+                        })
+                        .unwrap_or(GoDeclarationKind::AliasCyclicOrUnresolved),
                 };
                 (Some(declaration.defining_file.clone()), kind)
             };
@@ -186,7 +158,11 @@ pub(crate) fn declaration_kind_index(
                     kind,
                     underlying_func,
                     fieldless,
-                    embed_fieldless: GoTypeDeclarationForm::embed_is_fieldless(owner, declarations),
+                    embed_fieldless: matches!(underlying, ConcreteShape::Fieldless),
+                    underlying_struct: match underlying {
+                        ConcreteShape::Struct(owner) => Some(owner),
+                        _ => None,
+                    },
                 },
             )
         })
@@ -196,7 +172,14 @@ pub(crate) fn declaration_kind_index(
 #[derive(Debug, Clone)]
 enum ResolvedDeclaration {
     Interface(GoCanonicalTypeTarget),
-    Concrete(GoCanonicalTypeTarget),
+    Concrete(GoCanonicalTypeTarget, ConcreteShape),
+}
+
+#[derive(Debug, Clone)]
+enum ConcreteShape {
+    Unknown,
+    Fieldless,
+    Struct(GoOwnerIdentity),
 }
 
 fn canonical_target(
@@ -210,107 +193,135 @@ fn canonical_target(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_target_text(
-    target: &str,
-    declaring_owner: &GoOwnerIdentity,
-    declaring_file: &str,
-    declarations: &GoTypeDeclarations,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    file_profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
-    visiting: &mut BTreeSet<GoOwnerIdentity>,
-) -> Option<ResolvedDeclaration> {
-    let trimmed = target.trim();
-    let bare = trimmed.trim_start_matches('*').trim();
-    let is_pointer = bare.len() != trimmed.len();
-    if is_definitely_concrete_type(bare) {
-        return Some(ResolvedDeclaration::Concrete(GoCanonicalTypeTarget {
-            owner: declaring_owner.clone(),
-            defining_file: declaring_file.to_string(),
-            is_pointer,
-        }));
-    }
-    let target_owner = crate::resolution::resolve_go_owner_identity(
-        bare,
-        declaring_file,
-        imports,
-        package_basenames,
-        file_profiles,
-    )?;
-    if !visiting.insert(target_owner.clone()) {
-        return None;
-    }
-    let resolved = resolve_declared_owner(
-        &target_owner,
-        declarations,
-        imports,
-        package_basenames,
-        file_profiles,
-        visiting,
-    );
-    visiting.remove(&target_owner);
-    match (is_pointer, resolved?) {
-        (true, ResolvedDeclaration::Interface(mut target)) => {
-            target.is_pointer = true;
-            Some(ResolvedDeclaration::Interface(target))
-        }
-        (true, ResolvedDeclaration::Concrete(mut target)) => {
-            target.is_pointer = true;
-            Some(ResolvedDeclaration::Concrete(target))
-        }
-        (false, resolved) => Some(resolved),
-    }
+/// Each owner is read in its own declaration's visibility and import namespace.
+struct DeclarationResolver<'a> {
+    declarations: &'a GoTypeDeclarations,
+    imports: &'a BTreeMap<String, BTreeMap<String, String>>,
+    package_basenames: &'a BTreeMap<String, BTreeSet<String>>,
+    file_profiles: &'a BTreeMap<String, super::build_profile::GoBuildProfile>,
+    resolved: BTreeMap<GoOwnerIdentity, Option<ResolvedDeclaration>>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_declared_owner(
-    owner: &GoOwnerIdentity,
-    declarations: &GoTypeDeclarations,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
-    package_basenames: &BTreeMap<String, BTreeSet<String>>,
-    file_profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
-    visiting: &mut BTreeSet<GoOwnerIdentity>,
-) -> Option<ResolvedDeclaration> {
-    let candidates = declarations.get(owner)?;
-    let files: BTreeSet<_> = candidates
-        .iter()
-        .map(|declaration| declaration.defining_file.as_str())
-        .collect();
-    if files.len() != 1 || candidates.len() != 1 {
-        return None;
-    }
-    let declaration = candidates.iter().next()?;
-    let own_target = canonical_target(owner, declaration);
-    match &declaration.form {
-        GoTypeDeclarationForm::Struct => Some(ResolvedDeclaration::Concrete(own_target)),
-        GoTypeDeclarationForm::Interface => Some(ResolvedDeclaration::Interface(own_target)),
-        GoTypeDeclarationForm::Defined { target } => resolve_target_text(
-            target,
-            owner,
-            &declaration.defining_file,
-            declarations,
-            imports,
-            package_basenames,
-            file_profiles,
-            visiting,
-        )
-        .map(|resolved| match resolved {
-            ResolvedDeclaration::Interface(interface_of) => {
-                ResolvedDeclaration::Interface(interface_of)
+impl DeclarationResolver<'_> {
+    fn resolve_target_text(
+        &mut self,
+        target: &str,
+        declaring_owner: &GoOwnerIdentity,
+        declaring_file: &str,
+    ) -> Option<ResolvedDeclaration> {
+        let trimmed = target.trim();
+        let bare = trimmed.trim_start_matches('*').trim();
+        let is_pointer = bare.len() != trimmed.len();
+        let shadow = GoOwnerIdentity {
+            name: bare.to_owned(),
+            ..declaring_owner.clone()
+        };
+        if is_definitely_concrete_type(bare) && !self.declarations.contains_key(&shadow) {
+            let shape = if bare.starts_with("struct") {
+                ConcreteShape::Unknown
+            } else {
+                ConcreteShape::Fieldless
+            };
+            return Some(ResolvedDeclaration::Concrete(
+                GoCanonicalTypeTarget {
+                    owner: declaring_owner.clone(),
+                    defining_file: declaring_file.to_string(),
+                    is_pointer,
+                },
+                shape,
+            ));
+        }
+        let target_owner = crate::resolution::resolve_go_owner_identity(
+            bare,
+            declaring_file,
+            self.imports,
+            self.package_basenames,
+            self.file_profiles,
+        )?;
+        match (is_pointer, self.resolve(&target_owner)?) {
+            (true, ResolvedDeclaration::Interface(mut target)) => {
+                target.is_pointer = true;
+                Some(ResolvedDeclaration::Interface(target))
             }
-            ResolvedDeclaration::Concrete(_) => ResolvedDeclaration::Concrete(own_target),
-        }),
-        GoTypeDeclarationForm::Alias { target } => resolve_target_text(
-            target,
-            owner,
-            &declaration.defining_file,
-            declarations,
-            imports,
-            package_basenames,
-            file_profiles,
-            visiting,
-        ),
+            (true, ResolvedDeclaration::Concrete(mut target, _)) => {
+                target.is_pointer = true;
+                Some(ResolvedDeclaration::Concrete(
+                    target,
+                    ConcreteShape::Fieldless,
+                ))
+            }
+            (false, ResolvedDeclaration::Concrete(target, shape)) => {
+                let exact = !bare.contains('.')
+                    || crate::resolution::resolve_go_owner_identity_with_mode(
+                        bare,
+                        declaring_file,
+                        self.imports,
+                        self.package_basenames,
+                        self.file_profiles,
+                        crate::resolution::GoOwnerResolutionMode::ReceiverExact,
+                    )
+                    .as_ref()
+                        == Some(&target_owner);
+                let shape = if exact && self.covers_shape(declaring_file, &target_owner) {
+                    shape
+                } else {
+                    ConcreteShape::Unknown
+                };
+                Some(ResolvedDeclaration::Concrete(target, shape))
+            }
+            (false, resolved) => Some(resolved),
+        }
+    }
+
+    fn covers_shape(&self, caller: &str, owner: &GoOwnerIdentity) -> bool {
+        use super::build_profile::{build_profile_implies, GoBuildImplication};
+        let referenced = self
+            .declarations
+            .get(owner)
+            .and_then(|declarations| declarations.first().filter(|_| declarations.len() == 1))
+            .and_then(|declaration| self.file_profiles.get(&declaration.defining_file));
+        self.file_profiles
+            .get(caller)
+            .zip(referenced)
+            .is_some_and(|(caller, referenced)| {
+                build_profile_implies(caller, referenced) == GoBuildImplication::Proven
+            })
+    }
+
+    fn resolve(&mut self, owner: &GoOwnerIdentity) -> Option<ResolvedDeclaration> {
+        if let Some(cached) = self.resolved.get(owner) {
+            return cached.clone();
+        }
+        self.resolved.insert(owner.clone(), None);
+        let resolved = self.read(owner);
+        self.resolved.insert(owner.clone(), resolved.clone());
+        resolved
+    }
+
+    fn read(&mut self, owner: &GoOwnerIdentity) -> Option<ResolvedDeclaration> {
+        let candidates = self.declarations.get(owner)?;
+        let declaration = candidates.first().filter(|_| candidates.len() == 1)?;
+        let own_target = canonical_target(owner, declaration);
+        match &declaration.form {
+            GoTypeDeclarationForm::Struct => Some(ResolvedDeclaration::Concrete(
+                own_target,
+                ConcreteShape::Struct(owner.clone()),
+            )),
+            GoTypeDeclarationForm::Interface => Some(ResolvedDeclaration::Interface(own_target)),
+            GoTypeDeclarationForm::Defined { target } => self
+                .resolve_target_text(target, owner, &declaration.defining_file)
+                .map(|resolved| match resolved {
+                    ResolvedDeclaration::Interface(interface_of) => {
+                        ResolvedDeclaration::Interface(interface_of)
+                    }
+                    ResolvedDeclaration::Concrete(_, shape) => {
+                        ResolvedDeclaration::Concrete(own_target, shape)
+                    }
+                }),
+            GoTypeDeclarationForm::Alias { target } => {
+                self.resolve_target_text(target, owner, &declaration.defining_file)
+            }
+        }
     }
 }
 
@@ -322,6 +333,7 @@ fn is_definitely_concrete_type(target: &str) -> bool {
         || target.starts_with('[')
         || target.starts_with("map[")
         || target.starts_with("chan ")
+        || target.starts_with("chan<-")
         || target.starts_with("<-chan ")
         || target.starts_with("func(")
         || matches!(

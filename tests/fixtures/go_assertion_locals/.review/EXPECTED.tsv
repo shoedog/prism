@@ -1,0 +1,86 @@
+program	case	site	Go bodies	pinned main targets	expected targets
+alias	local	main.go:10 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+alias	direct	main.go:11 M	main.go:5:M	decoy/decoy.go:5:M [exact]	main.go:5:M [exact]
+concrete	direct	main.go:14 M	main.go:5:M	—	main.go:5:M [exact]
+concrete	local	main.go:15 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+concrete	literal	main.go:16 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [name_only]
+concrete	aliasStruct	main.go:17 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+concrete	aliasInterface	main.go:18 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+concrete	definedInterface	main.go:19 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+concrete	generic	main.go:20 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [name_only]
+concrete	variable	main.go:21 M	main.go:5:M	main.go:5:M [name_only]	main.go:5:M [exact]
+core	receive	main.go:19 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	rangeWrite	main.go:25 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	redeclare	main.go:31 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	labelled	main.go:38 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	closed	main.go:43 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	parens	main.go:47 M	main.go:8:M	—	—
+core	address	main.go:52 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	empty	main.go:56 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	bareAny	main.go:60 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	chain	main.go:64 M	main.go:8:M	—	—
+core	direct	main.go:69 M	main.go:8:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	local	main.go:70 M	main.go:8:M	—	main.go:12:M [name_only], main.go:79:M [exact], main.go:8:M [exact]
+core	field	main.go:80 M	main.go:79:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	anon	main.go:81 M	uncalled in main (main.go:8:M, main.go:12:M, main.go:79:M admissible)	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	narrowedRange	main.go:84 M	main.go:12:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+defined	direct	main.go:14 M	main.go:13:M	main.go:13:M [exact]	main.go:13:M [exact]
+defined	local	main.go:15 M	main.go:13:M	—	main.go:13:M [exact]
+generic	direct	main.go:23 M	main.go:9:M	main.go:13:M [exact], main.go:9:M [exact]	main.go:13:M [exact], main.go:9:M [exact]
+generic	local	main.go:30 M	main.go:9:M	—	—
+generic	control	main.go:37 M	main.go:13:M	—	main.go:13:M [exact]
+global	global	main.go:22 M	main.go:10:M	—	—
+global	unknownGlobal	main.go:23 M	main.go:10:M	—	—
+global	local	main.go:24 M	main.go:10:M	—	main.go:10:M [exact]
+global	unknownLocal	main.go:25 M	main.go:10:M	—	—
+lexical	Local	main.go:19 A	main.go:10:A	—	—
+lexical	Generic	main.go:30 A	main.go:10:A	—	—
+loss-defined	direct	main.go:13 M	main.go:8:M	main.go:8:M [exact]	main.go:8:M [exact]
+lost	direct	main.go:15 M	main.go:7:M	main.go:7:M [exact]	main.go:7:M [exact]
+lost	rangeDirect	main.go:18 M	main.go:7:M	main.go:7:M [exact]	main.go:7:M [exact]
+parity	direct	main.go:16 M	main.go:11:M	main.go:11:M [exact], main.go:15:M [exact]	main.go:11:M [exact]
+parity	local	main.go:17 M	main.go:11:M	—	main.go:11:M [exact]
+parity	directParen	main.go:18 M	main.go:11:M	—	—
+parity	localParen	main.go:19 M	main.go:11:M	—	—
+parity	normal	main.go:20 M	main.go:11:M	—	main.go:11:M [exact]
+parity	localParensInit	main.go:21 M	main.go:11:M	—	—
+parity	fieldAny	main.go:22 M	main.go:15:M	—	—
+parity	ownAny	main.go:29 M	main.go:15:M	—	—
+parity	rangeAny	main.go:33 M	main.go:15:M	—	—
+promotion	local	main.go:10 M	main.go:5:M, fast.go:5:M	main.go:5:M [name_only]	main.go:5:M [name_only]
+promotion	direct	main.go:11 M	main.go:5:M, fast.go:5:M	fast.go:5:M [exact]	fast.go:5:M [exact]
+promotion	tagged	main.go:12 M	main.go:5:M, fast.go:5:M	main.go:5:M [name_only]	main.go:5:M [name_only]
+promotion	taggedDirect	main.go:13 M	main.go:5:M, fast.go:5:M	fast.go:5:M [exact]	fast.go:5:M [exact]
+rebound	Run	main.go:21 Mark	main.go:10:Mark	main.go:10:Mark [exact]	main.go:10:Mark [exact]
+rebound	Run	main.go:24 Mark	main.go:10:Mark	main.go:10:Mark [exact]	main.go:10:Mark [exact]
+rebound	Run	main.go:28 Mark	main.go:10:Mark	main.go:10:Mark [exact]	main.go:10:Mark [exact]
+rebound	Run	main.go:31 Mark	main.go:10:Mark	main.go:10:Mark [exact]	main.go:10:Mark [exact]
+rebound	Run	main.go:33 Mark	main.go:10:Mark	main.go:10:Mark [exact]	main.go:10:Mark [exact]
+shadow	shadowBuiltin	main.go:16 M	main.go:8:M	—	—
+shadow	shadowTarget	main.go:22 M	main.go:8:M	—	main.go:8:M [exact]
+shadow	shadowNamed	main.go:27 M	main.go:12:M	—	—
+shadow	generic	main.go:32 M	main.go:12:M	—	—
+supply	use	main.go:37 M	main.go:8:M	—	main.go:8:M [exact]
+global	globalChain	main.go:42 Tail	main.go:34:Tail	—	—
+mixed-package-var	use	main.go:6 M	main.go:5:M	main.go:5:M [exact]	main.go:5:M [exact]
+global	explicitGroup	main.go:50 M	main.go:10:M	—	—
+global	assertedGroup	main.go:51 M	main.go:10:M	—	—
+global	concreteGroup	main.go:52 M	main.go:10:M	—	main.go:10:M [exact]
+fallback	anonymousCarrier	main.go:18 M	main.go:7:M	main.go:7:M [name_only]	main.go:7:M [name_only]
+refusals	packageRange	main.go:21 M	main.go:9:M	—	—
+refusals	tooDeep	main.go:35 M	main.go:9:M	—	—
+refusals	named	main.go:43 M	main.go:9:M	—	—
+refusals	namedMap	main.go:51 M	main.go:9:M	—	—
+refusals	literalElement	main.go:59 M	main.go:9:M	—	—
+refusals	assertedCollection	main.go:68 M	main.go:9:M	—	—
+refusals	alias	main.go:75 M	main.go:9:M	—	main.go:9:M [exact]
+refusals	switched	main.go:82 M	main.go:9:M	—	main.go:9:M [exact]
+refusals	universeField	main.go:94 Error	main.go:90:Error	main.go:90:Error [name_only]	main.go:90:Error [name_only]
+fallback	rangeDirect	main.go:24 M	main.go:7:M	main.go:7:M [exact]	main.go:7:M [exact]
+selectors	embeddedInterface	main.go:14 Dispatch	main.go:8:Dispatch	main.go:8:Dispatch [name_only]	main.go:8:Dispatch [name_only]
+selectors	recursive	main.go:29 Deep	main.go:19:Deep	main.go:19:Deep [name_only]	main.go:19:Deep [exact]
+selectors	unreadEmbedLock	main.go:36 Lock	sync.(*Mutex).Lock	—	—
+selectors	unreadEmbedUnlock	main.go:37 Unlock	sync.(*Mutex).Unlock	—	—
+operand-profiles	externalAlias	main.go:22 M	main.go:14:M	—	—
+operand-profiles	taggedInterface	main.go:27 M	main.go:14:M	—	—
+unknown-shape	unreadDefinedCarrier	main.go:17 Deep	main.go:8:Deep	main.go:8:Deep [name_only]	main.go:8:Deep [exact]

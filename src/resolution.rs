@@ -2146,14 +2146,9 @@ impl CallGraph {
                     return ResolutionOutcome::dropped(DropReason::ExternalReceiver);
                 }
                 if let Some(recv_ty) = site.receiver_type.as_deref() {
-                    if go_receiver_owner_is_terminally_unproven(site) {
-                        return ResolutionOutcome::dropped(DropReason::ExternalReceiver);
+                    if let Some(outcome) = self.go_recovered_receiver_early_outcome(site, recv_ty) {
+                        return outcome;
                     }
-                    // Single source of truth for the recovery->kind mapping
-                    // (shared with Lane A's `combine_kind` above) — P11 S5
-                    // fix: this used to be an ad-hoc two-way match
-                    // (ConstructorLocal vs "everything else -> TypedParam"),
-                    // silently collapsing FieldTyped/ReturnTyped too.
                     let recovered_kind = receiver_resolution_kind(
                         site.receiver_recovery
                             .unwrap_or(ReceiverRecovery::TypedParam),

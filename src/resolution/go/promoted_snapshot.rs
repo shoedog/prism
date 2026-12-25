@@ -15,6 +15,7 @@ use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod assertion_carriers;
 #[cfg(test)]
 mod import_memo_tests;
 #[cfg(test)]
@@ -27,6 +28,9 @@ pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
+    pub(super) assertion_carrier_embeds: BTreeSet<GoOwnerIdentity>,
+    #[serde(skip)]
+    pub(super) assertion_index: super::assertion_proof::AssertionIndexCache,
 }
 
 impl GoPromotedSelectorSnapshot {
@@ -48,7 +52,17 @@ impl GoPromotedSelectorSnapshot {
             owners,
             interface_owners,
             supply_owners,
+            assertion_carrier_embeds: BTreeSet::new(),
+            assertion_index: Default::default(),
         }
+    }
+
+    pub(super) fn assertion_generic_owner(&self, owner: &GoOwnerIdentity) -> bool {
+        // The carrier census stores generic type names with their parameter
+        // opener. Ordinary Go declaration names cannot contain it.
+        let mut generic = owner.clone();
+        generic.name.push('[');
+        self.assertion_carrier_embeds.contains(&generic)
     }
 
     pub fn profile_conflicts(&self) -> usize {
@@ -488,7 +502,16 @@ pub(crate) fn build(
         }
     }
 
-    publish(&mut raw, structs, methods, profiles)
+    let mut snapshot = publish(&mut raw, structs, methods, profiles);
+    snapshot.assertion_carrier_embeds = assertion_carriers::embeds(
+        files,
+        &imports,
+        &aliases,
+        profiles,
+        &snapshot.owners,
+        declaration_kinds,
+    );
+    snapshot
 }
 
 fn publish(

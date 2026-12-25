@@ -7,7 +7,9 @@
 mod defaults;
 pub(crate) use defaults::GoFileDefaults;
 
-use super::asserted_operand::{asserted_operand, may_be_asserted, GoAssertedOperands};
+use super::asserted_operand::{
+    asserted_operand, assertion_operand, may_be_asserted, GoAssertedOperands,
+};
 use super::import_index::GoImportIndex;
 use super::type_switch::declaring_byte;
 use crate::ast::go::import_specs::{GoImportLiteral, GoImportName};
@@ -78,7 +80,7 @@ pub(crate) struct GoFileImports {
     /// that was read.
     pub(crate) bases: BTreeMap<(usize, usize), GoSiteBinding>,
     /// The same for the first name of `x` in the assertion `x.(T)` of a call `x.(T).F(..)`, by
-    /// the span of the assertion.
+    /// the span of the assertion. Includes initializers of local receiver names.
     pub(crate) operands: BTreeMap<(usize, usize), GoSiteBinding>,
     /// The call sites `F(..)` whose name `F` is a local.
     pub(crate) local_callees: BTreeSet<(usize, usize)>,
@@ -291,6 +293,27 @@ pub(crate) fn compute_file_imports(
                 }
                 Some(_) => {}
             }
+        }
+        for at in super::assertion_locals::local_receiver_declarations(file) {
+            let Some((operand, span)) = parsed
+                .go_assertion_initializer(at)
+                .and_then(assertion_operand)
+            else {
+                continue;
+            };
+            let Some(base) = chain_base(operand) else {
+                continue;
+            };
+            let q = parsed.node_text(&base);
+            let byte = base.start_byte();
+            let nodes = operands.path(byte);
+            let mut binding = bindings.binding(q, byte, nodes);
+            if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
+                let at = declaring_byte(parsed, &mut bindings, &mut descent, nodes, alias.start);
+                binding.decl = at.map(|at| at..at);
+            }
+            file.operands
+                .insert(span, stored_binding(binding, &file.specs, q));
         }
     }
     out

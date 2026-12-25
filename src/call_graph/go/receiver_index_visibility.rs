@@ -75,6 +75,29 @@ pub(crate) fn resolve_go_struct_field_owner(
     declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedStructField> {
+    resolve_go_struct_field_type(
+        owner,
+        caller_file,
+        mode,
+        field_name,
+        declarations,
+        names,
+        None,
+    )
+}
+
+pub(crate) type ProjectGoField<'a> = dyn for<'r> Fn(&'r str) -> Option<&'r str> + 'a;
+
+/// Resolve either the written field type or a type inside it, in the field's namespace.
+pub(crate) fn resolve_go_struct_field_type(
+    owner: &GoOwnerIdentity,
+    caller_file: &str,
+    mode: GoOwnerReferenceMode,
+    field_name: &str,
+    declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
+    names: GoTypeNames<'_>,
+    project: Option<&ProjectGoField<'_>>,
+) -> GoPartitionSelection<GoResolvedStructField> {
     let all_values: BTreeSet<Option<String>> = declarations
         .iter()
         .map(|declaration| declaration.fields.get(field_name).cloned())
@@ -107,9 +130,10 @@ pub(crate) fn resolve_go_struct_field_owner(
         let Some(field_type) = field_type else {
             continue;
         };
-        let Some(field_owner) =
-            resolve_go_receiver_owner_identity(&field_type, &declaration.defining_file, names)
-        else {
+        let projected = project.map_or(Some(field_type.as_str()), |project| project(&field_type));
+        let Some(field_owner) = projected.and_then(|ty| {
+            resolve_go_receiver_owner_identity(ty, &declaration.defining_file, names)
+        }) else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,
@@ -199,6 +223,28 @@ pub(super) fn unique_visible_return_owner<'a>(
 pub(crate) struct GoResolvedPackageVarType {
     pub owner: GoOwnerIdentity,
     pub raw_type: String,
+    pub from_assertion: bool,
+}
+
+impl GoResolvedPackageVarType {
+    pub(super) fn usable_for_receiver(
+        &self,
+        facts: &super::receiver_index::GoReceiverFacts<'_>,
+    ) -> bool {
+        use crate::resolution::go::concrete_receiver::GoDeclarationKind;
+        !self.from_assertion
+            || facts
+                .declaration_kinds
+                .get(&self.owner)
+                .is_some_and(|entry| {
+                    matches!(
+                        entry.kind,
+                        GoDeclarationKind::Struct { .. }
+                            | GoDeclarationKind::DefinedNonInterface { .. }
+                            | GoDeclarationKind::AliasToConcrete { .. }
+                    )
+                })
+    }
 }
 
 pub(crate) fn unique_visible_package_var_type(
@@ -206,7 +252,23 @@ pub(crate) fn unique_visible_package_var_type(
     facts: &BTreeSet<GoTypedFact>,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedPackageVarType> {
-    let all_values: BTreeSet<_> = facts.iter().map(|fact| fact.ty.clone()).collect();
+    let selection = select_visible_package_var_type(caller_file, facts.iter(), names);
+    if selection.value.is_none() && facts.iter().any(|fact| fact.from_assertion) {
+        return select_visible_package_var_type(
+            caller_file,
+            facts.iter().filter(|fact| !fact.from_assertion),
+            names,
+        );
+    }
+    selection
+}
+
+fn select_visible_package_var_type<'a>(
+    caller_file: &str,
+    facts: impl Iterator<Item = &'a GoTypedFact> + Clone,
+    names: GoTypeNames<'_>,
+) -> GoPartitionSelection<GoResolvedPackageVarType> {
+    let all_values: BTreeSet<_> = facts.clone().map(|fact| fact.ty.clone()).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
     let Some(caller_profile) = names.profiles.get(caller_file) else {
         evidence.uncertain = true;
@@ -274,9 +336,12 @@ pub(crate) fn unique_visible_package_var_type(
         resolved.insert(GoResolvedPackageVarType {
             owner,
             raw_type: fact.ty.clone(),
+            from_assertion: fact.from_assertion,
         });
     }
     evidence.distinct_visible_values = visible_types.len().max(owners.len());
+    // Equal written types agree even when one build gets its type from an
+    // assertion. The ordered facts prefer the explicit declaration.
     evidence.conflict = visible_types.len() > 1 || owners.len() > 1;
     if evidence.conflict {
         return GoPartitionSelection {

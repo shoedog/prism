@@ -426,3 +426,509 @@ fn method_receiver_results_review_cache_parity() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn assertion_receiver_declarations_match_the_fixture() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_assertion_locals");
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let graph =
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+    let mut differences = Vec::new();
+    let table = include_str!("../../../tests/fixtures/go_assertion_locals/EXPECTED.tsv");
+    for row in table.lines().skip(1) {
+        let fields: Vec<_> = row.split('\t').collect();
+        let [case, site, _, _, wanted] = fields.as_slice() else {
+            panic!("malformed row: {row}");
+        };
+        let (file, location) = site.split_once(':').unwrap();
+        let (line, method) = location.split_once(' ').unwrap();
+        let line = line.parse::<usize>().unwrap();
+        let mut sites = graph.calls.values().flatten().filter(|site| {
+            site.caller.file == file && site.line == line && site.callee_name == method
+        });
+        let site = sites
+            .next()
+            .unwrap_or_else(|| panic!("missing site: {row}"));
+        assert!(sites.next().is_none(), "duplicate site: {row}");
+        let expected: Vec<_> = wanted.split(", ").filter(|target| *target != "—").collect();
+        let mut actual: Vec<_> = graph
+            .resolve_call_site_full(site)
+            .resolved
+            .into_iter()
+            .filter(|edge| edge.confidence == ResolutionConfidence::Exact)
+            .map(|edge| {
+                let target = edge.target;
+                format!("{}:{}:{}", target.file, target.start_line, target.name)
+            })
+            .collect();
+        actual.sort();
+        if actual != expected {
+            differences.push(format!(
+                "{case} ({method}): got {actual:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn assertion_receiver_in_partly_read_package_matches_written_type() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_assertion_locals");
+    let mut options = ReviewOptions::new(&root);
+    options.no_cache = true;
+    let diff = r#"{"files":[
+        {"file_path":"main.go","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"foreign/types.go","modify_type":"Modified","diff_lines":[]}
+    ]}"#;
+    let inputs = load_review_inputs(&options, diff).unwrap();
+    let context = build_context(&inputs, &options).unwrap();
+    let graph = &context.ctx.cpg.call_graph;
+    assert!(graph
+        .go_import_facts
+        .index
+        .package_files("foreign/types.go")
+        .any(|entry| entry.base == "sibling.go" && entry.outside.is_some()));
+    let targets: Vec<_> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| site.caller.name == "typesAndChain" && site.callee_name == "Incomplete")
+        .collect();
+    let [asserted_site, written_site] = targets.as_slice() else {
+        panic!("expected two partial package controls");
+    };
+    let binding = graph.resolve_call_site_binding(asserted_site);
+    let asserted = graph.resolve_call_site_full(asserted_site);
+    let written = graph.resolve_call_site_full(written_site);
+    let [asserted_edge] = asserted.resolved.as_slice() else {
+        panic!("expected the asserted body: {:?}", asserted.resolved);
+    };
+    let [written_edge] = written.resolved.as_slice() else {
+        panic!("expected the written body: {:?}", written.resolved);
+    };
+    assert_eq!(asserted_edge.target, written_edge.target);
+    assert_eq!(asserted_edge.confidence, ResolutionConfidence::Exact);
+    assert_eq!(written_edge.confidence, ResolutionConfidence::Exact);
+    assert!(matches!(binding.resolved.as_slice(), [edge]
+        if edge.target == asserted_edge.target && edge.confidence == ResolutionConfidence::Exact));
+    assert_eq!(asserted.drop, written.drop);
+}
+
+#[test]
+fn assertion_receivers_partial_rebuild_matches_cold() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+    use crate::cpg_cache::{self, CacheResult};
+    use std::{collections::BTreeSet, fs};
+
+    let repo = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let declarations = "package p\ntype Old struct{}\nfunc (Old) Mark() {}\n\
+        type New struct{}\nfunc (New) Mark() {}\ntype Alias = Old\n";
+    let defs = repo.path().join("defs.go");
+    fs::write(&defs, declarations).unwrap();
+    fs::write(
+        repo.path().join("calls.go"),
+        "package p\nvar global, _ = any(Old{}).(Alias)\n\
+         func useGlobal() { global.Mark() }\n\
+         func useLocal(v any) { local, _ := v.(Alias); local.Mark() }\n",
+    )
+    .unwrap();
+    let diff = r#"{"files":[
+        {"file_path":"defs.go","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"calls.go","modify_type":"Modified","diff_lines":[]}
+    ]}"#;
+    let mut cached = ReviewOptions::new(repo.path());
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(repo.path());
+    cold.no_cache = true;
+
+    let calls = |graph: &CallGraph| {
+        let mut sites: Vec<_> = graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.caller.file == "calls.go" && site.callee_name == "Mark")
+            .collect();
+        sites.sort_by_key(|site| site.line);
+        sites
+            .into_iter()
+            .map(|site| {
+                let outcome = graph.resolve_call_site_full(site);
+                let targets: Vec<_> = outcome
+                    .resolved
+                    .into_iter()
+                    .map(|edge| (edge.target.clone(), edge.confidence))
+                    .collect();
+                (targets, outcome.drop)
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = load_review_inputs(&cached, diff).unwrap();
+    let seed = build_context(&initial, &cached).unwrap();
+    let seed_calls = calls(&seed.ctx.cpg.call_graph);
+    assert_eq!(seed_calls.len(), 2);
+    for (targets, _) in &seed_calls {
+        assert!(
+            matches!(targets.as_slice(), [(target, ResolutionConfidence::Exact)] if target.start_line == 3)
+        );
+    }
+    drop(seed);
+    fs::write(&defs, declarations.replace("Alias = Old", "Alias = New")).unwrap();
+
+    let updated = load_review_inputs(&cached, diff).unwrap();
+    let hashes = cpg_cache::compute_file_hashes(&updated.sources);
+    let key = cpg_cache::compute_topology_key(&hashes, &updated.scope_graph_inputs.manifest_hashes);
+    assert!(matches!(
+        cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path()),
+        CacheResult::PartialHit { changed_files, .. }
+            if changed_files == BTreeSet::from(["defs.go".to_string()])
+    ));
+    let rebuilt = build_context(&updated, &cached).unwrap();
+    let fresh = build_context(&updated, &cold).unwrap();
+    let cold_calls = calls(&fresh.ctx.cpg.call_graph);
+    assert_eq!(cold_calls.len(), 2);
+    for (targets, _) in &cold_calls {
+        assert!(
+            matches!(targets.as_slice(), [(target, ResolutionConfidence::Exact)] if target.start_line == 5)
+        );
+    }
+    assert_eq!(calls(&rebuilt.ctx.cpg.call_graph), cold_calls);
+}
+
+#[test]
+fn assertion_locals_require_a_readable_operand_method_set() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_assertion_locals");
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let graph =
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+    let source = include_str!("../../../tests/fixtures/go_assertion_locals/operand.go");
+    let lines: Vec<_> = source.lines().collect();
+    let mut calls = BTreeMap::new();
+    for site in graph.calls.values().flatten() {
+        if site.caller.file != "operand.go"
+            || !matches!(
+                site.callee_name.as_str(),
+                "TargetOnly" | "SingleOnly" | "NamedOnly" | "SignatureOnly" | "Close"
+            )
+        {
+            continue;
+        }
+        let (_, mark) = lines[site.line - 1].split_once("// ").unwrap();
+        let hits = graph.resolve_call_site_full(site).resolved;
+        let target_lines: BTreeSet<_> = hits
+            .iter()
+            .map(|hit| {
+                (
+                    hit.target.start_line,
+                    hit.confidence == ResolutionConfidence::Exact,
+                )
+            })
+            .collect();
+        assert!(calls.insert(mark, target_lines).is_none());
+    }
+    let target = |name: &str| lines.iter().position(|line| line.contains(name)).unwrap() + 1;
+    let allowed = BTreeSet::from([(target("func (*OperandAllowed) TargetOnly"), true)]);
+    let whole = BTreeSet::from([
+        (target("func (*OperandAllowed) TargetOnly"), true),
+        (target("func (OperandDecoy) TargetOnly"), true),
+    ]);
+    let none = BTreeSet::new();
+    let named = BTreeSet::from([(target("func (OperandDefinedStruct) NamedOnly"), true)]);
+    let single = target("func (OperandDecoy) SingleOnly");
+    let single_exact = BTreeSet::from([(single, true)]);
+    let single_name_only = BTreeSet::from([(single, false)]);
+    let close_name_only = BTreeSet::from([(target("func (OperandDecoy) Close"), false)]);
+    let signature_limit =
+        BTreeSet::from([(target("func (OperandSignature) SignatureOnly"), false)]);
+    let mut differences = Vec::new();
+    for (case, direct_want, local_want) in [
+        ("parameter", &allowed, &allowed),
+        ("field", &allowed, &allowed),
+        ("own-field", &allowed, &allowed),
+        ("own-pointer-field", &allowed, &allowed),
+        ("own-embedded-field", &allowed, &allowed),
+        ("captured-receiver", &allowed, &allowed),
+        ("shadowed-receiver", &whole, &none),
+        ("generic-receiver", &whole, &none),
+        ("own-rewritten", &allowed, &whole),
+        ("range-field", &allowed, &allowed),
+        ("range-array-param", &allowed, &allowed),
+        ("range-map-param", &allowed, &allowed),
+        ("range-local", &allowed, &allowed),
+        ("range-key", &whole, &none),
+        ("local", &allowed, &allowed),
+        ("result", &whole, &none),
+        ("any", &whole, &whole),
+        ("embedded", &allowed, &allowed),
+        ("pointer", &allowed, &allowed),
+        ("write-before", &allowed, &whole),
+        ("write-after", &allowed, &whole),
+        ("closure", &allowed, &whole),
+        ("address", &allowed, &whole),
+        ("read-closure", &allowed, &allowed),
+        ("shadow", &allowed, &allowed),
+        ("redeclare", &allowed, &whole),
+        ("chain", &allowed, &allowed),
+        ("imported-embed", &allowed, &allowed),
+        ("unread-embed", &whole, &none),
+        ("name-only", &single_exact, &single_name_only),
+        ("defined", &named, &named),
+        ("signature-limit", &BTreeSet::new(), &signature_limit),
+    ] {
+        for (form, want) in [("direct", direct_want), ("local", local_want)] {
+            let key = format!("{form}: {case}");
+            let got = calls.remove(key.as_str()).unwrap_or_default();
+            if &got != want {
+                differences.push(format!("{key}: expected {want:?}, got {got:?}"));
+            }
+        }
+    }
+    for key in ["local: external-target", "local: external-field"] {
+        if calls.remove(key).as_ref() != Some(&close_name_only) {
+            differences.push(format!("{key}: expected {close_name_only:?}"));
+        }
+    }
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn assertion_locals_review_programs() {
+    assertion_review_table(
+        ".review",
+        include_str!("../../../tests/fixtures/go_assertion_locals/.review/EXPECTED.tsv"),
+    );
+}
+
+#[test]
+fn assertion_locals_round_two_review_programs() {
+    assertion_review_table(
+        ".review-r2",
+        include_str!("../../../tests/fixtures/go_assertion_locals/.review-r2/EXPECTED.tsv"),
+    );
+}
+
+fn assertion_review_table(directory: &str, table: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/go_assertion_locals")
+        .join(directory);
+    let mut differences = Vec::new();
+    let mut graphs = std::collections::BTreeMap::new();
+    for row in table.lines().skip(1) {
+        let fields: Vec<_> = row.split('\t').collect();
+        let [program, case, site, _, _, wanted] = fields.as_slice() else {
+            panic!("malformed row: {row}");
+        };
+        let graph = graphs.entry(*program).or_insert_with(|| {
+            let repo = crate::repo_loader::load_repo(&root.join(program)).unwrap();
+            CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref())
+        });
+        let (file, location) = site.split_once(':').unwrap();
+        let (line, method) = location.split_once(' ').unwrap();
+        let line = line.parse::<usize>().unwrap();
+        let mut sites = graph.calls.values().flatten().filter(|site| {
+            site.caller.file == file && site.line == line && site.callee_name == method
+        });
+        let site = sites
+            .next()
+            .unwrap_or_else(|| panic!("missing site: {row}"));
+        assert!(sites.next().is_none(), "duplicate site: {row}");
+        let mut actual: Vec<_> = graph
+            .resolve_call_site_full(site)
+            .resolved
+            .into_iter()
+            .map(|edge| {
+                let target = edge.target;
+                let confidence = match edge.confidence {
+                    ResolutionConfidence::Exact => "exact",
+                    ResolutionConfidence::NameOnly => "name_only",
+                };
+                format!(
+                    "{}:{}:{} [{confidence}]",
+                    target.file, target.start_line, target.name
+                )
+            })
+            .collect();
+        actual.sort();
+        let expected: Vec<_> = wanted.split(", ").filter(|target| *target != "—").collect();
+        if actual != expected {
+            differences.push(format!(
+                "{program}/{case}:{line}: got {actual:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn assertion_locals_range_with_var_recovery_disabled() {
+    use crate::resolution::ReceiverRecoveryConfig;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/go_assertion_locals/.review/fallback");
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let config = ReceiverRecoveryConfig {
+        var_local: false,
+        ..ReceiverRecoveryConfig::default()
+    };
+    let graph = CallGraph::build_with_receiver_config_and_scope_graph_inputs(
+        &repo.files,
+        &config,
+        repo.scope_graph_inputs.as_ref(),
+    );
+    let site = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "rangeDirect" && site.callee_name == "M")
+        .unwrap();
+    let outcome = graph.resolve_call_site_full(site);
+    let [edge] = outcome.resolved.as_slice() else {
+        panic!(
+            "expected the sole interface supplier: {:?}",
+            outcome.resolved
+        );
+    };
+    // Go runs Marker.M through the anonymous carrier, and main binds that same body.
+    assert_eq!(
+        (
+            edge.target.file.as_str(),
+            edge.target.start_line,
+            edge.target.name.as_str(),
+            edge.confidence,
+        ),
+        ("main.go", 7, "M", ResolutionConfidence::Exact),
+    );
+}
+
+#[test]
+fn assertion_receiver_partial_carrier_and_interface_edits_match_cold() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+    use crate::cpg_cache::{self, CacheResult};
+    use std::{collections::BTreeSet, fs};
+
+    let repo = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    fs::create_dir(root.join("foreign")).unwrap();
+    fs::write(
+        root.join("go.mod"),
+        "module example.org/assertions\n\ngo 1.23\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("bodies.go"),
+        "package p\ntype A struct{}\nfunc (A) Mark() {}\nfunc (A) NeedA() {}\n         type B struct{}\nfunc (B) Mark() {}\nfunc (B) NeedB() {}\n         type Old struct{ A }\ntype New struct{ B }\n",
+    ).unwrap();
+    let carrier = root.join("carrier.go");
+    let bodies = root.join("bodies.go");
+    let remote = root.join("foreign/types.go");
+    fs::write(&carrier, "package p\ntype Carrier Old\n").unwrap();
+    fs::write(
+        &remote,
+        "package foreign\ntype Remote interface{ NeedA() }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("calls.go"),
+        "package p\nimport \"example.org/assertions/foreign\"\n         type Need interface{ foreign.Remote }\ntype Want interface{ Mark() }\n         func Concrete(v any) { x, _ := v.(Carrier); x.Mark() }\n         func Dispatch(v Need) { x, _ := v.(Want); x.Mark() }\n",
+    ).unwrap();
+
+    let diff = r#"{"files":[
+        {"file_path":"carrier.go","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"foreign/types.go","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"calls.go","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"bodies.go","modify_type":"Modified","diff_lines":[]}
+    ]}"#;
+    let mut cached = ReviewOptions::new(root);
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(root);
+    cold.no_cache = true;
+    let calls = |graph: &CallGraph| {
+        graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.caller.file == "calls.go" && site.callee_name == "Mark")
+            .map(|site| {
+                let outcome = graph.resolve_call_site_full(site);
+                let targets = outcome
+                    .resolved
+                    .into_iter()
+                    .map(|edge| (edge.target.start_line, edge.confidence))
+                    .collect::<Vec<_>>();
+                (site.caller.name.clone(), targets, outcome.drop)
+            })
+            .collect::<Vec<_>>()
+    };
+    let verify = |graph: &CallGraph, concrete_line, dispatch_line| {
+        assert_eq!(
+            calls(graph),
+            vec![
+                (
+                    "Concrete".to_owned(),
+                    vec![(concrete_line, ResolutionConfidence::Exact)],
+                    None
+                ),
+                (
+                    "Dispatch".to_owned(),
+                    vec![(dispatch_line, ResolutionConfidence::Exact)],
+                    None
+                ),
+            ]
+        );
+    };
+
+    let initial = load_review_inputs(&cached, diff).unwrap();
+    let seed = build_context(&initial, &cached).unwrap();
+    verify(&seed.ctx.cpg.call_graph, 3, 3);
+    drop(seed);
+    for (file, source, changed, dispatch_line) in [
+        (&carrier, "package p\ntype Carrier New\n", "carrier.go", 3),
+        (
+            &remote,
+            "package foreign\ntype Remote interface{ NeedB() }\n",
+            "foreign/types.go",
+            6,
+        ),
+        (
+            &bodies,
+            "package p
+type A struct{}
+func (A) Mark() {}
+func (A) NeedA() {}
+func (A) NeedB() {}
+            type B struct{}
+func (B) Mark() {}
+func (B) NeedB() int { return 0 }
+            type Old struct{ A }
+type New struct{ B }
+",
+            "bodies.go",
+            3,
+        ),
+    ] {
+        fs::write(file, source).unwrap();
+        let updated = load_review_inputs(&cached, diff).unwrap();
+        let hashes = cpg_cache::compute_file_hashes(&updated.sources);
+        let key =
+            cpg_cache::compute_topology_key(&hashes, &updated.scope_graph_inputs.manifest_hashes);
+        assert!(matches!(
+            cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path()),
+            CacheResult::PartialHit { changed_files, .. }
+                if changed_files == BTreeSet::from([changed.to_owned()])
+        ));
+        let rebuilt = build_context(&updated, &cached).unwrap();
+        let fresh = build_context(&updated, &cold).unwrap();
+        let concrete_line = if changed == "bodies.go" { 7 } else { 6 };
+        verify(&fresh.ctx.cpg.call_graph, concrete_line, dispatch_line);
+        assert_eq!(
+            calls(&rebuilt.ctx.cpg.call_graph),
+            calls(&fresh.ctx.cpg.call_graph)
+        );
+    }
+}

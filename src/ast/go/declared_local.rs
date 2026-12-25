@@ -21,6 +21,8 @@ pub(crate) struct GoDeclaredLocal {
     pub(crate) call: Option<GoCallRhs>,
     /// The type is the one a type-switch clause lists.
     pub(crate) clause: bool,
+    /// The written type comes from the assertion in the initializer.
+    pub(crate) assertion: bool,
 }
 
 /// `T`, `q.T`, or a pointer to one.
@@ -49,7 +51,7 @@ impl ParsedFile {
                         ..Default::default()
                     };
                 }
-                "var_spec" => return self.go_declared_var(declaration),
+                "var_spec" => return self.go_declared_var(declaration, at),
                 "short_var_declaration" => return self.go_declared_short_var(declaration, at),
                 "identifier" | "expression_list" => node = declaration.parent(),
                 "type_case" => {
@@ -60,8 +62,8 @@ impl ParsedFile {
                             let text = self.node_text(&ty).to_string();
                             (text, ReceiverRecovery::TypedParam)
                         }),
-                        call: None,
                         clause: true,
+                        ..Default::default()
                     };
                 }
                 // Inside the type of a clause.
@@ -72,27 +74,29 @@ impl ParsedFile {
         GoDeclaredLocal::default()
     }
 
-    /// The `T` of `x := v.(T)` and `x, ok := v.(T)`, for the `x` that starts at byte `at`.
-    pub(crate) fn go_asserted_type(&self, at: usize) -> Option<String> {
+    /// The single assertion initializing the first name of a short declaration or var spec.
+    pub(crate) fn go_assertion_initializer(&self, at: usize) -> Option<Node<'_>> {
         let name = self.tree.root_node().descendant_for_byte_range(at, at)?;
-        let names = name.parent().filter(|up| up.kind() == "expression_list")?;
-        let declaration = names.parent()?;
-        let (left, right) = match declaration.kind() {
-            "short_var_declaration" => (
-                declaration.child_by_field_name("left")?,
-                declaration.child_by_field_name("right")?,
-            ),
-            _ => return None,
-        };
-        let value = right
-            .named_child(0)
-            .filter(|_| right.named_child_count() == 1)?;
-        let asserted = left.start_byte() == at && value.kind() == "type_assertion_expression";
-        let ty = value.child_by_field_name("type").filter(|_| asserted)?;
-        names_a_type(ty).then(|| self.node_text(&ty).to_string())
+        let parent = name.parent()?;
+        match parent.kind() {
+            "var_spec" => var_assertion(parent, at),
+            "expression_list" => short_var_assertion(parent.parent()?, at),
+            _ => None,
+        }
     }
 
-    fn go_declared_var(&self, spec: Node<'_>) -> GoDeclaredLocal {
+    pub(crate) fn go_var_assertion_type<'tree>(
+        &self,
+        spec: Node<'tree>,
+        at: usize,
+    ) -> Option<Node<'tree>> {
+        var_assertion(spec, at)?.child_by_field_name("type")
+    }
+
+    fn go_declared_var(&self, spec: Node<'_>, at: usize) -> GoDeclaredLocal {
+        if let Some(ty) = self.go_var_assertion_type(spec, at) {
+            return self.go_assertion_declaration(ty);
+        }
         let mut cursor = spec.walk();
         let one = spec.children_by_field_name("name", &mut cursor).count() == 1;
         let written = match spec.child_by_field_name("type") {
@@ -117,13 +121,26 @@ impl ParsedFile {
         if names.start_byte() != at {
             return GoDeclaredLocal::default();
         }
+        if let Some(ty) = short_var_assertion(declaration, at)
+            .and_then(|assertion| assertion.child_by_field_name("type"))
+        {
+            return self.go_assertion_declaration(ty);
+        }
         let written = (names.named_child_count() == 1)
             .then(|| self.go_written_type(right))
             .flatten();
         GoDeclaredLocal {
             written: written.map(|ty| (ty, ReceiverRecovery::ConstructorLocal)),
             call: self.go_call_rhs(right),
-            clause: false,
+            ..Default::default()
+        }
+    }
+
+    fn go_assertion_declaration(&self, ty: Node<'_>) -> GoDeclaredLocal {
+        GoDeclaredLocal {
+            written: Some((self.node_text(&ty).to_string(), ReceiverRecovery::VarDecl)),
+            assertion: true,
+            ..Default::default()
         }
     }
 
@@ -158,4 +175,35 @@ impl ParsedFile {
             span: (call.start_byte(), call.end_byte()),
         })
     }
+}
+
+fn short_var_assertion(declaration: Node<'_>, at: usize) -> Option<Node<'_>> {
+    if declaration.kind() != "short_var_declaration" {
+        return None;
+    }
+    let names = declaration.child_by_field_name("left")?;
+    if names.start_byte() != at || names.named_child_count() > 2 {
+        return None;
+    }
+    assertion_initializer(declaration.child_by_field_name("right")?)
+}
+
+fn var_assertion(spec: Node<'_>, at: usize) -> Option<Node<'_>> {
+    let mut cursor = spec.walk();
+    let mut names = spec.children_by_field_name("name", &mut cursor);
+    if spec.child_by_field_name("type").is_some()
+        || names.next()?.start_byte() != at
+        || names.count() > 1
+    {
+        return None;
+    }
+    assertion_initializer(spec.child_by_field_name("value")?)
+}
+
+fn assertion_initializer(values: Node<'_>) -> Option<Node<'_>> {
+    let value = values.named_child(0)?;
+    if values.named_child_count() != 1 || value.kind() != "type_assertion_expression" {
+        return None;
+    }
+    Some(value)
 }
