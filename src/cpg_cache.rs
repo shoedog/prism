@@ -418,7 +418,8 @@ mod stream;
 /// - v246: Python rule O removes impossible backward local-name data-flow edges (#1219).
 /// - v247: JS/TS rule O removes impossible backward local-name data-flow edges (#1219).
 /// - v248: Go method result types can supply receiver types and change call and flow edges.
-const CACHE_VERSION: u32 = 248;
+/// - v249: Python keyword bindings and keyword value read occurrences.
+const CACHE_VERSION: u32 = 249;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -959,7 +960,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 248);
+        assert_eq!(super::CACHE_VERSION, 249);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

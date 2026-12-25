@@ -12,7 +12,7 @@ pub(in crate::cpg) mod bare_param_admission;
 mod builtin_callbacks;
 
 #[path = "callee_params.rs"]
-mod callee_params;
+pub(super) mod callee_params;
 
 #[path = "callee_returns.rs"]
 pub(in crate::cpg) mod callee_returns;
@@ -206,7 +206,7 @@ pub struct DfgLabelStats {
 }
 
 impl DfgLabelStats {
-    fn record_label(&mut self, confidence: FlowConfidence) {
+    pub(super) fn record_label(&mut self, confidence: FlowConfidence) {
         *self.label_count_mut(confidence) += 1;
     }
 
@@ -1245,6 +1245,8 @@ impl CodePropertyGraph {
 
         let constructor_arguments =
             python_constructor_arguments::collect(&cg, files, lookup, exact_lookup, &graph);
+        let keyword_arguments =
+            super::python_keyword_arguments::collect(&cg, files, lookup, exact_lookup, &graph);
         // Nothing reads the build-local exact index after argument collection.
         drop(exact_var_index);
 
@@ -1261,6 +1263,11 @@ impl CodePropertyGraph {
         );
         // An inner constructor's binding cannot certify an outer call's RHS.
         constructor_arguments.insert_edges(&mut graph, &mut dfg_label_stats);
+        super::python_keyword_arguments::insert_edges(
+            keyword_arguments,
+            &mut graph,
+            &mut dfg_label_stats,
+        );
         // Put the hidden entries back before anything reads `var_index` again.
         drop(detached);
         drop(go_satisfiers);
@@ -1915,7 +1922,7 @@ impl CodePropertyGraph {
         )
     }
 
-    fn argument_var_node_in_span_with_exact(
+    pub(super) fn argument_var_node_in_span_with_exact(
         caller_id: &FunctionId,
         caller_parsed: &ParsedFile,
         arg_path: &AccessPath,

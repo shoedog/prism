@@ -11,13 +11,17 @@
 
 use tree_sitter::Node;
 
-use super::formals::formals;
-use super::slot::{Reject, Slot};
+use super::formals::{formals, Formal};
+use super::slot::Reject;
 use super::syntax::{
     ancestors, binding_leaves, children, covers, field, lhs_rhs, owner, receiver, span, txt,
     unwrap_wrappers, writes, CONDITIONALS, FUNCTIONS,
 };
 use crate::ast::ParsedFile;
+
+#[path = "python_scope_names.rs"]
+pub(in crate::cpg) mod keyword_names;
+use keyword_names::ScopeNames;
 
 /// What the call binds the first formal to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,7 +45,7 @@ pub(super) fn decorators(function: Node<'_>) -> Vec<Node<'_>> {
         .unwrap_or_default()
 }
 
-pub(super) fn python_class(function: Node<'_>) -> Option<Node<'_>> {
+pub(in crate::cpg) fn python_class(function: Node<'_>) -> Option<Node<'_>> {
     let mut parent = function.parent()?;
     if parent.kind() == "decorated_definition" {
         parent = parent.parent()?;
@@ -72,7 +76,7 @@ fn scope_names<'a>(
         let bound = binding_leaves(lhs_rhs(node).0)
             .into_iter()
             .any(|leaf| txt(parsed, Some(leaf)) == Some(name));
-        let named = nested && txt(parsed, field(Some(node), &["name"])) == Some(name);
+        let named = nested && txt(parsed, keyword_names::definition_name(node)) == Some(name);
         let imported = matches!(node.kind(), "import_statement" | "import_from_statement") && {
             let parts = children(node);
             parts.iter().any(|part| part.kind() == "wildcard_import")
@@ -146,10 +150,14 @@ enum Mode {
 
 /// Is the call's receiver an instance of the method's class, or the class itself? `None` when
 /// that cannot be proved.
-fn receiver_mode(slot: &Slot<'_>, class: Node<'_>) -> Option<Mode> {
-    let (caller_parsed, target) = (slot.caller, slot.target);
-    let recv = unwrap_wrappers(receiver(slot.call))?;
-    let caller = owner(Some(slot.call))?;
+fn receiver_mode(
+    caller_parsed: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    class: Node<'_>,
+) -> Option<Mode> {
+    let recv = unwrap_wrappers(receiver(call))?;
+    let caller = owner(Some(call))?;
     let class_name = txt(target, field(Some(class), &["name"]))?;
     let name = txt(caller_parsed, Some(recv))?;
     let same_file = caller_parsed.path == target.path;
@@ -198,18 +206,8 @@ fn receiver_mode(slot: &Slot<'_>, class: Node<'_>) -> Option<Mode> {
         }
         other => other,
     }?;
-    if !same_file || txt(caller_parsed, Some(constructor)) != Some(class_name) {
-        return None;
-    }
-    let mut top = class;
-    while let Some(parent) = top
-        .parent()
-        .filter(|p| owner(Some(*p)) == owner(Some(class)))
-    {
-        top = parent;
-    }
-    let declared = scope_names(target, top, class_name, constructor.start_byte());
-    if declared != [class]
+    if !same_file
+        || !receiver_names_class(target, class, constructor, None)
         || !writes(caller_parsed, caller, class_name, constructor.start_byte()).is_empty()
     {
         return None;
@@ -221,14 +219,64 @@ fn receiver_mode(slot: &Slot<'_>, class: Node<'_>) -> Option<Mode> {
     })
 }
 
-/// How the call binds formal 0 of `slot`'s Python function, or why that is unproved.
-pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
-    let function = slot.function;
-    let target = slot.target;
-    let descriptor = builtin_descriptor(target, function)?;
+pub(in crate::cpg) fn receiver_names_class<'tree>(
+    parsed: &ParsedFile,
+    class: Node<'tree>,
+    receiver: Node<'tree>,
+    names: Option<&ScopeNames<'tree>>,
+) -> bool {
+    let Some(class_name) = txt(parsed, field(Some(class), &["name"])) else {
+        return false;
+    };
+    let spelling = parsed.node_text(&receiver);
+    if let Some(names) = names {
+        return keyword_names::identifier(spelling) == keyword_names::identifier(class_name)
+            && names
+                .scope_names(keyword_names::lexical_scope(class), spelling)
+                .filter(|node| node.start_byte() < receiver.start_byte())
+                .eq([class]);
+    }
+    if spelling != class_name {
+        return false;
+    }
+    let mut top = class;
+    while let Some(parent) = top
+        .parent()
+        .filter(|p| owner(Some(*p)) == owner(Some(class)))
+    {
+        top = parent;
+    }
+    scope_names(parsed, top, class_name, receiver.start_byte()) == [class]
+}
+
+/// How the call binds formal 0 of the Python function, or why that is unproved.
+pub(super) fn binding(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+    formals: &[Formal<'_>],
+) -> Result<Binding, Reject> {
+    binding_with_descriptor(
+        caller,
+        call,
+        target,
+        function,
+        formals,
+        builtin_descriptor(target, function)?,
+    )
+}
+
+fn binding_with_descriptor(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+    formals: &[Formal<'_>],
+    descriptor: Option<&str>,
+) -> Result<Binding, Reject> {
     let Some(class) = python_class(function) else {
-        let explicit_self = slot
-            .formals
+        let explicit_self = formals
             .first()
             .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
         return Ok(Binding::Plain(if explicit_self {
@@ -241,26 +289,26 @@ pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
     let binding = match descriptor {
         // Bound by the descriptor, whatever the receiver is (any resolved member call).
         Some("staticmethod") => {
-            receiver(slot.call).ok_or(unproved)?;
+            receiver(call).ok_or(unproved)?;
             Binding::Plain("python_staticmethod")
         }
         Some(_) => {
-            receiver(slot.call).ok_or(unproved)?;
+            receiver(call).ok_or(unproved)?;
             Binding::Offset("python_classmethod_offset")
         }
         // `C(x)` into `__init__(self, ..)`: no receiver expression, the instance is created by
         // the call (L-iv-ctor: no proved descriptor, so `Unknown`, not a refusal).
-        None if receiver(slot.call).is_none()
+        None if receiver(call).is_none()
             && txt(target, field(Some(function), &["name"])) == Some("__init__") =>
         {
             return Err(Reject::Unknown("python_constructor_call"));
         }
-        None => match receiver_mode(slot, class).ok_or(unproved)? {
+        None => match receiver_mode(caller, call, target, class).ok_or(unproved)? {
             Mode::Class => Binding::Plain("python_function_explicit_self"),
             Mode::Instance => Binding::Offset("python_instance_offset"),
         },
     };
-    let positional_first = slot.formals.first().is_some_and(|first| {
+    let positional_first = formals.first().is_some_and(|first| {
         first.binding.is_some_and(|b| b.kind() == "identifier")
             && !first.rest
             && !first.keyword_only
@@ -269,4 +317,91 @@ pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
         return Err(Reject::Refused("implicit_first_formal_not_positional"));
     }
     Ok(binding)
+}
+
+/// Use the positional receiver proof and the positional producer's receiver convention.
+pub(in crate::cpg) fn keyword_receiver(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+) -> Option<usize> {
+    KeywordReceiver::read(target, function, None)?.offset(caller, call, target, function)
+}
+
+/// Target-side descriptor and signature proof shared by all calls into one target.
+pub(in crate::cpg) struct KeywordReceiver<'tree> {
+    formals: Vec<Formal<'tree>>,
+    descriptor: Option<&'static str>,
+    strips_first: bool,
+}
+
+impl<'tree> KeywordReceiver<'tree> {
+    pub(in crate::cpg) fn read(
+        target: &ParsedFile,
+        function: Node<'tree>,
+        names: Option<&ScopeNames<'_>>,
+    ) -> Option<Self> {
+        let formals = formals(function)?;
+        let descriptor = builtin_descriptor(target, function)
+            .ok()?
+            .map(|name| match name {
+                "staticmethod" => "staticmethod",
+                _ => "classmethod",
+            });
+        if let (Some(name), Some(names)) = (descriptor, names) {
+            let class = python_class(function)?;
+            let cutoff = decorators(function).first()?.start_byte();
+            let enclosing = keyword_names::lexical_scope(class);
+            let scopes = [class, enclosing, target.tree.root_node()];
+            if scopes
+                .into_iter()
+                .any(|scope| names.before(scope, name, cutoff))
+            {
+                return None;
+            }
+        }
+        let strips_first = python_class(function).is_some()
+            && formals
+                .first()
+                .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
+        Some(Self {
+            formals,
+            descriptor,
+            strips_first,
+        })
+    }
+
+    pub(in crate::cpg) fn offset(
+        &self,
+        caller: &ParsedFile,
+        call: Node<'_>,
+        target: &ParsedFile,
+        function: Node<'_>,
+    ) -> Option<usize> {
+        let implicit = matches!(
+            binding_with_descriptor(
+                caller,
+                call,
+                target,
+                function,
+                &self.formals,
+                self.descriptor
+            )
+            .ok()?,
+            Binding::Offset(_)
+        );
+        (implicit == self.strips_first).then_some(usize::from(implicit))
+    }
+
+    pub(in crate::cpg) fn binds_receiver(&self, parsed: &ParsedFile, name: &str) -> bool {
+        self.descriptor != Some("staticmethod")
+            && self.formals.first().is_some_and(|first| {
+                !first.rest
+                    && !first.keyword_only
+                    && txt(parsed, first.binding).is_some_and(|binding| {
+                        keyword_names::identifier(binding) == keyword_names::identifier(name)
+                    })
+            })
+    }
 }

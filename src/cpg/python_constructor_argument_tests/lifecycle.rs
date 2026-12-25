@@ -159,6 +159,11 @@ fn constructor_arguments_recompute_after_signature_and_caller_edits() {
             Some("q"),
         ),
         (
+            Some("app.py"),
+            "from model import C as D\ndef run(t):\n    return D('literal', q=t)\n",
+            Some("q"),
+        ),
+        (
             Some("model.py"),
             "class C:\n    def __init__(receiver, renamed, q='q'):\n        pass\n",
             None,

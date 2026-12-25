@@ -250,11 +250,21 @@ impl CodePropertyGraph {
             {
                 return None;
             }
+            let mut named = false;
             let (slot, arity) = if relation == Relation::CallDescent {
-                (
-                    argument_slot(caller, call, &site.caller, actual.as_ref()?, true)?,
-                    0,
-                )
+                let actual = actual.as_ref()?;
+                let slot =
+                    argument_slot(caller, call, &site.caller, actual, true).or_else(|| {
+                        if caller.language != crate::languages::Language::Python {
+                            return None;
+                        }
+                        let slot = argument_slot(caller, call, &site.caller, actual, false)?;
+                        named = super::walk_proofs::syntax::args(call)
+                            .get(slot)
+                            .is_some_and(|arg| arg.kind() == "keyword_argument");
+                        named.then_some(slot)
+                    })?;
+                (slot, 0)
             } else {
                 let assignment =
                     caller.assignment_for_exact_call(site.start_byte, site.end_byte)?;
@@ -278,7 +288,19 @@ impl CodePropertyGraph {
                         (&target.file, &target.name, target.start_line) == (file, name, *start)
                             && function_at(callee, target).is_some_and(|owner| {
                                 if relation == Relation::CallDescent {
-                                    formal_matches(callee, owner, slot, &receiver)
+                                    if named {
+                                        entry.confidence == ResolutionConfidence::Exact
+                                            && super::python_keyword_arguments::proves_slot(
+                                                caller,
+                                                call,
+                                                callee,
+                                                owner,
+                                                byte_span(self.node(from)),
+                                                (receiver.start_byte, receiver.end_byte),
+                                            )
+                                    } else {
+                                        formal_matches(callee, owner, slot, &receiver)
+                                    }
                                 } else {
                                     returned_operand(callee, owner, self.node(from), slot, arity)
                                 }

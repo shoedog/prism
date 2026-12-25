@@ -2,21 +2,37 @@ use super::*;
 
 #[test]
 fn constructor_import_resolution_and_argument_boundary_are_independent() {
-    for (call, body, has_boundary) in [
-        ("Alias(t)", "print(p, q)", false),
-        ("Alias(p=t)", "print(p, q)", true),
-        ("Alias(t, q=u)", "print(p, q)", true),
-        ("Alias(t)", "pass", false),
+    let sink_body = "os.system(p)\n        print(q)";
+    for (call, body, has_finding, has_boundary) in [
+        ("Alias(t)", sink_body, true, false),
+        ("Alias(p=t)", sink_body, true, false),
+        ("Alias(t, q=u)", sink_body, true, false),
+        // The expansion still withholds the explicit keyword binding.
+        ("Alias(p=t, **{})", sink_body, false, true),
+        ("Alias(t)", "pass", false, false),
     ] {
         let app = format!("from model import C as Alias\ndef run(t, u):\n    {call}\n");
-        let model = format!("class C:\n    def __init__(receiver, p, q=None):\n        {body}\n");
+        let model = format!(
+            "import os\nclass C:\n    def __init__(receiver, p, q=None):\n        {body}\n"
+        );
         let fixture = Fixture::new(
             &[("app.py", &app), ("model.py", &model)],
             &["app.py", "model.py"],
             &[("app.py", 3)],
         );
         let ctx = fixture.context();
-        let (_, trace) = fixture.trace(&ctx, &TaintConfig::default());
+        let (result, trace) = fixture.trace(&ctx, &TaintConfig::default());
+        assert_eq!(
+            result
+                .findings
+                .iter()
+                .any(|finding| finding.file == "model.py"
+                    && finding.line == 4
+                    && finding.category.as_deref() == Some("taint_sink")),
+            has_finding,
+            "{call}: {:?}",
+            result.findings
+        );
         let source_call = site(&ctx, "Alias");
         assert!(
             root_match(&ctx, &trace, &source_call),

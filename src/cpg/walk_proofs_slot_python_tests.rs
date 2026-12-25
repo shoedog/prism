@@ -144,12 +144,12 @@ py_cases! {
     star_call_later_expansion_leaves_the_fixed_prefix:
         function("", "", "a, b", "os.system(a); os.system(b)", "run(t, *[])"),
         "run(t, *[])", ("a, b", 0), "a", assert_admitted;
-    keyword_argument_refuses:
+    keyword_argument_binds_by_name:
         function("", "", "x", "os.system(x)", "run(x=t)"),
-        "run(x=t)", ("x):", 0), "x", assert_refused;
-    keyword_only_formal_refuses:
+        "run(x=t)", ("x):", 0), "x", assert_admitted;
+    keyword_only_formal_binds_by_name:
         function("", "", "*, cmd", "os.system(cmd)", "run(cmd=t)"),
-        "run(cmd=t)", ("cmd):", 0), "cmd", assert_refused;
+        "run(cmd=t)", ("cmd):", 0), "cmd", assert_admitted;
     supplied_positional_replaces_the_default:
         function("", "", "x='fixed'", "os.system(x)", "run(t)"),
         "run(t)", ("x='fixed'", 0), "x", assert_admitted;
