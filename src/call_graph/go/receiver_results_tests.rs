@@ -145,6 +145,94 @@ fn method_receiver_results_terminal_controls() {
 }
 
 #[test]
+fn method_receiver_results_promotion_path_coverage() {
+    results_table("go_method_results_r2", "PATHS", 2);
+}
+
+#[test]
+fn method_receiver_results_refusals() {
+    results_table("go_method_results_r2", "REFUSE", 7);
+}
+
+#[test]
+fn method_receiver_results_var_recovery_disabled() {
+    use crate::resolution::ReceiverRecoveryConfig;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_method_results_r2");
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let config = ReceiverRecoveryConfig {
+        var_local: false,
+        ..ReceiverRecoveryConfig::default()
+    };
+    let graph = CallGraph::build_with_receiver_config_and_scope_graph_inputs(
+        &repo.files,
+        &config,
+        repo.scope_graph_inputs.as_ref(),
+    );
+    for name in ["fromGlobal", "fromVar"] {
+        let site = graph
+            .calls
+            .values()
+            .flatten()
+            .find(|site| {
+                site.caller.file == "partial/known_import.go"
+                    && site.caller.name == name
+                    && site.callee_name == "mark"
+            })
+            .unwrap();
+        assert!(
+            graph.resolve_call_site_full(site).resolved.is_empty(),
+            "{name} recovered a var receiver with var recovery disabled"
+        );
+    }
+}
+
+#[test]
+fn method_receiver_results_partly_read_package() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_method_results_r2");
+    let file = "partial/use.go";
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let full =
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+
+    let mut opts = ReviewOptions::new(&root);
+    opts.no_cache = true;
+    let diff =
+        r#"{"files":[{"file_path":"partial/use.go","modify_type":"Modified","diff_lines":[]}]}"#;
+    let inputs = load_review_inputs(&opts, diff).unwrap();
+    let review = build_context(&inputs, &opts).unwrap();
+    let partial = &review.ctx.cpg.call_graph;
+    assert!(partial
+        .go_import_facts
+        .index
+        .package_files(file)
+        .any(|entry| entry.base == "sibling.go" && entry.outside.is_some()));
+
+    for (graph, expected) in [(&full, Some((file, 12))), (partial, None)] {
+        let site = graph
+            .calls
+            .values()
+            .flatten()
+            .find(|site| {
+                site.caller.file == file
+                    && site.caller.name == "fromField"
+                    && site.callee_name == "mark"
+            })
+            .unwrap();
+        let outcome = graph.resolve_call_site_full(site);
+        let exact: Vec<_> = outcome
+            .resolved
+            .iter()
+            .filter(|edge| edge.confidence == ResolutionConfidence::Exact)
+            .map(|edge| (edge.target.file.as_str(), edge.target.start_line))
+            .collect();
+        assert_eq!(exact, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn method_receiver_results_review_cache_parity() {
     use crate::api::{build_context, load_review_inputs, ReviewOptions};
     use crate::cpg_cache::{self, CacheResult};

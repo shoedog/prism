@@ -1,4 +1,13 @@
 case	mark	site	exact	name only	drop
+promotion-path-union	PATHS	promotion/covered.go:7 JoinMark	promotion/common.go:7:JoinMark	—	—
+promotion-path-gap	PATHS	promotion/common.go:11 JoinMark	—	—	ExternalReceiver
+result-type-shadowed	REFUSE	partial/use.go:23 mark	—	—	ExternalReceiver
+result-type-outside-shadow	REFUSE	partial/use.go:32 mark	partial/use.go:12:mark	—	—
+package-var-with-dot-import	REFUSE	partial/dot_import.go:9 mark	—	—	ExternalReceiver
+package-var-with-known-imports	REFUSE	partial/known_import.go:13 mark	partial/use.go:12:mark	—	—
+written-var-with-known-imports	REFUSE	partial/known_import.go:19 mark	partial/use.go:12:mark	—	—
+alias-target-gap	REFUSE	tagalias/common.go:10 AliasMark	—	—	ExternalReceiver
+alias-target-covered	REFUSE	tagalias/fast.go:11 AliasMark	tagalias/common.go:6:AliasMark	—	—
 alias-abroad	RED	alias/alias.go:25 Mark	foreign/foreign.go:5:Mark	—	—
 alias-abroadLocal	RED	alias/alias.go:26 Mark	foreign/foreign.go:5:Mark	—	—
 alias-chain	RED	alias/alias.go:21 Mark	alias/alias.go:7:Mark	—	—
