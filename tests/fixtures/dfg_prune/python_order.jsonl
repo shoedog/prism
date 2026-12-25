@@ -57,5 +57,8 @@
 ["nested_nonlocal", "def f():\n    x = 0\n    def g():\n        nonlocal x\n        seen.append(x)\n        x = 1\n        return x\n    g()\n    g()\nf()\n", 82, 83, 5, "x", false]
 ["nested_closure_read", "def f():\n    def g():\n        seen.append(x)\n    x = 1\n    g()\nf()\n", 49, 50, 3, "x", false]
 ["nested_write_anchor", "def f():\n    def g():\n        x = 0\n        seen.append(x)\n        x = 1\n    g()\nf()\n", 67, 68, 3, "x", true]
+["nested_write_span", "def f():\n    def g():\n        x = 0\n        seen.append(x)\n        x = 1\n    g()\nf()\n", 67, 68, 3, "x", false]
+["nested_delete_anchor", "def f():\n    def g():\n        x = 0\n        del x\n        x = 1\n    g()\nf()\n", 58, 59, 4, "x", false]
 ["direct_write_anchor", "def f():\n    x = 0\n    seen.append(x)\n    x = 1\nf()\n", 42, 43, 2, "x", false]
+["owner_syntax_error", "def f():\n    x = 0\n    seen.append(x)\n    x = 1\n    y =\n", 42, 43, 3, "x", false]
 ["leading_regex_escape", "PATTERN = r\"\"\"\n    \\Astart\n\"\"\"\ndef f(flag):\n    x = 0\n    if flag:\n        consume(x)\n        x = replace()\n    return x\n", 94, 95, 7, "x", true]

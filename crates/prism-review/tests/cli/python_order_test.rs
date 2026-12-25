@@ -143,6 +143,72 @@ run(True)
 }
 
 #[test]
+fn python_order_nested_calls_need_a_variable_to_carry_the_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = r#"import os
+
+def run():
+    def step(x, index):
+        os.system(x)
+        if index == 0:
+            x = input()
+        return x
+"#;
+    for (case, calls, expected) in [
+        // #1222: The graph misses a return value passed directly into another call.
+        (
+            "direct result",
+            "    return step(step(\"original\", 0), 1)\n",
+            "NotReached",
+        ),
+        (
+            "unrelated calls",
+            "    step(\"original\", 0)\n    return step(\"other\", 1)\n",
+            "NotReached",
+        ),
+        (
+            "result through a variable",
+            "    result = step(\"original\", 0)\n    return step(result, 1)\n",
+            "Reached",
+        ),
+    ] {
+        std::fs::write(dir.path().join("v.py"), format!("{step}{calls}")).unwrap();
+        assert_eq!(reaches(&dir, "v.py:7", "v.py:5"), expected, "{case}");
+    }
+}
+
+#[test]
+fn python_order_nested_recursion_tracks_the_bare_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    for (argument, expected) in [
+        // #1223: the value reaches the next activation at runtime; the walk misses this expression.
+        (r#"cmd + " x""#, "NotReached"),
+        ("cmd", "Reached"),
+    ] {
+        std::fs::write(
+            dir.path().join("v.py"),
+            format!(
+                r#"import os
+
+def make():
+    def walk(depth, cmd):
+        if depth:
+            os.system(cmd)
+        cmd = input()
+        if depth < 2:
+            walk(depth + 1, {argument})
+    walk(0, "ls")
+
+make()
+"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(reaches(&dir, "v.py:7", "v.py:6"), expected, "{argument}");
+    }
+}
+
+#[test]
 fn python_order_dfg_matches_full_cache_hits_and_partial_rebuilds() {
     let dir = issue();
     let cache = tempfile::tempdir().unwrap();

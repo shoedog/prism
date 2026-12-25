@@ -25,7 +25,8 @@ fn python_order_runtime_rows() {
         let file = "row.py".to_owned();
         let parsed = ParsedFile::parse(&file, &source, Language::Python).unwrap();
         let root = parsed.tree.root_node();
-        assert!(!root.has_error(), "{case}");
+        let syntax_error = case == "owner_syntax_error";
+        assert_eq!(root.has_error(), syntax_error, "{case}");
         let written = root.descendant_for_byte_range(start, end).unwrap();
         let owner = if case == "module" || case == "class_level" {
             root
@@ -43,6 +44,15 @@ fn python_order_runtime_rows() {
                 .filter(|node| node.kind() == "decorated_definition")
                 .unwrap_or(function)
         };
+        assert_eq!(owner.has_error(), syntax_error, "{case}");
+        let use_byte = parsed.line_start_byte(use_line);
+        let (use_start, use_end) = if case == "nested_write_span" {
+            let line = source.lines().nth(use_line - 1).unwrap();
+            let start = use_byte + line.find(&path).unwrap();
+            (start, start + path.len())
+        } else {
+            (use_byte, use_byte)
+        };
         let path = AccessPath::from_expr(&path);
         let loc = VarLocation {
             file: file.clone(),
@@ -54,13 +64,12 @@ fn python_order_runtime_rows() {
             line: written.start_position().row + 1,
             kind: VarAccessKind::Def,
         };
-        let use_byte = parsed.line_start_byte(use_line);
         let edge = FlowEdge {
             from: loc.clone(),
             to: VarLocation {
                 line: use_line,
-                start_byte: use_byte,
-                end_byte: use_byte,
+                start_byte: use_start,
+                end_byte: use_end,
                 kind: VarAccessKind::Use,
                 ..loc.clone()
             },
