@@ -104,7 +104,7 @@ pub struct GoPromotedProfileSnapshot {
 pub struct GoEmbeddedInterfaceMethod {
     pub defining_file: String,
     pub signature: String,
-    pub(super) required_profiles: BTreeSet<String>,
+    pub(crate) required_profiles: BTreeSet<String>,
     pub(super) alias_array_length: bool,
 }
 
@@ -130,7 +130,7 @@ pub struct GoPromotedMethodSnapshot {
     #[serde(default)]
     pub profile_variants: BTreeSet<FunctionId>,
     pub target_owner: GoOwnerIdentity,
-    pub(super) profile_paths: BTreeSet<BTreeSet<String>>,
+    pub(crate) profile_paths: BTreeSet<BTreeSet<String>>,
     pub depth: usize,
     pub field_shadowed: bool,
     pub value_method_set: bool,
@@ -168,20 +168,41 @@ pub(crate) fn consult_promoted_snapshot<'a>(
     owner: &GoOwnerIdentity,
     method: &str,
 ) -> GoPromotedSnapshotConsult<'a> {
-    match consult_method(
+    consult_method(
         snapshot.owners.get(owner),
         methods.values().flatten(),
         method,
-    ) {
-        GoPromotedSnapshotMethodConsult::Hit(hit) => {
-            GoPromotedSnapshotConsult::Hit(&hit.promoted.target)
+    )
+    .into()
+}
+
+impl<'a> From<GoPromotedSnapshotMethodConsult<'a>> for GoPromotedSnapshotConsult<'a> {
+    fn from(consult: GoPromotedSnapshotMethodConsult<'a>) -> Self {
+        match consult {
+            GoPromotedSnapshotMethodConsult::Hit(hit) => Self::Hit(&hit.promoted.target),
+            GoPromotedSnapshotMethodConsult::Miss
+            | GoPromotedSnapshotMethodConsult::Interface(_) => Self::Miss,
+            GoPromotedSnapshotMethodConsult::ConflictDrop => Self::ConflictDrop,
+            GoPromotedSnapshotMethodConsult::VariantDrop => Self::VariantDrop,
+            GoPromotedSnapshotMethodConsult::InvariantDrop => Self::InvariantDrop,
         }
-        GoPromotedSnapshotMethodConsult::Miss | GoPromotedSnapshotMethodConsult::Interface(_) => {
-            GoPromotedSnapshotConsult::Miss
+    }
+}
+
+impl crate::call_graph::CallGraph {
+    pub(in crate::resolution) fn go_consult_receiver_promotion(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        recovery: Option<crate::resolution::ReceiverRecovery>,
+    ) -> GoPromotedSnapshotConsult<'_> {
+        let snapshot = self.go_promoted_selector_snapshot();
+        if recovery == Some(crate::resolution::ReceiverRecovery::GoPromotedMethodResult) {
+            consult_promoted_snapshot_method(snapshot, &self.go_method_declarations, owner, method)
+                .into()
+        } else {
+            consult_promoted_snapshot(snapshot, &self.go_method_declarations, owner, method)
         }
-        GoPromotedSnapshotMethodConsult::ConflictDrop => GoPromotedSnapshotConsult::ConflictDrop,
-        GoPromotedSnapshotMethodConsult::VariantDrop => GoPromotedSnapshotConsult::VariantDrop,
-        GoPromotedSnapshotMethodConsult::InvariantDrop => GoPromotedSnapshotConsult::InvariantDrop,
     }
 }
 

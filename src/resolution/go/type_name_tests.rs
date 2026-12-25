@@ -246,9 +246,9 @@ fn control_two_directories_of_one_import_path_give_no_exact_type() {
 
 // ---- The call on the right side. ----
 
-/// `m` is a local with a method `Must`: the call is not one of the package.
+/// go/types binds `m` to the local `maker` and gives `c` the method's result type, `own`.
 #[test]
-fn control_a_shadowed_qualifier_on_the_right_side_gives_no_type() {
+fn a_shadowed_qualifier_on_the_right_side_uses_the_local_method_result() {
     let cg = app_graph(
         "\t\"example.test/m/v2\"",
         "var _ m.Ctx
@@ -266,8 +266,7 @@ func Shadowed(m maker) {
 	c.Logger()
 }",
     );
-    let edges = row(&cg, "Shadowed", "Logger").join(" ");
-    assert!(!edges.contains("exact"), "{edges}");
+    assert_eq!(row(&cg, "Shadowed", "Logger"), ["app/app.go:13 exact"]);
 }
 
 /// The first result of `m.Pipe` comes from the module root. The local's spelling

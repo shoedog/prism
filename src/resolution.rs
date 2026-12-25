@@ -469,6 +469,8 @@ pub enum ReceiverRecovery {
     ReturnTyped,
     StdWrapperPeel,
     TypedLet,
+    /// Go method result with a promotion proved for this call.
+    GoPromotedMethodResult,
 }
 
 /// S3 receiver-recovery: a syntactically-recovered static receiver type plus the
@@ -974,7 +976,9 @@ fn receiver_resolution_kind(recovery: ReceiverRecovery) -> ResolutionKind {
         // (`call_graph/go/receiver_index.rs`) — since both share this one mapping
         // function; a pure label refinement, no confidence/target change.
         ReceiverRecovery::FieldTyped => ResolutionKind::FieldTyped,
-        ReceiverRecovery::ReturnTyped => ResolutionKind::ReturnTyped,
+        ReceiverRecovery::ReturnTyped | ReceiverRecovery::GoPromotedMethodResult => {
+            ResolutionKind::ReturnTyped
+        }
         ReceiverRecovery::TypedParam
         | ReceiverRecovery::TypeAssertion
         | ReceiverRecovery::VarDecl
@@ -2183,7 +2187,10 @@ impl CallGraph {
                         match route {
                             GoConcreteReceiverRoute::ConcreteDirect { .. }
                             | GoConcreteReceiverRoute::Unproven => {}
-                            GoConcreteReceiverRoute::ConcretePromoted { .. } => {
+                            GoConcreteReceiverRoute::ConcretePromoted { .. }
+                                if site.receiver_recovery
+                                    != Some(ReceiverRecovery::GoPromotedMethodResult) =>
+                            {
                                 let Some(resolved) = self.owner_lookup(recv_ty, name) else {
                                     return ResolutionOutcome::dropped(
                                         DropReason::ConcreteReceiverPromotedDeferred,
@@ -2193,13 +2200,13 @@ impl CallGraph {
                                 telemetry.go_concrete_receiver_promoted_existing = 1;
                                 return ResolutionOutcome::hit_with_telemetry(resolved, telemetry);
                             }
-                            GoConcreteReceiverRoute::ConcretePromotedDeferred { owner } => {
+                            GoConcreteReceiverRoute::ConcretePromoted { owner }
+                            | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner } => {
                                 let mut telemetry = ResolutionTelemetry::default();
-                                match go::promoted_snapshot::consult_promoted_snapshot(
-                                    self.go_promoted_selector_snapshot(),
-                                    &self.go_method_declarations,
+                                match self.go_consult_receiver_promotion(
                                     owner,
                                     name,
+                                    site.receiver_recovery,
                                 ) {
                                     GoPromotedSnapshotConsult::Hit(target) => {
                                         telemetry.go_promoted_snapshot_hits = 1;

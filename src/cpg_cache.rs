@@ -416,6 +416,8 @@ mod stream;
 /// - v245: Go local receivers take the declared type at their result position (#1180). The
 ///   function result index layout, call edges and their flows change.
 /// - v246: Python rule O removes impossible backward local-name data-flow edges (#1219).
+/// - v247: JS/TS rule O removes impossible backward local-name data-flow edges (#1219).
+/// - v248: Go method result types can supply receiver types and change call and flow edges.
 /// - v249: Python keyword bindings and keyword value read occurrences.
 const CACHE_VERSION: u32 = 249;
 

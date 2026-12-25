@@ -1,0 +1,46 @@
+case	mark	site	exact	name only	drop
+promotion-path-union	PATHS	promotion/covered.go:7 JoinMark	promotion/common.go:7:JoinMark	—	—
+promotion-path-gap	PATHS	promotion/common.go:11 JoinMark	—	—	ExternalReceiver
+result-type-shadowed	REFUSE	partial/use.go:23 mark	—	—	ExternalReceiver
+result-type-outside-shadow	REFUSE	partial/use.go:32 mark	partial/use.go:12:mark	—	—
+package-var-with-dot-import	REFUSE	partial/dot_import.go:9 mark	—	—	ExternalReceiver
+package-var-with-known-imports	REFUSE	partial/known_import.go:13 mark	partial/use.go:12:mark	—	—
+written-var-with-known-imports	REFUSE	partial/known_import.go:19 mark	partial/use.go:12:mark	—	—
+alias-target-gap	REFUSE	tagalias/common.go:10 AliasMark	—	—	ExternalReceiver
+alias-target-covered	REFUSE	tagalias/fast.go:11 AliasMark	tagalias/common.go:6:AliasMark	—	—
+alias-abroad	RED	alias/alias.go:25 Mark	foreign/foreign.go:5:Mark	—	—
+alias-abroadLocal	RED	alias/alias.go:26 Mark	foreign/foreign.go:5:Mark	—	—
+alias-chain	RED	alias/alias.go:21 Mark	alias/alias.go:7:Mark	—	—
+alias-intermediate	RED	alias/alias.go:33 Mark	alias/alias.go:7:Mark	—	—
+alias-intermediateLocal	RED	alias/alias.go:34 Mark	alias/alias.go:7:Mark	—	—
+alias-local	RED	alias/alias.go:22 Mark	alias/alias.go:7:Mark	—	—
+alias-shadowed	RED	alias/alias.go:43 Mark	—	alias/alias.go:7:Mark [name_only]	—
+alias-shadowedLocal	RED	alias/alias.go:45 Mark	—	—	ExternalReceiver
+alias-twice	RED	alias/alias.go:23 Mark	alias/alias.go:7:Mark	—	—
+alias-twiceLocal	RED	alias/alias.go:24 Mark	alias/alias.go:7:Mark	—	—
+alias-unique	STAY	alias/alias.go:27 Mark	alias/alias.go:7:Mark	—	—
+alias-uniqueLocal	STAY	alias/alias.go:28 Mark	alias/alias.go:7:Mark	—	—
+alias-written	STAY	alias/alias.go:29 Mark	other/other.go:5:Mark	—	—
+alias-writtenIntermediate	RED	alias/alias.go:38 Mark	alias/alias.go:7:Mark	—	—
+tagged-chain	RED	tagged/common.go:11 Mark	—	—	MultiOwnerCollision
+tagged-chainFast	STAY	tagged/fast.go:6 Mark	tagged/fast.go:5:Mark	—	—
+tagged-chainSlow	RED	tagged/slow.go:5 Mark	—	tagged/slow.go:9:Mark [name_only]	—
+tagged-conflict	STAY	tagged/common.go:33 Mark	—	—	MultiOwnerCollision
+tagged-conflictLocal	STAY	tagged/common.go:34 Mark	—	—	ExternalReceiver
+tagged-fastOnly	STAY	tagged/fast.go:13 Mark	tagged/common.go:17:Mark	—	—
+tagged-fastOverride	STAY	tagged/fast.go:14 Mark	tagged/common.go:21:Mark	—	—
+tagged-fastVariant	STAY	tagged/fast.go:15 Mark	tagged/fast.go:11:Mark	—	—
+tagged-local	RED	tagged/common.go:12 Mark	—	—	ExternalReceiver
+tagged-localFast	STAY	tagged/fast.go:7 Mark	tagged/fast.go:5:Mark	—	—
+tagged-localSlow	STAY	tagged/slow.go:6 Mark	—	—	ExternalReceiver
+tagged-only	STAY	tagged/common.go:29 Mark	—	—	MultiOwnerCollision
+tagged-onlyLocal	STAY	tagged/common.go:30 Mark	—	—	ExternalReceiver
+tagged-override	STAY	tagged/common.go:44 Mark	—	—	MultiOwnerCollision
+tagged-overrideLocal	STAY	tagged/common.go:45 Mark	—	—	ExternalReceiver
+tagged-slowOverride	STAY	tagged/slow.go:10 Mark	—	tagged/slow.go:9:Mark [name_only]	—
+tagged-slowVariant	STAY	tagged/slow.go:11 Mark	tagged/slow.go:9:Mark	—	—
+tagged-split	STAY	tagged/common.go:31 Mark	tagged/common.go:17:Mark	—	—
+tagged-splitLocal	STAY	tagged/common.go:32 Mark	tagged/common.go:17:Mark	—	—
+tagged-variant	RED	tagged/common.go:35 Mark	—	—	MultiOwnerCollision
+tagged-variantLocal	STAY	tagged/common.go:36 Mark	—	—	ExternalReceiver
+tagged-written	STAY	tagged/common.go:13 Mark	tagged/fast.go:5:Mark	—	—

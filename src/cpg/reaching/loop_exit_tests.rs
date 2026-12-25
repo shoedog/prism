@@ -11,7 +11,8 @@
 //! ABSENT rows (merge of main 72be3b73, #788): rules U and D prune write-only and dominated def->use pairs from the
 //! source text before the CFG is built, so 265 rows (HOLD 154, MOVE 16, REFUSED 95) name a pair that no longer exists. A
 //! row is ABSENT only when new main 72be3b73 also lacks the pair (checked per row: `scripts/matrix_control.py`, 0
-//! rows absent on the head and present on main); the test asserts the pair is absent. No fixture lost all its rows.
+//! rows absent on the head and present on main). Rule O (#1219) adds one absence: the later write
+//! of `s` in `f6_loop_ends_if_arm` cannot reach the earlier `if (!s)`. No fixture lost all its rows.
 //! FINAL REFUSAL POLICY: a refused owner keeps exactly main's labels, so the expected label of every REFUSED and TRYFLOW
 //! row below is MAIN 8cc4985d's label, re-derived from that binary's output (`O1final/matrix_rederive.py`, which also
 //! checks the head's binary equals it on all 150 rows), not the interim `nameonly/cfg_incomplete`. TRYFLOW rows (T2): the owner holds a `try`, so the plan refuses it whole (`TryFlow`) and it keeps main's
@@ -128,8 +129,8 @@ fn the_rule_moves_the_rows_it_names_and_no_others() {
     );
     assert_eq!(
         all.iter().filter(|r| r.kind == "ABSENT").count(),
-        295,
-        "rows whose pair #788 removed (265) or whose twin def slice 4c removed (30: 5 MOVE, 9 TRYFLOW, 16 HOLD rows of f4_destructuring_head, f5_* and f6_ts_core_shape)"
+        296,
+        "rows removed by #788 (265), alias-twin slice 4c (30), and rule O #1219 (s@6->s@5)"
     );
     assert_eq!(
         all.iter().filter(|r| r.kind == "TRYFLOW").count(),

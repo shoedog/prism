@@ -77,7 +77,10 @@ pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturn
     index
 }
 
-fn function_results(decl: Node<'_>, parsed: &ParsedFile) -> (Option<String>, Vec<Option<String>>) {
+pub(super) fn function_results(
+    decl: Node<'_>,
+    parsed: &ParsedFile,
+) -> (Option<String>, Vec<Option<String>>) {
     let Some(result) = decl.child_by_field_name("result") else {
         return Default::default();
     };
@@ -165,7 +168,7 @@ fn named_type(ty: Node<'_>, parsed: &ParsedFile) -> Option<String> {
 
 /// The binder supplies the byte of the original declaration, even for a reused name.
 /// Read the position without scanning writes or other declarations of the same name.
-fn local_result_source(
+pub(super) fn local_result_source(
     parsed: &ParsedFile,
     at: usize,
     var_local: bool,
@@ -241,17 +244,7 @@ pub(super) fn resolve_positional_result(
     }
     let names = facts.names;
     let file = ctx.caller_file;
-    let caller_profile = names.profiles.get(file)?;
-    if !names.callee_is_package_level(&rhs.callee, file, rhs.span) {
-        return None;
-    }
-    let mut mode = GoOwnerReferenceMode::from_type_text(&rhs.callee);
-    let mut callee = resolve_go_receiver_owner_identity(&rhs.callee, file, names)?;
-    if mode == GoOwnerReferenceMode::Bare && !facts.return_types.contains_key(&callee) {
-        callee = dot_imported_function(&rhs.callee, file, facts.return_types, names)?;
-        mode = GoOwnerReferenceMode::Qualified;
-    }
-    let declarations = facts.return_types.get(&callee)?;
+    let (callee, mode, declarations) = function_result_declarations(&rhs, file, facts)?;
     let legacy = unique_visible_return_owner(
         &callee,
         file,
@@ -265,28 +258,84 @@ pub(super) fn resolve_positional_result(
         return None;
     }
 
+    select_result_position(
+        ctx,
+        facts,
+        (position, arity),
+        declarations.iter().map(|decl| {
+            (
+                &callee,
+                mode,
+                decl.defining_file.as_str(),
+                decl.positions.as_slice(),
+            )
+        }),
+        legacy.value,
+    )
+}
+
+pub(super) fn function_result_declarations<'a>(
+    rhs: &GoCallRhs,
+    file: &str,
+    facts: &GoReceiverFacts<'a>,
+) -> Option<(
+    GoOwnerIdentity,
+    GoOwnerReferenceMode,
+    &'a BTreeSet<GoFunctionResults>,
+)> {
+    let names = facts.names;
+    if !names.callee_is_package_level(&rhs.callee, file, rhs.span) {
+        return None;
+    }
+    let mut mode = GoOwnerReferenceMode::from_type_text(&rhs.callee);
+    let mut callee = resolve_go_receiver_owner_identity(&rhs.callee, file, names)?;
+    if mode == GoOwnerReferenceMode::Bare && !facts.return_types.contains_key(&callee) {
+        callee = dot_imported_function(&rhs.callee, file, facts.return_types, names)?;
+        mode = GoOwnerReferenceMode::Qualified;
+    }
+    let declarations = facts.return_types.get(&callee)?;
+    Some((callee, mode, declarations))
+}
+
+pub(super) fn select_result_position<'a>(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    (position, arity): (usize, usize),
+    declarations: impl Iterator<
+        Item = (
+            &'a GoOwnerIdentity,
+            GoOwnerReferenceMode,
+            &'a str,
+            &'a [Option<String>],
+        ),
+    >,
+    legacy: Option<GoOwnerIdentity>,
+) -> Option<(GoOwnerIdentity, GoPartitionEvidence)> {
+    let names = facts.names;
+    let file = ctx.caller_file;
+    let caller_profile = names.profiles.get(file)?;
     let mut selected = None;
     let mut evidence = GoPartitionEvidence::default();
     let mut visible_profiles = Vec::new();
-    for decl in declarations {
+    for (callee, mode, defining_file, positions) in declarations {
         let (visible, exact) =
-            exact_declaration_visibility(&callee, file, mode, &decl.defining_file, names.profiles);
+            exact_declaration_visibility(callee, file, mode, defining_file, names.profiles);
         if !visible {
             evidence.filtered_declarations += 1;
             continue;
         }
-        if !exact || decl.positions.len() != arity {
+        if !exact || positions.len() != arity {
             return None;
         }
         evidence.visible_declarations += 1;
-        visible_profiles.push(names.profiles.get(&decl.defining_file)?);
-        if position == 0 && legacy.value.is_some() {
+        visible_profiles.push(names.profiles.get(defining_file)?);
+        if position == 0 && legacy.is_some() {
             continue;
         }
-        let ty = decl.positions[position].as_deref()?;
-        let owner = resolve_go_receiver_owner_identity(ty, &decl.defining_file, names)?;
+        let ty = positions[position].as_deref()?;
+        let owner = resolve_go_receiver_owner_identity(ty, defining_file, names)?;
         let type_mode = GoOwnerReferenceMode::from_type_text(ty);
-        if !declaration_is_admissible(&owner, &decl.defining_file, type_mode, facts).0 {
+        if !declaration_is_admissible(&owner, defining_file, type_mode, facts).0 {
             return None;
         }
         let identity = (owner, ty.starts_with('*'));
@@ -296,7 +345,7 @@ pub(super) fn resolve_positional_result(
         selected = Some(identity);
     }
     let owner = if position == 0 {
-        legacy.value.or_else(|| selected.map(|(owner, _)| owner))
+        legacy.or_else(|| selected.map(|(owner, _)| owner))
     } else {
         selected.map(|(owner, _)| owner)
     }?;

@@ -286,10 +286,9 @@ fn several_results_dot_import_reads_the_legacy_slot_in_the_callers_build() {
     assert_eq!(edges, ["factory/type.go:4 exact"]);
 }
 
-/// The call `b.next()` is read by no rule. For a local that is assigned again the lookup by the
-/// method's name stays, as on main.
+/// go/types gives `c` type `box` at `c := b.next()`. The assignment leaves that type in place.
 #[test]
-fn control_an_assigned_local_without_a_type_keeps_the_lookup_by_name() {
+fn an_assigned_local_keeps_its_initial_method_result_type() {
     let app = "package app
 
 type box struct{}
@@ -306,7 +305,7 @@ func P(b box) {
 ";
     let go_mod = ("go.mod", "module example.test/r\n\ngo 1.22\n");
     let edges = found(&[go_mod, ("app/app.go", app)], "c.Only");
-    assert_eq!(edges, ["app/app.go:7 nameonly"]);
+    assert_eq!(edges, ["app/app.go:7 exact"]);
 }
 
 /// `replace` leads the path to a directory whose own module line is another: the module graph

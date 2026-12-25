@@ -51,7 +51,7 @@ fn parse(file: &str) -> ParsedFile {
 
 fn refs(file: &str) -> FileRefs {
     let parsed = parse(file);
-    Producer::file_refs(&file.to_owned(), &parsed)
+    super::js_order::without_rule(|| Producer::file_refs(&file.to_owned(), &parsed))
 }
 
 /// (file, row, path, def line, use line).

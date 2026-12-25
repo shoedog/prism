@@ -323,12 +323,29 @@ and name counts must agree. Blanks occupy positions, and grouped result names ea
 The signature's file supplies the imports for the type. A dot-imported function needs one readable
 provider, which a same-named declaration in the caller's package can hide even when that declaration
 is outside the caller's build. Prism does not look up a bare type in a signature through a dot import.
-Positional recovery excludes method results, assignments with `=`, package variables, generic
+Positional recovery excludes assignments with `=`, package variable initializers, generic
 functions, and unnamed or generic types. An unread list gives no positional type. Visible declarations
 must agree at the selected position, and the callee declarations and the selected type declaration must
 each cover every build of the caller. A one-name declaration keeps any type the original lookup or
 constructor spelling already gives it. The original `(T, error)` lookup also has priority for position
 one, and a conflict in that lookup blocks positional recovery at every position.
+
+A local initialized by a method call or a selector on a method's sole result can use the same
+positional reader. The receiver needs a proved type and the selector needs a visible own or
+promoted method, or a declaration from the receiver's interface or its same-package embeds.
+The interface declaration supplies its result types. The bounded walk follows method results
+through inner calls and local declarations. A package function can start the chain and does not
+count as a method result. A written receiver type is screened where it was declared. The receiver
+and each field hop need a complete package and coverage of the caller's builds. A chain
+starting at a package variable stops if an import may bind that name, or if any plain
+import's package clause was unread, including standard library imports such as `fmt`.
+Existing recovery takes priority. The final selector also needs a proved owner and supplier
+files that together cover the caller's builds. Promotion uses the canonical owner through
+aliases. Disjoint own methods can supply an intermediate result when their result types
+agree. If they leave no single final body, or the final selector lacks proof, Prism keeps
+the existing call resolution.
+An unread package or competing signatures leave the result unknown. Function fields, method
+values, generic or unnamed types, and cross-package interface embeds remain outside this recovery.
 
 Coverage checks declaration files. A signature name or callee that binds differently across builds
 beyond those checks can still give a partial answer. Multiple dot-import providers or an unread dot
@@ -339,6 +356,12 @@ lookup. Coverage can miss implications that depend on Go release tags (`go1.N`) 
 feature levels such as `GOAMD64` and its equivalents on other architectures.
 A caller without a constraint gets no type from a library that builds only with `cgo` or on one
 platform, although its other builds cannot compile (#1220).
+A method of an embedded type from another package can be passed over for a deeper method (#1169).
+Calls on receivers with written types can still pick the wrong promoted method when an
+unrelated type shares the alias's name, or select an override outside the caller's build (#1226).
+An alias that shadows a predeclared type name in a build-specific file can also give interface
+dispatch the wrong signature. For example, `type string = int` in a cgo file changes a common
+interface's `Mark() string` to require an integer result in that build (#1220).
 
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not

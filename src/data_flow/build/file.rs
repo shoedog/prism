@@ -99,6 +99,7 @@ impl Producer {
         // The exposed-owner test of the C/C++ rules (#829 G10), read once per file.
         let c_file_parens = std::cell::OnceCell::new();
         let js_role_file = std::cell::OnceCell::new();
+        let mut js_order = super::js_order::FileFacts::default();
         let python_order = super::python_order::FileFacts::default();
         // Lane 10 element recall: Some for a Python file with an indexed-store candidate.
         let mut element_trace = ElementTrace::begin(file_path, parsed);
@@ -1043,6 +1044,11 @@ impl Producer {
             }
             if parsed.language == crate::languages::Language::Python && owner_is_unique {
                 rd_function_stats.dfg_pruned_order += python_order.prune(
+                    parsed, func_node, &mut edges, function_edge_start, &defs, &mut labels,
+                );
+            }
+            if parsed.language.is_js_family() && owner_is_unique {
+                rd_function_stats.dfg_pruned_order += js_order.prune(
                     parsed, func_node, &mut edges, function_edge_start, &defs, &mut labels,
                 );
             }

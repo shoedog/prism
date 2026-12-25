@@ -129,7 +129,7 @@ func (b *Box[E]) RB24() string { return b.v.M("a") }
 // RB25 to RB30: chain shapes outside the 1-2 field hops.
 func (d *Deep) RB25() string { return d.l1.l2.t3.M("a") }
 func (d *Deep) RB26() string { return d.items[0].M("a") }
-func (d *Deep) RB27() string { return d.get().M("a") }
+func (d *Deep) RB27() string { return d.get().M("a") } // go/types selects (*lib.T).M from the result of d.get().
 func (s *Svc) RB28() string  { return (s.t).M("a") }
 func (s *Svc) RB29() string  { return (*s).t.M("a") }
 func (d *Deep) RB30() string { return d.byKey["k"].M("a") }

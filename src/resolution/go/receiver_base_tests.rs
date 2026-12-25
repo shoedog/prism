@@ -79,6 +79,13 @@ fn control_every_other_call_keeps_its_outcome() {
     assert_eq!(actual, expected);
 }
 
+#[test]
+fn rb27_method_result_has_the_declared_pointer_type() {
+    let (expected, actual) = table("METHOD-RED");
+    assert_eq!(expected.len(), 1);
+    assert_eq!(actual, expected);
+}
+
 // ---- Shapes the fixture does not hold: two types in the repository have `M`. ----
 
 const GO_MOD: (&str, &str) = ("go.mod", "module example.test/r\n\ngo 1.22\n");
