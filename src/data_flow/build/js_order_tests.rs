@@ -41,6 +41,18 @@ fn span(source: &str, name: &str, line: usize) -> (usize, usize) {
 }
 
 fn check_pair(parsed: &ParsedFile, file: &str, name: &str, def: usize, read: usize, drop: bool) {
+    check_pair_with_extra(parsed, file, name, def, read, drop, None);
+}
+
+fn check_pair_with_extra(
+    parsed: &ParsedFile,
+    file: &str,
+    name: &str,
+    def: usize,
+    read: usize,
+    drop: bool,
+    extra: Option<&str>,
+) {
     let root = parsed.tree.root_node();
     let (start_byte, end_byte) = span(&parsed.source, name, def);
     let owners: Vec<_> = std::iter::successors(
@@ -81,6 +93,15 @@ fn check_pair(parsed: &ParsedFile, file: &str, name: &str, def: usize, read: usi
             from: from.clone(),
             to: to.clone(),
         };
+        let mut stores = vec![from.clone()];
+        if let Some(extra) = extra {
+            let (start_byte, end_byte) = span(&parsed.source, extra, def);
+            stores.push(VarLocation {
+                start_byte,
+                end_byte,
+                ..from.clone()
+            });
+        }
         let defs = BTreeMap::from([(
             (
                 file.to_owned(),
@@ -88,7 +109,7 @@ fn check_pair(parsed: &ParsedFile, file: &str, name: &str, def: usize, read: usi
                 from.function_start_line,
                 path,
             ),
-            vec![from.clone()],
+            stores,
         )]);
         for label in [
             FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete),
@@ -244,4 +265,192 @@ fn js_order_checks_statement_start_scope_line_and_terminators() {
         let parsed = ParsedFile::parse(&file, source, Language::JavaScript).unwrap();
         check_pair(&parsed, &file, "x", def, read, drop);
     }
+}
+
+#[test]
+fn js_order_review_runtime_bindings() {
+    rayon::scope(|scope| {
+        for kind in ["let", "var", "const"] {
+            scope.spawn(move |_| {
+                let file = format!("ambient_{kind}.ts");
+                let source = format!(
+                    "let x = 0;\nfunction f() {{\n declare {kind} x: number;\n let local = 0;\n use(x, local);\n x = 1; local = 1;\n}}\n"
+                );
+                let parsed = ParsedFile::parse(&file, &source, Language::TypeScript).unwrap();
+                assert!(!parsed.tree.root_node().has_error(), "{file}");
+                check_pair(&parsed, &file, "local", 6, 5, true);
+                check_pair(&parsed, &file, "x", 6, 5, false);
+            });
+        }
+        for declaration in [
+            "type x = number;",
+            "interface x {}",
+            "declare function x(): number;",
+        ] {
+            scope.spawn(move |_| {
+                let file = format!("{declaration}.ts");
+                let source =
+                    format!("let x = 0;\nfunction f() {{\n {declaration}\n use(x);\n x = 1;\n}}\n");
+                let parsed = ParsedFile::parse(&file, &source, Language::TypeScript).unwrap();
+                assert!(!parsed.tree.root_node().has_error(), "{file}");
+                check_pair(&parsed, &file, "x", 5, 4, false);
+            });
+        }
+    });
+}
+
+#[test]
+fn js_order_review_coalesced_targets() {
+    rayon::scope(|scope| {
+        for (case, write) in [
+            ("object_default", "({ x = 1 } = {});"),
+            ("array_default", "([x = 1] = []);"),
+            ("for_object_default", "for ({ x = 1 } of xs) {}"),
+            ("for_array_default", "for ([x = 1] of xs) {}"),
+            ("array", "[x] = xs;"),
+            ("array_rest", "[...x] = xs;"),
+            ("object", "({ x } = o);"),
+            ("object_renamed", "({ k: x } = o);"),
+            ("object_rest", "({ ...x } = o);"),
+            ("parenthesized", "(x) = 1;"),
+            ("as", "(x as any) = 1;"),
+            ("satisfies", "(x satisfies any) = 1;"),
+            ("non_null", "x! = 1;"),
+            ("type_assertion", "(<any>x) = 1;"),
+            ("for_of", "for (x of xs) {}"),
+            ("for_in", "for (x in o) {}"),
+        ] {
+            for (owner, opening, closing) in [
+                ("named", "function f(x: any)", "}"),
+                ("anon", "register((x: any) =>", "});"),
+            ] {
+                scope.spawn(move |_| {
+                    let file = format!("{owner}_{case}.ts");
+                    let source = format!(
+                        "{opening} {{\n use(x);\n x = 2; (() => {{ {write} }})();\n{closing}\n"
+                    );
+                    let parsed = ParsedFile::parse(&file, &source, Language::TypeScript).unwrap();
+                    assert!(!parsed.tree.root_node().has_error(), "{file}");
+                    // Simulate the line-key copy where the producer has only
+                    // registered the plain write and not the nested target.
+                    check_pair(&parsed, &file, "x", 3, 2, false);
+                });
+            }
+        }
+    });
+}
+
+#[test]
+fn js_order_review_store_spelling() {
+    let file = "alias_store.js";
+    let source = "function f(x, y) {\n use(x);\n x = 1; y = 2;\n}\n";
+    let parsed = ParsedFile::parse(file, source, Language::JavaScript).unwrap();
+    check_pair_with_extra(&parsed, file, "x", 3, 2, false, Some("y"));
+}
+
+#[test]
+fn js_order_review_html_close_markers() {
+    rayon::scope(|scope| {
+        for (case, prefix, drop) in [
+            ("operator", "while (n-->0) {}\n", true),
+            ("string", "const marker = '-->';\n", true),
+            ("template", "const marker = `\n -->\n`;\n", true),
+            ("line_comment", "// -->\n", true),
+            ("block_comment", "/*\n -->\n*/\n", true),
+            ("html_close", "  --> legacy comment\n", false),
+            (
+                "after_comment",
+                "/* lead\n tail */ /* second */ --> legacy comment\n",
+                false,
+            ),
+        ] {
+            scope.spawn(move |_| {
+                let file = format!("{case}.js");
+                let source = format!("{prefix}function f(x) {{\n use(x);\n x = 1;\n}}\n");
+                let parsed = ParsedFile::parse(&file, &source, Language::JavaScript).unwrap();
+                let read = prefix.lines().count() + 2;
+                check_pair(&parsed, &file, "x", read + 1, read, drop);
+            });
+        }
+    });
+}
+
+#[test]
+fn js_order_review_producer_pairs() {
+    let switch = "\n switch (0) {\n  default:\n   console.log(x);\n   break;\n  case (";
+    for (case, source) in [
+        ("a", format!("function f(x) {{{switch}{{ x = 1 }} = {{}}): break; }} x = 2;\n}}\nf(0);\n")),
+        ("b", "function f(x) {\n for (let i = 0; i < 2; i++) {\n  try { if (i >= 0) throw 0; } catch (e) {\n   console.log(x);\n  }\n  ({ x = 1 } = {}); } x = 2;\n}\nf(0);\n".to_owned()),
+        ("c", format!("const f = (x) => {{{switch}() => {{ [x] = [1]; }})(): break; }} x = 2;\n}};\nf(0);\n")),
+    ] {
+        let file = format!("neon_{case}.js");
+        let parsed = ParsedFile::parse(&file, &source, Language::JavaScript).unwrap();
+        let before = without_rule(|| Producer::file_refs(&file, &parsed));
+        let after = Producer::file_refs(&file, &parsed);
+        let pairs = |result: &super::FileRefs| {
+            result.edges.iter().filter(|edge| {
+                edge.from.var_name() == "x" && edge.from.line == 6 && edge.to.line == 4
+            }).map(|edge| {
+                assert_eq!(result.labels.get(&(edge.from.clone(), edge.to.clone())), Some(&FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)), "{case}");
+                (edge.from.function.clone(), edge.from.start_byte)
+            }).collect::<Vec<_>>()
+        };
+        let expected = pairs(&before);
+        assert!(!expected.is_empty(), "{case}");
+        if case == "c" {
+            let inner_target = source.find("[x]").unwrap() + 1;
+            // The const-bound arrow is reported as f. Both copies are
+            // anchored to [x], which the original plain-store proof refused.
+            assert_eq!(expected, vec![("f".into(), inner_target); 2]);
+        }
+        assert_eq!(pairs(&after), expected, "{case}");
+    }
+}
+
+#[test]
+fn js_order_review_work_limits() {
+    for (case, middle) in [
+        (
+            "read_line_limit",
+            format!("{};\n x = 1;", "use(x);".repeat(257)),
+        ),
+        (
+            "write_line_limit",
+            format!("use(x);\n {}", "x = 1;".repeat(257)),
+        ),
+        (
+            "depth_limit",
+            format!("use(x, {}y{});\n x = 1;", "(".repeat(130), ")".repeat(130)),
+        ),
+    ] {
+        let file = format!("{case}.js");
+        let source = format!("function f(x) {{\n {middle}\n}}\n");
+        let parsed = ParsedFile::parse(&file, &source, Language::JavaScript).unwrap();
+        assert!(!parsed.tree.root_node().has_error(), "{file}");
+        check_pair(&parsed, &file, "x", 3, 2, false);
+    }
+}
+
+#[test]
+fn js_order_review_bulk_labels_match_the_pair_proof() {
+    let file = "bulk_labels.js".to_owned();
+    let source = format!(
+        "describe('x', () => {{\n it('y', async () => {{\n let x;\n{}\n }});\n}});\n",
+        " x = await run();\n expect(x);\n".repeat(96)
+    );
+    let parsed = ParsedFile::parse(&file, &source, Language::JavaScript).unwrap();
+    let before = without_rule(|| Producer::file_refs(&file, &parsed));
+    let after = Producer::file_refs(&file, &parsed);
+    let mut expected = before.labels.clone();
+    expected.retain(|(from, to), label| {
+        !(from.var_name() == "x"
+            && to.var_name() == "x"
+            && from.line > to.line
+            && *label == FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete))
+    });
+    let removed = before.labels.len() - expected.len();
+    assert_eq!(removed, 96 * 95 / 2);
+    assert!(removed >= super::owner_labels::BULK_MIN);
+    assert_eq!(after.labels, expected);
+    assert_eq!(before.edges.len() - after.edges.len(), removed);
 }

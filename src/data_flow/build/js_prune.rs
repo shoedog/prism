@@ -247,7 +247,7 @@ fn owner_formals(owner: Node<'_>, node: Node<'_>) -> bool {
 }
 
 /// Conservative: any position that can bind or write the identifier counts.
-fn is_binding_or_write(ident: Node<'_>) -> bool {
+pub(super) fn is_binding_or_write(ident: Node<'_>) -> bool {
     let mut node = ident;
     while let Some(parent) = node.parent() {
         match parent.kind() {
