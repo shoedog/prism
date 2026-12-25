@@ -21,7 +21,7 @@ m1c/plain	app/pool.go	5	ON02	plat.F	pool	one directory, several build alternativ
 m1c/plain	app/pool.go	7	NM04	plat.Inv	exact		plat/common.go:3:Inv
 m1c/plain	app/pool_linux.go	5	ON02L	plat.F	exact		plat/f_linux.go:3:F
 m1c/plain	app/vis_other_test.go	9	TestTS04	vis.Pub	exact		vis/vis.go:3:Pub
-m1c/plain	cg2use/use.go	7	CG02	cg2.F	pool	one directory, several build alternatives: every one NameOnly	cg2/f_c.go:5:F cg2/f_pure.go:5:F
+m1c/plain	cg2use/use.go	7	CG02	cg2.F	exact		cg2/f_pure.go:5:F
 m1c/plain	clzuse/alias.go	7	BN06	x.F	nameonly	clause_mixed+several_declarations	clz/f_linux.go:3:F clz/g_windows.go:3:F
 m1c/plain	clzuse/def.go	7	BN06d	clz.F	exact		clz/f_linux.go:3:F
 m1c/plain	dotuse/use_linux.go	5	NM03g	dotted.G2	exact		dotted/g_linux.v2.go:3:G2

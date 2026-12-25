@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod implication;
-pub(crate) use implication::{build_profile_implies, GoBuildImplication};
+pub(crate) use implication::{
+    build_profile_implies, build_profile_implies_any, GoBuildImplication,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GoBuildProfile {
@@ -24,7 +26,7 @@ pub struct GoBuildProfile {
 }
 
 impl GoBuildProfile {
-    /// The file has a constraint that was read, in its name or in its header.
+    /// The file has a known build constraint.
     pub(crate) fn is_constrained(&self) -> bool {
         self.goos.is_some() || self.goarch.is_some() || self.build_expr.is_some()
     }
@@ -82,7 +84,18 @@ pub fn extract_go_file_profile(path: &str, parsed: &ParsedFile) -> (GoBuildProfi
     let package_clause = package_clause(parsed).unwrap_or_default();
     let is_test_file = path.ends_with("_test.go");
     let (goos, goarch) = filename_constraints(path);
-    let (build_expr, unparsed) = parse_build_header(&parsed.source);
+    let (mut build_expr, unparsed) = parse_build_header(&parsed.source);
+    if parsed
+        .go_import_specs()
+        .iter()
+        .any(|spec| spec.is_pseudo_c())
+    {
+        let cgo = BuildExpr::tag("cgo");
+        build_expr = Some(match build_expr {
+            Some(header) => BuildExpr::And(vec![header, cgo]),
+            None => cgo,
+        });
+    }
     (
         GoBuildProfile {
             package_clause,
@@ -617,3 +630,18 @@ const GOOS: &[&str] = &["aix", "android", "darwin", "dragonfly", "freebsd", "hur
 const UNIX_GOOS: &[&str] = &["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "linux", "netbsd", "openbsd", "solaris"];
 #[rustfmt::skip]
 const GOARCH: &[&str] = &["386", "amd64", "amd64p32", "arm", "armbe", "arm64", "arm64be", "loong64", "mips", "mipsle", "mips64", "mips64le", "mips64p32", "mips64p32le", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cgo_keeps_an_unread_build_header_uncertain() {
+        let source = "//go:build linux &&\n\npackage p\nimport \"C\"\n";
+        let parsed = ParsedFile::parse("p.go", source, Language::Go).unwrap();
+        let (profile, unparsed) = extract_go_file_profile("p.go", &parsed);
+        assert_eq!(unparsed, 1);
+        assert!(!profile_allows_exact(Some(&profile)));
+        assert_eq!(profile.build_expr, Some(BuildExpr::tag("cgo")));
+    }
+}

@@ -222,10 +222,10 @@ fn a_syntax_error_elsewhere_does_not_hide_the_package_of_a_type() {
     }
 }
 
-/// `kit.Pipe` has no readable result. The spelling `kit` leads to another directory than the
-/// import does, so it is no reason to look the local's name up.
+/// The package clause binds `kit` to the import of `box`. The other import and
+/// the local's spelling supply no targets for the recovered result.
 #[test]
-fn control_another_package_of_the_spelling_gives_the_local_no_type_by_its_name() {
+fn several_results_follow_the_import_binding_over_the_directory_spelling() {
     let app = "package app
 
 import (
@@ -235,7 +235,7 @@ import (
 
 var _ tool.Reader
 
-func Unread() {
+func ReadPipe() {
 	reader, w := kit.Pipe()
 	_ = w
 	reader.Close()
@@ -251,7 +251,39 @@ func Unread() {
         ],
         "reader.Close",
     );
-    assert!(!edges.iter().any(|e| e.ends_with(" exact")), "{edges:?}");
+    assert_eq!(edges, ["box/box.go:5 exact"]);
+}
+
+#[test]
+fn several_results_legacy_conflict_blocks_the_second_slot() {
+    let edges = found(
+        &[
+            ("go.mod", "module example.test/r\n\ngo 1.22\n"),
+            ("app/app.go", "package app\n\ntype A struct{}\ntype B struct{}\ntype error struct{}\nfunc (error) Mark() {}\nfunc Use() { _, tail := Choose(); tail.Mark() }\n"),
+            ("app/choose_linux.go", "package app\nfunc Choose() (A, error) { return A{}, error{} }\n"),
+            ("app/choose_windows.go", "package app\nfunc Choose() (B, error) { return B{}, error{} }\n"),
+        ],
+        "tail.Mark",
+    );
+    assert!(
+        edges.iter().all(|edge| !edge.ends_with(" exact")),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn several_results_dot_import_reads_the_legacy_slot_in_the_callers_build() {
+    let edges = found(
+        &[
+            ("go.mod", "module example.test/r\n\ngo 1.22\n"),
+            ("app/app.go", "//go:build linux\n\npackage app\nimport . \"example.test/r/factory\"\nfunc Use() { value, _ := Choose(); value.Pick() }\n"),
+            ("factory/type.go", "package factory\n\ntype T struct{}\nfunc (T) Pick() {}\n"),
+            ("factory/choose_linux.go", "package factory\nfunc Choose() (T, error) { return T{}, nil }\n"),
+            ("factory/choose_windows.go", "package factory\nfunc Choose() (int, error) { return 0, nil }\n"),
+        ],
+        "value.Pick",
+    );
+    assert_eq!(edges, ["factory/type.go:4 exact"]);
 }
 
 /// The call `b.next()` is read by no rule. For a local that is assigned again the lookup by the

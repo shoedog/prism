@@ -270,19 +270,19 @@ func Shadowed(m maker) {
     assert!(!edges.contains("exact"), "{edges}");
 }
 
-/// Two results that are not a value and an error: no type is read, and the name of the local
-/// is no witness for the type `spelled.reader`.
+/// The first result of `m.Pipe` comes from the module root. The local's spelling
+/// supplies no evidence for `spelled.reader`.
 #[test]
-fn control_a_result_list_without_a_readable_type_gives_no_edge_by_the_locals_name() {
+fn several_results_of_a_versioned_root_import_keep_the_declaring_package() {
     let cg = app_graph(
         "\t\"example.test/m/v2\"",
-        "func Unread() {
+        "func ReadPipe() {
 	reader, w := m.Pipe()
 	_ = w
 	reader.Close()
 }",
     );
-    assert_eq!(row(&cg, "Unread", "Close"), ["none"]);
+    assert_eq!(row(&cg, "ReadPipe", "Close"), ["m.go:13 exact"]);
 }
 
 /// `big` holds a file over the size limit: its other files name it `tool`, but not all of it is

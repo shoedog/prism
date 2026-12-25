@@ -5,7 +5,9 @@
 use super::build_profile::GoBuildProfile;
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::call_graph::go::import_index::{plain_import_path, GoCoverage, GoLookupKind};
-use crate::call_graph::go::import_sites::{GoImportFacts, GoSiteBinding, GoStoredName};
+use crate::call_graph::go::import_sites::{
+    GoImportFacts, GoSiteBinding, GoStoredName, GoStoredSpec,
+};
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::{
     dir_of, go_import_path_dir_key, resolve_go_owner_identity_with_mode, GoOwnerIdentity,
@@ -139,6 +141,16 @@ impl<'a> GoTypeNames<'a> {
             }
             _ => return GoTypePackage::Refused,
         };
+        self.package_for_spec(file, spec, Some(q))
+    }
+
+    pub(crate) fn package_for_spec(
+        self,
+        file: &str,
+        spec: &GoStoredSpec,
+        default_name: Option<&str>,
+    ) -> GoTypePackage {
+        let index = &self.import_facts.index;
         let Some(path) = spec.path.as_deref() else {
             return GoTypePackage::Unread;
         };
@@ -168,7 +180,9 @@ impl<'a> GoTypeNames<'a> {
             };
         }
         match (clauses.pop_first(), clauses.is_empty()) {
-            (Some(clause), true) if clause == q || spec.name != GoStoredName::Default => {
+            (Some(clause), true)
+                if default_name == Some(clause) || spec.name != GoStoredName::Default =>
+            {
                 GoTypePackage::Package {
                     dir: dir.clone(),
                     clause: clause.to_string(),

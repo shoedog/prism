@@ -1,0 +1,11 @@
+case	status	site	exact targets	other targets	drop
+sonnet_var	RED	sonnet1/main.go:21 Close	sonnet1/main.go:9:Close	—	—
+sonnet_short_parenthesized	RED	sonnet1/main.go:23 Close	sonnet1/main.go:17:Close	—	—
+sonnet_taint_dispatch	RED	sonnet2/main.go:31 Get	sonnet2/main.go:13:Get	—	—
+loss	RED	builtin2/run.go:6 Error	builtin2/body_windows.go:5:Error	—	—
+builtin_signature	RED	builtin2/run.go:4 Error	—	—	MultiOwnerCollision
+mixed	RED	mixed/main.go:10 Mark	—	—	MultiOwnerCollision
+qualified_variable	RED	qualifiedvar/app/use.go:5 Mark	—	—	MultiOwnerCollision
+conversion	RED	callee/main.go:10 Mark	—	—	MultiOwnerCollision
+sigtype	RED	sigtype/app/use.go:6 Mark	—	—	MultiOwnerCollision
+platform_caller	STAY	mixed/use_windows.go:3 Mark	mixed/main.go:9:Mark	—	—

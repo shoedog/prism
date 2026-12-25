@@ -413,7 +413,9 @@ mod stream;
 /// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
 ///   edges change, and the interface return-flow limit counts declaring types.
 /// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
-const CACHE_VERSION: u32 = 244;
+/// - v245: Go local receivers take the declared type at their result position (#1180). The
+///   function result index layout, call edges and their flows change.
+const CACHE_VERSION: u32 = 245;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -954,7 +956,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 244);
+        assert_eq!(super::CACHE_VERSION, 245);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -282,19 +282,18 @@ a directory with another module line), the lookup by the spelled import map stay
 elsewhere in the file or in the package is no such premise: a type name has no nearer `q`. A doubt about
 another import of the file does not count once one import is known to bind `q`: Go rejects a second. The
 callee of the right side is a function of a package only where `q` is proved an import (or `F` is no local):
-a method of the name does not count, and a local or an unread binding (every one in a file with a syntax
-error) gives no type. A result whose type prism does not read (two values that are not a value and an error)
-gives no type; the local's own spelling is looked up next only where the spelled import map leads to the same
-callee. A receiver name has the type that its own declaration writes
+a method of the name does not count, and a local or unread binding gives no type. Every lexical binding
+in a file with a syntax error is unread.
+A receiver name has the type that its own declaration writes
 (`src/call_graph/go/receiver_declaration.rs`): the lexical binder that classes `q.F()` (`binding_at`) names
 the declaration the name denotes at the call, and another declaration of the name never gives the type. This
 holds for a local of any spelling, one that hides the method's receiver or an import or is called `self` or
 `this` included. Where no declared result of the call is selected and the evidence on it conflicts or is
 uncertain, the lookup by the method's name is closed, unless the older scan finds the name bound more than
 once in the function; a bare call of a local `F` leaves it open. A parameter, a named result, a `var`, and a
-`:=` of `T{}`, `&T{}` or a call (its first result) give a type, in a closure too; a `range` variable, a
-received value, a constant, a second result, an index expression and a call of a value give none, and `x :=
-NewT()` gives a `T` by its spelling only when a file of the directory declares a function `NewT` (the check
+`:=` of `T{}`, `&T{}` or a package function call can give a type, in a closure too. A `range` variable,
+received value, constant, index expression and call of a value give none. The spelling `x := NewT()`
+gives a `T` only when a file of the directory declares a function `NewT` (the check
 does not tell builds or an external test package apart); a local `NewT` gives none, and `var x = NewT()`
 takes the spelling without the check. A local without a type is no import and no type: the method of a type
 of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
@@ -318,6 +317,29 @@ type under a version path is not followed; `x := &T[A]{}` has no type and keeps 
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
 
+For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism reads the result at the
+name's position in the declaration. The call must be the sole right-hand expression, and the result
+and name counts must agree. Blanks occupy positions, and grouped result names each occupy one slot.
+The signature's file supplies the imports for the type. A dot-imported function needs one readable
+provider, which a same-named declaration in the caller's package can hide even when that declaration
+is outside the caller's build. Prism does not look up a bare type in a signature through a dot import.
+Positional recovery excludes method results, assignments with `=`, package variables, generic
+functions, and unnamed or generic types. An unread list gives no positional type. Visible declarations
+must agree at the selected position, and the callee declarations and the selected type declaration must
+each cover every build of the caller. A one-name declaration keeps any type the original lookup or
+constructor spelling already gives it. The original `(T, error)` lookup also has priority for position
+one, and a conflict in that lookup blocks positional recovery at every position.
+
+Coverage checks declaration files. A signature name or callee that binds differently across builds
+beyond those checks can still give a partial answer. Multiple dot-import providers or an unread dot
+import, equivalent types spelled through different aliases across builds, parentheses around the
+call, callee or result type, and comments inside a selector or before a call can still leave targets
+undiscovered, as on main. Go-ignored files such as `_x.go` and `.x.go` can still affect result
+lookup. Coverage can miss implications that depend on Go release tags (`go1.N`) or on architecture
+feature levels such as `GOAMD64` and its equivalents on other architectures.
+A caller without a constraint gets no type from a library that builds only with `cgo` or on one
+platform, although its other builds cannot compile (#1220).
+
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
@@ -328,10 +350,10 @@ When the build join exceeds its tag budget, a type with at most one visible decl
 required method uses the previous caller-visible rule. A type with multiple declarations for a
 required method stays out.
 Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
-share a slot. The build model uses file names and explicit build lines, treats optional tags as free
-within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
-embeddings and interfaces, and implicit cgo constraints remain outside this rule. Test-file
-implementers are visible only to tests of their package.
+share a slot. The build model uses file names, explicit build lines and the implicit `cgo`
+constraint from `import "C"`. It treats optional tags as free within the tag budget and pairs
+every known OS and architecture. Platform-varying aliases, embeddings and interfaces remain
+outside this rule. Test-file implementers are visible only to tests of their package.
 
 Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
 methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
