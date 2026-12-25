@@ -143,7 +143,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v103: a dispatch table is read in C and C++ only, from its braced initializer (#1174, CPG v236).
 // v104: Go interface dispatch counts promoted methods (#1155 slice 1, CPG v237).
 // v106: Python class calls get a link to the initializer they run.
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 106;
+// v109: Python constructor calls supply fixed positional argument bindings (CPG v244).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 109;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -781,7 +782,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 106);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 109);
     }
 
     #[test]

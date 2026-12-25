@@ -20,6 +20,7 @@ pub enum BoundaryKind {
     GoDeclarationUnknown,
     Unresolved,
     LoadedUnresolved,
+    ConstructorArgumentUnbound,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BoundaryRecord {

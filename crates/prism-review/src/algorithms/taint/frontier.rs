@@ -1,5 +1,5 @@
 //! Private complete eligible frontier and owned continuation provenance for S4c2.
-use crate::algorithms::taint::boundary::records::PhysicalSite;
+use crate::algorithms::taint::boundary::records::{BoundaryRecord, PhysicalSite};
 use prism::{api::ReviewImportHint, languages::Language};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +36,8 @@ pub(crate) struct FrontierState {
     pub open: Vec<Request>,
     pub load_order: Vec<String>,
     pub dispositions: Vec<(usize, String, Disposition)>,
+    /// Located argument boundaries from the current round's already resolved constructors.
+    pub constructor_argument_boundaries: Vec<BoundaryRecord>,
 }
 mod plan;
 pub(crate) use plan::plan_round;

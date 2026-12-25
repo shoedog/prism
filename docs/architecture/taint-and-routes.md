@@ -47,6 +47,13 @@
 
 ## Taint Context Rounds, Callable Entry Scope, Try Exits & Flat Sink Classification (`crates/prism-review/src/algorithms/taint*`)
 
+Exact Python constructor bindings enter the initializer through the class call's own frame.
+Argument edges are inserted after return-flow construction. The ordinary caller-local assignment
+and wrapped value feed continue to carry the operand into the constructed result. The initializer
+has no semantic return edge to that result, including for `return None`. Field stores and
+sanitization inside the initializer stay in its body. A loaded constructor link resolves import
+expansion. A reached occurrence without a binding edge retains its review boundary note.
+
 - `algorithms/taint/` — `boundary/` collects tainted call sites and renders diagnostics.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds
   and analyses each round. `source_scope/` restricts seeds to original files. `result_union/`

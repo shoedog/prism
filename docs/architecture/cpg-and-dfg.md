@@ -170,10 +170,19 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v241) persists DataFlow labels, per-file RD statistics, and Go interface return
-bindings for result definitions and their return inputs. Partial hits recompute these against the current implementers,
-including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
+CPG cache (currently v244) persists DataFlow labels, per-file RD statistics, Go interface return
+bindings, and Python constructor argument provenance. Partial hits recompute bindings against current
+sources, including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
+
+Python class calls with an Exact `python_constructor_call` link can feed fixed positional
+parameters of the selected initializer. The binder reserves parameter zero for the instance,
+respects `/`, defaults and the end of the fixed prefix, and checks the caller Use and formal Def by
+source span. Visible argument binding errors withhold edges. Starred and keyword operands and
+values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
+certified position. Python retains its line-keyed occurrence index, so a later use of the same
+path on a line can lack a node. Computed arguments and formals without a parameter Def can also
+lack an edge. See [constructor execution links](call-resolution.md#python-constructor-execution-links-1087-s7).
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 

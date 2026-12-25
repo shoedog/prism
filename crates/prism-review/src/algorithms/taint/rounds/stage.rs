@@ -1,4 +1,4 @@
-use super::super::boundary::collect::collect_round;
+use super::super::boundary::collect::collect_expanded_round;
 use super::super::context_budget::{admit_prefix, report_from_attempt};
 use super::super::frontier::plan_round;
 use super::super::source_scope::admission::slice_in_context;
@@ -145,7 +145,12 @@ pub(super) fn plan_completed(
     let mut hints = round
         .hints()
         .map_err(|error| StageStop::Failed(error.to_string()))?;
-    let collection = collect_round(&mut hints, ctx, &analysis.loading);
+    let collection = collect_expanded_round(
+        &mut hints,
+        ctx,
+        &analysis.loading,
+        &previous.frontier.provenance,
+    );
     Ok(plan_round(
         previous.round + 2,
         request.limits.depth,

@@ -152,6 +152,9 @@ fn descent_frame(
     if label != Some(FlowConfidence::Exact) {
         return None;
     }
+    if let Some(binding) = cpg.constructor_argument(from, to) {
+        return cpg.constructor_frame(binding);
+    }
     let build = |selected: Option<&super::go_returns::GoVariant>| {
         let site = cpg.binding_site(from, to).ok()?;
         let caller = view?.ledger_file(cpg.node(from).file())?;
@@ -374,6 +377,14 @@ impl WalkRun for FramedRun {
         proofs: &mut super::walk_proofs::ProofCache,
         projecting_go: bool,
     ) -> Option<ReturnStep> {
+        if self
+            .stacks
+            .top(key.1)
+            .is_some_and(|top| cpg.constructor_return_blocked(top, hop.0))
+        {
+            self.vetoes.record(hop, ReturnStep::Mismatch);
+            return Some(ReturnStep::Mismatch);
+        }
         let ret = if cpg.go_return_sites.is_result(hop.1) {
             view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
                 .map(|(cert, _)| frame_from_certificate(cert))

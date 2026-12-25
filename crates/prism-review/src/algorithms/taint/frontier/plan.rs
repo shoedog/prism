@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithms::taint::boundary::{
-    collect::site_has_loaded_callable, records::BoundaryCollection,
+    collect::site_has_loaded_callable,
+    records::{BoundaryCollection, BoundaryKind},
 };
 use prism::cpg::CpgContext;
 use std::collections::BTreeSet;
@@ -19,6 +20,7 @@ pub(crate) fn plan_round(
     let mut state = carried.clone();
     state.open.clear();
     state.load_order.clear();
+    state.constructor_argument_boundaries.clear();
     let mut candidates = Vec::new();
     for mut request in carried.open.clone() {
         state.dispositions.retain(|(origin, target, disposition)| {
@@ -109,6 +111,10 @@ pub(crate) fn plan_round(
         }
     }
     for record in records {
+        if record.kind == BoundaryKind::ConstructorArgumentUnbound {
+            state.constructor_argument_boundaries.push(record.clone());
+            continue;
+        }
         let unseen: Vec<_> = match &record.hint {
             ReviewImportHint::InRepo {
                 files,
