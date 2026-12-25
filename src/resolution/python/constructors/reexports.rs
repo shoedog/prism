@@ -1,13 +1,15 @@
 use super::bindings::{children, plain_string, Value};
 use super::{import_path, Route, Universe};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
+#[derive(Clone)]
 pub(super) enum Base<'a> {
     Class(&'a str, Node<'a>),
     Outside(String, String),
 }
 
+#[derive(Clone)]
 enum Lookup<'a> {
     Found(Base<'a>),
     Absent,
@@ -21,7 +23,7 @@ impl<'a> Universe<'a> {
         module: &str,
         name: &str,
     ) -> Option<Base<'a>> {
-        if let Lookup::Found(base) = self.imported(path, module, name, &mut BTreeSet::new()) {
+        if let Lookup::Found(base) = self.imported(path, module, name, &mut BTreeMap::new()) {
             Some(base)
         } else {
             None
@@ -33,7 +35,7 @@ impl<'a> Universe<'a> {
         path: &str,
         module: &str,
         name: &str,
-        active: &mut BTreeSet<(String, String)>,
+        seen: &mut BTreeMap<(String, String), Lookup<'a>>,
     ) -> Lookup<'a> {
         let Some(absolute) = import_path(path, module) else {
             return Lookup::Unknown;
@@ -42,7 +44,7 @@ impl<'a> Universe<'a> {
             return Lookup::Unknown;
         }
         match self.import_route(&absolute) {
-            Route::File(path) => self.exported(&path, name, active),
+            Route::File(path) => self.exported(&path, name, seen),
             Route::Outside if !module.starts_with('.') && !self.has_alternate_module(&absolute) => {
                 Lookup::Found(Base::Outside(absolute, name.to_owned()))
             }
@@ -54,14 +56,15 @@ impl<'a> Universe<'a> {
         &'a self,
         path: &str,
         name: &str,
-        active: &mut BTreeSet<(String, String)>,
+        seen: &mut BTreeMap<(String, String), Lookup<'a>>,
     ) -> Lookup<'a> {
         let key = (path.to_owned(), name.to_owned());
-        if !active.insert(key.clone()) {
-            return Lookup::Unknown;
+        if let Some(lookup) = seen.get(&key) {
+            return lookup.clone();
         }
-        let lookup = self.exported_inner(path, name, active);
-        active.remove(&key);
+        seen.insert(key.clone(), Lookup::Unknown);
+        let lookup = self.exported_inner(path, name, seen);
+        seen.insert(key, lookup.clone());
         lookup
     }
 
@@ -69,7 +72,7 @@ impl<'a> Universe<'a> {
         &'a self,
         path: &str,
         name: &str,
-        active: &mut BTreeSet<(String, String)>,
+        seen: &mut BTreeMap<(String, String), Lookup<'a>>,
     ) -> Lookup<'a> {
         let Some((&path, module)) = self.modules.get_key_value(path) else {
             return Lookup::Unknown;
@@ -89,7 +92,7 @@ impl<'a> Universe<'a> {
                     member: Some(member),
                 }) => {
                     // A declared binding whose import cannot be proved still competes.
-                    match self.imported(path, module, member, active) {
+                    match self.imported(path, module, member, seen) {
                         Lookup::Found(base) => Lookup::Found(base),
                         _ => Lookup::Unknown,
                     }
@@ -120,7 +123,7 @@ impl<'a> Universe<'a> {
             if private_star_name(name, provider) && !self.mutated(&source, "__all__") {
                 continue;
             }
-            match self.exported(&source, name, active) {
+            match self.exported(&source, name, seen) {
                 Lookup::Absent => {}
                 found @ Lookup::Found(_) if matches!(result, Lookup::Absent) => result = found,
                 _ => return Lookup::Unknown,

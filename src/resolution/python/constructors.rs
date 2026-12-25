@@ -157,6 +157,7 @@ struct Universe<'a> {
     paths: &'a BTreeSet<String>,
     writes: mutations::Writes,
     alternate_modules: BTreeSet<String>,
+    methods: BTreeSet<&'a str>,
     listing_failed: bool,
 }
 
@@ -183,32 +184,41 @@ impl Universe<'_> {
         if self.writes.rebound(file, expr.split('.').next()?) || self.sibling_module(file, parent) {
             return None;
         }
-        if let Some(submodule) = imported.filter(|_| !suffix.is_empty()) {
-            let absolute = import_path(file, parent)?;
-            let init = format!("{}/__init__.py", absolute.replace('.', "/"));
+        let mut package = import_path(file, parent)?;
+        let hops = imported
+            .into_iter()
+            .chain(suffix.split('.').filter(|part| !part.is_empty()));
+        let mut hops = hops.peekable();
+        while let Some(submodule) = hops.next() {
+            if hops.peek().is_none() {
+                break;
+            }
+            let init = format!("{}/__init__.py", package.replace('.', "/"));
+            let child = format!("{package}.{submodule}");
             if self.paths.contains(&init) {
-                let package = self.modules.get(init.as_str())?;
-                if package.suite.damaged(submodule)
-                    || package.globals.contains(submodule)
+                let facts = self.modules.get(init.as_str())?;
+                if facts.suite.damaged(submodule)
+                    || facts.globals.contains(submodule)
                     || self.writes.rebound(&init, submodule)
-                    || package.suite.names.contains_key("__getattr__")
+                    || facts.suite.names.contains_key("__getattr__")
                 {
                     return None;
                 }
-                if package.suite.names.contains_key(submodule) {
-                    let Value::Import { module, member } = package.unique(submodule)?.value else {
+                if facts.suite.names.contains_key(submodule) {
+                    let Value::Import { module, member } = facts.unique(submodule)?.value else {
                         return None;
                     };
                     let resolved = import_path(&init, module)?;
-                    if (resolved.as_str(), member) != (absolute.as_str(), Some(submodule))
-                        && (resolved, member) != (format!("{absolute}.{submodule}"), None)
+                    if (resolved.as_str(), member) != (package.as_str(), Some(submodule))
+                        && (resolved.as_str(), member) != (child.as_str(), None)
                     {
                         return None;
                     }
-                } else if !package.suite.stars.is_empty() {
+                } else if !facts.suite.stars.is_empty() {
                     return None;
                 }
             }
+            package = child;
         }
         module.imported_member(expr, at)
     }
@@ -394,6 +404,17 @@ impl CallGraph {
                     .or_else(|| path.strip_suffix(".py"))
             })
             .collect();
+        let module_suffixes = paths
+            .iter()
+            .filter_map(|path| {
+                path.strip_suffix("/__init__.py")
+                    .or_else(|| path.strip_suffix(".py"))
+            })
+            .flat_map(|stem| {
+                std::iter::once(stem).chain(stem.match_indices('/').map(|(i, _)| &stem[i + 1..]))
+            })
+            .map(|suffix| suffix.replace('/', "."))
+            .collect();
         let mut writes = mutations::Writes::default();
         let modules = files
             .iter()
@@ -402,7 +423,7 @@ impl CallGraph {
                 let root = file.tree.root_node();
                 let suite = Suite::read(root, file);
                 let (globals, path_changed) =
-                    mutations::collect(path, file, &suite, paths, &roots, &mut writes);
+                    mutations::collect(path, file, paths, &roots, &module_suffixes, &mut writes);
                 (
                     path.as_str(),
                     Module {
@@ -433,8 +454,19 @@ impl CallGraph {
             .flatten()
             .collect();
         mutations::follow_slot_aliases(&mut writes, &modules, paths);
+        let methods = self
+            .method_owners
+            .keys()
+            .filter(|id| {
+                files
+                    .get(&id.file)
+                    .is_some_and(|file| file.language == Language::Python)
+            })
+            .map(|id| id.name.as_str())
+            .collect();
         let universe = Universe {
             modules,
+            methods,
             paths,
             writes,
             alternate_modules,
@@ -450,6 +482,7 @@ impl CallGraph {
                 continue;
             };
             let scope = self.python_local_names.get(&caller.file);
+            let test_changes = universe.writes.tests.get(&caller.file);
             for site in sites {
                 if site.origin != CallSiteOrigin::Source
                     || site.qualifier.is_some()
@@ -486,21 +519,19 @@ impl CallGraph {
                 {
                     continue;
                 }
-                let scoped_change = universe.writes.at(site, file, class);
-                if scoped_change == mutations::SiteChange::Binding {
+                if test_changes.is_some_and(|changes| changes.rebound(&caller.file, name)) {
                     continue;
                 }
                 let target = if absolute
-                    && scoped_change == mutations::SiteChange::None
                     && crate::anon_owner::emitted_identity(module.file, &owner, &caller.file)
                         .as_ref()
                         == Some(caller)
                 {
-                    memo.entry((file, class))
+                    memo.entry((file, class, test_changes.map(|_| caller.file.as_str())))
                         .or_insert_with(|| {
-                            classes::initializer(&universe, file, class).filter(|id| {
-                                self.functions.get(INIT).is_some_and(|ids| ids.contains(id))
-                            })
+                            classes::initializer(&universe, file, class, test_changes).filter(
+                                |id| self.functions.get(INIT).is_some_and(|ids| ids.contains(id)),
+                            )
                         })
                         .clone()
                 } else {

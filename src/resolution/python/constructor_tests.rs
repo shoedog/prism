@@ -180,11 +180,13 @@ fn constructor_respects_root_routes_external_decorators_and_cross_file_writes() 
             "{extra:?}"
         );
     }
-    assert!(site_targets(
-        &[app, model, ("tests/test_m.py", "import m\nm.C = factory\n")],
-        "C"
-    )
-    .is_empty());
+    assert_eq!(
+        site_targets(
+            &[app, model, ("tests/test_m.py", "import m\nm.C = factory\n")],
+            "C"
+        ),
+        linked("m.py", 4)
+    );
     assert!(site_targets(
         &[
             ("app.py", "from p.m import C\ndef run(): C()\n"),
@@ -868,15 +870,15 @@ fn constructor_package_route_refuses_unparsed_initializers() {
 }
 
 #[test]
-fn constructor_scoped_test_mock_differs_from_a_persistent_write() {
+fn constructor_all_test_mocks_leave_other_files_unchanged() {
     let app = ("app.py", "from model import C\ndef run(): C()\n");
     let model = ("model.py", CLASS);
     for (patch, expected) in [
         ("from unittest.mock import patch\ndef test_run():\n    with patch('model.C', object): pass\n", true),
         ("from unittest import mock\n@mock.patch('model.C', object)\ndef test_run(): pass\n", true),
         ("from unittest.mock import patch\ndef test_run():\n    with patch.object(C, '__init__', object): pass\n", true),
-        ("from unittest.mock import patch\npatch('model.C', object).start()\n", false),
-        ("def patch(*args): pass\ndef test_run():\n    with patch('model.C', object): pass\n", false),
+        ("from unittest.mock import patch\npatch('model.C', object).start()\n", true),
+        ("def patch(*args): pass\ndef test_run():\n    with patch('model.C', object): pass\n", true),
     ] {
         let patch = format!("from model import C\n{patch}");
         assert_eq!(
@@ -950,3 +952,6 @@ fn constructor_fold_unloaded_route_components_refuse_only_the_dependent_call() {
         );
     }
 }
+
+#[path = "constructor_tests/round2_tests.rs"]
+mod round2_tests;

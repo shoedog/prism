@@ -1,12 +1,18 @@
 use super::bindings::{ancestors, children, descendants, plain_string, Binding, Suite, Value};
 use super::mutations::{argument, special_slot};
-use super::Module;
+use super::{Module, Universe};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// Prove the owner/namespace uses in a class-creation hook. Paths that never
 /// touch either value (for example cached_property.__set_name__) are harmless.
-pub(super) fn harmless(module: &Module<'_>, hook: &str, binding: Binding<'_>) -> bool {
+pub(super) fn harmless(
+    universe: &Universe<'_>,
+    path: &str,
+    hook: &str,
+    binding: Binding<'_>,
+) -> bool {
+    let module = &universe.modules[path];
     let Value::Function(function) = binding.value else {
         return false;
     };
@@ -53,8 +59,11 @@ pub(super) fn harmless(module: &Module<'_>, hook: &str, binding: Binding<'_>) ->
         }
     }
     Check {
+        universe,
+        path,
         module,
         active: BTreeSet::new(),
+        helpers: BTreeMap::new(),
     }
     .function(function, Some(hook), &tracked)
 }
@@ -73,8 +82,11 @@ fn is_variadic(node: Node<'_>) -> bool {
 }
 
 struct Check<'a, 'tree> {
+    universe: &'a Universe<'tree>,
+    path: &'a str,
     module: &'a Module<'tree>,
     active: BTreeSet<usize>,
+    helpers: BTreeMap<(usize, usize), bool>,
 }
 
 impl Check<'_, '_> {
@@ -95,13 +107,21 @@ impl Check<'_, '_> {
         }
         let file = self.module.file;
         let suite = Suite::read(body, file);
-        let safe = descendants(body)
-            .filter(|node| node.kind() == "identifier")
-            .all(|node| {
-                tracked.get(file.node_text(&node)).is_none_or(|&variadic| {
+        let safe = descendants(body).all(|node| {
+            if node.kind() == "attribute" && is_call_operator(node) {
+                let object = node.child_by_field_name("object");
+                let method = node
+                    .child_by_field_name("attribute")
+                    .map(|n| file.node_text(&n));
+                if object.is_some_and(|n| zero_arg_super(file, n)) && method != hook {
+                    return false;
+                }
+            }
+            node.kind() != "identifier"
+                || tracked.get(file.node_text(&node)).is_none_or(|&variadic| {
                     self.use_is_safe(&suite, parameters, hook, node, variadic)
                 })
-            });
+        });
         self.active.remove(&function.id());
         safe
     }
@@ -137,7 +157,10 @@ impl Check<'_, '_> {
                 if name == "__dict__" {
                     return namespace_is_read(parent, file);
                 }
-                !is_write(parent) || !special_slot(name)
+                if is_call_operator(parent) && self.universe.methods.contains(name) {
+                    return false;
+                }
+                !special_slot(name) || !writes_through(parent)
             }
             "subscript"
                 if parent
@@ -185,6 +208,9 @@ impl Check<'_, '_> {
                 }
                 if children(args).any(|arg| matches!(arg.kind(), "list_splat" | "dictionary_splat"))
                 {
+                    return false;
+                }
+                if self.universe.writes.rebound(self.path, operator) {
                     return false;
                 }
                 if let Some(binding) = module.unique(operator) {
@@ -262,14 +288,51 @@ impl Check<'_, '_> {
                         .find(|p| file.node_text(p) == file.node_text(&key))
                 })
         };
-        bound.is_some_and(|parameter| {
-            self.function(
-                function,
-                None,
-                &BTreeMap::from([(file.node_text(&parameter), false)]),
-            )
-        })
+        let Some(parameter) = bound else { return false };
+        let key = (function.id(), parameter.id());
+        if let Some(&safe) = self.helpers.get(&key) {
+            return safe;
+        }
+        let safe = self.function(
+            function,
+            None,
+            &BTreeMap::from([(file.node_text(&parameter), false)]),
+        );
+        self.helpers.insert(key, safe);
+        safe
     }
+}
+
+fn is_call_operator(node: Node<'_>) -> bool {
+    node.parent().is_some_and(|call| {
+        call.kind() == "call" && call.child_by_field_name("function") == Some(node)
+    })
+}
+
+fn zero_arg_super(file: &crate::ast::ParsedFile, node: Node<'_>) -> bool {
+    node.kind() == "call"
+        && node
+            .child_by_field_name("function")
+            .is_some_and(|op| file.node_text(&op) == "super")
+        && node
+            .child_by_field_name("arguments")
+            .is_some_and(|args| children(args).next().is_none())
+}
+
+fn writes_through(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent() {
+        let receiver = match parent.kind() {
+            "attribute" => parent.child_by_field_name("object"),
+            "subscript" => parent.child_by_field_name("value"),
+            "parenthesized_expression" => children(parent).next(),
+            _ => None,
+        };
+        if receiver != Some(node) {
+            break;
+        }
+        node = parent;
+    }
+    is_write(node)
 }
 
 fn parameter_name(node: Node<'_>) -> Option<Node<'_>> {
@@ -310,7 +373,13 @@ fn is_write(mut node: Node<'_>) -> bool {
                 return parent.child_by_field_name("left") == Some(node);
             }
             "delete_statement" | "as_pattern_target" => return true,
-            "pattern_list" | "list_pattern" | "tuple_pattern" | "parenthesized_expression" => {}
+            "pattern_list"
+            | "list_pattern"
+            | "tuple_pattern"
+            | "parenthesized_expression"
+            | "expression_list"
+            | "tuple"
+            | "list" => {}
             _ => return false,
         }
         node = parent;

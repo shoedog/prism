@@ -618,29 +618,37 @@ The proof needs loaded source for the caller, class, repository bases, and packa
 initializers and re-export modules along the routes it reads. An unread repository file
 elsewhere is unknown, like external code. A failed listing leaves import routes
 unproved, and a skipped root directory obstructs its import name. The cache
-includes the listed Python paths absent from the parsed inputs. Native or bytecode
-package initializers, and package initializers that write, alias, or pass on
+includes unparsed route obstructions. A skipped root directory contributes to
+the key when a loaded Python file imports its name as the first segment.
+Native or bytecode package initializers, and package initializers that write, alias, or pass on
 `__path__`, obstruct the route. A parse error matters when it contains a name
 the proof reads, a star import, or a global or nonlocal declaration. Base lookup
 follows explicit re-exports, relative submodule imports and unique star sources.
-A package binding for a from-imported submodule must be consistent with the route.
+A package binding for each submodule reached through an attribute must be
+consistent with the route.
 Only literal string entries establish a closed `__all__`. A global declaration
 or a star import leaves the export set open.
 
 The proof checks visible writes to the class and its protected slots through
-explicit imports, re-exports, aliases and literal namespace lookups. A
-context-managed or decorated `unittest.mock` patch in a test is scoped to that
-test region. It blocks affected constructor links within the region and leaves
-the ordinary repository-wide binding available elsewhere. Writes
-through parameters or computed names are outside the census. It checks repository
-metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
+explicit imports, re-exports, aliases and literal namespace lookups. A visible
+write in product code applies repository-wide. A visible write in a test file
+applies throughout that file, including its helpers and fixture consumers.
+Changes to class slots cover the affected class, its subclasses and classes
+using the affected metaclass. Replacing a module binding affects calls that
+read that binding. A test write leaves constructor links in other files intact
+for impact analysis. Those links cannot identify which initializer ran during
+a patched test. Writes through parameters or computed names are outside the census.
+The proof checks repository metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
 `mro`, and refuses subscripted bases with repository-defined `__class_getitem__`
-or bases supplied by instances with `__mro_entries__`. The corresponding method
-on a base class alone has no effect. A class-creation hook may read or act on
+or metaclass-defined `__getitem__`, and subscripted repository metaclasses with
+`__class_getitem__`. Bases supplied by instances with `__mro_entries__` are
+also refused. A class's own `__init_subclass__` applies to its subclasses.
+A class-creation hook may read or act on
 literal unprotected attributes and delegate to the same hook via `super()`.
 An unproved escape of the class or its namespace blocks the link. The same
 proof applies to descriptor hooks discovered through class attributes,
-factories, arguments and re-exports.
+factories, arguments and re-exports. A call or decorator that could produce a
+descriptor through a known repository source requires that source to be loaded.
 Enum member lookups and known generated construction paths are excluded. For a
 known ABC lineage, each abstract name needs a concrete binding in Python's method
 resolution order. Decorated overrides and class-body assignments can supply that binding.

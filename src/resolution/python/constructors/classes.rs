@@ -1,4 +1,5 @@
 use super::bindings::{ancestors, children, descendants, Suite, Value};
+use super::mutations::Changes;
 use super::reexports::Base;
 use super::routes::Route;
 use super::{Universe, INIT};
@@ -16,8 +17,18 @@ enum Context {
 struct Lineage<'a> {
     classes: BTreeMap<ClassKey<'a>, (Node<'a>, Vec<Parent<'a>>)>,
     seen: BTreeMap<(&'a str, usize, Context), bool>,
+    subscription: BTreeMap<(ClassKey<'a>, Context), Subscription>,
+    called: ClassKey<'a>,
+    test_changes: Option<&'a Changes>,
     abc_meta: bool,
     abstract_names: BTreeSet<&'a str>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Subscription {
+    class_getitem: bool,
+    getitem: bool,
+    meta_getitem: bool,
 }
 
 type ClassKey<'a> = (&'a str, usize);
@@ -28,7 +39,12 @@ enum Parent<'a> {
     Outside(String, String),
 }
 
-pub(super) fn initializer(universe: &Universe<'_>, path: &str, name: &str) -> Option<FunctionId> {
+pub(super) fn initializer(
+    universe: &Universe<'_>,
+    path: &str,
+    name: &str,
+    test_changes: Option<&Changes>,
+) -> Option<FunctionId> {
     let module = universe.modules.get(path)?;
     let class = module.class(name)?;
     let body = class.child_by_field_name("body")?;
@@ -53,12 +69,20 @@ pub(super) fn initializer(universe: &Universe<'_>, path: &str, name: &str) -> Op
     {
         return None;
     }
-    let mut lineage = Lineage::default();
+    let mut lineage = Lineage {
+        called: (path, class.start_byte()),
+        test_changes,
+        ..Lineage::default()
+    };
     if !safe_class(universe, path, class, Context::Instance, &mut lineage) {
         return None;
     }
     if lineage.abc_meta && !lineage.abstract_names.is_empty() {
-        let order = method_order(&lineage, &Parent::Class((path, class.start_byte())))?;
+        let order = method_order(
+            &lineage,
+            &Parent::Class(lineage.called),
+            &mut BTreeMap::new(),
+        )?;
         let mut required = lineage.abstract_names.clone();
         for parent in order {
             let Parent::Class(key) = parent else { continue };
@@ -131,7 +155,11 @@ fn check_class<'a>(
         return false;
     };
     // Any visible class/slot replacement also invalidates lineage premises.
-    if universe.mutated(path, file.node_text(&name))
+    let name = file.node_text(&name);
+    if universe.mutated(path, name)
+        || lineage
+            .test_changes
+            .is_some_and(|changes| changes.slot(path, name))
         || (context == Context::Metaclass
             && class
                 .parent()
@@ -141,6 +169,7 @@ fn check_class<'a>(
         return false;
     }
     let slots = Suite::read(body, file);
+    let key = (path, class.start_byte());
     let blocked: &[&str] = match context {
         Context::Instance => &["__new__"],
         Context::Metaclass => &["__call__", "__new__", "__prepare__", "mro"],
@@ -151,13 +180,16 @@ fn check_class<'a>(
             .any(|name| slots.damaged(name) || slots.names.contains_key(name))
         || ["__init_subclass__", INIT]
             .into_iter()
-            .filter(|hook| *hook != INIT || context == Context::Metaclass)
+            .filter(|hook| match *hook {
+                INIT => context == Context::Metaclass,
+                _ => key != lineage.called,
+            })
             .any(|hook| {
                 slots.damaged(hook)
                     || slots.names.get(hook).is_some_and(|bindings| {
                         bindings
                             .iter()
-                            .any(|binding| !super::hooks::harmless(module, hook, *binding))
+                            .any(|binding| !super::hooks::harmless(universe, path, hook, *binding))
                     })
             })
         || slots
@@ -180,13 +212,20 @@ fn check_class<'a>(
     }
 
     let mut parents = Vec::new();
+    let declares = |name| slots.damaged(name) || slots.names.contains_key(name);
+    let mut subscription = Subscription {
+        class_getitem: declares("__class_getitem__"),
+        getitem: declares("__getitem__"),
+        meta_getitem: false,
+    };
     if let Some(bases) = class.child_by_field_name("superclasses") {
         for base in children(bases) {
             if base.kind() == "keyword_argument" {
                 if base
                     .child_by_field_name("name")
                     .is_some_and(|n| file.node_text(&n) == "metaclass")
-                    && !base.child_by_field_name("value").is_some_and(|value| {
+                {
+                    let Some(meta) = base.child_by_field_name("value").and_then(|value| {
                         safe_base(
                             universe,
                             path,
@@ -195,10 +234,13 @@ fn check_class<'a>(
                             Context::Metaclass,
                             lineage,
                         )
-                        .is_some()
-                    })
-                {
-                    return false;
+                    }) else {
+                        return false;
+                    };
+                    if let Parent::Class(key) = meta {
+                        subscription.meta_getitem |=
+                            lineage.subscription[&(key, Context::Metaclass)].getitem;
+                    }
                 }
             } else {
                 let Some(parent) =
@@ -206,14 +248,19 @@ fn check_class<'a>(
                 else {
                     return false;
                 };
+                if let Parent::Class(key) = parent {
+                    let inherited = lineage.subscription[&(key, context)];
+                    subscription.class_getitem |= inherited.class_getitem;
+                    subscription.getitem |= inherited.getitem;
+                    subscription.meta_getitem |= inherited.meta_getitem;
+                }
                 parents.push(parent);
             }
         }
     }
+    lineage.subscription.insert((key, context), subscription);
     if context == Context::Instance {
-        lineage
-            .classes
-            .insert((path, class.start_byte()), (class, parents));
+        lineage.classes.insert(key, (class, parents));
     }
     true
 }
@@ -244,15 +291,22 @@ fn is_abstract(module: &super::Module<'_>, statement: Node<'_>) -> bool {
 
 // C3 preserves a diamond's shared ancestor behind all its more specific bases.
 // Outside classes participate as opaque leaves under the S7 static model.
-fn method_order<'a>(lineage: &Lineage<'a>, class: &Parent<'a>) -> Option<Vec<Parent<'a>>> {
+fn method_order<'a>(
+    lineage: &Lineage<'a>,
+    class: &Parent<'a>,
+    orders: &mut BTreeMap<ClassKey<'a>, Vec<Parent<'a>>>,
+) -> Option<Vec<Parent<'a>>> {
     let mut order = vec![class.clone()];
     let Parent::Class(key) = class else {
         return Some(order);
     };
+    if let Some(order) = orders.get(key) {
+        return Some(order.clone());
+    }
     let (_, parents) = &lineage.classes[key];
     let mut sequences = parents
         .iter()
-        .map(|parent| method_order(lineage, parent).map(Vec::into_iter))
+        .map(|parent| method_order(lineage, parent, orders).map(Vec::into_iter))
         .collect::<Option<Vec<_>>>()?;
     sequences.push(parents.clone().into_iter());
     while sequences.iter().any(|seq| seq.len() != 0) {
@@ -272,6 +326,7 @@ fn method_order<'a>(lineage: &Lineage<'a>, class: &Parent<'a>) -> Option<Vec<Par
             }
         }
     }
+    orders.insert(*key, order.clone());
     Some(order)
 }
 
@@ -319,11 +374,12 @@ fn safe_base<'a>(
     match base {
         Base::Class(path, class) => {
             let key = (path, class.start_byte());
-            (safe_class(universe, path, class, context, lineage)
-                && (!subscript
-                    || context != Context::Instance
-                    || !lineage_slot(universe, lineage, key, "__class_getitem__")))
-            .then_some(Parent::Class(key))
+            if !safe_class(universe, path, class, context, lineage) {
+                return None;
+            }
+            let subscription = lineage.subscription[&(key, context)];
+            (!subscript || !(subscription.class_getitem || subscription.meta_getitem))
+                .then_some(Parent::Class(key))
         }
         Base::Outside(module, member) => {
             if matches!(
@@ -429,21 +485,5 @@ fn literal_option(arg: Node<'_>, file: &crate::ast::ParsedFile) -> bool {
     value.is_some_and(|v| {
         matches!(v.kind(), "true" | "false" | "integer" | "none")
             || v.kind() == "string" && file.node_text(&v).starts_with(['"', '\''])
-    })
-}
-
-fn lineage_slot(
-    universe: &Universe<'_>,
-    lineage: &Lineage<'_>,
-    key: ClassKey<'_>,
-    name: &str,
-) -> bool {
-    let (class, parents) = &lineage.classes[&key];
-    class.child_by_field_name("body").is_some_and(|body| {
-        let suite = Suite::read(body, universe.modules[key.0].file);
-        suite.damaged(name) || suite.names.contains_key(name)
-    }) || parents.iter().any(|parent| match parent {
-        Parent::Class(key) => lineage_slot(universe, lineage, *key, name),
-        Parent::Outside(..) => false,
     })
 }

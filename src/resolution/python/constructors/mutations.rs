@@ -1,5 +1,5 @@
 use super::bindings::{
-    ancestors, children, descendants, imports, namespace_entry, plain_string, Suite, Value,
+    ancestors, children, descendants, imports, namespace_entry, plain_string, Value,
 };
 use super::routes::{import_path, route, Route};
 use super::{Module, INIT};
@@ -9,8 +9,7 @@ use std::sync::LazyLock;
 use tree_sitter::Node;
 
 mod writes;
-use writes::Changes;
-pub(super) use writes::{SiteChange, Writes};
+pub(super) use writes::{Changes, Writes};
 
 /// Slot writes affect the class object seen through each explicit alias. A
 /// write to the name of the alias itself only replaces that module's binding.
@@ -20,7 +19,7 @@ pub(super) fn follow_slot_aliases(
     paths: &BTreeSet<String>,
 ) {
     follow_changes(&mut writes.repository, modules, paths);
-    for (_, changes) in writes.scoped.values_mut().flatten() {
+    for changes in writes.tests.values_mut() {
         follow_changes(changes, modules, paths);
     }
 }
@@ -141,9 +140,9 @@ static KINDS: LazyLock<Vec<Option<Kind>>> = LazyLock::new(|| {
 pub(super) fn collect<'a>(
     path: &'a str,
     file: &'a ParsedFile,
-    suite: &Suite<'a>,
     paths: &BTreeSet<String>,
     roots: &BTreeSet<&str>,
+    module_suffixes: &BTreeSet<String>,
     writes: &mut Writes,
 ) -> (BTreeSet<&'a str>, bool) {
     let source = &file.source;
@@ -155,6 +154,8 @@ pub(super) fn collect<'a>(
     if !track_attributes && !package && !source.contains("global") {
         return (BTreeSet::new(), false);
     }
+    let test_source = crate::navigation::code_context::classify_file(path).is_test;
+    let mut changes = Changes::default();
     let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
     let mut assignments = BTreeMap::<_, BTreeSet<_>>::new();
     let mut globals = Vec::new();
@@ -169,8 +170,7 @@ pub(super) fn collect<'a>(
         let mut target = |left| {
             attribute_targets(left, &mut |n| {
                 if let Some(("globals", name)) = namespace_entry(file, n) {
-                    writes
-                        .repository
+                    changes
                         .bindings
                         .entry(path.to_owned())
                         .or_default()
@@ -244,19 +244,21 @@ pub(super) fn collect<'a>(
         path,
         paths,
         roots,
+        module_suffixes,
         aliases: &aliases,
         assignments: &assignments,
     };
     for target in dotted {
-        writer.record(&target, &mut writes.repository, &mut BTreeSet::new());
+        writer.record(target, &mut changes);
     }
-    let test_source = crate::navigation::code_context::classify_file(path).is_test;
     for (call, op, tail) in calls {
-        let patch_object = tail == "object"
-            && (op.ends_with("patch.object")
-                || op
-                    .split_once('.')
-                    .is_some_and(|(head, _)| operator_is(head, "patch", &aliases, &assignments)));
+        let patch_method = |method| {
+            tail == method
+                && op
+                    .rsplit_once('.')
+                    .is_some_and(|(head, _)| operator_is(head, "patch", &aliases, &assignments))
+        };
+        let patch_object = patch_method("object");
         let slot_write = patch_object
             || ["setattr", "delattr"]
                 .into_iter()
@@ -265,6 +267,26 @@ pub(super) fn collect<'a>(
         let Some(args) = call.child_by_field_name("arguments") else {
             continue;
         };
+        if patch_method("multiple") {
+            let Some(object) = argument(file, args, 0, &["target"]).and_then(|node| {
+                plain_string(file, node)
+                    .map(str::to_owned)
+                    .or_else(|| reference(file, node))
+            }) else {
+                continue;
+            };
+            for keyword in children(args).filter(|n| n.kind() == "keyword_argument") {
+                if let Some(name) = keyword
+                    .child_by_field_name("name")
+                    .map(|n| file.node_text(&n))
+                {
+                    if special_slot(name) {
+                        writer.record(qualified(&object, name), &mut changes);
+                    }
+                }
+            }
+            continue;
+        }
         let target = if slot_write {
             let Some(first) = argument(file, args, 0, &["target", "obj", "object"]) else {
                 continue;
@@ -289,79 +311,18 @@ pub(super) fn collect<'a>(
         } else {
             None
         };
-        let Some(target) = target else { continue };
-        if let Some(range) = (test_source && (patch || patch_object))
-            .then(|| scoped_mock(file, suite, call, op))
-            .flatten()
-        {
-            let mut changes = Changes::default();
-            writer.record(&target, &mut changes, &mut BTreeSet::new());
-            writes
-                .scoped
-                .entry(path.to_owned())
-                .or_default()
-                .push((range, changes));
-        } else {
-            writer.record(&target, &mut writes.repository, &mut BTreeSet::new());
+        if let Some(target) = target {
+            writer.record(target, &mut changes);
         }
     }
-    (globals.into_iter().collect(), path_changed)
-}
-
-// unittest.mock restores a context-managed or decorated test patch. A
-// detached patcher started by ordinary code still contributes a visible write.
-fn scoped_mock(
-    file: &ParsedFile,
-    suite: &Suite<'_>,
-    call: Node<'_>,
-    op: &str,
-) -> Option<std::ops::Range<usize>> {
-    let Some(parent) = call.parent() else {
-        return None;
-    };
-    if !(matches!(parent.kind(), "with_item" | "decorator")
-        || parent.kind() == "as_pattern"
-            && parent.parent().is_some_and(|p| p.kind() == "with_item"))
-    {
-        return None;
+    if !changes.bindings.is_empty() || !changes.slots.is_empty() {
+        if test_source {
+            writes.tests.insert(path.to_owned(), changes);
+        } else {
+            writes.repository.extend(changes);
+        }
     }
-    let (head, tail) = op.split_once('.').unwrap_or((op, ""));
-    let Some(binding) = suite.single(head) else {
-        return None;
-    };
-    let Value::Import { module, member } = binding.value else {
-        return None;
-    };
-    if !suite.stars.is_empty()
-        || ancestors(call).any(|owner| {
-            matches!(owner.kind(), "function_definition" | "class_definition")
-                && (owner
-                    .child_by_field_name("body")
-                    .is_some_and(|body| Suite::read(body, file).names.contains_key(head))
-                    || owner
-                        .child_by_field_name("parameters")
-                        .is_some_and(|params| {
-                            descendants(params)
-                                .any(|n| n.kind() == "identifier" && file.node_text(&n) == head)
-                        }))
-        })
-    {
-        return None;
-    }
-    let identity = qualified(&qualified(module, member.unwrap_or("")), tail);
-    if !matches!(
-        identity.as_str(),
-        "unittest.mock.patch" | "unittest.mock.patch.object"
-    ) {
-        return None;
-    }
-    if parent.kind() == "decorator" {
-        return parent.parent().map(|definition| definition.byte_range());
-    }
-    ancestors(call)
-        .find(|node| node.kind() == "with_statement")?
-        .child_by_field_name("body")
-        .map(|body| body.byte_range())
+    (globals.into_iter().collect(), path_changed && !test_source)
 }
 
 fn operator_is<'a>(
@@ -465,43 +426,52 @@ struct Writer<'a, 'b> {
     path: &'a str,
     paths: &'b BTreeSet<String>,
     roots: &'b BTreeSet<&'b str>,
+    module_suffixes: &'b BTreeSet<String>,
     aliases: &'b BTreeMap<&'a str, BTreeSet<String>>,
     assignments: &'b BTreeMap<&'a str, BTreeSet<String>>,
 }
 
 impl Writer<'_, '_> {
-    fn record(&self, target: &str, changes: &mut Changes, active: &mut BTreeSet<String>) {
-        let (head, tail) = target.split_once('.').unwrap_or((target, ""));
-        // A cyclic spelling is only useful through its other, non-cyclic
-        // assignments. Do not keep growing a dotted path around a cycle.
-        if !active.insert(head.to_owned()) {
-            return;
-        }
-        if self.roots.contains(head) {
-            record_dotted(target, self.paths, changes);
-        }
-        if let Some(bases) = self.aliases.get(head) {
-            for base in bases {
-                let dotted = qualified(base, tail);
-                if self.roots.contains(base.split('.').next().unwrap_or(base)) {
-                    record_dotted(&dotted, self.paths, changes);
+    fn record(&self, target: String, changes: &mut Changes) {
+        let mut pending = vec![target];
+        let mut seen = BTreeSet::new();
+        while let Some(target) = pending.pop() {
+            let (head, tail) = target.split_once('.').unwrap_or((&target, ""));
+            // Alias expansion prepends components to the tail. Once its module
+            // suffix cannot belong to any repository route, further expansion
+            // cannot make it useful, even when dotted assignments form a cycle.
+            let binding = tail
+                .rsplit_once('.')
+                .filter(|(_, slot)| special_slot(slot))
+                .map_or(tail, |(binding, _)| binding);
+            if binding
+                .rsplit_once('.')
+                .is_some_and(|(suffix, _)| !self.module_suffixes.contains(suffix))
+                || !seen.insert(target.clone())
+            {
+                continue;
+            }
+            if self.roots.contains(head) {
+                record_dotted(&target, self.paths, changes);
+            }
+            if let Some(bases) = self.aliases.get(head) {
+                for base in bases {
+                    if self.roots.contains(base.split('.').next().unwrap_or(base)) {
+                        record_dotted(&qualified(base, tail), self.paths, changes);
+                    }
                 }
             }
-        }
-        if special_slot(tail) {
-            changes
-                .slots
-                .entry(self.path.to_owned())
-                .or_default()
-                .insert(head.to_owned());
-        }
-        let assignments = self.assignments;
-        if let Some(values) = assignments.get(head) {
-            for value in values {
-                self.record(&qualified(value, tail), changes, active);
+            if special_slot(tail) {
+                changes
+                    .slots
+                    .entry(self.path.to_owned())
+                    .or_default()
+                    .insert(head.to_owned());
+            }
+            if let Some(values) = self.assignments.get(head) {
+                pending.extend(values.iter().map(|value| qualified(value, tail)));
             }
         }
-        active.remove(head);
     }
 }
 
