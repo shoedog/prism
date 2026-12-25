@@ -18,6 +18,15 @@ fn expected(name: &str) -> String {
     read(".jsonl").unwrap() + &read(".s43.jsonl").unwrap()
 }
 
+/// Owner and endpoints of the backward CFG-incomplete pairs removed after labeling.
+fn order_pruned_pairs() -> BTreeSet<String> {
+    std::fs::read_to_string(fixtures().join("expected.order-pruned.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap().to_string())
+        .collect()
+}
+
 /// stdout and stderr of `nav dfg-stats --edges` on the fixtures.
 fn run(trace: Option<&str>) -> (String, String) {
     run_on(&fixtures(), trace)
@@ -142,10 +151,16 @@ fn the_dump_equals_the_second_implementations() {
 fn every_edge_of_a_certified_owner_has_a_row() {
     let mut rows = BTreeMap::<String, usize>::new();
     let mut owners = Vec::new();
+    let mut pruned = order_pruned_pairs();
     for line in run(Some("1")).1.lines().filter(|l| l.starts_with("{\"")) {
         let row: Value = serde_json::from_str(line).unwrap();
         let owner = json!([row["file"], row["owner"], row["first"]]);
         if let Some(pair) = row["pair"].as_array() {
+            // The trace describes the solver's candidates, before rule O.
+            let identity = json!([owner[0], owner[1], owner[2], pair[0], pair[1], pair[2]]);
+            if pruned.remove(&identity.to_string()) {
+                continue;
+            }
             let key = json!([owner, pair[0], pair[1], pair[2]]);
             *rows.entry(key.to_string()).or_default() += 1;
         } else if row["refused"].is_array() {
@@ -263,16 +278,25 @@ fn a_certified_pair_takes_the_graphs_label() {
     }
     let mut want = BTreeMap::<String, Vec<String>>::new();
     let mut kinds = BTreeMap::<String, usize>::new();
+    let mut pruned = order_pruned_pairs();
     for row in &rows {
         let key = json!([row[0], [row[3], row[4]], row[7], row[6]]);
         let label = row[9].as_str().unwrap().to_owned();
-        want.entry(key.to_string()).or_default().push(label);
+        let identity = json!([row[0], row[1], row[2], row[3], row[7], row[6]]);
+        if pruned.remove(&identity.to_string()) {
+            assert_eq!(row[3], row[4]);
+            assert!(row[5].as_u64().unwrap() > row[6].as_u64().unwrap());
+            assert_eq!(label, "cfg");
+        } else {
+            want.entry(key.to_string()).or_default().push(label);
+        }
         if row[8] != row[9] {
             assert_eq!(row[10], "graph");
             let kind = format!("{} to {}", row[8], row[9]);
             *kinds.entry(kind).or_default() += 1;
         }
     }
+    assert!(pruned.is_empty(), "unknown rule O rows: {pruned:?}");
     for labels in want.values_mut().chain(got.values_mut()) {
         labels.sort();
     }
