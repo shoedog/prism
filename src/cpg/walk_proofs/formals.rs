@@ -9,7 +9,7 @@ use super::syntax::{children, field, REST};
 /// whether it is a rest/variadic formal, its initializer (JS/TS and Python defaults) and whether
 /// it can only be passed by keyword (Python, after `*` or `*args`).
 #[derive(Clone, Copy)]
-pub(super) struct Formal<'a> {
+pub(in crate::cpg) struct Formal<'a> {
     pub binding: Option<Node<'a>>,
     pub type_node: Option<Node<'a>>,
     pub rest: bool,
@@ -19,7 +19,7 @@ pub(super) struct Formal<'a> {
 
 /// The formals in declaration order; `None` when the function has no parameter list. A TS `this`
 /// parameter and separators are not formals.
-pub(super) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
+pub(in crate::cpg) fn formals(function: Node<'_>) -> Option<Vec<Formal<'_>>> {
     let Some(parameters) = field(Some(function), &["parameters"]) else {
         return field(Some(function), &["parameter"]).map(|bare| {
             vec![Formal {

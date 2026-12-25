@@ -60,6 +60,13 @@ macro_rules! walk_and_add_go_returns {
             $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof), $descent,
             $excluded, $mode, $policy, $ledger, &mut vetoes,
         );
+        if $framed && $mode == ReturnFlowMode::On {
+            $cpg.add_feed_reach(
+                super::trace_feeds::FeedKind::DirectResult,
+                $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof), $descent,
+                $excluded, $mode, $policy, $ledger, &mut vetoes,
+            );
+        }
     };
 }
 

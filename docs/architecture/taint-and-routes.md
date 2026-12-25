@@ -11,6 +11,16 @@
 
   The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertified singleton returns to the ordinary gates. The crossing cap permits at most two frames.
 
+  Direct positional call results (#1222) can feed a fixed parameter in Python, JS/TS, and Go.
+  The framed return-flow walk adds a byte-identified result occurrence after publishing the
+  existing paths. It crosses from a returned variable read to that occurrence, then enters
+  the receiving call with its own frame. The two-crossing cap lets a source inside the producer
+  reach the consumer. A source that first enters the producer would need a third crossing.
+  The rule needs two exact source calls and a bound formal, including Python constructor
+  execution links. Keyword operands, spreads, computed and forwarded return operands,
+  asynchronous or generator functions, and Go tuples stay outside this rule. A sink with no
+  analyzable body would need an explicit sink-operand rule.
+
   Go interface returns (#1172) use calls with multiple exact interface-dispatch bodies from at most
   five declaring types and byte-matched result definitions. A sole call can supply the tuple. A call among
   several right-hand values supplies its corresponding slot. Step 5c uses the same operands as

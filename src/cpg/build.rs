@@ -402,6 +402,7 @@ pub struct CodePropertyGraph {
     pub(crate) go_return_sites: super::go_returns::GoReturnSites,
     pub(super) go_return_index: std::sync::OnceLock<super::go_returns::ReturnIndex>,
     pub(crate) constructor_arguments: python_constructor_arguments::Bindings,
+    pub(crate) direct_results: super::direct_results::DirectResults,
 
     /// Additive telemetry derived from every assembled DataFlow edge label.
     pub dfg_label_stats: DfgLabelStats,
@@ -561,6 +562,7 @@ impl CodePropertyGraph {
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
             constructor_arguments: Default::default(),
+            direct_results: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
         }
     }
@@ -583,6 +585,7 @@ impl CodePropertyGraph {
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
             constructor_arguments: Default::default(),
+            direct_results: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
             value_feeds: false,
         }
@@ -1420,6 +1423,9 @@ impl CodePropertyGraph {
         }
 
         let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
+        profile.next("cpg.direct_results");
+        let direct_results =
+            super::direct_results::collect(&cg, files, &var_index, &hidden_nodes, &mut graph);
 
         // Vec doubling leaves up to ~50% slack in node/edge storage that the
         // finished graph never uses.
@@ -1439,6 +1445,7 @@ impl CodePropertyGraph {
             go_return_sites,
             go_return_index: Default::default(),
             constructor_arguments,
+            direct_results,
             dfg_label_stats,
             value_feeds,
         };

@@ -42,11 +42,15 @@ mod dfg_missing_label_tests;
 #[cfg(test)]
 #[path = "cpg_cache/dfg_observation.rs"]
 pub(crate) mod dfg_observation;
+#[cfg(test)]
+mod direct_result_tests;
+mod direct_results;
 mod entry_scope;
 #[cfg(test)]
 mod exact_parameter_binding_tests;
 #[cfg(test)]
 pub(crate) mod fallback_lifetime_tests;
+pub(crate) use direct_results::DirectResults;
 mod flow_confidence;
 mod free_single_cha;
 #[cfg(test)]

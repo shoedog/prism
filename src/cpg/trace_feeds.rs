@@ -175,6 +175,7 @@ pub(super) struct FeedStage {
 pub(super) enum FeedKind {
     Wrapped,
     Constructor,
+    DirectResult,
 }
 
 impl FeedStage {
@@ -190,7 +191,9 @@ pub(super) type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool
 
 impl CodePropertyGraph {
     pub(super) fn has_additive_feeds(&self) -> bool {
-        self.value_feeds || !self.constructor_arguments.is_empty()
+        self.value_feeds
+            || !self.constructor_arguments.is_empty()
+            || !self.direct_results.results.is_empty()
     }
 
     pub(super) fn feed_neighbors(
@@ -208,6 +211,14 @@ impl CodePropertyGraph {
         } else {
             self.wrapped_neighbors(node, mode, false)
         };
+        if kind == FeedKind::DirectResult {
+            hops.extend(
+                self.direct_results
+                    .targets(node)
+                    .map(|(to, relation)| (to, relation, Some(FlowConfidence::Exact), false)),
+            );
+            return hops;
+        }
         hops.extend(
             self.constructor_arguments
                 .targets(node)
@@ -256,6 +267,9 @@ impl CodePropertyGraph {
         if match kind {
             FeedKind::Wrapped => !self.value_feeds,
             FeedKind::Constructor => self.constructor_arguments.is_empty(),
+            FeedKind::DirectResult => {
+                self.direct_results.results.is_empty() || vetoes.framed.is_none()
+            }
         } {
             return;
         }
@@ -265,6 +279,7 @@ impl CodePropertyGraph {
         let starts = |node: NodeIndex| match kind {
             FeedKind::Wrapped => self.feeds_across_lines(node),
             FeedKind::Constructor => self.constructor_arguments.targets(node).next().is_some(),
+            FeedKind::DirectResult => self.direct_results.outputs.contains_key(&node.index()),
         };
         if !published.iter().copied().any(starts) {
             return;
@@ -318,7 +333,7 @@ impl CodePropertyGraph {
             }
             let known = run.visits().len();
             let mut states = run.states();
-            if kind == FeedKind::Constructor {
+            if kind != FeedKind::Wrapped {
                 states.retain(|(state, _)| published.contains(&state.node));
             }
             let mut queue: Vec<_> = states
@@ -403,7 +418,9 @@ impl CodePropertyGraph {
         // The refusals and warnings of the stage.
         if let Some(mut run) = first {
             run.publish_buffers(self, &mut stage, root, ledger, frontier);
-            if kind == FeedKind::Wrapped && !self.constructor_arguments.is_empty() {
+            if (kind == FeedKind::Wrapped && !self.constructor_arguments.is_empty())
+                || (kind != FeedKind::DirectResult && !self.direct_results.results.is_empty())
+            {
                 vetoes.framed = Some(Box::new(run));
             }
         }

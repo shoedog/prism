@@ -380,7 +380,12 @@ fn node_of(cpg: &CodePropertyGraph, n: NodeIndex) -> GraphNode {
             symbol: Some(SymbolRef::Statement {
                 file: file.clone(),
                 line: *line,
-                kind: "ReturnValue".into(),
+                kind: if cpg.direct_results.contains(n) {
+                    "CallResult"
+                } else {
+                    "ReturnValue"
+                }
+                .into(),
                 start_byte: *start_byte,
                 end_byte: *end_byte,
                 ordinal: 0,

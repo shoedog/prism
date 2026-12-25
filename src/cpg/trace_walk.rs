@@ -389,6 +389,7 @@ impl CodePropertyGraph {
                     record_cut(out, &mut run, LossReason::ShortcutSuppressed);
                     continue;
                 }
+                let direct = self.direct_results.crossing(node, next, rel).is_some();
                 if !self.ordering_admits(node, next, rel, order, out)
                     || !matches!(
                         self.node(next),
@@ -399,7 +400,16 @@ impl CodePropertyGraph {
                 }
                 let mut relation = rel;
                 let mut crossed = false;
-                let kind = self.crossing_kind(node, next, rel, label).or_else(|| {
+                let kind = if direct && self.node_owner(node) == self.node_owner(next) {
+                    Some(if rel == Relation::ReturnFlow {
+                        BoundaryKind::SelfFunctionReturn
+                    } else {
+                        BoundaryKind::SelfFunctionParam
+                    })
+                } else {
+                    self.crossing_kind(node, next, rel, label)
+                }
+                .or_else(|| {
                     // OFF (no real rule): None, so the walk is main's. At depth zero only a hop
                     // that survives the CFG test is fenced: a CFG-impossible one keeps main's
                     // `CfgPruned` cut, so no sink boundary lands on an earlier read.
@@ -446,14 +456,24 @@ impl CodePropertyGraph {
                             None => {}
                         }
                     }
-                    let gate = if interface_return
+                    let gate = if direct
+                        && kind == BoundaryKind::CrossFunction
+                        && depth < super::trace::MAX_TAINT_DESCENT_DEPTH
+                    {
+                        if self.crossing_admitted(policy, node, next, FlowConfidence::Exact) {
+                            Ok(())
+                        } else {
+                            Err(LossReason::PolicyCeiling)
+                        }
+                    } else if interface_return
                         && kind == BoundaryKind::CrossFunction
                         && depth < super::trace::MAX_TAINT_DESCENT_DEPTH
                         && proof_view.is_some_and(|view| {
                             proof_cache
                                 .go_return_certificate(self, view, node, next)
                                 .is_ok()
-                        }) {
+                        })
+                    {
                         Ok(())
                     } else if go_cfg.is_some()
                         && rel == Relation::ReturnFlow
