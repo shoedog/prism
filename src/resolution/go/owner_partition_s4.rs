@@ -246,7 +246,7 @@ fn interface_signatures<'a>(
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
     evidence: &mut GoPartitionEvidence,
     visiting: &mut BTreeSet<GoOwnerIdentity>,
-    record_file: &mut impl FnMut(&'a str, &'a str, bool),
+    record_file: &mut impl FnMut(&GoOwnerIdentity, &'a str, &'a str, bool),
 ) -> Result<BTreeMap<String, String>, RouteError> {
     if !visiting.insert(owner.clone()) {
         return Err(RouteError::Uncertain);
@@ -275,6 +275,7 @@ fn interface_signatures<'a>(
         let mut methods = declaration.method_signatures.clone();
         for name in declaration.method_signatures.keys() {
             record_file(
+                owner,
                 name,
                 &declaration.defining_file,
                 declaration.alias_array_methods.contains(name),
@@ -344,17 +345,17 @@ pub fn select_interface_signatures_with_mode(
         mode,
         declarations,
         profiles,
-        |_, _, _| {},
+        |_, _, _, _| {},
     )
 }
 
-pub(super) fn select_interface_signatures_recording_files<'a>(
+pub(crate) fn select_interface_signatures_recording_files<'a>(
     owner: &GoOwnerIdentity,
     caller_file: &str,
     mode: GoOwnerReferenceMode,
     declarations: &'a GoInterfaceDeclarations,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
-    mut record_file: impl FnMut(&'a str, &'a str, bool),
+    mut record_file: impl FnMut(&GoOwnerIdentity, &'a str, &'a str, bool),
 ) -> GoPartitionSelection<BTreeMap<String, String>> {
     let mut evidence = GoPartitionEvidence::default();
     let result = interface_signatures(

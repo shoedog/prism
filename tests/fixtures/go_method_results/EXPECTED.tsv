@@ -1,0 +1,56 @@
+case	mark	site	go/types exact candidates (union)	Prism exact (draft for LIMIT)	Prism name only (draft for LIMIT)	Prism drop (draft for LIMIT)
+shallower-foreign-interface	STAY	collision/app.go:6 Mark	collision/foreign/api.go:6:Mark	—	—	MultiOwnerCollision
+receiver-one	RED	main.go:23 Mark	main.go:8:Mark	—	—	ExternalReceiver
+receiver-several	RED	main.go:25 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+parameter-chain	RED	main.go:29 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+parameter-var	RED	main.go:31 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+parameter-several	RED	main.go:33 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+local-one	RED	main.go:39 Mark	main.go:8:Mark	—	—	ExternalReceiver
+local-several	RED	main.go:41 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+inferred-local-one	RED	main.go:43 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+inferred-local-several	RED	main.go:46 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+receiver-field-one	RED	main.go:52 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+receiver-field-several	RED	main.go:54 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+parameter-field-one	RED	main.go:55 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+parameter-field-several	RED	main.go:57 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+produced-one	RED	main.go:63 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+produced-several	RED	main.go:66 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+function-produced	RED	main.go:67 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+builder	RED	main.go:68 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+promoted-one	RED	main.go:84 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+promoted-two	RED	main.go:85 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+promoted-pointer	RED	main.go:87 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+promoted-shallower	RED	main.go:88 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+own-shadows-promoted	RED	main.go:89 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+interface-own	RED	main.go:108 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+interface-embedded	RED	main.go:110 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+external-interface-embed	STAY	main.go:111 ForeignMark	external/external.go:6:ForeignMark	—	external/external.go:6:ForeignMark [name_only]	—
+struct-embeds-interface	RED	main.go:112 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+interface-result	RED	main.go:113 Mark	collision/foreign/api.go:6:Mark, collision/outer/types.go:8:Mark, main.go:131:Mark, main.go:8:Mark, main.go:9:Mark	—	—	MultiOwnerCollision
+same-name-other-owner	RED	main.go:122 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+function-field	STAY	main.go:123 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+alias-owner	RED	main.go:136 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+defined-owner-and-result	RED	main.go:137 Mark	main.go:131:Mark	—	—	MultiOwnerCollision
+result-alias	RED	main.go:139 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+use-after-assignment	RED	main.go:145 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+unread-copy	STAY	main.go:149 Mark	main.go:9:Mark	—	—	ExternalReceiver
+inner-scope	RED	main.go:154 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+captured-result	RED	main.go:157 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+captured-and-reassigned-receiver	RED	main.go:160 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+loop-assignment	RED	main.go:164 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+method-value	STAY	main.go:177 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+function-value	STAY	main.go:178 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+generic-owner	STAY	main.go:179 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+unnamed-result	STAY	main.go:180 Mark	—	—	—	MultiOwnerCollision
+typed-package-var	RED	main.go:181 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+inferred-package-var	STAY	main.go:182 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+test-only-method	RED	main_test.go:9 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+test-multi	RED	main_test.go:11 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+platform-equal	RED	platform.go:6 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+platform-different	STAY	platform.go:7 Mark	main.go:8:Mark, main.go:9:Mark	—	—	MultiOwnerCollision
+cgo-equal	RED	platform.go:8 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+cgo-different	STAY	platform.go:9 Mark	main.go:8:Mark, main.go:9:Mark	—	—	MultiOwnerCollision
+cgo-alias-result	LIMIT	cgoshadow/native.go:8 Mark	cgoshadow/api.go:5:Mark	cgoshadow/other/other.go:4:Mark	—	—
+cgo-alias-typed	STAY	cgoshadow/portable.go:6 Mark	cgoshadow/other/other.go:4:Mark	cgoshadow/other/other.go:4:Mark	—	—
+chain-eight	RED	main.go:186 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+chain-nine	STAY	main.go:187 Mark	main.go:8:Mark	—	—	MultiOwnerCollision

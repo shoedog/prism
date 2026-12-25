@@ -35,7 +35,7 @@ impl CallGraph {
             self.go_owner_reference_mode(owner, caller_file),
             &self.go_interface_declarations,
             &self.go_file_profiles,
-            |method, file, alias_array_length| {
+            |_, method, file, alias_array_length| {
                 if include_promoted {
                     let defining_files =
                         files.entry(method).or_insert_with(|| Some(BTreeSet::new()));

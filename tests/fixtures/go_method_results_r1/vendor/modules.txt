@@ -1,0 +1,3 @@
+# example.test/dep v0.0.0
+## explicit; go 1.22
+example.test/dep

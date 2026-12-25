@@ -559,7 +559,7 @@ fn interface_dispatch_manifest_inner(
         // Go S1/S2 recoveries from this manifest entirely. Split out; only
         // the genuinely Rust-only forms stay lumped.
         ReceiverRecovery::FieldTyped => "field_typed",
-        ReceiverRecovery::ReturnTyped => "return_typed",
+        ReceiverRecovery::ReturnTyped | ReceiverRecovery::GoPromotedMethodResult => "return_typed",
         ReceiverRecovery::StdWrapperPeel | ReceiverRecovery::TypedLet => "rust_receiver",
     };
     let mut sites = Vec::new();

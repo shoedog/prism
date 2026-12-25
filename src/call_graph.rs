@@ -3828,7 +3828,7 @@ impl CallGraph {
         >,
     ) {
         let (updates, asserted) = {
-            let facts = self.go_receiver_facts(field_targets);
+            let facts = self.go_receiver_facts(field_targets, files);
             (
                 self.compute_go_receiver_updates(files, &facts, receiver_config),
                 self.go_asserted_operands(files, &facts, receiver_config),

@@ -140,6 +140,7 @@ fn is_simple_ident_text(s: &str) -> bool {
 /// Bundled repo-wide indices the post-merge Go receiver pass consults.
 /// Borrowed for the lifetime of one rematerialization pass.
 pub struct GoReceiverFacts<'a> {
+    pub(crate) files: &'a BTreeMap<String, ParsedFile>,
     pub return_types: &'a GoReturnTypes,
     pub package_vars: &'a BTreeMap<(String, String), BTreeSet<GoTypedFact>>,
     pub field_types: &'a crate::resolution::go::owner_partition::GoStructDeclarations,
@@ -347,6 +348,7 @@ pub(crate) fn screen_go_receiver_prerequisites(
 /// `ReceiverCtx` (resolution.rs) but always carries a live `receiver_expr` —
 /// the post-merge pass only ever re-derives sites that HAD a qualifier at
 /// extraction time (an unqualified call has no receiver to retype).
+#[derive(Clone, Copy)]
 pub struct GoReceiverCtx<'a> {
     pub parsed: &'a ParsedFile,
     pub fn_node: Node<'a>,
