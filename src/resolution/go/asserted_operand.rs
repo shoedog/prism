@@ -86,7 +86,7 @@ impl CallGraph {
         });
     }
 
-    /// Refine the name check when one read declaration proves the type has only its own methods.
+    /// Refine the name check for a struct with one read declaration and no embedded fields.
     fn go_assertion_body_shares_build<'a>(
         &self,
         owner: &GoOwnerIdentity,
@@ -97,16 +97,17 @@ impl CallGraph {
         let Some(entry) = self.go_declaration_kind_index.get(owner) else {
             return true;
         };
-        if !entry.fieldless {
-            let snapshot = self.go_promoted_selector_snapshot().owners.get(owner);
-            if !matches!(
-                (&entry.kind, snapshot.map(|s| s.declarations.as_slice())),
-                (GoDeclarationKind::Struct { .. }, Some([declaration]))
-                    if declaration.embedded_fields.is_empty()
-                        && declaration.unresolved_embedded_fields.is_empty()
-            ) {
-                return true;
-            }
+        if !matches!(&entry.kind, GoDeclarationKind::Struct { .. }) {
+            return true;
+        }
+        let snapshot = self.go_promoted_selector_snapshot().owners.get(owner);
+        if !matches!(
+            snapshot.map(|s| s.declarations.as_slice()),
+            Some([declaration])
+                if declaration.embedded_fields.is_empty()
+                    && declaration.unresolved_embedded_fields.is_empty()
+        ) {
+            return true;
         }
         let own = &self.go_method_declarations[owner];
         let mut deciding = BTreeSet::from([caller_file.to_owned(), target.file.clone()]);

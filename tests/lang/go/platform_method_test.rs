@@ -241,3 +241,50 @@ fn platform_asserted_operand_keeps_sol_private_value_supplier() {
 fn platform_asserted_operand_keeps_sol_private_pointer_supplier() {
     assert_platform_private_operand("*", "*", "&T{}");
 }
+
+#[test]
+fn platform_asserted_operand_keeps_shadowed_predeclared_type_supplier() {
+    let rows = [
+        ("a.go", "package p\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\nfunc Call(o Op) { o.(Asserted).Do() }"),
+        ("g.go", "package p\ntype Helper struct{}\nfunc (Helper) Ready() {}\ntype int struct{ Helper }\ntype G int"),
+        ("do_linux.go", "package p\nfunc (G) Do() {}\nvar _ interface{ Op; Asserted } = G{}\nfunc Live() { Call(G{}) }"),
+        ("ready_windows.go", "package p\nfunc (G) Ready() {}"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([("do_linux.go".into(), 2)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_keeps_dot_imported_type_supplier() {
+    let rows = [
+        ("foreign/types.go", "package foreign\n\ntype Helper struct{}\nfunc (Helper) Ready() {}\ntype Scalar struct{ Helper }"),
+        ("p/a.go", "package p\n\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\nfunc Call(o Op) { o.(Asserted).Do() }"),
+        ("p/g.go", "//go:build !local\n\npackage p\n\nimport . \"example/foreign\"\n\ntype G Scalar"),
+        ("p/scalar.go", "//go:build local\n\npackage p\n\ntype Scalar int"),
+        ("p/do_linux.go", "//go:build !local\n\npackage p\n\nfunc (G) Do() {}\nvar _ interface{ Op; Asserted } = G{}\nfunc Live() { Call(G{}) }"),
+        ("p/ready_windows.go", "//go:build !local\n\npackage p\n\nfunc (G) Ready() {}"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([("p/do_linux.go".into(), 5)])
+    );
+}
+
+#[test]
+fn platform_asserted_operand_uses_names_for_defined_scalar() {
+    let rows = [
+        ("a.go", "package p\ntype Op interface{ Ready() }\ntype Asserted interface{ Do() }\ntype G struct{}\nfunc (G) Ready() {}\nfunc (G) Do() {}\ntype T int\nfunc Call(o Op) { o.(Asserted).Do() }\nfunc Live() { Call(G{}) }"),
+        ("do_linux.go", "package p\nfunc (T) Do() {}"),
+        ("do_windows.go", "package p\nfunc (T) Do() {}\nfunc (T) Ready() {}\nfunc OnWindows() { Call(T(0)) }"),
+    ];
+    assert_eq!(
+        call_targets(&rows, "Call", "Do"),
+        BTreeSet::from([
+            ("a.go".into(), 6),
+            ("do_linux.go".into(), 2),
+            ("do_windows.go".into(), 2),
+        ])
+    );
+}
