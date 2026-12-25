@@ -282,19 +282,18 @@ a directory with another module line), the lookup by the spelled import map stay
 elsewhere in the file or in the package is no such premise: a type name has no nearer `q`. A doubt about
 another import of the file does not count once one import is known to bind `q`: Go rejects a second. The
 callee of the right side is a function of a package only where `q` is proved an import (or `F` is no local):
-a method of the name does not count, and a local or an unread binding (every one in a file with a syntax
-error) gives no type. A result whose type prism does not read (two values that are not a value and an error)
-gives no type; the local's own spelling is looked up next only where the spelled import map leads to the same
-callee. A receiver name has the type that its own declaration writes
+a method of the name does not count, and a local or unread binding gives no type. Every lexical binding
+in a file with a syntax error is unread.
+A receiver name has the type that its own declaration writes
 (`src/call_graph/go/receiver_declaration.rs`): the lexical binder that classes `q.F()` (`binding_at`) names
 the declaration the name denotes at the call, and another declaration of the name never gives the type. This
 holds for a local of any spelling, one that hides the method's receiver or an import or is called `self` or
 `this` included. Where no declared result of the call is selected and the evidence on it conflicts or is
 uncertain, the lookup by the method's name is closed, unless the older scan finds the name bound more than
 once in the function; a bare call of a local `F` leaves it open. A parameter, a named result, a `var`, and a
-`:=` of `T{}`, `&T{}` or a call (its first result) give a type, in a closure too; a `range` variable, a
-received value, a constant, a second result, an index expression and a call of a value give none, and `x :=
-NewT()` gives a `T` by its spelling only when a file of the directory declares a function `NewT` (the check
+`:=` of `T{}`, `&T{}` or a package function call can give a type, in a closure too. A `range` variable,
+received value, constant, index expression and call of a value give none. The spelling `x := NewT()`
+gives a `T` only when a file of the directory declares a function `NewT` (the check
 does not tell builds or an external test package apart); a local `NewT` gives none, and `var x = NewT()`
 takes the spelling without the check. A local without a type is no import and no type: the method of a type
 of the local's name is a guess (`NameOnly`), and only when it is declared in the caller's package or in one
@@ -317,6 +316,18 @@ but a name that both packages declare as a type of their own, no alias, is two t
 type under a version path is not followed; `x := &T[A]{}` has no type and keeps the lookup by the method's
 name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
 version path the older scan can type a receiver there by a wrong declaration.
+
+For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism reads the result at the
+name's position in the declaration. The call must be the sole right-hand expression, and the result
+and name counts must agree. Blanks occupy positions, and grouped result names each occupy one slot.
+The signature's file supplies the imports for the type. A dot-imported function needs one readable
+provider. Positional recovery excludes method results, assignments with `=`, package variables, generic
+functions, and unnamed or generic types. An unread list gives no positional type. The selected type
+must name an admissible repository declaration.
+Visible declarations must agree at the selected position. The original single-result and
+`(T, error)` lookup has priority for position one. A conflict in that lookup blocks new recovery at
+every position. When only one build has a result covered by the original lookup, its answer can
+stand for a caller shared by several builds, leaving another build's target undiscovered.
 
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not

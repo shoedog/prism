@@ -11,6 +11,7 @@ use super::receiver_index::{
 use super::receiver_index_visibility::{
     resolve_go_return_type_call, unique_visible_package_var_type,
 };
+use super::receiver_results::resolve_positional_result;
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::{
@@ -83,6 +84,7 @@ fn classify_local(
         (none, evidence, GoReceiverPrereqOrigin::CallerFile)
     };
     let mut evidence = GoPartitionEvidence::default();
+    let mut legacy_result_read = false;
     if let Some(call) = &declared.call {
         if facts.names.callee_is_local(call, ctx.caller_file) {
             return open(evidence);
@@ -91,6 +93,7 @@ fn classify_local(
             resolve_go_return_type_call(call, ctx.caller_file, facts.return_types, facts.names);
         evidence = selection.evidence;
         if let Some(owner) = selection.value {
+            legacy_result_read = true;
             // `NewX()` names X by its spelling alone; the declared result decides.
             let spelled = written.as_ref().and_then(|(ty, _)| {
                 resolve_go_receiver_owner_identity(ty, ctx.caller_file, facts.names)
@@ -106,21 +109,34 @@ fn classify_local(
                     GoReceiverPrereqOrigin::CarriedOwner,
                 );
             }
-        } else if evidence.conflict || evidence.uncertain {
-            // A type is there and was not read. It closes the later rungs only for a name that
-            // is bound once, which is where they were closed before.
-            let (_, bindings) = ctx.parsed.receiver_type_in_fn(
-                &ctx.fn_node,
-                ctx.qualifier,
-                ctx.call_line,
-                ctx.call_start_byte,
-                var_local,
-            );
-            if bindings > 1 {
-                return open(evidence);
-            }
-            return (unread(), evidence, GoReceiverPrereqOrigin::CallerFile);
         }
+    }
+    if !legacy_result_read && !evidence.conflict {
+        if let Some((owner, evidence)) = resolve_positional_result(ctx, facts, at, var_local) {
+            return (
+                typed(
+                    owner.name.clone(),
+                    Some(owner),
+                    ReceiverRecovery::ReturnTyped,
+                ),
+                evidence,
+                GoReceiverPrereqOrigin::CarriedOwner,
+            );
+        }
+    }
+    if !legacy_result_read && (evidence.conflict || evidence.uncertain) {
+        // Keep the original fallback when the declaration also supplies no positional type.
+        let (_, bindings) = ctx.parsed.receiver_type_in_fn(
+            &ctx.fn_node,
+            ctx.qualifier,
+            ctx.call_line,
+            ctx.call_start_byte,
+            var_local,
+        );
+        if bindings > 1 {
+            return open(evidence);
+        }
+        return (unread(), evidence, GoReceiverPrereqOrigin::CallerFile);
     }
     let Some((ty, how)) = written else {
         return open(evidence);

@@ -170,7 +170,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v243) persists DataFlow labels, per-file RD statistics, and Go interface return
+CPG cache (currently v245) persists DataFlow labels, per-file RD statistics, and Go interface return
 bindings for result definitions and their return inputs. Partial hits recompute these against the current implementers,
 including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.

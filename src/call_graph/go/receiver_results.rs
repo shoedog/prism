@@ -1,0 +1,328 @@
+//! Result lists of package functions. Unread positions still count toward arity.
+
+use super::import_index::GoCoverage;
+use super::import_sites::GoStoredName;
+use super::receiver_index::{declaration_is_admissible, GoReceiverCtx, GoReceiverFacts};
+use super::receiver_index_visibility::unique_visible_return_owner;
+use crate::ast::go::declared_local::GoCallRhs;
+use crate::ast::ParsedFile;
+use crate::languages::Language;
+use crate::resolution::go::owner_partition::{
+    exact_declaration_visibility, GoOwnerReferenceMode, GoPartitionEvidence,
+};
+use crate::resolution::go::type_name::{GoTypeNames, GoTypePackage};
+use crate::resolution::{dir_of, resolve_go_receiver_owner_identity, GoOwnerIdentity};
+use crate::type_providers::go::GoTypeProvider;
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct GoFunctionResults {
+    pub(super) defining_file: String,
+    /// The original single-result or `(T, error)` lookup uses this spelling.
+    pub(super) legacy_first: Option<String>,
+    pub(super) positions: Vec<Option<String>>,
+}
+
+pub type GoReturnTypes = BTreeMap<GoOwnerIdentity, BTreeSet<GoFunctionResults>>;
+
+pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturnTypes {
+    let mut index = GoReturnTypes::new();
+    for (path, parsed) in files {
+        if parsed.language != Language::Go {
+            continue;
+        }
+        let (profile, _) =
+            crate::resolution::go::build_profile::extract_go_file_profile(path, parsed);
+        if profile.package_clause.trim().is_empty() {
+            continue;
+        }
+        let root = parsed.tree.root_node();
+        let mut cursor = root.walk();
+        for decl in root
+            .children(&mut cursor)
+            .filter(|n| n.kind() == "function_declaration")
+        {
+            let Some(name) = decl.child_by_field_name("name") else {
+                continue;
+            };
+            let name = parsed.node_text(&name).trim();
+            if name.is_empty() {
+                continue;
+            }
+            let (legacy_first, positions) = function_results(decl, parsed);
+            index
+                .entry(GoOwnerIdentity {
+                    package_dir: dir_of(path).to_string(),
+                    package_clause: profile.package_clause.clone(),
+                    name: name.to_string(),
+                })
+                .or_default()
+                .insert(GoFunctionResults {
+                    defining_file: path.clone(),
+                    legacy_first,
+                    positions,
+                });
+        }
+    }
+    index
+}
+
+fn function_results(decl: Node<'_>, parsed: &ParsedFile) -> (Option<String>, Vec<Option<String>>) {
+    let Some(result) = decl.child_by_field_name("result") else {
+        return Default::default();
+    };
+    if GoTypeProvider::signature_has_generic_syntax(&decl) {
+        return Default::default();
+    }
+    let parenthesized = result.kind() == "parameter_list";
+    let types = if parenthesized {
+        expand_go_result_list(result)
+    } else {
+        vec![result]
+    };
+    let legacy_first = match types.as_slice() {
+        [ty] if !parenthesized => Some(*ty),
+        [first, second]
+            if parsed
+                .node_text(second)
+                .trim()
+                .rsplit('.')
+                .next()
+                .map(str::trim)
+                == Some("error") =>
+        {
+            Some(*first)
+        }
+        _ => None,
+    }
+    .map(|ty| parsed.node_text(&ty).trim())
+    .filter(|ty| !ty.is_empty() && !ty.contains('['))
+    .map(str::to_string);
+    let positions = if result.has_error() {
+        Vec::new()
+    } else {
+        types.into_iter().map(|ty| named_type(ty, parsed)).collect()
+    };
+    (legacy_first, positions)
+}
+
+fn expand_go_result_list(list: Node<'_>) -> Vec<Node<'_>> {
+    let mut out = Vec::new();
+    let mut cursor = list.walk();
+    for decl in list
+        .named_children(&mut cursor)
+        .filter(Language::is_positional_list_child)
+    {
+        if decl.kind() != "parameter_declaration" {
+            return Vec::new();
+        }
+        let Some(ty) = decl.child_by_field_name("type") else {
+            return Vec::new();
+        };
+        let mut names = decl.walk();
+        let count = decl
+            .children(&mut names)
+            .filter(|n| n.kind() == "identifier")
+            .count();
+        out.extend(std::iter::repeat_n(ty, count.max(1)));
+    }
+    out
+}
+
+/// Keep a pointer marker for comparing signatures, but accept only a named base type.
+fn named_type(ty: Node<'_>, parsed: &ParsedFile) -> Option<String> {
+    let pointer = ty.kind() == "pointer_type";
+    let base = if pointer {
+        let mut cursor = ty.walk();
+        let child = ty
+            .named_children(&mut cursor)
+            .find(Language::is_positional_list_child)?;
+        child
+    } else {
+        ty
+    };
+    let name = match base.kind() {
+        "type_identifier" => parsed.node_text(&base).to_string(),
+        "qualified_type" => {
+            let package = base.child_by_field_name("package")?;
+            let name = base.child_by_field_name("name")?;
+            format!("{}.{}", parsed.node_text(&package), parsed.node_text(&name))
+        }
+        _ => return None,
+    };
+    Some(if pointer { format!("*{name}") } else { name })
+}
+
+/// The binder supplies the byte of the original declaration, even for a reused name.
+/// Read the position without scanning writes or other declarations of the same name.
+fn local_result_source(
+    parsed: &ParsedFile,
+    at: usize,
+    var_local: bool,
+) -> Option<(GoCallRhs, usize, usize)> {
+    let name = parsed.tree.root_node().descendant_for_byte_range(at, at)?;
+    if name.kind() != "identifier" {
+        return None;
+    }
+    let parent = name.parent()?;
+    let (value, position, arity) = match parent.kind() {
+        "expression_list" => {
+            let decl = parent
+                .parent()
+                .filter(|n| n.kind() == "short_var_declaration")?;
+            if decl.child_by_field_name("left") != Some(parent) {
+                return None;
+            }
+            let mut cursor = parent.walk();
+            let names = parent
+                .named_children(&mut cursor)
+                .filter(Language::is_positional_list_child);
+            let (position, arity) = name_position(names, name)?;
+            (decl.child_by_field_name("right")?, position, arity)
+        }
+        "var_spec" if var_local && parent.child_by_field_name("type").is_none() => {
+            let mut cursor = parent.walk();
+            let names = parent.children_by_field_name("name", &mut cursor);
+            let (position, arity) = name_position(names, name)?;
+            (parent.child_by_field_name("value")?, position, arity)
+        }
+        _ => return None,
+    };
+    Some((parsed.go_call_rhs(value)?, position, arity))
+}
+
+fn name_position<'a>(
+    names: impl Iterator<Item = Node<'a>>,
+    name: Node<'a>,
+) -> Option<(usize, usize)> {
+    let mut position = None;
+    let mut arity = 0;
+    for lhs in names {
+        if lhs == name {
+            position = Some(arity);
+        }
+        arity += 1;
+    }
+    Some((position?, arity))
+}
+
+pub(super) fn resolve_positional_result(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    at: usize,
+    var_local: bool,
+) -> Option<(GoOwnerIdentity, GoPartitionEvidence)> {
+    let (rhs, position, arity) = local_result_source(ctx.parsed, at, var_local)?;
+    let names = facts.names;
+    let file = ctx.caller_file;
+    if !names.callee_is_package_level(&rhs.callee, file, rhs.span) {
+        return None;
+    }
+    let mut mode = GoOwnerReferenceMode::from_type_text(&rhs.callee);
+    let mut callee = resolve_go_receiver_owner_identity(&rhs.callee, file, names)?;
+    if mode == GoOwnerReferenceMode::Bare && !facts.return_types.contains_key(&callee) {
+        callee = dot_imported_function(&rhs.callee, file, facts.return_types, names)?;
+        mode = GoOwnerReferenceMode::Qualified;
+    }
+    let declarations = facts.return_types.get(&callee)?;
+    let legacy = unique_visible_return_owner(
+        &callee,
+        file,
+        mode,
+        declarations
+            .iter()
+            .filter_map(|decl| Some((decl.legacy_first.as_deref()?, decl.defining_file.as_str()))),
+        names,
+    );
+    if legacy.evidence.conflict {
+        return None;
+    }
+
+    let mut selected = None;
+    let mut evidence = GoPartitionEvidence::default();
+    for decl in declarations {
+        let (visible, exact) =
+            exact_declaration_visibility(&callee, file, mode, &decl.defining_file, names.profiles);
+        if !visible {
+            evidence.filtered_declarations += 1;
+            continue;
+        }
+        if !exact || decl.positions.len() != arity {
+            return None;
+        }
+        evidence.visible_declarations += 1;
+        if position == 0 && legacy.value.is_some() {
+            continue;
+        }
+        let ty = decl.positions[position].as_deref()?;
+        let owner = resolve_go_receiver_owner_identity(ty, &decl.defining_file, names)?;
+        let type_mode = GoOwnerReferenceMode::from_type_text(ty);
+        if !declaration_is_admissible(&owner, &decl.defining_file, type_mode, facts).0 {
+            return None;
+        }
+        let identity = (owner, ty.starts_with('*'));
+        if selected.as_ref().is_some_and(|prior| prior != &identity) {
+            return None;
+        }
+        selected = Some(identity);
+    }
+    let owner = if position == 0 {
+        legacy.value.or_else(|| selected.map(|(owner, _)| owner))
+    } else {
+        selected.map(|(owner, _)| owner)
+    }?;
+    let (admissible, screen, _) = super::receiver_index::screen_go_receiver_prerequisites(
+        ctx,
+        super::receiver_declaration::typed(
+            owner.name.clone(),
+            Some(owner.clone()),
+            crate::resolution::ReceiverRecovery::ReturnTyped,
+        ),
+        super::receiver_index::GoReceiverPrereqOrigin::CarriedOwner,
+        facts,
+    );
+    admissible.recovered?;
+    evidence.distinct_visible_values = 1;
+    evidence.merge(screen);
+    Some((owner, evidence))
+}
+
+/// A dot import can supply an exported bare call. Require a single indexed provider
+/// in the file's dot imports, each of which must identify a readable package.
+fn dot_imported_function(
+    name: &str,
+    file: &str,
+    return_types: &GoReturnTypes,
+    names: GoTypeNames<'_>,
+) -> Option<GoOwnerIdentity> {
+    let index = &names.import_facts.index;
+    if !name.chars().next().is_some_and(char::is_uppercase)
+        || index.coverage == GoCoverage::Partial
+        || index.unread_go_mods > 0
+        || index.lossy_paths > 0
+    {
+        return None;
+    }
+    let imports = names.import_facts.files.get(file)?;
+    let mut provider = None;
+    for spec in imports
+        .specs
+        .iter()
+        .filter(|spec| spec.name == GoStoredName::Dot)
+    {
+        let GoTypePackage::Package { dir, clause } = names.package_for_spec(file, spec, None)
+        else {
+            return None;
+        };
+        let callee = GoOwnerIdentity {
+            package_dir: dir,
+            package_clause: clause,
+            name: name.to_string(),
+        };
+        if return_types.contains_key(&callee) && provider.replace(callee).is_some() {
+            return None;
+        }
+    }
+    provider
+}

@@ -33,7 +33,12 @@ pub(crate) fn resolve_go_return_type_call(
     let Some(identity) = resolve_go_receiver_owner_identity(callee_text, caller_file, names) else {
         return unproven();
     };
-    let Some(facts) = return_types.get(&identity) else {
+    let facts = return_types
+        .get(&identity)
+        .into_iter()
+        .flatten()
+        .filter_map(|fact| Some((fact.legacy_first.as_deref()?, fact.defining_file.as_str())));
+    if facts.clone().next().is_none() {
         // No readable result. Without a type here the spelling of the local is looked up
         // next: only where the spelled import map leads to this same callee.
         return if names.spelled_owner(callee_text, caller_file) == Some(identity) {
@@ -41,7 +46,7 @@ pub(crate) fn resolve_go_return_type_call(
         } else {
             unproven()
         };
-    };
+    }
     unique_visible_return_owner(
         &identity,
         caller_file,
@@ -135,25 +140,20 @@ pub(crate) fn resolve_go_struct_field_owner(
     }
 }
 
-fn unique_visible_return_owner(
+pub(super) fn unique_visible_return_owner<'a>(
     owner: &GoOwnerIdentity,
     caller_file: &str,
     mode: GoOwnerReferenceMode,
-    facts: &BTreeSet<GoTypedFact>,
+    facts: impl Iterator<Item = (&'a str, &'a str)> + Clone,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoOwnerIdentity> {
-    let all_values: BTreeSet<_> = facts.iter().map(|fact| fact.ty.clone()).collect();
+    let all_values: BTreeSet<_> = facts.clone().map(|(ty, _)| ty).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
     let mut owners = BTreeSet::new();
     let mut visible_types = BTreeSet::new();
-    for fact in facts {
-        let (visible, exact) = exact_declaration_visibility(
-            owner,
-            caller_file,
-            mode,
-            &fact.defining_file,
-            names.profiles,
-        );
+    for (ty, defining_file) in facts {
+        let (visible, exact) =
+            exact_declaration_visibility(owner, caller_file, mode, defining_file, names.profiles);
         if !visible {
             evidence.filtered_declarations += 1;
             continue;
@@ -166,8 +166,7 @@ fn unique_visible_return_owner(
                 evidence,
             };
         }
-        let Some(return_owner) =
-            resolve_go_receiver_owner_identity(&fact.ty, &fact.defining_file, names)
+        let Some(return_owner) = resolve_go_receiver_owner_identity(ty, defining_file, names)
         else {
             evidence.uncertain = true;
             return GoPartitionSelection {
@@ -175,7 +174,7 @@ fn unique_visible_return_owner(
                 evidence,
             };
         };
-        visible_types.insert(fact.ty.clone());
+        visible_types.insert(ty);
         owners.insert(return_owner);
     }
     evidence.distinct_visible_values = visible_types.len().max(owners.len());

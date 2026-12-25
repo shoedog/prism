@@ -412,7 +412,9 @@ mod stream;
 ///   through embedded interfaces (#1180). Call edges and their flows change.
 /// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
 ///   edges change, and the interface return-flow limit counts declaring types.
-const CACHE_VERSION: u32 = 243;
+/// - v245: Go local receivers take the declared type at their result position (#1180). The
+///   function result index layout, call edges and their flows change.
+const CACHE_VERSION: u32 = 245;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -950,7 +952,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 243);
+        assert_eq!(super::CACHE_VERSION, 245);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
