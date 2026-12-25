@@ -415,7 +415,8 @@ mod stream;
 /// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
 /// - v245: Go local receivers take the declared type at their result position (#1180). The
 ///   function result index layout, call edges and their flows change.
-const CACHE_VERSION: u32 = 245;
+/// - v246: Python rule O removes impossible backward local-name data-flow edges (#1219).
+const CACHE_VERSION: u32 = 246;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -956,7 +957,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 245);
+        assert_eq!(super::CACHE_VERSION, 246);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
@@ -1806,6 +1807,9 @@ mod tests {
 
     #[test]
     fn partial_hit_incremental_rebuild_round_trips() {
+        use crate::navigation::queries::dfg_edge_dump;
+
+        let nested = "def b(q):\n    def inner():\n        x = q\n        if q:\n            consume(x)\n            x = replace()\n        return x\n    return inner\n";
         let dir = tempfile::tempdir().unwrap();
         let mut sources = BTreeMap::new();
         sources.insert("a.py".to_string(), "def a(p):\n    return p\n".to_string());
@@ -1819,10 +1823,7 @@ mod tests {
         let h0 = compute_file_hashes(&sources);
         save_cache(&cpg, &h0, false, dir.path()).unwrap();
 
-        sources.insert(
-            "b.py".to_string(),
-            "def b(q):\n    r = q\n    return r\n".to_string(),
-        );
+        sources.insert("b.py".to_string(), nested.to_string());
         files.insert("b.py".to_string(), parse_py("b.py", &sources["b.py"]));
         let h1 = compute_file_hashes(&sources);
 
@@ -1852,6 +1853,13 @@ mod tests {
                     )),
                     "a.py variable nodes should retain real byte spans through incremental rebuild"
                 );
+                let cold = crate::cpg::CodePropertyGraph::build(&files);
+                assert_eq!(
+                    serde_json::to_value(dfg_edge_dump(&rebuilt)).unwrap(),
+                    serde_json::to_value(dfg_edge_dump(&cold)).unwrap()
+                );
+                assert!(cold.dfg_label_stats.dfg_pruned_order > 0);
+                assert_eq!(rebuilt.dfg_label_stats, cold.dfg_label_stats);
             }
             other => panic!("expected PartialHit, got {}", cache_result_kind(&other)),
         }
