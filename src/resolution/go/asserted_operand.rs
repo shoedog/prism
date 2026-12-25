@@ -1,6 +1,7 @@
 //! The implementers that a call `x.(T).M()` can reach: a value in `x` has the methods of the
 //! type of `x` too (#1155).
 
+use super::assertion_proof::{AssertionSearch, AssertionVerdict};
 use super::build_profile::{
     active_profile_partitions, build_profile_implies, GoBuildImplication, GoBuildProfile,
 };
@@ -8,14 +9,23 @@ use super::concrete_receiver::GoDeclarationKind;
 use super::owner_partition::{exact_declaration_visibility, select_interface_signatures_with_mode};
 use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
-use crate::resolution::{arity_admits, dir_of, GoOwnerIdentity};
+use crate::resolution::{
+    arity_admits, GoOwnerIdentity, ResolutionConfidence, ResolutionKind, ResolvedCallee,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// By type, the structs that embed it.
-type Embedders<'a> = BTreeMap<&'a GoOwnerIdentity, BTreeSet<&'a GoOwnerIdentity>>;
+/// The declaring package is part of an unexported method's identity.
+#[derive(Clone)]
+pub(super) struct Requirement {
+    pub(super) owner: GoOwnerIdentity,
+    pub(super) file: String,
+    pub(super) name: String,
+    pub(super) signature: String,
+    pub(super) alias_array_length: bool,
+}
 
-pub(super) type OperandMethods = Arc<BTreeSet<String>>;
+pub(super) type OperandMethods = Arc<Vec<Requirement>>;
 pub(super) type OperandMethodCache = BTreeMap<(GoOwnerIdentity, String), Option<OperandMethods>>;
 
 impl CallGraph {
@@ -44,7 +54,7 @@ impl CallGraph {
         owner: &GoOwnerIdentity,
         caller: &str,
         cache: &mut OperandMethodCache,
-    ) -> Option<BTreeSet<String>> {
+    ) -> Option<Vec<Requirement>> {
         let entry = self.go_declaration_kind_index.get(owner)?;
         let canonical = match &entry.kind {
             GoDeclarationKind::Interface { interface_of } => &interface_of.owner,
@@ -73,7 +83,20 @@ impl CallGraph {
         {
             return None;
         }
-        let mut methods = declaration.methods.clone();
+        if declaration.methods.len() != declaration.method_signatures.len() {
+            return None;
+        }
+        let mut methods: Vec<_> = declaration
+            .method_signatures
+            .iter()
+            .map(|(name, signature)| Requirement {
+                owner: canonical.clone(),
+                file: declaration.defining_file.clone(),
+                name: name.clone(),
+                signature: signature.clone(),
+                alias_array_length: declaration.alias_array_methods.contains(name),
+            })
+            .collect();
         for embedded in &declaration.embedded_types {
             let owner = if embedded.contains('.') {
                 self.go_type_names()
@@ -93,7 +116,87 @@ impl CallGraph {
         Some(methods)
     }
 
-    /// The `targets` of an interface call that its arguments and its receiver admit.
+    pub(super) fn go_assertion_operand(&self, site: &CallSite) -> Option<&Option<GoOwnerIdentity>> {
+        self.go_import_facts
+            .asserted
+            .get(&site.caller.file)?
+            .get(&(site.start_byte, site.end_byte))
+    }
+
+    fn go_assertion_methods(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller: &str,
+        memo: Option<&GoSatisfierMemo<'_>>,
+    ) -> Option<OperandMethods> {
+        match memo {
+            Some(memo) => memo.operand_methods(owner, caller),
+            None => self.go_operand_methods(owner, caller, &mut BTreeMap::new()),
+        }
+    }
+
+    fn go_assertion_arity(&self, site: &CallSite, target: &FunctionId) -> bool {
+        arity_admits(
+            site.arg_count,
+            site.arg_spread,
+            self.method_arity.get(target),
+        )
+    }
+
+    pub(super) fn go_local_assertion_targets<'a>(
+        &'a self,
+        site: &CallSite,
+        asserted: &GoOwnerIdentity,
+        memo: Option<&GoSatisfierMemo<'a>>,
+    ) -> Option<Vec<ResolvedCallee<'a>>> {
+        let caller = &site.caller.file;
+        let operand = match self.go_assertion_operand(site)? {
+            Some(operand) => Some(self.go_assertion_methods(operand, caller, memo)?),
+            None => None,
+        };
+        let asserted_methods = self.go_assertion_methods(asserted, caller, memo)?;
+        let required: Vec<_> = asserted_methods
+            .iter()
+            .chain(operand.iter().flat_map(|m| m.iter()))
+            .collect();
+        let namespace = required.iter().find(|req| req.name == site.callee_name)?;
+        let search = AssertionSearch {
+            graph: self,
+            caller,
+            namespace: &namespace.owner,
+            name: &site.callee_name,
+            required: &required,
+        };
+        let mut proven = false;
+        let mut targets: Vec<_> = self
+            .go_assertion_index()
+            .bodies
+            .get(&site.callee_name)?
+            .iter()
+            .filter(|(_, target)| self.go_assertion_arity(site, target))
+            .filter_map(|(owner, target)| {
+                let confidence = match self.go_assertion_admits(&search, owner, target) {
+                    AssertionVerdict::Proven => {
+                        proven = true;
+                        ResolutionConfidence::Exact
+                    }
+                    AssertionVerdict::Unknown => ResolutionConfidence::NameOnly,
+                    AssertionVerdict::Disproven => return None,
+                };
+                Some(ResolvedCallee {
+                    target,
+                    confidence,
+                    kind: ResolutionKind::InterfaceDispatch,
+                })
+            })
+            .collect();
+        targets.sort_unstable_by_key(|edge| edge.target);
+        targets.dedup_by_key(|edge| edge.target);
+        proven.then_some(targets)
+    }
+
+    /// Preserve the main candidate pool for direct assertions, then remove
+    /// candidates only when the carrier proof rules them out.
     pub(crate) fn go_admitted_implementers<'a>(
         &'a self,
         site: &CallSite,
@@ -101,124 +204,125 @@ impl CallGraph {
         mut targets: Vec<&'a FunctionId>,
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> Vec<&'a FunctionId> {
-        targets.retain(|target| {
-            let arity = self.method_arity.get(*target);
-            arity_admits(site.arg_count, site.arg_spread, arity)
-        });
-        let file = self.go_import_facts.asserted.get(&site.caller.file);
-        let operand = file.and_then(|calls| calls.get(&(site.start_byte, site.end_byte)));
-        if let Some(Some(operand)) = operand {
-            self.retain_of_operand(operand, asserted, site, &mut targets, memo);
+        targets.retain(|target| self.go_assertion_arity(site, target));
+        let Some(Some(operand)) = self.go_assertion_operand(site) else {
+            return targets;
+        };
+        if !site
+            .qualifier
+            .as_deref()
+            .is_some_and(|text| text.contains(".("))
+            || targets.is_empty()
+        {
+            return targets;
         }
-        targets
-    }
-
-    /// The same type must be able to hold the operand and supply the asserted interface.
-    fn retain_of_operand(
-        &self,
-        operand: &GoOwnerIdentity,
-        asserted: Option<&GoOwnerIdentity>,
-        site: &CallSite,
-        targets: &mut Vec<&FunctionId>,
-        memo: Option<&GoSatisfierMemo<'_>>,
-    ) {
-        let caller_file = &site.caller.file;
+        let (operand, proof_only) =
+            crate::call_graph::go::asserted_operand::decode_direct_operand(operand);
+        let caller = &site.caller.file;
         let signatures = |owner| {
             select_interface_signatures_with_mode(
                 owner,
-                caller_file,
-                self.go_owner_reference_mode(owner, caller_file),
+                caller,
+                self.go_owner_reference_mode(owner, caller),
                 &self.go_interface_declarations,
                 &self.go_file_profiles,
             )
             .value
         };
-        let direct = site
-            .qualifier
-            .as_deref()
-            .is_some_and(|text| text.contains(".("));
-        let operand_methods = match memo {
-            Some(memo) => memo.operand_methods(operand, caller_file),
-            None => self.go_operand_methods(operand, caller_file, &mut OperandMethodCache::new()),
-        };
-        let operand_methods = operand_methods.or_else(|| {
-            direct
-                .then(|| signatures(operand).map(|methods| Arc::new(methods.into_keys().collect())))
-                .flatten()
-        });
-        let Some(operand_methods) = operand_methods else {
-            return;
-        };
-        let asserted_methods = asserted.and_then(signatures);
-        let mut embedders = None;
+        let legacy_operand = (!proof_only).then(|| signatures(&operand)).flatten();
+        let legacy_asserted = asserted.and_then(signatures);
+        let operand = self.go_assertion_methods(&operand, caller, memo);
+        let asserted_methods =
+            asserted.and_then(|owner| self.go_assertion_methods(owner, caller, memo));
+        let required: Vec<_> = asserted_methods
+            .iter()
+            .chain(&operand)
+            .flat_map(|methods| methods.iter())
+            .collect();
+        let search = asserted_methods
+            .as_ref()
+            .zip(operand.as_ref())
+            .and_then(|(methods, _)| {
+                let namespace = methods.iter().find(|req| req.name == site.callee_name)?;
+                Some(AssertionSearch {
+                    graph: self,
+                    caller,
+                    namespace: &namespace.owner,
+                    name: &site.callee_name,
+                    required: &required,
+                })
+            });
+        let index = self.go_assertion_index();
         targets.retain(|target| {
-            let Some(declaring) = self.go_declaring_type(target) else {
-                return true;
-            };
-            let required = || {
-                operand_methods
-                    .iter()
-                    .chain(asserted_methods.iter().flat_map(|methods| methods.keys()))
-            };
-            let root = (declaring, false);
-            let (mut seen, mut open) = (BTreeSet::from([root]), vec![root]);
-            while let Some((owner, through_defined)) = open.pop() {
-                let defined = self
-                    .go_declaration_kind_index
-                    .get(owner)
-                    .is_some_and(|entry| {
-                        matches!(entry.kind, GoDeclarationKind::DefinedNonInterface { .. })
-                    });
-                let through_defined = through_defined || (defined && owner != declaring);
-                let check_selection = defined || through_defined;
-                let legacy = direct && owner == declaring;
-                let selector =
-                    |name| self.go_assertion_selector_proof(owner, name, caller_file, true);
-                if check_selection
-                    && !selector(&site.callee_name).map_or(legacy, |selected| {
-                        selected.is_some_and(|(body, _)| body == *target)
-                    })
-                {
-                    continue;
-                }
-                if direct
-                    && self
-                        .go_promoted_selector_snapshot()
-                        .assertion_carrier_embeds
-                        .contains(owner)
-                {
-                    return true;
-                }
-                let admitted = if check_selection {
-                    // An outer struct cannot recover a body hidden by a field or
-                    // override in the defined carrier it embeds.
-                    required().all(|method| {
-                        selector(method).map_or(legacy, |selected| selected.is_some())
-                    })
-                } else {
-                    required().all(|method| self.go_may_have(owner, method, &mut BTreeSet::new()))
-                        && (owner != declaring
-                            || asserted_methods.is_none()
-                            || self.go_assertion_body_shares_build(
-                                owner,
-                                caller_file,
-                                target,
-                                required(),
-                            ))
-                };
-                if admitted {
-                    return true;
-                }
-                let embedders = embedders.get_or_insert_with(|| self.go_embedders());
-                let outer = embedders.get(owner).into_iter().flatten();
-                open.extend(
-                    outer
-                        .map(|outer| (*outer, through_defined))
-                        .filter(|hop| seen.insert(*hop)),
-                );
-            }
-            false
+            let owner = index
+                .bodies
+                .get(&site.callee_name)
+                .into_iter()
+                .flatten()
+                .find(|(_, body)| body == *target)
+                .map(|(owner, _)| owner);
+            let Some(owner) = owner else { return true };
+            let in_main = legacy_operand.as_ref().is_none_or(|methods| {
+                let required: Vec<_> = methods
+                    .keys()
+                    .chain(legacy_asserted.iter().flat_map(|m| m.keys()))
+                    .collect();
+                self.go_main_assertion_admits(
+                    owner,
+                    caller,
+                    target,
+                    &required,
+                    legacy_asserted.is_some(),
+                )
+            });
+            in_main
+                && search.as_ref().is_none_or(|search| {
+                    self.go_assertion_admits(search, owner, target) != AssertionVerdict::Disproven
+                })
         });
+        targets
+    }
+
+    fn go_main_assertion_admits(
+        &self,
+        declaring: &GoOwnerIdentity,
+        caller: &str,
+        target: &FunctionId,
+        required: &[&String],
+        asserted_read: bool,
+    ) -> bool {
+        let (mut seen, mut pending) = (BTreeSet::from([declaring]), vec![declaring]);
+        let index = self.go_assertion_index();
+        while let Some(owner) = pending.pop() {
+            if required
+                .iter()
+                .all(|name| self.go_may_have(owner, name, &mut BTreeSet::new()))
+                && (owner != declaring
+                    || !asserted_read
+                    || self.go_assertion_body_shares_build(
+                        owner,
+                        caller,
+                        target,
+                        required.iter().copied(),
+                    ))
+            {
+                return true;
+            }
+            pending.extend(
+                index
+                    .embedders
+                    .get(owner)
+                    .into_iter()
+                    .flatten()
+                    .filter(|outer| {
+                        self.go_promoted_selector_snapshot()
+                            .owners
+                            .contains_key(*outer)
+                            && seen.insert(outer)
+                    }),
+            );
+        }
+        false
     }
 
     /// Refine the name check for a struct with one read declaration and no embedded fields.
@@ -244,7 +348,9 @@ impl CallGraph {
         ) {
             return true;
         }
-        let own = &self.go_method_declarations[owner];
+        let Some(own) = self.go_method_declarations.get(owner) else {
+            return true;
+        };
         let mut deciding = BTreeSet::from([caller_file.to_owned(), target.file.clone()]);
         let mut requirements = Vec::new();
         for name in required {
@@ -277,49 +383,6 @@ impl CallGraph {
         })
     }
 
-    /// The type that declares the method.
-    fn go_declaring_type(&self, method: &FunctionId) -> Option<&GoOwnerIdentity> {
-        let package_dir = dir_of(&method.file);
-        let first = GoOwnerIdentity {
-            package_dir: package_dir.to_string(),
-            package_clause: String::new(),
-            name: String::new(),
-        };
-        self.go_method_declarations
-            .range(first..)
-            .take_while(|(owner, _)| owner.package_dir == package_dir)
-            .find(|(_, own)| own.iter().any(|own| own.function_id == *method))
-            .map(|(owner, _)| owner)
-    }
-
-    fn go_embedders(&self) -> Embedders<'_> {
-        let mut out = Embedders::new();
-        let structs = &self.go_promoted_selector_snapshot().owners;
-        for (owner, snapshot) in structs {
-            for declaration in &snapshot.declarations {
-                for field in &declaration.embedded_fields {
-                    out.entry(&field.target).or_default().insert(owner);
-                }
-            }
-        }
-        for (owner, entry) in &self.go_declaration_kind_index {
-            if let Some(underlying) = entry
-                .underlying_struct
-                .as_ref()
-                .and_then(|base| structs.get(base))
-            {
-                for field in underlying
-                    .declarations
-                    .iter()
-                    .flat_map(|d| &d.embedded_fields)
-                {
-                    out.entry(&field.target).or_default().insert(owner);
-                }
-            }
-        }
-        out
-    }
-
     /// Whether `owner` declares `method` in any file, or embeds what can supply it. A type that
     /// was not read in full may have every method.
     fn go_may_have<'a>(
@@ -344,10 +407,7 @@ impl CallGraph {
         let shape = entry.underlying_struct.as_ref().unwrap_or(owner);
         let snapshot = self.go_promoted_selector_snapshot().owners.get(shape);
         match (&entry.kind, snapshot.map(|s| s.declarations.as_slice())) {
-            (
-                GoDeclarationKind::Struct { .. } | GoDeclarationKind::DefinedNonInterface { .. },
-                Some([declaration]),
-            ) => {
+            (GoDeclarationKind::Struct { .. }, Some([declaration])) => {
                 !declaration.unresolved_embedded_fields.is_empty()
                     || declaration
                         .embedded_fields

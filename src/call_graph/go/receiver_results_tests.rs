@@ -495,12 +495,24 @@ fn assertion_receiver_in_partly_read_package_matches_written_type() {
         .values()
         .flatten()
         .filter(|site| site.caller.name == "typesAndChain" && site.callee_name == "Incomplete")
-        .map(|site| graph.resolve_call_site_full(site))
         .collect();
-    let [asserted, written] = targets.as_slice() else {
+    let [asserted_site, written_site] = targets.as_slice() else {
         panic!("expected two partial package controls");
     };
-    assert_eq!(asserted.resolved, written.resolved);
+    let binding = graph.resolve_call_site_binding(asserted_site);
+    let asserted = graph.resolve_call_site_full(asserted_site);
+    let written = graph.resolve_call_site_full(written_site);
+    let [asserted_edge] = asserted.resolved.as_slice() else {
+        panic!("expected the asserted body: {:?}", asserted.resolved);
+    };
+    let [written_edge] = written.resolved.as_slice() else {
+        panic!("expected the written body: {:?}", written.resolved);
+    };
+    assert_eq!(asserted_edge.target, written_edge.target);
+    assert_eq!(asserted_edge.confidence, ResolutionConfidence::Exact);
+    assert_eq!(written_edge.confidence, ResolutionConfidence::Exact);
+    assert!(matches!(binding.resolved.as_slice(), [edge]
+        if edge.target == asserted_edge.target && edge.confidence == ResolutionConfidence::Exact));
     assert_eq!(asserted.drop, written.drop);
 }
 
@@ -630,7 +642,8 @@ fn assertion_locals_require_a_readable_operand_method_set() {
     let single_exact = BTreeSet::from([(single, true)]);
     let single_name_only = BTreeSet::from([(single, false)]);
     let close_name_only = BTreeSet::from([(target("func (OperandDecoy) Close"), false)]);
-    let signature_limit = BTreeSet::from([(target("func (OperandSignature) SignatureOnly"), true)]);
+    let signature_limit =
+        BTreeSet::from([(target("func (OperandSignature) SignatureOnly"), false)]);
     let mut differences = Vec::new();
     for (case, direct_want, local_want) in [
         ("parameter", &allowed, &allowed),
@@ -664,7 +677,7 @@ fn assertion_locals_require_a_readable_operand_method_set() {
         ("unread-embed", &whole, &none),
         ("name-only", &single_exact, &single_name_only),
         ("defined", &named, &named),
-        ("signature-limit", &signature_limit, &signature_limit),
+        ("signature-limit", &BTreeSet::new(), &signature_limit),
     ] {
         for (form, want) in [("direct", direct_want), ("local", local_want)] {
             let key = format!("{form}: {case}");
@@ -685,9 +698,24 @@ fn assertion_locals_require_a_readable_operand_method_set() {
 
 #[test]
 fn assertion_locals_review_programs() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_assertion_locals/.review");
-    let table = include_str!("../../../tests/fixtures/go_assertion_locals/.review/EXPECTED.tsv");
+    assertion_review_table(
+        ".review",
+        include_str!("../../../tests/fixtures/go_assertion_locals/.review/EXPECTED.tsv"),
+    );
+}
+
+#[test]
+fn assertion_locals_round_two_review_programs() {
+    assertion_review_table(
+        ".review-r2",
+        include_str!("../../../tests/fixtures/go_assertion_locals/.review-r2/EXPECTED.tsv"),
+    );
+}
+
+fn assertion_review_table(directory: &str, table: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/go_assertion_locals")
+        .join(directory);
     let mut differences = Vec::new();
     let mut graphs = std::collections::BTreeMap::new();
     for row in table.lines().skip(1) {
@@ -797,6 +825,7 @@ fn assertion_receiver_partial_carrier_and_interface_edits_match_cold() {
         "package p\ntype A struct{}\nfunc (A) Mark() {}\nfunc (A) NeedA() {}\n         type B struct{}\nfunc (B) Mark() {}\nfunc (B) NeedB() {}\n         type Old struct{ A }\ntype New struct{ B }\n",
     ).unwrap();
     let carrier = root.join("carrier.go");
+    let bodies = root.join("bodies.go");
     let remote = root.join("foreign/types.go");
     fs::write(&carrier, "package p\ntype Carrier Old\n").unwrap();
     fs::write(
@@ -866,6 +895,22 @@ fn assertion_receiver_partial_carrier_and_interface_edits_match_cold() {
             "foreign/types.go",
             6,
         ),
+        (
+            &bodies,
+            "package p
+type A struct{}
+func (A) Mark() {}
+func (A) NeedA() {}
+func (A) NeedB() {}
+            type B struct{}
+func (B) Mark() {}
+func (B) NeedB() int { return 0 }
+            type Old struct{ A }
+type New struct{ B }
+",
+            "bodies.go",
+            3,
+        ),
     ] {
         fs::write(file, source).unwrap();
         let updated = load_review_inputs(&cached, diff).unwrap();
@@ -879,7 +924,8 @@ fn assertion_receiver_partial_carrier_and_interface_edits_match_cold() {
         ));
         let rebuilt = build_context(&updated, &cached).unwrap();
         let fresh = build_context(&updated, &cold).unwrap();
-        verify(&fresh.ctx.cpg.call_graph, 6, dispatch_line);
+        let concrete_line = if changed == "bodies.go" { 7 } else { 6 };
+        verify(&fresh.ctx.cpg.call_graph, concrete_line, dispatch_line);
         assert_eq!(
             calls(&rebuilt.ctx.cpg.call_graph),
             calls(&fresh.ctx.cpg.call_graph)

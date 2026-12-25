@@ -62,7 +62,7 @@ pub(super) fn read_local_operands(
                 continue;
             };
             if let Some(owner) = owner {
-                if facts.satisfiers.operand_methods(&owner, path).is_none() {
+                if !facts.satisfiers.operand_is_readable(&owner, path) {
                     continue;
                 }
                 let Some(name) = root.descendant_for_byte_range(at, at + 1) else {

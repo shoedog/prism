@@ -30,7 +30,7 @@ impl<'a> Supply<'a> {
 impl CallGraph {
     /// A type outside the package of an interface with the unexported method `name` can have it
     /// only by an embed.
-    pub(super) fn go_may_supply_name(
+    pub(in crate::resolution::go) fn go_may_supply_name(
         &self,
         owner: &GoOwnerIdentity,
         interface: &GoOwnerIdentity,
@@ -164,9 +164,72 @@ impl CallGraph {
         interface: &GoOwnerIdentity,
         required: &str,
     ) -> bool {
-        let written = method.signature.as_deref();
-        written.is_some_and(|written| GoTypeProvider::canon_signatures_match(written, required))
-            && !self.go_signature_names_two_types(&method.defining_file, interface, required)
+        method.signature.as_deref().is_some_and(|written| {
+            self.go_named_signatures_match(written, &method.defining_file, interface, required)
+        })
+    }
+
+    fn go_named_signatures_match(
+        &self,
+        written: &str,
+        file: &str,
+        interface: &GoOwnerIdentity,
+        required: &str,
+    ) -> bool {
+        GoTypeProvider::canon_signatures_match(written, required)
+            && !self.go_signature_names_two_types(file, interface, required)
+    }
+
+    pub(in crate::resolution::go) fn go_assertion_method_supplies(
+        &self,
+        method: &GoMethodDeclaration,
+        required: &super::super::asserted_operand::Requirement,
+    ) -> Option<bool> {
+        if method.alias_array_length || required.alias_array_length {
+            return None;
+        }
+        self.go_assertion_signatures_match(
+            method.signature.as_deref()?,
+            &method.defining_file,
+            required,
+        )
+    }
+
+    pub(in crate::resolution::go) fn go_assertion_interface_supplies(
+        &self,
+        supplied: &super::super::asserted_operand::Requirement,
+        required: &super::super::asserted_operand::Requirement,
+    ) -> Option<bool> {
+        if supplied.alias_array_length || required.alias_array_length {
+            return None;
+        }
+        self.go_assertion_signatures_match(&supplied.signature, &supplied.file, required)
+    }
+
+    fn go_assertion_signatures_match(
+        &self,
+        written: &str,
+        file: &str,
+        required: &super::super::asserted_operand::Requirement,
+    ) -> Option<bool> {
+        if super::array_lengths::has_array_length(written)
+            || super::array_lengths::has_array_length(&required.signature)
+        {
+            // The existing array comparison can establish equality by identity.
+            // Different spellings can still evaluate to the same constant.
+            let files = BTreeSet::from([required.file.as_str()]);
+            self.go_promoted_signatures_match(written, file, &required.signature, Some(&files))
+                .then(|| {
+                    !self.go_signature_names_two_types(file, &required.owner, &required.signature)
+                })
+        } else {
+            Some(self.go_named_signatures_match(
+                written,
+                file,
+                &required.owner,
+                &required.signature,
+            ))
+        }
     }
 
     /// Both packages declare a bare name of the signature, each a type of its own and no alias.

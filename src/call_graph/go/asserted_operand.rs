@@ -23,6 +23,23 @@ use tree_sitter::Node;
 pub(crate) type GoAssertedOperands =
     BTreeMap<String, BTreeMap<(usize, usize), Option<GoOwnerIdentity>>>;
 
+// Keep the CPG layout. '[' cannot end a Go declaration name. This marks an
+// operand read by the expanded field/range reader, where the legacy direct
+// ladder did not narrow the candidate pool.
+fn direct_proof_only_operand(mut owner: GoOwnerIdentity) -> GoOwnerIdentity {
+    owner.name.push('[');
+    owner
+}
+
+pub(crate) fn decode_direct_operand(owner: &GoOwnerIdentity) -> (GoOwnerIdentity, bool) {
+    let mut owner = owner.clone();
+    let proof_only = owner.name.ends_with('[');
+    if proof_only {
+        owner.name.pop();
+    }
+    (owner, proof_only)
+}
+
 /// The operand of the assertion `call` is made on, and the span of the assertion.
 pub(super) fn asserted_operand<'t>(
     parsed: &ParsedFile,
@@ -75,8 +92,20 @@ impl CallGraph {
                     continue;
                 };
                 let scope = (caller.file.as_str(), parsed, fn_node, site.line);
+                let legacy = direct_operand_type(
+                    scope,
+                    operand,
+                    facts,
+                    classifier.as_ref(),
+                    config.var_local,
+                );
                 let owner =
                     operand_type(scope, operand, facts, classifier.as_ref(), config.var_local);
+                let owner = match (legacy, owner) {
+                    (Some(legacy), _) => Some(legacy),
+                    (None, Some(Some(owner))) => Some(Some(direct_proof_only_operand(owner))),
+                    (None, _) => None,
+                };
                 if let Some(owner) = owner {
                     let file = out.entry(caller.file.clone()).or_default();
                     file.insert((site.start_byte, site.end_byte), owner);
@@ -106,6 +135,62 @@ fn call_operand<'a>(parsed: &'a ParsedFile, site: &CallSite) -> Option<(Node<'a>
 
 /// Read the operand at the assertion, whether the assertion directly receives the
 /// call or initializes the call's receiver.
+// Preserve the direct operand facts that the pre-local-assertion ladder read.
+fn direct_operand_type(
+    (caller_file, parsed, fn_node, line): (&str, &ParsedFile, Node<'_>, usize),
+    (operand, span): (Node<'_>, (usize, usize)),
+    facts: &GoReceiverFacts<'_>,
+    classifier: &dyn ReceiverClassifier,
+    var_local: bool,
+) -> Option<Option<GoOwnerIdentity>> {
+    let recv_var = parsed.language.go_receiver_var(&fn_node);
+    let ctx = GoReceiverCtx {
+        parsed,
+        fn_node,
+        qualifier: parsed.node_text(&operand),
+        receiver_expr: operand,
+        call_line: line,
+        call_start_byte: span.0,
+        call_end_byte: span.1,
+        recv_var: recv_var.as_ref().map(|name| parsed.node_text(name)),
+        file_imports: facts.names.imports.get(caller_file),
+        caller_file,
+    };
+    let written = match facts.names.receiver_binding(caller_file, span)? {
+        GoSiteBinding::Local(kind, Some(at)) if operand.kind() == "identifier" && kind != "var" => {
+            let declaration = parsed.go_declared_local(*at);
+            declaration
+                .written
+                .filter(|_| declaration.assertion)
+                .map(|(ty, _)| ty)
+        }
+        _ => None,
+    };
+    let (classification, evidence, origin) = match written {
+        Some(ty) => (
+            typed(
+                owner_key(&peel_type(&ty)),
+                None,
+                ReceiverRecovery::TypeAssertion,
+            ),
+            Default::default(),
+            GoReceiverPrereqOrigin::CallerFile,
+        ),
+        None => classify_go_receiver_expanded_with_partition(&ctx, classifier, facts, var_local),
+    };
+    let (known, screened, drop) =
+        screen_go_receiver_prerequisites(&ctx, classification, origin, facts);
+    if [evidence, screened]
+        .iter()
+        .any(|e| e.conflict || e.uncertain)
+        || drop.is_some()
+        || known.proof_shadowed
+    {
+        return None;
+    }
+    known.recovered?.owner_identity.map(Some)
+}
+
 pub(super) fn operand_type(
     (caller_file, parsed, fn_node, line): (&str, &ParsedFile, Node<'_>, usize),
     (operand, span): (Node<'_>, (usize, usize)),

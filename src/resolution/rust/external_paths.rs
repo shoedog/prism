@@ -17,7 +17,7 @@ impl CallGraph {
         site: &CallSite,
         memo: Option<&crate::resolution::go::satisfiers::GoSatisfierMemo<'a>>,
     ) -> ResolutionOutcome<'a> {
-        let mut out = self.resolve_call_site_candidates_unfiltered(site, memo);
+        let mut out = self.resolve_with_go_assertion_fallback(site, memo);
         let Some((owners, reason)) = external_owners(self, site) else {
             return out;
         };

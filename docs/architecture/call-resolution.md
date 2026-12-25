@@ -326,12 +326,15 @@ underlying struct fields. The defined type supplies its own methods. Package-lev
 assertion initializers recover concrete types from the declaring file's imports and leave
 interface assertions on the pre-#1180 path.
 
-An assertion local of interface type uses the operand's method set when it can be read in
-full. This includes `any`, literal `interface{}`, and readable embeds from other packages
-in the repository. An unknown operand or unread embed leaves the pre-#1180 local answer, including
-NameOnly targets. Direct assertions use their existing dispatch path when the operand
-cannot be read. A write anywhere in the local binding's scope, including in a closure or
-after the call, or taking its address discards the operand's method requirements.
+For an interface assertion, Prism asks whether one type selects the body and supplies
+the asserted and operand interfaces in one build of the caller. A proved local target
+is Exact and can contribute return flow. A disproved target is absent. An unread
+carrier or signature keeps a possible local target at NameOnly. If no local target
+can be proved or the asserted interface cannot be selected, Prism uses the pre-#1180
+answer. Direct assertions start from the pre-#1180 candidate set and remove a body
+only when the proof rules it out. A write anywhere in the local binding's scope,
+including in a closure or after the call, or taking its address discards the operand's
+method requirements.
 Channel receives and map lookups follow their existing rules.
 
 For a local `x, y := F()` or `var x, y = p.F()` with no written type, Prism reads the result at the

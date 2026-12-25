@@ -20,7 +20,7 @@ core	empty	main.go:56 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exa
 core	bareAny	main.go:60 M	main.go:12:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
 core	chain	main.go:64 M	main.go:8:M	—	—
 core	direct	main.go:69 M	main.go:8:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
-core	local	main.go:70 M	main.go:8:M	—	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
+core	local	main.go:70 M	main.go:8:M	—	main.go:12:M [name_only], main.go:79:M [exact], main.go:8:M [exact]
 core	field	main.go:80 M	main.go:79:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
 core	anon	main.go:81 M	uncalled in main (main.go:8:M, main.go:12:M, main.go:79:M admissible)	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
 core	narrowedRange	main.go:84 M	main.go:12:M	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]	main.go:12:M [exact], main.go:79:M [exact], main.go:8:M [exact]
@@ -83,4 +83,4 @@ selectors	unreadEmbedLock	main.go:36 Lock	sync.(*Mutex).Lock	—	—
 selectors	unreadEmbedUnlock	main.go:37 Unlock	sync.(*Mutex).Unlock	—	—
 operand-profiles	externalAlias	main.go:22 M	main.go:14:M	—	—
 operand-profiles	taggedInterface	main.go:27 M	main.go:14:M	—	—
-unknown-shape	unreadDefinedCarrier	main.go:17 Deep	main.go:8:Deep	main.go:8:Deep [name_only]	main.go:8:Deep [name_only]
+unknown-shape	unreadDefinedCarrier	main.go:17 Deep	main.go:8:Deep	main.go:8:Deep [name_only]	main.go:8:Deep [exact]

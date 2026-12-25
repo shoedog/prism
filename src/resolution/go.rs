@@ -1,6 +1,7 @@
 //! Go resolution facts: build profiles, owner partitions, promoted selectors, receivers, satisfiers.
 
 pub(crate) mod asserted_operand;
+mod assertion_proof;
 mod assertion_selector;
 pub(crate) mod bare_call;
 pub mod build_profile;

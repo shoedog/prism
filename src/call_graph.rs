@@ -3861,23 +3861,8 @@ impl CallGraph {
                 .recovered
                 .as_ref()
                 .and_then(|r| r.owner_identity.clone());
-            updated.receiver_local_type_shadowed = classification.proof_shadowed
-                || updated.receiver_type.as_ref().is_some_and(|ty| {
-                    files
-                        .get(&old_site.caller.file)
-                        .and_then(|parsed| {
-                            crate::anon_owner::node_for_id(parsed, &old_site.caller).map(
-                                |func_node| {
-                                    parsed.go_local_type_shadows(
-                                        &func_node,
-                                        ty,
-                                        old_site.start_byte,
-                                    )
-                                },
-                            )
-                        })
-                        .unwrap_or(false)
-                });
+            updated.receiver_local_type_shadowed =
+                go::receiver_update::receiver_type_shadowed(&classification, files, &old_site);
             updated.receiver_recovery = classification.recovered.as_ref().map(|r| r.recovery);
             updated.receiver_outcome = classification
                 .recovered

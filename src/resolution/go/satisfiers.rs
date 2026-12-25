@@ -117,8 +117,23 @@ impl CallGraph {
             selection: visible,
             previous,
             direct,
+            interface_selected,
             ..
         } = satisfiers;
+        if self.go_is_assertion_local(site) {
+            return asserted
+                .filter(|_| interface_selected)
+                .and_then(|asserted| self.go_local_assertion_targets(site, asserted, memo))
+                .map_or_else(
+                    || ResolutionOutcome::dropped(DropReason::ExternalReceiver),
+                    |targets| {
+                        ResolutionOutcome::hit_with_telemetry(
+                            targets,
+                            ResolutionTelemetry::with_go_owner_partition(evidence, 0),
+                        )
+                    },
+                );
+        }
         evidence.merge(visible.evidence);
         if evidence.uncertain || evidence.conflict {
             return ResolutionOutcome::dropped_with_telemetry(
@@ -129,20 +144,6 @@ impl CallGraph {
         let kept =
             self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default(), memo);
         if kept.is_empty() {
-            if site.receiver_recovery == Some(ReceiverRecovery::TypeAssertion)
-                && site
-                    .qualifier
-                    .as_deref()
-                    .is_some_and(crate::call_graph::go::import_sites::is_bare_identifier)
-            {
-                let mut baseline = site.clone();
-                baseline.receiver_type = None;
-                baseline.receiver_owner_identity = None;
-                baseline.receiver_recovery = None;
-                baseline.receiver_materialized = false;
-                baseline.receiver_newly_recovered = false;
-                return self.resolve_call_site_candidates_with_go_memo(&baseline, memo);
-            }
             ResolutionOutcome::dropped_with_telemetry(
                 DropReason::ExternalReceiver,
                 ResolutionTelemetry::with_go_owner_partition(evidence, 0),
@@ -323,13 +324,17 @@ impl<'a> GoSatisfierMemo<'a> {
         }
     }
 
-    pub(crate) fn operand_methods(
+    pub(super) fn operand_methods(
         &self,
         owner: &GoOwnerIdentity,
         caller: &str,
     ) -> Option<OperandMethods> {
         self.graph
             .go_operand_methods(owner, caller, &mut self.operand_methods.lock().unwrap())
+    }
+
+    pub(crate) fn operand_is_readable(&self, owner: &GoOwnerIdentity, caller: &str) -> bool {
+        self.operand_methods(owner, caller).is_some()
     }
 
     pub(crate) fn graph(&self) -> &'a CallGraph {

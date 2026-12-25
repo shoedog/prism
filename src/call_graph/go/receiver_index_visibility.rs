@@ -252,7 +252,23 @@ pub(crate) fn unique_visible_package_var_type(
     facts: &BTreeSet<GoTypedFact>,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedPackageVarType> {
-    let all_values: BTreeSet<_> = facts.iter().map(|fact| fact.ty.clone()).collect();
+    let selection = select_visible_package_var_type(caller_file, facts.iter(), names);
+    if selection.value.is_none() && facts.iter().any(|fact| fact.from_assertion) {
+        return select_visible_package_var_type(
+            caller_file,
+            facts.iter().filter(|fact| !fact.from_assertion),
+            names,
+        );
+    }
+    selection
+}
+
+fn select_visible_package_var_type<'a>(
+    caller_file: &str,
+    facts: impl Iterator<Item = &'a GoTypedFact> + Clone,
+    names: GoTypeNames<'_>,
+) -> GoPartitionSelection<GoResolvedPackageVarType> {
+    let all_values: BTreeSet<_> = facts.clone().map(|fact| fact.ty.clone()).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
     let Some(caller_profile) = names.profiles.get(caller_file) else {
         evidence.uncertain = true;

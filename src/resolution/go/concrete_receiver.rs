@@ -33,28 +33,6 @@ impl GoTypeDeclarationForm {
                     .is_some_and(|bits| matches!(bits, "" | "8" | "16" | "32" | "64" | "128"))
             })
     }
-
-    /// A same-package chain of single definitions can prove a fieldless embed.
-    fn embed_is_fieldless(owner: &GoOwnerIdentity, declarations: &GoTypeDeclarations) -> bool {
-        let mut owner = owner.clone();
-        let mut seen = BTreeSet::new();
-        while seen.insert(owner.name.clone()) {
-            let Some(definitions) = declarations.get(&owner) else {
-                return false;
-            };
-            let Some(declaration) = definitions.first().filter(|_| definitions.len() == 1) else {
-                return false;
-            };
-            let Self::Defined { target } = &declaration.form else {
-                return false;
-            };
-            owner.name.clone_from(target);
-            if !declarations.contains_key(&owner) {
-                return target.starts_with("chan<-") || declaration.form.is_fieldless();
-            }
-        }
-        false
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -169,11 +147,10 @@ pub(crate) fn declaration_kind_index(
                     package_basenames,
                     file_profiles,
                 );
-            let fieldless = matches!(underlying, ConcreteShape::Fieldless)
-                || declaring_file.is_some()
-                    && owner_declarations
-                        .iter()
-                        .all(|declaration| declaration.form.is_fieldless());
+            let fieldless = declaring_file.is_some()
+                && owner_declarations
+                    .iter()
+                    .all(|declaration| declaration.form.is_fieldless());
             (
                 owner.clone(),
                 GoDeclarationKindEntry {
@@ -181,7 +158,7 @@ pub(crate) fn declaration_kind_index(
                     kind,
                     underlying_func,
                     fieldless,
-                    embed_fieldless: GoTypeDeclarationForm::embed_is_fieldless(owner, declarations),
+                    embed_fieldless: matches!(underlying, ConcreteShape::Fieldless),
                     underlying_struct: match underlying {
                         ConcreteShape::Struct(owner) => Some(owner),
                         _ => None,
@@ -235,15 +212,15 @@ impl DeclarationResolver<'_> {
         let trimmed = target.trim();
         let bare = trimmed.trim_start_matches('*').trim();
         let is_pointer = bare.len() != trimmed.len();
-        if is_definitely_concrete_type(bare) {
-            let shadow = GoOwnerIdentity {
-                name: bare.to_owned(),
-                ..declaring_owner.clone()
-            };
-            let shape = if !self.declarations.contains_key(&shadow) && !bare.starts_with("struct") {
-                ConcreteShape::Fieldless
-            } else {
+        let shadow = GoOwnerIdentity {
+            name: bare.to_owned(),
+            ..declaring_owner.clone()
+        };
+        if is_definitely_concrete_type(bare) && !self.declarations.contains_key(&shadow) {
+            let shape = if bare.starts_with("struct") {
                 ConcreteShape::Unknown
+            } else {
+                ConcreteShape::Fieldless
             };
             return Some(ResolvedDeclaration::Concrete(
                 GoCanonicalTypeTarget {
@@ -273,16 +250,19 @@ impl DeclarationResolver<'_> {
                     ConcreteShape::Fieldless,
                 ))
             }
-            (false, ResolvedDeclaration::Concrete(target, shape)) if bare.contains('.') => {
-                let exact = crate::resolution::resolve_go_owner_identity_with_mode(
-                    bare,
-                    declaring_file,
-                    self.imports,
-                    self.package_basenames,
-                    self.file_profiles,
-                    crate::resolution::GoOwnerResolutionMode::ReceiverExact,
-                );
-                let shape = if exact.as_ref() == Some(&target_owner) {
+            (false, ResolvedDeclaration::Concrete(target, shape)) => {
+                let exact = !bare.contains('.')
+                    || crate::resolution::resolve_go_owner_identity_with_mode(
+                        bare,
+                        declaring_file,
+                        self.imports,
+                        self.package_basenames,
+                        self.file_profiles,
+                        crate::resolution::GoOwnerResolutionMode::ReceiverExact,
+                    )
+                    .as_ref()
+                        == Some(&target_owner);
+                let shape = if exact && self.covers_shape(declaring_file, &target_owner) {
                     shape
                 } else {
                     ConcreteShape::Unknown
@@ -291,6 +271,21 @@ impl DeclarationResolver<'_> {
             }
             (false, resolved) => Some(resolved),
         }
+    }
+
+    fn covers_shape(&self, caller: &str, owner: &GoOwnerIdentity) -> bool {
+        use super::build_profile::{build_profile_implies, GoBuildImplication};
+        let referenced = self
+            .declarations
+            .get(owner)
+            .and_then(|declarations| declarations.first().filter(|_| declarations.len() == 1))
+            .and_then(|declaration| self.file_profiles.get(&declaration.defining_file));
+        self.file_profiles
+            .get(caller)
+            .zip(referenced)
+            .is_some_and(|(caller, referenced)| {
+                build_profile_implies(caller, referenced) == GoBuildImplication::Proven
+            })
     }
 
     fn resolve(&mut self, owner: &GoOwnerIdentity) -> Option<ResolvedDeclaration> {
@@ -338,6 +333,7 @@ fn is_definitely_concrete_type(target: &str) -> bool {
         || target.starts_with('[')
         || target.starts_with("map[")
         || target.starts_with("chan ")
+        || target.starts_with("chan<-")
         || target.starts_with("<-chan ")
         || target.starts_with("func(")
         || matches!(

@@ -54,6 +54,7 @@ pub fn extract_go_package_vars(
     files: &BTreeMap<String, ParsedFile>,
 ) -> BTreeMap<(String, String), BTreeSet<GoTypedFact>> {
     let mut multi: BTreeMap<(String, String), BTreeSet<GoTypedFact>> = BTreeMap::new();
+    let mut unread: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for (path, parsed) in files {
         if parsed.language != Language::Go {
             continue;
@@ -91,6 +92,10 @@ pub fn extract_go_package_vars(
                             .then(|| parsed.go_var_assertion_type(spec, name_node.start_byte()))
                             .flatten()
                     }) else {
+                        unread
+                            .entry((dir.clone(), name))
+                            .or_default()
+                            .insert(path.clone());
                         continue;
                     };
                     let ty_text = parsed.node_text(&ty).trim().to_string();
@@ -107,6 +112,23 @@ pub fn extract_go_package_vars(
                         });
                 }
             }
+        }
+    }
+    // These declarations could change a new assertion fact's type by build.
+    // They remain invisible to the pre-assertion fallback.
+    for (key, facts) in &mut multi {
+        if facts.iter().any(|fact| fact.from_assertion) {
+            facts.extend(
+                unread
+                    .remove(key)
+                    .into_iter()
+                    .flatten()
+                    .map(|defining_file| GoTypedFact {
+                        ty: String::new(),
+                        defining_file,
+                        from_assertion: true,
+                    }),
+            );
         }
     }
     multi

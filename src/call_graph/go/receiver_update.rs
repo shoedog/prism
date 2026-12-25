@@ -59,32 +59,6 @@ impl CallGraph {
                 return Some(Default::default());
             }
         }
-        if ctx.receiver_expr.kind() == "identifier"
-            && classification.recovered.as_ref().is_some_and(|r| {
-                r.recovery == crate::resolution::ReceiverRecovery::TypeAssertion
-                    && r.owner_identity.as_ref().is_some_and(|owner| {
-                        let entry = &facts.declaration_kinds[owner];
-                        matches!(
-                            entry.kind,
-                            GoDeclarationKind::Struct { .. }
-                                | GoDeclarationKind::DefinedNonInterface { .. }
-                                | GoDeclarationKind::AliasToConcrete { .. }
-                        ) && self
-                            .go_assertion_concrete_owner(owner, ctx.caller_file)
-                            .and_then(|(owner, _)| {
-                                self.go_assertion_selector(
-                                    owner,
-                                    &site.callee_name,
-                                    ctx.caller_file,
-                                    true,
-                                )
-                            })
-                            .is_none()
-                    })
-            })
-        {
-            return Some(Default::default());
-        }
         // A clause of a type that does not declare the method itself, once, says no more than a
         // name without a type.
         if origin == GoReceiverPrereqOrigin::Clause
@@ -169,4 +143,26 @@ impl CallGraph {
             )
         })
     }
+}
+
+pub(crate) fn receiver_type_shadowed(
+    classification: &ReceiverClassification,
+    files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
+    site: &CallSite,
+) -> bool {
+    classification.proof_shadowed
+        || classification.recovered.as_ref().is_some_and(|recovered| {
+            // Assertion types were bound at the initializer, before any
+            // intervening caller-scope declaration could shadow the spelling.
+            recovered.recovery != crate::resolution::ReceiverRecovery::TypeAssertion
+                && files.get(&site.caller.file).is_some_and(|parsed| {
+                    crate::anon_owner::node_for_id(parsed, &site.caller).is_some_and(|function| {
+                        parsed.go_local_type_shadows(
+                            &function,
+                            &recovered.static_type,
+                            site.start_byte,
+                        )
+                    })
+                })
+        })
 }
