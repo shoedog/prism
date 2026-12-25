@@ -259,3 +259,281 @@ fn resolved_constructor_keeps_a_boundary_for_its_unbound_keyword() {
         );
     }
 }
+
+const DEPTH_CAP: &str = "import html
+
+def display(value):
+    print(value)
+
+def forward(value):
+    display(value)
+
+class C:
+    def __init__(self, value):
+        forward(value)
+
+def run():
+    t = input()
+    clean = html.escape(t)
+    display(clean)
+    C(t)
+
+run()
+";
+
+fn depth_cap_rows(sanitized_route: bool) {
+    let repo = tempfile::tempdir().unwrap();
+    let source = if sanitized_route {
+        DEPTH_CAP.to_owned()
+    } else {
+        DEPTH_CAP.replace("    clean = html.escape(t)\n    display(clean)\n", "\n\n")
+    };
+    let mut rows = Vec::new();
+    for constructor in [true, false] {
+        for wrapped in [false, true] {
+            let mut program = if constructor {
+                source.clone()
+            } else {
+                source.replace(
+                    "class C:\n    def __init__(self, value):\n        forward(value)",
+                    "def C(value):\n    forward(value)\n",
+                )
+            };
+            if wrapped {
+                program.push_str(
+                    "\ndef unrelated(incoming):\n    unused = (\n        incoming\n    )\n    print(unused)\n",
+                );
+            }
+            fs::write(repo.path().join("app.py"), program).unwrap();
+            let output = crate::prism_std()
+                .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+                .arg(repo.path())
+                .args([
+                    "--source",
+                    "app.py:14",
+                    "--sink",
+                    "app.py:4",
+                    "--format",
+                    "json",
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            let nav: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let verdict = &nav["reasoning"]["per_sink"][0]["sources"][0];
+            rows.push((
+                constructor,
+                wrapped,
+                verdict["reachability"].as_str().unwrap().to_owned(),
+                verdict["reason"].as_str().map(str::to_owned),
+            ));
+        }
+    }
+    let expected: Vec<_> = rows
+        .iter()
+        .map(|&(constructor, wrapped, _, _)| {
+            (
+                constructor,
+                wrapped,
+                "BoundaryExited".to_owned(),
+                Some("depth_cap".to_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(rows, expected);
+}
+
+#[test]
+fn constructor_round_two_sanitizer_bypass_keeps_depth_refusal() {
+    depth_cap_rows(true);
+}
+
+#[test]
+fn constructor_round_two_direct_walk_keeps_depth_refusal() {
+    depth_cap_rows(false);
+}
+
+#[test]
+fn constructor_round_two_import_budget_prefers_ordinary_paths() {
+    let repo = tempfile::tempdir().unwrap();
+    let diff = repo.path().join("diff.json");
+    fs::write(
+        &diff,
+        r#"{"files":[{"file_path":"app.py","modify_type":"Modified","diff_lines":[10]}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        repo.path().join("early.py"),
+        "def observe(p):\n    print('observe', p)\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.path().join("late.py"),
+        "import os\n\ndef consume(value):\n    os.system(value)\n",
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    for constructor_call in ["    C(t)", "    C(t)  # shared target", "    pass"] {
+        let observe_late = if constructor_call.contains("shared") {
+            "        consume(p)"
+        } else {
+            ""
+        };
+        fs::write(repo.path().join("app.py"), format!(
+            "from early import observe\nfrom late import consume\n\nclass C:\n    def __init__(self, p):\n        observe(p)\n{observe_late}\n\ndef run():\n    t = input()\n{constructor_call}\n    consume(t)\n\nif __name__ == \"__main__\":\n    import os\n    os.system = lambda value: print(\"sink\", value)\n    run()\n"
+        )).unwrap();
+        let output = crate::prism_std()
+            .args(["--no-cache", "--repo"])
+            .arg(repo.path())
+            .arg("--diff")
+            .arg(&diff)
+            .args([
+                "--algorithm",
+                "taint",
+                "--format",
+                "json",
+                "--taint-return-flow",
+                "--taint-context",
+                "imports",
+                "--taint-context-max-files",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let review: Value = serde_json::from_slice(&output.stdout).unwrap();
+        rows.push(
+            review["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| {
+                    finding["file"] == "late.py"
+                        && finding["line"] == 4
+                        && finding["category"] == "taint_sink"
+                }),
+        );
+    }
+    assert_eq!(
+        rows,
+        [true, true, true],
+        "Sol, shared target, ordinary control"
+    );
+}
+
+#[test]
+fn constructor_round_two_changed_source_keeps_preexisting_grade_with_warning() {
+    let repo = tempfile::tempdir().unwrap();
+    fs::write(
+        repo.path().join("app.py"),
+        "\
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+def g(w):
+    os.system(w)
+
+class C:
+    def __init__(self, p):
+        g(p)
+
+@app.route(\"/old\")
+def old():
+    a = request.args.get(\"a\")
+    g(a)
+    return \"ok\"
+
+@app.route(\"/new\")
+def new():
+    t = request.args.get(\"b\")
+    C(t)
+    return \"ok\"
+",
+    )
+    .unwrap();
+    let diff = repo.path().join("diff.json");
+    for (line, warns) in [(4, false), (21, true)] {
+        fs::write(&diff, format!(
+            r#"{{"files":[{{"file_path":"app.py","modify_type":"Modified","diff_lines":[{line}]}}]}}"#
+        )).unwrap();
+        let output = crate::prism_std()
+            .args(["--no-cache", "--repo"])
+            .arg(repo.path())
+            .arg("--diff")
+            .arg(&diff)
+            .args(["--algorithm", "taint", "--format", "json"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        let review: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings: Vec<_> = review["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["file"] == "app.py" && finding["line"] == 7)
+            .collect();
+        assert_eq!(findings.len(), 1, "{review}");
+        assert_eq!(findings[0]["category"], "taint_sink_preexisting");
+        assert_eq!(findings[0]["severity"], "suggestion");
+        assert_eq!(
+            stderr.contains("app.py:7 is shown as a suggestion although a class call"),
+            warns,
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn constructor_round_two_empty_stage_keeps_ordinary_depth_refusal() {
+    let repo = tempfile::tempdir().unwrap();
+    fs::write(
+        repo.path().join("app.py"),
+        "\
+def display(value):
+    print(value)
+
+def first(value):
+    second(value)
+
+def second(value):
+    display(value)
+
+class C:
+    def __init__(self, value):
+        print(value)
+
+def run():
+    t = input()
+    first(t)
+    C(t)
+",
+    )
+    .unwrap();
+    let output = crate::prism_std()
+        .args(["nav", "--no-cache", "taint-reaches", "--repo"])
+        .arg(repo.path())
+        .args([
+            "--source",
+            "app.py:15",
+            "--sink",
+            "app.py:2",
+            "--sink",
+            "app.py:12",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let nav: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let sinks = nav["reasoning"]["per_sink"].as_array().unwrap();
+    assert_eq!(
+        sinks[0]["sources"][0]["reachability"], "BoundaryExited",
+        "{nav}"
+    );
+    assert_eq!(sinks[0]["sources"][0]["reason"], "depth_cap");
+    assert_eq!(sinks[1]["sources"][0]["reachability"], "Reached", "{nav}");
+}

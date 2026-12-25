@@ -414,19 +414,21 @@ impl CodePropertyGraph {
                 .extend(frontier.difference(&published).map(|&node| (root, node)));
             trace.cuts.extend(stage.cuts);
         }
-        let refused: BTreeSet<_> = trace
-            .boundary
-            .iter()
-            .chain(&trace.added.boundary)
-            .filter(|edge| edge.root == root)
-            .map(|edge| (edge.from, edge.to))
-            .collect();
-        let new = |edge: &BoundaryEdge| {
-            let known = refused.contains(&(edge.from, edge.to));
-            frontier.contains(&edge.from) && !frontier.contains(&edge.to) && !known
-        };
-        let boundary = std::mem::take(&mut stage.boundary).into_iter();
-        trace.added.boundary.extend(boundary.filter(new));
+        if !stage.boundary.is_empty() {
+            let refused: BTreeSet<_> = trace
+                .boundary
+                .iter()
+                .chain(&trace.added.boundary)
+                .filter(|edge| edge.root == root)
+                .map(|edge| (edge.from, edge.to))
+                .collect();
+            let new = |edge: &BoundaryEdge| {
+                let known = refused.contains(&(edge.from, edge.to));
+                frontier.contains(&edge.from) && !frontier.contains(&edge.to) && !known
+            };
+            let boundary = std::mem::take(&mut stage.boundary).into_iter();
+            trace.added.boundary.extend(boundary.filter(new));
+        }
         trace
             .added
             .ordering_warnings

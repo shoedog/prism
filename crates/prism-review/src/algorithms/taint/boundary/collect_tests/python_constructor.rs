@@ -53,6 +53,7 @@ fn constructor_import_resolution_and_argument_boundary_are_independent() {
                     language: Language::Python,
                     hint,
                     first_round: 0,
+                    constructor_only: false,
                 }],
             );
             (collection.availability, collection.records)

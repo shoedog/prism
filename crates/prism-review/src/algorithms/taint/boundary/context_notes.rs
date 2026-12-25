@@ -141,6 +141,7 @@ pub(crate) fn reconcile(
                 callee: p.callee.clone(),
                 language: p.language,
                 hint: p.hint.clone(),
+                constructor_only: p.constructor_only,
                 kind: if unresolved {
                     BoundaryKind::LoadedUnresolved
                 } else {

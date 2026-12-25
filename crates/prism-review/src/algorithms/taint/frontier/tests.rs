@@ -47,6 +47,7 @@ fn record(byte: usize, targets: &[&str]) -> BoundaryRecord {
             basis: ReviewHintBasis::Bound,
         },
         kind: BoundaryKind::InRepo,
+        constructor_only: false,
     }
 }
 fn collection(records: Vec<BoundaryRecord>) -> BoundaryCollection {

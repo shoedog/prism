@@ -58,6 +58,8 @@ has no semantic return edge to that result, including for `return None`. Field s
 sanitization inside the initializer stay in its body. A loaded constructor link resolves import
 expansion. A reached occurrence without a modeled binding retains its review boundary note.
 A modeled positional slot whose formal has no reads in the DFG needs no argument edge or note.
+With `--taint-context imports`, ordinary requests take priority within each round, and a
+constructor-only request in an earlier round can still use a slot an ordinary request needs later.
 
 As with ordinary calls, the model can admit arguments of a call Python rejects with `TypeError`
 or `SyntaxError`, and `C(t.value)` and `C(t[0])` also take the bare `t`. The node-keyed walk selected

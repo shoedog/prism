@@ -855,9 +855,15 @@ pub(super) fn slice_attributed_impl(
                     "taint: pre-existing finding at {file}:{line} is shown as a suggestion although the diff touches a function on its forward closure (#1115)"
                 );
             }
-            if wrapped.touches_a_source(&sink, touch) {
+            let additive_route = [
+                ("a wrapped assignment", wrapped),
+                ("a class call", &later_stages[constructor_stage - 1]),
+            ]
+            .into_iter()
+            .find(|(_, stage)| stage.touches_a_source(&sink, touch));
+            if let Some((route, _)) = additive_route {
                 eprintln!(
-                    "taint: pre-existing finding at {file}:{line} is shown as a suggestion although a wrapped assignment connects it to a source the diff touches (#1093)"
+                    "taint: pre-existing finding at {file}:{line} is shown as a suggestion although {route} connects it to a source the diff touches (#1093)"
                 );
             }
         }

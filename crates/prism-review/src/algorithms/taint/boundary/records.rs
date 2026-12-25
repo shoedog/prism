@@ -30,6 +30,7 @@ pub(crate) struct BoundaryRecord {
     pub language: Language,
     pub hint: ReviewImportHint,
     pub kind: BoundaryKind,
+    pub constructor_only: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BoundaryCollection {

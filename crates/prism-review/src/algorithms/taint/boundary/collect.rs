@@ -97,23 +97,29 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
                 .map(|context| context.prepare(root))
         })
         .collect();
-    let mut values: BTreeMap<&str, Vec<&VarLocation>> = BTreeMap::new();
+    let mut values: BTreeMap<&str, Vec<(&VarLocation, bool)>> = BTreeMap::new();
     for (root, prepared) in trace.roots.iter().zip(&prepared) {
         let reached = root
             .reached
             .iter()
             .enumerate()
             .filter_map(|(index, reached)| {
-                prepared.as_ref().map_or_else(
-                    || {
-                        (reached.location.start_byte < reached.location.end_byte)
-                            .then_some(&reached.location)
-                    },
-                    |prepared| prepared.value(index),
-                )
+                prepared
+                    .as_ref()
+                    .map_or_else(
+                        || {
+                            (reached.location.start_byte < reached.location.end_byte)
+                                .then_some(&reached.location)
+                        },
+                        |prepared| prepared.value(index),
+                    )
+                    .map(|location| (location, reached.evidence.constructor))
             });
-        for value in std::iter::once(&root.location).chain(reached) {
-            values.entry(value.file.as_str()).or_default().push(value);
+        for (value, constructor) in std::iter::once((&root.location, false)).chain(reached) {
+            values
+                .entry(value.file.as_str())
+                .or_default()
+                .push((value, constructor));
         }
     }
     let mut groups: BTreeMap<PhysicalSite, Vec<&CallSite>> = BTreeMap::new();
@@ -135,12 +141,11 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
         let Some(values) = values.get(site.caller.file.as_str()) else {
             continue;
         };
-        let qualifies = |call: &CallSite| {
-            values.iter().any(|value| {
-                context.matches_argument(call, value)
-                    && !ctx.cpg.python_constructor_argument_bound(call, value)
-            })
+        let matches = |call: &CallSite, value: &VarLocation| {
+            context.matches_argument(call, value)
+                && !ctx.cpg.python_constructor_argument_bound(call, value)
         };
+        let qualifies = |call: &CallSite| values.iter().any(|(value, _)| matches(call, value));
         if !group.iter().any(|call| qualifies(call))
             || group.iter().any(|call| loaded_callable(ctx, call))
         {
@@ -186,6 +191,9 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
             language,
             hint,
             kind,
+            constructor_only: !values
+                .iter()
+                .any(|(value, constructor)| !constructor && matches(representative, value)),
         });
     }
     BoundaryCollection {
