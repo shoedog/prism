@@ -14,7 +14,7 @@ mod emission;
 mod fence;
 mod formals;
 mod occurrence;
-mod python_binding;
+pub(super) mod python_binding;
 mod return_flow;
 mod returns;
 mod slot;

@@ -144,6 +144,9 @@ pub use crate::cfg::exits::ExitWalk;
 pub(crate) mod go_returns;
 #[cfg(test)]
 mod python_constructor_argument_tests;
+#[cfg(test)]
+mod python_keyword_argument_tests;
+mod python_keyword_arguments;
 pub(crate) mod s1_trace;
 #[cfg(test)]
 mod s1_trace_tests;

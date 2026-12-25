@@ -11,8 +11,8 @@
 
 use tree_sitter::Node;
 
-use super::formals::formals;
-use super::slot::{Reject, Slot};
+use super::formals::{formals, Formal};
+use super::slot::Reject;
 use super::syntax::{
     ancestors, binding_leaves, children, covers, field, lhs_rhs, owner, receiver, span, txt,
     unwrap_wrappers, writes, CONDITIONALS, FUNCTIONS,
@@ -146,10 +146,14 @@ enum Mode {
 
 /// Is the call's receiver an instance of the method's class, or the class itself? `None` when
 /// that cannot be proved.
-fn receiver_mode(slot: &Slot<'_>, class: Node<'_>) -> Option<Mode> {
-    let (caller_parsed, target) = (slot.caller, slot.target);
-    let recv = unwrap_wrappers(receiver(slot.call))?;
-    let caller = owner(Some(slot.call))?;
+fn receiver_mode(
+    caller_parsed: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    class: Node<'_>,
+) -> Option<Mode> {
+    let recv = unwrap_wrappers(receiver(call))?;
+    let caller = owner(Some(call))?;
     let class_name = txt(target, field(Some(class), &["name"]))?;
     let name = txt(caller_parsed, Some(recv))?;
     let same_file = caller_parsed.path == target.path;
@@ -221,14 +225,17 @@ fn receiver_mode(slot: &Slot<'_>, class: Node<'_>) -> Option<Mode> {
     })
 }
 
-/// How the call binds formal 0 of `slot`'s Python function, or why that is unproved.
-pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
-    let function = slot.function;
-    let target = slot.target;
+/// How the call binds formal 0 of the Python function, or why that is unproved.
+pub(super) fn binding(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+    formals: &[Formal<'_>],
+) -> Result<Binding, Reject> {
     let descriptor = builtin_descriptor(target, function)?;
     let Some(class) = python_class(function) else {
-        let explicit_self = slot
-            .formals
+        let explicit_self = formals
             .first()
             .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
         return Ok(Binding::Plain(if explicit_self {
@@ -241,26 +248,26 @@ pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
     let binding = match descriptor {
         // Bound by the descriptor, whatever the receiver is (any resolved member call).
         Some("staticmethod") => {
-            receiver(slot.call).ok_or(unproved)?;
+            receiver(call).ok_or(unproved)?;
             Binding::Plain("python_staticmethod")
         }
         Some(_) => {
-            receiver(slot.call).ok_or(unproved)?;
+            receiver(call).ok_or(unproved)?;
             Binding::Offset("python_classmethod_offset")
         }
         // `C(x)` into `__init__(self, ..)`: no receiver expression, the instance is created by
         // the call (L-iv-ctor: no proved descriptor, so `Unknown`, not a refusal).
-        None if receiver(slot.call).is_none()
+        None if receiver(call).is_none()
             && txt(target, field(Some(function), &["name"])) == Some("__init__") =>
         {
             return Err(Reject::Unknown("python_constructor_call"));
         }
-        None => match receiver_mode(slot, class).ok_or(unproved)? {
+        None => match receiver_mode(caller, call, target, class).ok_or(unproved)? {
             Mode::Class => Binding::Plain("python_function_explicit_self"),
             Mode::Instance => Binding::Offset("python_instance_offset"),
         },
     };
-    let positional_first = slot.formals.first().is_some_and(|first| {
+    let positional_first = formals.first().is_some_and(|first| {
         first.binding.is_some_and(|b| b.kind() == "identifier")
             && !first.rest
             && !first.keyword_only
@@ -269,4 +276,23 @@ pub(super) fn binding(slot: &Slot<'_>) -> Result<Binding, Reject> {
         return Err(Reject::Refused("implicit_first_formal_not_positional"));
     }
     Ok(binding)
+}
+
+/// Use the positional receiver proof and the positional producer's receiver convention.
+pub(in crate::cpg) fn keyword_receiver(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+) -> Option<usize> {
+    let formals = formals(function)?;
+    let implicit = matches!(
+        binding(caller, call, target, function, &formals).ok()?,
+        Binding::Offset(_)
+    );
+    let strips_first = python_class(function).is_some()
+        && formals
+            .first()
+            .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
+    (implicit == strips_first).then_some(usize::from(implicit))
 }

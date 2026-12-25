@@ -146,6 +146,9 @@ impl ParsedFile {
         if self.language.is_erased_type_boundary(n) {
             return None;
         }
+        if n.kind() == "keyword_argument" && self.language == Language::Python {
+            return n.child_by_field_name("value");
+        }
         if n.kind() == "selector_expression" && self.is_go_legacy_type_context(n) {
             return Some(n.child_by_field_name("field").unwrap_or(n));
         }

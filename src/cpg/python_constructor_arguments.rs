@@ -3,9 +3,9 @@
 #[path = "python_constructor_arguments/operands.rs"]
 mod operands;
 #[path = "python_constructor_arguments/pairs.rs"]
-mod pairs;
+pub(in crate::cpg) mod pairs;
 #[path = "python_constructor_arguments/signature.rs"]
-mod signature;
+pub(in crate::cpg) mod signature;
 
 use super::*;
 use crate::cpg::trace_cuts::CrossingSite;
@@ -87,32 +87,42 @@ pub(super) fn collect(
         let Some(actuals) = signature::Actuals::read(caller, site) else {
             continue;
         };
-        let Some((signature, formals)) = signatures
+        let Some((function, signature, formals)) = signatures
             .entry(target)
             .or_insert_with(|| initializer(callee, target, lookup, graph))
         else {
             continue;
         };
-        if !signature.accepts(&actuals) {
+        if !signature.accepts(&actuals, 1) {
             continue;
         }
+        let mut record = |from: NodeIndex, formal, position| match formal {
+            FormalTarget::Def(to) => pairs.claim(graph, from, to, site, position),
+            FormalTarget::Unused => bindings
+                .unused
+                .entry(from.index())
+                .or_default()
+                .push(site.clone()),
+            FormalTarget::Unmodeled => {}
+        };
         for (position, (&actual, &formal)) in actuals.prefix.iter().zip(formals.iter()).enumerate()
         {
             if formal == FormalTarget::Unmodeled {
                 continue;
             }
             for from in operands::argument_nodes(site, caller, actual, lookup, exact, graph) {
-                match formal {
-                    FormalTarget::Def(to) => pairs.claim(graph, from, to, site, position),
-                    FormalTarget::Unused => {
-                        bindings
-                            .unused
-                            .entry(from.index())
-                            .or_default()
-                            .push(site.clone());
-                    }
-                    FormalTarget::Unmodeled => {}
-                }
+                record(from, formal, position);
+            }
+        }
+        for (position, actual, formal) in signature.named_bindings(&actuals, 1) {
+            if let Some(from) = crate::cpg::python_keyword_arguments::bare_use(
+                site, caller, actual, lookup, exact, graph,
+            ) {
+                record(
+                    from,
+                    formal_target(callee, target, *function, formal, lookup, graph),
+                    position,
+                );
             }
         }
     }
@@ -132,41 +142,66 @@ fn initializer<'tree>(
     target: &FunctionId,
     lookup: &VarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
-) -> Option<(signature::Signature<'tree>, Vec<FormalTarget>)> {
+) -> Option<(
+    tree_sitter::Node<'tree>,
+    signature::Signature<'tree>,
+    Vec<FormalTarget>,
+)> {
     let function = callee_params::locate_function(parsed, target)?;
     let signature = signature::Signature::read(parsed, function)?;
     let formals = signature
         .fixed
         .iter()
         .skip(1)
-        .map(|formal| {
-            let name = parsed.node_text(&formal.name);
-            let path = AccessPath::simple(name);
-            let def = lookup.get_ref(
-                graph,
-                VarKeyRef {
-                    file: &target.file,
-                    function: &target.name,
-                    function_start_line: target.start_line,
-                    line: target.start_line,
-                    path: &path,
-                    access: VarAccess::Def,
-                },
-            );
-            // The line key can also name a body-local definition. Require the formal's bytes.
-            if let Some(def) = def.filter(|&def| {
-                matches!(&graph[def], CpgNode::Variable { start_byte, end_byte, .. }
-                    if (*start_byte, *end_byte) == (formal.name.start_byte(), formal.name.end_byte()))
-            }) {
-                FormalTarget::Def(def)
-            } else if parsed.classify_parameter_use(&function, name) == crate::ast::ParameterUse::Unused {
-                FormalTarget::Unused
-            } else {
-                FormalTarget::Unmodeled
-            }
-        })
+        .map(|formal| formal_target(parsed, target, function, formal.name, lookup, graph))
         .collect();
-    Some((signature, formals))
+    Some((function, signature, formals))
+}
+
+fn formal_target(
+    parsed: &ParsedFile,
+    target: &FunctionId,
+    function: tree_sitter::Node<'_>,
+    formal: tree_sitter::Node<'_>,
+    lookup: &VarIndex,
+    graph: &DiGraph<CpgNode, CpgEdge>,
+) -> FormalTarget {
+    if let Some(def) = formal_def(parsed, target, formal, lookup, graph) {
+        FormalTarget::Def(def)
+    } else if parsed.classify_parameter_use(&function, parsed.node_text(&formal))
+        == crate::ast::ParameterUse::Unused
+    {
+        FormalTarget::Unused
+    } else {
+        FormalTarget::Unmodeled
+    }
+}
+
+pub(in crate::cpg) fn formal_def(
+    parsed: &ParsedFile,
+    target: &FunctionId,
+    formal: tree_sitter::Node<'_>,
+    lookup: &VarIndex,
+    graph: &DiGraph<CpgNode, CpgEdge>,
+) -> Option<NodeIndex> {
+    let path = AccessPath::simple(parsed.node_text(&formal));
+    lookup
+        .get_ref(
+            graph,
+            VarKeyRef {
+                file: &target.file,
+                function: &target.name,
+                function_start_line: target.start_line,
+                line: target.start_line,
+                path: &path,
+                access: VarAccess::Def,
+            },
+        )
+        .filter(|&def| {
+            // A body-local definition can have the same line key. Require formal bytes.
+            matches!(&graph[def], CpgNode::Variable { start_byte, end_byte, .. }
+            if (*start_byte, *end_byte) == (formal.start_byte(), formal.end_byte()))
+        })
 }
 
 impl CodePropertyGraph {
@@ -262,7 +297,7 @@ impl CodePropertyGraph {
             actual: (*start_byte, *end_byte),
             slot: binding.position,
             target: self.node_file_fn(to)?,
-            family: "python_constructor_positional",
+            family: "python_constructor_argument",
         })
     }
 }

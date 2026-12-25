@@ -173,7 +173,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v246) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v249) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, and Python constructor argument provenance.
 Partial hits recompute both kinds of bindings against the current sources and implementers,
 including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
@@ -185,11 +185,18 @@ respects `/`, defaults and the end of the fixed prefix, and checks the caller Us
 source span. A projected operand supplies its bare base only from the base's own bytes.
 An existing DataFlow edge owns its node pair, and a pair claimed by different constructor sites
 gets no constructor edge. Visible argument binding errors and keyword checks involving private
-names withhold edges. Starred and keyword operands and
-values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
+names withhold edges. Starred operands and values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
 certified position. Python retains its line-keyed occurrence index, so a later use of the same
 path on a line can lack a node. Computed arguments and formals without a parameter Def can also
 lack an edge. See [constructor execution links](call-resolution.md#python-constructor-execution-links-1087-s7).
+
+Python keyword arguments (#1223) can feed a fixed formal from a bare variable value.
+The binder shares the constructor signature reader and the positional receiver proof.
+The call needs one Exact target and a unique source site. The formal must accept its name.
+An argument that already fills the formal, a duplicate name, or an argument expansion
+blocks the keyword edge. The keyword label has no value read. Constructor keywords enter
+the initializer frame and use its existing return rule. The edges are added after the
+assignment return pass, so they cannot certify suppression of its caller-side shortcut.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 
