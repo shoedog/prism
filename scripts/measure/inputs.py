@@ -485,8 +485,9 @@ def git_args(checkout, *args):
     return ["git", "-C", str(checkout), *args]
 
 
-def git(checkout, *args):
-    result = subprocess.run(git_args(checkout, *args), env=git_env(), capture_output=True)
+def git(checkout, *args, env=None):
+    result = subprocess.run(git_args(checkout, *args), env=git_env() if env is None else env,
+                            capture_output=True)
     if result.returncode:
         raise PinError(result.stderr.decode("utf-8", "replace").strip() or "git command failed")
     return result.stdout
@@ -496,14 +497,14 @@ def git_tree_digest(checkout, commit, root):
     return git_tree_inventory(checkout, commit, root)[0]
 
 
-def git_tree_inventory(checkout, commit, root):
+def git_tree_inventory(checkout, commit, root, *, env=None):
     """(digest, gitlinks) of a pinned Git tree: blob records plus one opaque `G` record per gitlink."""
     tree = f"{commit}^{{tree}}" if root == "." else f"{commit}:{root}"
-    if git(checkout, "cat-file", "-t", tree) != b"tree\n":
+    if git(checkout, "cat-file", "-t", tree, env=env) != b"tree\n":
         raise PinError("the pinned query root is not a Git tree")
     entries = {}
     gitlinks = {}
-    for row in git(checkout, "ls-tree", "-rz", tree).split(b"\0"):
+    for row in git(checkout, "ls-tree", "-rz", tree, env=env).split(b"\0"):
         if not row:
             continue
         metadata, name = row.split(b"\t", 1)
@@ -532,7 +533,7 @@ def git_tree_inventory(checkout, commit, root):
     digest = hashlib.sha256()
     with subprocess.Popen(git_args(checkout, "cat-file", "--batch"),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, env=git_env()) as blobs:
+                          stderr=subprocess.DEVNULL, env=git_env() if env is None else env) as blobs:
         try:
             for name, opaque, mode, oid in sorted(records):
                 if opaque:

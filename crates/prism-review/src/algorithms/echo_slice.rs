@@ -182,7 +182,13 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 .call_graph
                 .resolved_caller_edges(func_id)
                 .into_iter()
-                .filter(|edge| edge.kind != ResolutionKind::R6MultiOwnerCandidate)
+                .filter(|edge| {
+                    !matches!(
+                        edge.kind,
+                        ResolutionKind::R6MultiOwnerCandidate
+                            | ResolutionKind::PythonConstructorCall
+                    )
+                })
                 .collect();
             for (caller_id, _depth) in &callers {
                 let caller_parsed = match ctx.files.get(&caller_id.file) {

@@ -1,0 +1,1524 @@
+{
+  "schema": "prism.measure.corpora/1",
+  "corpora": {
+    "3441293738__creatorhub": {
+      "name": "3441293738__creatorhub",
+      "kind": "git",
+      "url": "https://github.com/3441293738/creatorhub",
+      "commit": "ff7b404837d2316c7082760c8dd476a424408d8f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "3441293738__creatorhub",
+        "prism-routes-census-corpora/fastapi/3441293738__creatorhub"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "AlistGo__alist": {
+      "name": "AlistGo__alist",
+      "kind": "git",
+      "url": "https://github.com/AlistGo/alist",
+      "commit": "9526e5193614c5d03d219fcc89b92985f634a507",
+      "root": ".",
+      "history": false,
+      "local": [
+        "AlistGo__alist",
+        "prism-routes-census-corpora/go/AlistGo__alist"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Amm1rr__WebAI-to-API": {
+      "name": "Amm1rr__WebAI-to-API",
+      "kind": "git",
+      "url": "https://github.com/Amm1rr/WebAI-to-API",
+      "commit": "971f4cca753a3c0b517f9f538cf7da5e584ba267",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Amm1rr__WebAI-to-API",
+        "prism-routes-census-corpora/fastapi2/Amm1rr__WebAI-to-API"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Baiyuetribe__kamiFaka": {
+      "name": "Baiyuetribe__kamiFaka",
+      "kind": "git",
+      "url": "https://github.com/Baiyuetribe/kamiFaka",
+      "commit": "43152a4a695b1ddd81627d1944bcad9b4f28d823",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Baiyuetribe__kamiFaka",
+        "prism-routes-census-corpora/Baiyuetribe__kamiFaka"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "C23-GT01__backend-api": {
+      "name": "C23-GT01__backend-api",
+      "kind": "git",
+      "url": "https://github.com/C23-GT01/backend-api",
+      "commit": "b3bd8891101b43c9b4a36aca9c1bf85dec089b9f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "C23-GT01__backend-api",
+        "prism-routes-census-corpora/hapi/C23-GT01__backend-api"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "CTFd": {
+      "name": "CTFd",
+      "kind": "git",
+      "url": "https://github.com/CTFd/CTFd",
+      "commit": "3436a8447c10ad46c2928240e8b97ad746606e4e",
+      "root": ".",
+      "history": false,
+      "local": [
+        "CTFd",
+        "prism-provenance-corpora-fresh/CTFd"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ChenShuo2004__cs-board": {
+      "name": "ChenShuo2004__cs-board",
+      "kind": "git",
+      "url": "https://github.com/ChenShuo2004/cs-board",
+      "commit": "87c3226980dcdec254a45bb2798ba03c5029400c",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ChenShuo2004__cs-board",
+        "prism-routes-census-corpora/fastapi2/ChenShuo2004__cs-board"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ChrispyBacon-dev__DockFlare": {
+      "name": "ChrispyBacon-dev__DockFlare",
+      "kind": "git",
+      "url": "https://github.com/ChrispyBacon-dev/DockFlare",
+      "commit": "9c7bed826f76b2005a544b260ac457c81b3515d9",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ChrispyBacon-dev__DockFlare",
+        "prism-routes-census-corpora/ChrispyBacon-dev__DockFlare"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "CloakHQ__CloakBrowser-Manager": {
+      "name": "CloakHQ__CloakBrowser-Manager",
+      "kind": "git",
+      "url": "https://github.com/CloakHQ/CloakBrowser-Manager",
+      "commit": "ce3f99bb7628286b1f2484b5aaed1b49081218ac",
+      "root": ".",
+      "history": false,
+      "local": [
+        "CloakHQ__CloakBrowser-Manager",
+        "prism-routes-census-corpora/fastapi2/CloakHQ__CloakBrowser-Manager"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Douyin_TikTok_Download_API": {
+      "name": "Douyin_TikTok_Download_API",
+      "kind": "git",
+      "url": "https://github.com/Evil0ctal/Douyin_TikTok_Download_API",
+      "commit": "ed4ec42534b1194f8d8c18be7b4ba493334f5321",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Douyin_TikTok_Download_API",
+        "prism-provenance-corpora-fresh2/Douyin_TikTok_Download_API",
+        "Evil0ctal__Douyin_TikTok_Download_API",
+        "prism-routes-census-corpora/fastapi/Evil0ctal__Douyin_TikTok_Download_API"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Ehco1996__ehco": {
+      "name": "Ehco1996__ehco",
+      "kind": "git",
+      "url": "https://github.com/Ehco1996/ehco",
+      "commit": "6ed8be103ece72d621fcff22e49f6d3f9dd95f76",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Ehco1996__ehco",
+        "prism-routes-census-corpora/go/Ehco1996__ehco"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Flask-AppBuilder": {
+      "name": "Flask-AppBuilder",
+      "kind": "git",
+      "url": "https://github.com/dpgaspar/Flask-AppBuilder",
+      "commit": "7c0f7ccae1afc300f12144c9df9eddfb1df2f775",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Flask-AppBuilder",
+        "prism-provenance-corpora-fresh3/Flask-AppBuilder"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ForeactLabs__OpenExecutive": {
+      "name": "ForeactLabs__OpenExecutive",
+      "kind": "git",
+      "url": "https://github.com/ForeactLabs/OpenExecutive",
+      "commit": "aa405548135759290135bfe3c4e2093e6171772a",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ForeactLabs__OpenExecutive",
+        "prism-routes-census-corpora/fastapi/ForeactLabs__OpenExecutive"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "FormBee__FormBee": {
+      "name": "FormBee__FormBee",
+      "kind": "git",
+      "url": "https://github.com/FormBee/FormBee",
+      "commit": "e5337f23e5ba1d18e52745b66473cddd8dd3837e",
+      "root": ".",
+      "history": false,
+      "local": [
+        "FormBee__FormBee",
+        "prism-routes-census-corpora/express/FormBee__FormBee"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Fractal-Compute-Orchestrations__FractalCore": {
+      "name": "Fractal-Compute-Orchestrations__FractalCore",
+      "kind": "git",
+      "url": "https://github.com/Fractal-Compute-Orchestrations/FractalCore",
+      "commit": "74e18873c4c72f4346a2850ffc65d6e3aa1658ae",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Fractal-Compute-Orchestrations__FractalCore",
+        "prism-routes-census-corpora/Fractal-Compute-Orchestrations__FractalCore"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "GanymedeNil__document.ai": {
+      "name": "GanymedeNil__document.ai",
+      "kind": "git",
+      "url": "https://github.com/GanymedeNil/document.ai",
+      "commit": "265cb9f82eacfc30f31dfbb0aaa009805846fa35",
+      "root": ".",
+      "history": false,
+      "local": [
+        "GanymedeNil__document.ai",
+        "prism-routes-census-corpora/fastapi/GanymedeNil__document.ai"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Heavrnl__nexus-terminal": {
+      "name": "Heavrnl__nexus-terminal",
+      "kind": "git",
+      "url": "https://github.com/Heavrnl/nexus-terminal",
+      "commit": "afcf13662e438d4e5b4ca14de8e2cb34728567fb",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Heavrnl__nexus-terminal",
+        "prism-routes-census-corpora/express/Heavrnl__nexus-terminal"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "HugeSpaceship__HugeSpaceship": {
+      "name": "HugeSpaceship__HugeSpaceship",
+      "kind": "git",
+      "url": "https://github.com/HugeSpaceship/HugeSpaceship",
+      "commit": "d453c37a9c2ac59271da3a5cb55028771b2fd2b7",
+      "root": ".",
+      "history": false,
+      "local": [
+        "HugeSpaceship__HugeSpaceship",
+        "prism-routes-census-corpora/go/HugeSpaceship__HugeSpaceship"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "JMS1717__8mb.local": {
+      "name": "JMS1717__8mb.local",
+      "kind": "git",
+      "url": "https://github.com/JMS1717/8mb.local",
+      "commit": "5759c1682177da44cdc57b170c9369ff79950931",
+      "root": ".",
+      "history": false,
+      "local": [
+        "JMS1717__8mb.local",
+        "prism-routes-census-corpora/fastapi2/JMS1717__8mb.local"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "JioTV-Go__jiotv_go": {
+      "name": "JioTV-Go__jiotv_go",
+      "kind": "git",
+      "url": "https://github.com/JioTV-Go/jiotv_go",
+      "commit": "829fa52e60d6fc5ed713d8ab1fc1a63e81f70b25",
+      "root": ".",
+      "history": false,
+      "local": [
+        "JioTV-Go__jiotv_go",
+        "prism-routes-census-corpora/go/JioTV-Go__jiotv_go"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Johnson-Durui__Companion-Space": {
+      "name": "Johnson-Durui__Companion-Space",
+      "kind": "git",
+      "url": "https://github.com/Johnson-Durui/Companion-Space",
+      "commit": "324da50f7d48d61297ba53838498988dadf72cea",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Johnson-Durui__Companion-Space",
+        "prism-provenance-corpora-fresh6/Johnson-Durui__Companion-Space"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "LvcidPsyche__auto-browser": {
+      "name": "LvcidPsyche__auto-browser",
+      "kind": "git",
+      "url": "https://github.com/LvcidPsyche/auto-browser",
+      "commit": "7f180d0e1c058a20e282d33e2eadbca3d1773093",
+      "root": ".",
+      "history": false,
+      "local": [
+        "LvcidPsyche__auto-browser",
+        "prism-routes-census-corpora/fastapi2/LvcidPsyche__auto-browser"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Mafifrizi__ARES": {
+      "name": "Mafifrizi__ARES",
+      "kind": "git",
+      "url": "https://github.com/Mafifrizi/ARES",
+      "commit": "369e7150b62352cdb809388ad32e9183775ae290",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Mafifrizi__ARES",
+        "prism-routes-census-corpora/fastapi2/Mafifrizi__ARES"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "MichalStaszkiewicz__wordy-server": {
+      "name": "MichalStaszkiewicz__wordy-server",
+      "kind": "git",
+      "url": "https://github.com/MichalStaszkiewicz/wordy-server",
+      "commit": "03be9a83c20059f65fabc72a34141e723409049c",
+      "root": ".",
+      "history": false,
+      "local": [
+        "MichalStaszkiewicz__wordy-server",
+        "prism-routes-census-corpora/hapi/MichalStaszkiewicz__wordy-server"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "PanWatch": {
+      "name": "PanWatch",
+      "kind": "git",
+      "url": "https://github.com/TNT-Likely/PanWatch",
+      "commit": "ddf76efdc5bc067e408c336f2df6ab3452b5fb27",
+      "root": ".",
+      "history": false,
+      "local": [
+        "PanWatch",
+        "prism-provenance-corpora-fresh4/PanWatch"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ProudMuBai__GoFilm": {
+      "name": "ProudMuBai__GoFilm",
+      "kind": "git",
+      "url": "https://github.com/ProudMuBai/GoFilm",
+      "commit": "7a578dd64287dc767a67b19aefc5a870016e0de1",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ProudMuBai__GoFilm",
+        "prism-routes-census-corpora/go/ProudMuBai__GoFilm"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "RedInk": {
+      "name": "RedInk",
+      "kind": "git",
+      "url": "https://github.com/HisMax/RedInk",
+      "commit": "9e2c62fb1236d4bc07d977418452519dc4340930",
+      "root": ".",
+      "history": false,
+      "local": [
+        "RedInk",
+        "prism-provenance-corpora-fresh3/RedInk",
+        "HisMax__RedInk",
+        "prism-routes-census-corpora/HisMax__RedInk"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Ricky-7-Yan__intelligent-audit-system": {
+      "name": "Ricky-7-Yan__intelligent-audit-system",
+      "kind": "git",
+      "url": "https://github.com/Ricky-7-Yan/intelligent-audit-system",
+      "commit": "31441965afa61b91ca813b8debe7f1bb2c9f99ac",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Ricky-7-Yan__intelligent-audit-system",
+        "prism-routes-census-corpora/fastapi2/Ricky-7-Yan__intelligent-audit-system"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "SalesforceAIResearch__enterprise-deep-research": {
+      "name": "SalesforceAIResearch__enterprise-deep-research",
+      "kind": "git",
+      "url": "https://github.com/SalesforceAIResearch/enterprise-deep-research",
+      "commit": "867157705eac99221c8cff77ff67f1e8b299e366",
+      "root": ".",
+      "history": false,
+      "local": [
+        "SalesforceAIResearch__enterprise-deep-research",
+        "prism-routes-census-corpora/fastapi2/SalesforceAIResearch__enterprise-deep-research"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ScrapeGraphAI__scrapecraft": {
+      "name": "ScrapeGraphAI__scrapecraft",
+      "kind": "git",
+      "url": "https://github.com/ScrapeGraphAI/scrapecraft",
+      "commit": "24c85545d7db1c2805d65700f8dde758938d40cf",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ScrapeGraphAI__scrapecraft",
+        "prism-provenance-corpora-fresh6/ScrapeGraphAI__scrapecraft"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "Soju06__codex-lb": {
+      "name": "Soju06__codex-lb",
+      "kind": "git",
+      "url": "https://github.com/Soju06/codex-lb",
+      "commit": "32e33c68d9eedc6c3ccc485881e59395d40b7c8a",
+      "root": ".",
+      "history": false,
+      "local": [
+        "Soju06__codex-lb",
+        "prism-routes-census-corpora/fastapi/Soju06__codex-lb"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "TheoSoko__Z-API": {
+      "name": "TheoSoko__Z-API",
+      "kind": "git",
+      "url": "https://github.com/TheoSoko/Z-API",
+      "commit": "9229f1027d49070a7aba632fff8097b97e6b6dc6",
+      "root": ".",
+      "history": false,
+      "local": [
+        "TheoSoko__Z-API",
+        "prism-routes-census-corpora/hapi/TheoSoko__Z-API"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "WebRPA": {
+      "name": "WebRPA",
+      "kind": "git",
+      "url": "https://github.com/pmh1314520/WebRPA",
+      "commit": "a8a7be69eb2f0f46afa5534afcb507a84b6b6235",
+      "root": ".",
+      "history": false,
+      "local": [
+        "WebRPA",
+        "prism-provenance-corpora-fresh4/WebRPA"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "aegra__aegra": {
+      "name": "aegra__aegra",
+      "kind": "git",
+      "url": "https://github.com/aegra/aegra",
+      "commit": "01c7b5d6b7f4651c7446d969606cf2b675fcdb7f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "aegra__aegra",
+        "prism-routes-census-corpora/fastapi2/aegra__aegra"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "aixisstudio__Wiretap": {
+      "name": "aixisstudio__Wiretap",
+      "kind": "git",
+      "url": "https://github.com/aixisstudio/Wiretap",
+      "commit": "76f8accea719ae522ea16e546a0b1343024c317d",
+      "root": ".",
+      "history": false,
+      "local": [
+        "aixisstudio__Wiretap",
+        "prism-routes-census-corpora/fastapi2/aixisstudio__Wiretap"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "alikon-art__DeterminFlow": {
+      "name": "alikon-art__DeterminFlow",
+      "kind": "git",
+      "url": "https://github.com/alikon-art/DeterminFlow",
+      "commit": "8ad6886303fe78b75bf8c1e37c5c3f0489d68145",
+      "root": ".",
+      "history": false,
+      "local": [
+        "alikon-art__DeterminFlow",
+        "prism-provenance-corpora-fresh6/alikon-art__DeterminFlow"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "allgpt-co__QuickVoice": {
+      "name": "allgpt-co__QuickVoice",
+      "kind": "git",
+      "url": "https://github.com/allgpt-co/QuickVoice",
+      "commit": "b4197d79af5d3fc94efb3ef2b251bcab8de8d34c",
+      "root": ".",
+      "history": false,
+      "local": [
+        "allgpt-co__QuickVoice",
+        "prism-routes-census-corpora/express/allgpt-co__QuickVoice"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "arvin341az-glitch__RVG": {
+      "name": "arvin341az-glitch__RVG",
+      "kind": "git",
+      "url": "https://github.com/arvin341az-glitch/RVG",
+      "commit": "e0bd74df41633007228eac355cb0d23033982929",
+      "root": ".",
+      "history": false,
+      "local": [
+        "arvin341az-glitch__RVG",
+        "prism-routes-census-corpora/fastapi/arvin341az-glitch__RVG"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "bailicangdu__node-elm": {
+      "name": "bailicangdu__node-elm",
+      "kind": "git",
+      "url": "https://github.com/bailicangdu/node-elm",
+      "commit": "32ea999c63f59db4f6fb05e3227bc305663782f0",
+      "root": ".",
+      "history": false,
+      "local": [
+        "bailicangdu__node-elm",
+        "prism-routes-census-corpora/express/bailicangdu__node-elm"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "beizhu-1209__AIHelms": {
+      "name": "beizhu-1209__AIHelms",
+      "kind": "git",
+      "url": "https://github.com/beizhu-1209/AIHelms",
+      "commit": "f3f608dd9b40842fc5b6c0fbb9c3c88496e21c10",
+      "root": ".",
+      "history": false,
+      "local": [
+        "beizhu-1209__AIHelms",
+        "prism-provenance-corpora-fresh5/beizhu-1209__AIHelms"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "benjaminbear__docker-ddns-server": {
+      "name": "benjaminbear__docker-ddns-server",
+      "kind": "git",
+      "url": "https://github.com/benjaminbear/docker-ddns-server",
+      "commit": "6cc20a66e51f1782a9c392488458738099f5f94f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "benjaminbear__docker-ddns-server",
+        "prism-routes-census-corpora/go/benjaminbear__docker-ddns-server"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "bitcart__bitcart": {
+      "name": "bitcart__bitcart",
+      "kind": "git",
+      "url": "https://github.com/bitcart/bitcart",
+      "commit": "6a9f4d0b994c043c9dee35b8dbb08a29404695de",
+      "root": ".",
+      "history": false,
+      "local": [
+        "bitcart__bitcart",
+        "prism-routes-census-corpora/fastapi2/bitcart__bitcart"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "bitcav__nitr": {
+      "name": "bitcav__nitr",
+      "kind": "git",
+      "url": "https://github.com/bitcav/nitr",
+      "commit": "952f7ecd56849c8c128f467621a377de32bd5871",
+      "root": ".",
+      "history": false,
+      "local": [
+        "bitcav__nitr",
+        "prism-routes-census-corpora/go/bitcav__nitr"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "canarybyte__veridrop": {
+      "name": "canarybyte__veridrop",
+      "kind": "git",
+      "url": "https://github.com/canarybyte/veridrop",
+      "commit": "ef4c075d7174814a1c957bc2e1db33e1f8283a00",
+      "root": ".",
+      "history": false,
+      "local": [
+        "canarybyte__veridrop",
+        "prism-routes-census-corpora/fastapi2/canarybyte__veridrop"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "coleifer__sqlite-web": {
+      "name": "coleifer__sqlite-web",
+      "kind": "git",
+      "url": "https://github.com/coleifer/sqlite-web",
+      "commit": "8c72947e63d6363f7b090801965e8321200283ba",
+      "root": ".",
+      "history": false,
+      "local": [
+        "coleifer__sqlite-web",
+        "prism-routes-census-corpora/coleifer__sqlite-web"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "developmentseed__titiler": {
+      "name": "developmentseed__titiler",
+      "kind": "git",
+      "url": "https://github.com/developmentseed/titiler",
+      "commit": "6fc44952e7024f8427d557d50544f5fae5cfccbe",
+      "root": ".",
+      "history": false,
+      "local": [
+        "developmentseed__titiler",
+        "prism-routes-census-corpora/fastapi2/developmentseed__titiler"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "devhatt__pet-dex-backend": {
+      "name": "devhatt__pet-dex-backend",
+      "kind": "git",
+      "url": "https://github.com/devhatt/pet-dex-backend",
+      "commit": "42b37eb12762c7c9305974a699ea4e9349a5cf68",
+      "root": ".",
+      "history": false,
+      "local": [
+        "devhatt__pet-dex-backend",
+        "prism-routes-census-corpora/go/devhatt__pet-dex-backend"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "eve": {
+      "name": "eve",
+      "kind": "git",
+      "url": "https://github.com/pyeve/eve",
+      "commit": "45b1889847c02485d10580aa5f40be79a06c012b",
+      "root": ".",
+      "history": false,
+      "local": [
+        "eve",
+        "prism-provenance-corpora-fresh3/eve"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "fief-dev__fief": {
+      "name": "fief-dev__fief",
+      "kind": "git",
+      "url": "https://github.com/fief-dev/fief",
+      "commit": "a77e7fb65fc54d7994740619684a87e85d1293ed",
+      "root": ".",
+      "history": false,
+      "local": [
+        "fief-dev__fief",
+        "prism-routes-census-corpora/fastapi2/fief-dev__fief"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "fim-one": {
+      "name": "fim-one",
+      "kind": "git",
+      "url": "https://github.com/fim-ai/fim-one",
+      "commit": "2d2d20d2161387809ac2ff1e412bee66ed8c1522",
+      "root": ".",
+      "history": false,
+      "local": [
+        "fim-one",
+        "prism-provenance-corpora-fresh4/fim-one"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "flasgger": {
+      "name": "flasgger",
+      "kind": "git",
+      "url": "https://github.com/flasgger/flasgger",
+      "commit": "bb1a86b2d71ed0bdd3e8183570a9ce9d1f5abac1",
+      "root": ".",
+      "history": false,
+      "local": [
+        "flasgger",
+        "prism-provenance-corpora-fresh3/flasgger"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "flasky": {
+      "name": "flasky",
+      "kind": "git",
+      "url": "https://github.com/miguelgrinberg/flasky",
+      "commit": "0d860bf44fefd83e2a890624b1dcf389e466d3c3",
+      "root": ".",
+      "history": false,
+      "local": [
+        "flasky",
+        "prism-provenance-corpora-fresh/flasky"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "foldergram__foldergram": {
+      "name": "foldergram__foldergram",
+      "kind": "git",
+      "url": "https://github.com/foldergram/foldergram",
+      "commit": "513a2113f80c7a26c90df914993bbf140f876609",
+      "root": ".",
+      "history": false,
+      "local": [
+        "foldergram__foldergram",
+        "prism-routes-census-corpora/express/foldergram__foldergram"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "formspree__formspree": {
+      "name": "formspree__formspree",
+      "kind": "git",
+      "url": "https://github.com/formspree/formspree",
+      "commit": "f9393dd52a5d7c1b2177b795fbf4eab848dc22d4",
+      "root": ".",
+      "history": false,
+      "local": [
+        "formspree__formspree",
+        "prism-routes-census-corpora/formspree__formspree"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "guillevc__yubal": {
+      "name": "guillevc__yubal",
+      "kind": "git",
+      "url": "https://github.com/guillevc/yubal",
+      "commit": "ba34e15a6e55a19f977652ecdb7ad3d47b89525d",
+      "root": ".",
+      "history": false,
+      "local": [
+        "guillevc__yubal",
+        "prism-routes-census-corpora/fastapi2/guillevc__yubal"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "headroom": {
+      "name": "headroom",
+      "kind": "git",
+      "url": "https://github.com/headroomlabs-ai/headroom",
+      "commit": "d72e56fbbc58373058f89fd8476604e6f1baaefa",
+      "root": ".",
+      "history": false,
+      "local": [
+        "headroom",
+        "prism-provenance-corpora-fresh2/headroom"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "hua1995116__webchat": {
+      "name": "hua1995116__webchat",
+      "kind": "git",
+      "url": "https://github.com/hua1995116/webchat",
+      "commit": "d3f37273bff43b297148846c5122384d618149fc",
+      "root": ".",
+      "history": false,
+      "local": [
+        "hua1995116__webchat",
+        "prism-routes-census-corpora/express/hua1995116__webchat"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "ithtelab__workbuddy-manager": {
+      "name": "ithtelab__workbuddy-manager",
+      "kind": "git",
+      "url": "https://github.com/ithtelab/workbuddy-manager",
+      "commit": "3f47e8d2bf54ab2efcf91f85d7d8175d2c88412a",
+      "root": ".",
+      "history": false,
+      "local": [
+        "ithtelab__workbuddy-manager",
+        "prism-routes-census-corpora/fastapi/ithtelab__workbuddy-manager"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "janoside__btc-rpc-explorer": {
+      "name": "janoside__btc-rpc-explorer",
+      "kind": "git",
+      "url": "https://github.com/janoside/btc-rpc-explorer",
+      "commit": "26e282a06e87b645c6e0687e2503d26d1e623dea",
+      "root": ".",
+      "history": false,
+      "local": [
+        "janoside__btc-rpc-explorer",
+        "prism-routes-census-corpora/express/janoside__btc-rpc-explorer"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "jofpin__trape": {
+      "name": "jofpin__trape",
+      "kind": "git",
+      "url": "https://github.com/jofpin/trape",
+      "commit": "6baae245691997742a51979767254d7da580eadd",
+      "root": ".",
+      "history": false,
+      "local": [
+        "jofpin__trape",
+        "prism-routes-census-corpora/jofpin__trape"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "jsx-census-excalidraw": {
+      "name": "excalidraw",
+      "kind": "git",
+      "url": "https://github.com/excalidraw/excalidraw",
+      "commit": "f4e5226a3d84d51758e5967c23674f3671c11ea5",
+      "root": ".",
+      "history": false,
+      "local": [
+        "jsx-census-excalidraw",
+        "prism-jsx-census-corpora/excalidraw"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "jumpserver": {
+      "name": "jumpserver",
+      "kind": "git",
+      "url": "https://github.com/jumpserver/jumpserver",
+      "commit": "1f99022ad512db7f6bf9e349fa346a268722ccb6",
+      "root": ".",
+      "history": false,
+      "local": [
+        "jumpserver",
+        "prism-provenance-corpora-fresh2/jumpserver"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "larlarua__AutoCVE": {
+      "name": "larlarua__AutoCVE",
+      "kind": "git",
+      "url": "https://github.com/larlarua/AutoCVE",
+      "commit": "b26025f27199ba2d93145e4a08fc9015e8d846e4",
+      "root": ".",
+      "history": false,
+      "local": [
+        "larlarua__AutoCVE",
+        "prism-provenance-corpora-fresh5/larlarua__AutoCVE"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "liyupi__yupi-hot-monitor": {
+      "name": "liyupi__yupi-hot-monitor",
+      "kind": "git",
+      "url": "https://github.com/liyupi/yupi-hot-monitor",
+      "commit": "60bfd9c1c27aaa9778b65069f92a4f5385d14b51",
+      "root": ".",
+      "history": false,
+      "local": [
+        "liyupi__yupi-hot-monitor",
+        "prism-routes-census-corpora/express/liyupi__yupi-hot-monitor"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "lw396__ChatCopilot": {
+      "name": "lw396__ChatCopilot",
+      "kind": "git",
+      "url": "https://github.com/lw396/ChatCopilot",
+      "commit": "fcc5964c9efeb21afcc8e181a1db859ab765f180",
+      "root": ".",
+      "history": false,
+      "local": [
+        "lw396__ChatCopilot",
+        "prism-routes-census-corpora/go/lw396__ChatCopilot"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "marmotedu__iam": {
+      "name": "marmotedu__iam",
+      "kind": "git",
+      "url": "https://github.com/marmotedu/iam",
+      "commit": "16c723d3c1f75fe437e501ef7f22a816c48a6add",
+      "root": ".",
+      "history": false,
+      "local": [
+        "marmotedu__iam",
+        "prism-routes-census-corpora/go/marmotedu__iam"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "martin-coding__placemark": {
+      "name": "martin-coding__placemark",
+      "kind": "git",
+      "url": "https://github.com/martin-coding/placemark",
+      "commit": "1ffb38d4e537ccc3067b1857333ca784f2626539",
+      "root": ".",
+      "history": false,
+      "local": [
+        "martin-coding__placemark",
+        "prism-routes-census-corpora/hapi/martin-coding__placemark"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "microblog": {
+      "name": "microblog",
+      "kind": "git",
+      "url": "https://github.com/miguelgrinberg/microblog",
+      "commit": "b11f0b62d6a4709ac349105a23c167fd778fd64e",
+      "root": ".",
+      "history": false,
+      "local": [
+        "microblog",
+        "prism-provenance-corpora-fresh/microblog"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "mohamedsamara__mern-ecommerce": {
+      "name": "mohamedsamara__mern-ecommerce",
+      "kind": "git",
+      "url": "https://github.com/mohamedsamara/mern-ecommerce",
+      "commit": "7f73dfbd68a27b6945fe7fbf654067004816d09e",
+      "root": ".",
+      "history": false,
+      "local": [
+        "mohamedsamara__mern-ecommerce",
+        "prism-routes-census-corpora/express/mohamedsamara__mern-ecommerce"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "myccarl__ai-shortVideo-pipeline": {
+      "name": "myccarl__ai-shortVideo-pipeline",
+      "kind": "git",
+      "url": "https://github.com/myccarl/ai-shortVideo-pipeline",
+      "commit": "4e7ea3ae3dfa241bb13c5d18c9ce4877fef563fa",
+      "root": ".",
+      "history": false,
+      "local": [
+        "myccarl__ai-shortVideo-pipeline",
+        "prism-routes-census-corpora/fastapi2/myccarl__ai-shortVideo-pipeline"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "nyaadevs__nyaa": {
+      "name": "nyaadevs__nyaa",
+      "kind": "git",
+      "url": "https://github.com/nyaadevs/nyaa",
+      "commit": "4fe0ff5b1aa7ec7c9bb2667d97e10ce2a318c676",
+      "root": ".",
+      "history": false,
+      "local": [
+        "nyaadevs__nyaa",
+        "prism-routes-census-corpora/nyaadevs__nyaa"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "nz-m__SocialEcho": {
+      "name": "nz-m__SocialEcho",
+      "kind": "git",
+      "url": "https://github.com/nz-m/SocialEcho",
+      "commit": "4dc6c7822bfff5c0b13e1b8098e8d7ae0084939a",
+      "root": ".",
+      "history": false,
+      "local": [
+        "nz-m__SocialEcho",
+        "prism-routes-census-corpora/express/nz-m__SocialEcho"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "open-wearables": {
+      "name": "open-wearables",
+      "kind": "git",
+      "url": "https://github.com/the-momentum/open-wearables",
+      "commit": "4fda287f017810cd1bd1b550ccf5f17b3ce69d0b",
+      "root": ".",
+      "history": false,
+      "local": [
+        "open-wearables",
+        "prism-provenance-corpora-fresh4/open-wearables"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "panaverse__learn-generative-ai": {
+      "name": "panaverse__learn-generative-ai",
+      "kind": "git",
+      "url": "https://github.com/panaverse/learn-generative-ai",
+      "commit": "dbff064a550cb4e627a79dd83985a7a617a1bdc0",
+      "root": ".",
+      "history": false,
+      "local": [
+        "panaverse__learn-generative-ai",
+        "prism-provenance-corpora-fresh6/panaverse__learn-generative-ai"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "panshak__accountill": {
+      "name": "panshak__accountill",
+      "kind": "git",
+      "url": "https://github.com/panshak/accountill",
+      "commit": "399f2a35dcdd542fc84ffaf4f35a064e62c6d22a",
+      "root": ".",
+      "history": false,
+      "local": [
+        "panshak__accountill",
+        "prism-routes-census-corpora/express/panshak__accountill"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-apache-answer": {
+      "name": "apache-answer",
+      "kind": "git",
+      "url": "https://github.com/apache/answer",
+      "commit": "7c210a4855270ef0b91d8e5471479b04f24c65ae",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-apache-answer",
+        "prism-provenance-corpora/apache-answer"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-apache-superset": {
+      "name": "apache-superset",
+      "kind": "git",
+      "url": "https://github.com/apache/superset",
+      "commit": "ad7fcac11f9b5b4cd6ee455df1afa60849addebc",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-apache-superset",
+        "prism-provenance-corpora/apache-superset"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-calcom-cal.com": {
+      "name": "calcom-cal.com",
+      "kind": "git",
+      "url": "https://github.com/calcom/cal.com",
+      "commit": "dc43eba23b0c48eefafca1394e3098d64789a382",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-calcom-cal.com",
+        "prism-provenance-corpora/calcom-cal.com"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-directus-directus": {
+      "name": "directus-directus",
+      "kind": "git",
+      "url": "https://github.com/directus/directus",
+      "commit": "67d96f3f6ac1e9204d47834e151cee07d29a9394",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-directus-directus",
+        "prism-provenance-corpora/directus-directus"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-fresh-app": {
+      "name": "app",
+      "kind": "git",
+      "url": "https://github.com/simple-login/app",
+      "commit": "42c98ee99a162058995bac1e392addec8850fb35",
+      "root": ".",
+      "history": false,
+      "local": [
+        "app",
+        "prism-provenance-corpora-fresh/app"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-guava": {
+      "name": "guava",
+      "kind": "git",
+      "url": "https://github.com/google/guava",
+      "commit": "5ec43b124d0c34d2cd1189bd3737de58a33cb482",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-guava",
+        "prism-provenance-corpora/guava"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-leveldb": {
+      "name": "leveldb",
+      "kind": "git",
+      "url": "https://github.com/google/leveldb",
+      "commit": "0e8aa26c4e9325f04e186defca123f7d4837791f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-leveldb",
+        "prism-provenance-corpora/leveldb"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-miniflux-v2": {
+      "name": "miniflux-v2",
+      "kind": "git",
+      "url": "https://github.com/miniflux/v2",
+      "commit": "e4e7dc55a74941082639b802f568ed0151295405",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-miniflux-v2",
+        "prism-provenance-corpora/miniflux-v2"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-redis": {
+      "name": "redis",
+      "kind": "git",
+      "url": "https://github.com/redis/redis",
+      "commit": "1d6888b20d755c6f42d9436439ddc452382df185",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-redis",
+        "prism-provenance-corpora/redis"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-ripgrep": {
+      "name": "ripgrep",
+      "kind": "git",
+      "url": "https://github.com/BurntSushi/ripgrep",
+      "commit": "9ec08522bee566c8fbf03c340acd7a1ff1789a9f",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-ripgrep",
+        "prism-provenance-corpora/ripgrep"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "provenance-saleor-saleor": {
+      "name": "saleor-saleor",
+      "kind": "git",
+      "url": "https://github.com/saleor/saleor",
+      "commit": "37fbfd1e24cdb645439c003d8e9fa000bcaf85fb",
+      "root": ".",
+      "history": false,
+      "local": [
+        "provenance-saleor-saleor",
+        "prism-provenance-corpora/saleor-saleor"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "restuwahyu13__go-trakteer-api": {
+      "name": "restuwahyu13__go-trakteer-api",
+      "kind": "git",
+      "url": "https://github.com/restuwahyu13/go-trakteer-api",
+      "commit": "6b7ddb004a0b1efe0204538b509e914a4f0c263c",
+      "root": ".",
+      "history": false,
+      "local": [
+        "restuwahyu13__go-trakteer-api",
+        "prism-routes-census-corpora/go/restuwahyu13__go-trakteer-api"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "rocboss__paopao-ce": {
+      "name": "rocboss__paopao-ce",
+      "kind": "git",
+      "url": "https://github.com/rocboss/paopao-ce",
+      "commit": "0b35d12b74c0379e4a1e6a769bd085342c5712b7",
+      "root": ".",
+      "history": false,
+      "local": [
+        "rocboss__paopao-ce",
+        "prism-routes-census-corpora/go/rocboss__paopao-ce"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "routes-census-simple-login__app": {
+      "name": "simple-login__app",
+      "kind": "git",
+      "url": "https://github.com/simple-login/app",
+      "commit": "085e03cae4247da67a77c5b0501031b9436ff282",
+      "root": ".",
+      "history": false,
+      "local": [
+        "simple-login__app",
+        "prism-routes-census-corpora/simple-login__app"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "sentry": {
+      "name": "sentry",
+      "kind": "git",
+      "url": "https://github.com/getsentry/sentry",
+      "commit": "992c79daebd6e8f96c017974cff6232bcd283c19",
+      "root": ".",
+      "history": false,
+      "local": [
+        "sentry",
+        "prism-provenance-corpora-fresh2/sentry"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "shuxiachai__academic-commercialization-agent": {
+      "name": "shuxiachai__academic-commercialization-agent",
+      "kind": "git",
+      "url": "https://github.com/shuxiachai/academic-commercialization-agent",
+      "commit": "b389e8ffaeb402ba812375e5e3c37cb35ce5bf1b",
+      "root": ".",
+      "history": false,
+      "local": [
+        "shuxiachai__academic-commercialization-agent",
+        "prism-routes-census-corpora/fastapi2/shuxiachai__academic-commercialization-agent"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "shy3130__tick-stock-panel": {
+      "name": "shy3130__tick-stock-panel",
+      "kind": "git",
+      "url": "https://github.com/shy3130/tick-stock-panel",
+      "commit": "3f6e9a6741c0c7f3f907f8b9dc0ffc93f774b722",
+      "root": ".",
+      "history": false,
+      "local": [
+        "shy3130__tick-stock-panel",
+        "prism-routes-census-corpora/fastapi/shy3130__tick-stock-panel"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "spiral-project__ihatemoney": {
+      "name": "spiral-project__ihatemoney",
+      "kind": "git",
+      "url": "https://github.com/spiral-project/ihatemoney",
+      "commit": "289986933806b21976ffdb1ff60a1345c827d0a7",
+      "root": ".",
+      "history": false,
+      "local": [
+        "spiral-project__ihatemoney",
+        "prism-routes-census-corpora/spiral-project__ihatemoney"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "suislanchez__polymarket-kalshi-weather-bot": {
+      "name": "suislanchez__polymarket-kalshi-weather-bot",
+      "kind": "git",
+      "url": "https://github.com/suislanchez/polymarket-kalshi-weather-bot",
+      "commit": "e406394d59c208cc035c4fdf37ebb26636e15a47",
+      "root": ".",
+      "history": false,
+      "local": [
+        "suislanchez__polymarket-kalshi-weather-bot",
+        "prism-routes-census-corpora/fastapi2/suislanchez__polymarket-kalshi-weather-bot"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "tngoman__Store-POS": {
+      "name": "tngoman__Store-POS",
+      "kind": "git",
+      "url": "https://github.com/tngoman/Store-POS",
+      "commit": "947c18b6e561cbe362b88d7d9922f6e0632d2008",
+      "root": ".",
+      "history": false,
+      "local": [
+        "tngoman__Store-POS",
+        "prism-routes-census-corpora/express/tngoman__Store-POS"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "transmute-app__transmute": {
+      "name": "transmute-app__transmute",
+      "kind": "git",
+      "url": "https://github.com/transmute-app/transmute",
+      "commit": "7295ff68add9db8be5946d3c64023ad474ac7ca3",
+      "root": ".",
+      "history": false,
+      "local": [
+        "transmute-app__transmute",
+        "prism-provenance-corpora-fresh5/transmute-app__transmute"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "vastsa__FileCodeBox": {
+      "name": "vastsa__FileCodeBox",
+      "kind": "git",
+      "url": "https://github.com/vastsa/FileCodeBox",
+      "commit": "5ff91c110e8fa4c7a88c68f584785bed7d01ed7e",
+      "root": ".",
+      "history": false,
+      "local": [
+        "vastsa__FileCodeBox",
+        "prism-routes-census-corpora/fastapi/vastsa__FileCodeBox"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "vstorm-co__agenticos": {
+      "name": "vstorm-co__agenticos",
+      "kind": "git",
+      "url": "https://github.com/vstorm-co/agenticos",
+      "commit": "b55b1b5015a921e5e672ce457f0b7b733b9671d5",
+      "root": ".",
+      "history": false,
+      "local": [
+        "vstorm-co__agenticos",
+        "prism-provenance-corpora-fresh5/vstorm-co__agenticos"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "whoogle-search": {
+      "name": "whoogle-search",
+      "kind": "git",
+      "url": "https://github.com/benbusby/whoogle-search",
+      "commit": "0543f86528678ab60a20b3049483975add6b6e40",
+      "root": ".",
+      "history": false,
+      "local": [
+        "whoogle-search",
+        "prism-provenance-corpora-fresh/whoogle-search"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "xerrors__Yuxi": {
+      "name": "xerrors__Yuxi",
+      "kind": "git",
+      "url": "https://github.com/xerrors/Yuxi",
+      "commit": "ba9274544909073999e9ec9014926f0f37070f06",
+      "root": ".",
+      "history": false,
+      "local": [
+        "xerrors__Yuxi",
+        "prism-routes-census-corpora/fastapi/xerrors__Yuxi"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    },
+    "yokubo-project__yokubo-backend": {
+      "name": "yokubo-project__yokubo-backend",
+      "kind": "git",
+      "url": "https://github.com/yokubo-project/yokubo-backend",
+      "commit": "a23c18158aba3ee6feb743701a3d1da7c4e804b2",
+      "root": ".",
+      "history": false,
+      "local": [
+        "yokubo-project__yokubo-backend",
+        "prism-routes-census-corpora/hapi/yokubo-project__yokubo-backend"
+      ],
+      "manifest_sha256": null,
+      "cloud_asset": null,
+      "tree_sha256": null
+    }
+  }
+}

@@ -587,3 +587,48 @@ fn freshness_repository_without_go_reads_no_go_inventory() {
     symlink("..", d.path().join("build/up")).unwrap();
     assert_probe(&repo, false, "no Go file, no Go walk");
 }
+
+#[test]
+fn freshness_python_inventory_only_tracks_imported_obstructions() {
+    let d = tempfile::tempdir().unwrap();
+    source(d.path(), "a.py", "import os, target.mod as target_mod\nfrom build.mod import Base\nfrom source import Other\n");
+    fs::create_dir(d.path().join("empty")).unwrap();
+    let repo = load_repo(d.path()).unwrap();
+    let dotted = d.path().join("target.other");
+    symlink("empty", &dotted).unwrap();
+    assert_probe(&repo, false, "the full directory name must be imported");
+    fs::remove_file(dotted).unwrap();
+    for (path, is_dir, stale) in [
+        ("node_modules", true, false),
+        ("target", true, true),
+        ("build", true, true),
+        ("unrelated.py", false, false),
+        ("source.py", false, true),
+        ("unrelated.pyc", false, false),
+        ("source.pyc", false, true),
+    ] {
+        let path = d.path().join(path);
+        if is_dir {
+            fs::create_dir(&path).unwrap();
+        } else if path.extension().is_some_and(|ext| ext == "py") {
+            fs::File::create(&path)
+                .unwrap()
+                .set_len(2 * 1024 * 1024 + 1)
+                .unwrap();
+        } else {
+            fs::write(&path, [255]).unwrap();
+        }
+        let report = FreshnessProbe::from_loaded_repo(&repo).check();
+        assert_eq!(report.stale, stale, "{path:?}: {report:?}");
+        if stale {
+            assert!(report
+                .changed_paths
+                .contains(&"python-source-inventory".into()));
+        }
+        if is_dir {
+            fs::remove_dir(&path).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}

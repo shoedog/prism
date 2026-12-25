@@ -123,6 +123,8 @@ struct ViewItem {
     symbol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     symbol_ref: Option<SymbolRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    constructor_class: Option<String>,
     score: f32,
     trust: &'static str,
     reason: String,
@@ -426,6 +428,7 @@ fn build_items(
                 location,
                 symbol: item.symbol.as_ref().map(symbol_label),
                 symbol_ref: item.symbol.clone(),
+                constructor_class: details.constructor_class(session, item, kind, index),
                 score: item.score,
                 trust: trust_label(item),
                 reason: reason_label(item, view.profile),

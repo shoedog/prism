@@ -18,13 +18,15 @@ impl CodePropertyGraph {
     /// A CPG over a diff-scoped subset whose Go package facts (func-typed
     /// fields declared in out-of-scope siblings) come from the whole
     /// repository. `go_inputs` feed the Go import index alone (#1088: its module paths and
-    /// the unloaded siblings); every other rung reads `scope_inputs` (none for a true subset).
+    /// the unloaded siblings). Python constructor proofs take their own inventory.
+    /// Other rungs read `scope_inputs` (none for a true subset).
     pub(crate) fn build_scoped_subset(
         subset: &BTreeMap<String, ParsedFile>,
         all_files: &BTreeMap<String, ParsedFile>,
         type_db: Option<&TypeDatabase>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
         go_inputs: Option<&ScopeGraphBuildInputs>,
+        python_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
         let type_db = type_db.cloned();
         crate::build_pool::install(|| {
@@ -33,7 +35,10 @@ impl CodePropertyGraph {
                 all_files: go_inputs.map(|_| all_files),
                 scope_inputs: go_inputs,
             };
-            let cg = CallGraph::build_scoped(subset, scope_inputs, go_inputs);
+            let mut cg = CallGraph::build_scoped(subset, scope_inputs, go_inputs);
+            if subset.len() != all_files.len() || python_inputs.is_some() {
+                cg.apply_python_constructor_calls(all_files, python_inputs);
+            }
             Self::assemble_graph_in(cg, dfg, subset, type_db, Some(all_files))
         })
     }

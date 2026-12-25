@@ -2,10 +2,12 @@
 
 Run from `scripts/` with Python 3.9 or later. The kit uses the Python
 standard library, Git for Git-backed pins, and the repository memory guard.
+Fetching requires Git 2.32 or later.
 
 ```sh
 python3 -m measure corpora list
 python3 -m measure corpora verify EX T --corpora-root /path/to/clones
+python3 -m measure corpora fetch axum fastapi --corpora-root /path/to/clones
 python3 -m measure run --binary /path/to/prism --corpus EX \
   --corpora-root /path/to/clones --out /path/to/new-run \
   --expect-version 1234567 --prediction /path/to/prediction.md
@@ -16,7 +18,8 @@ lookup tries each `--corpora-root` in order, then `PRISM_MEASURE_CORPORA`
 (a path list separated by the host's path separator), then the kit checkout.
 Within each location the registry supplies ordered checkout paths and a query
 root. The first existing query root must pass admission. Git pins require the
-registered commit, a clean query root and a match to the raw pinned blobs.
+registered commit and index, a clean query root and a match to the raw pinned
+blobs and their executable bits.
 Filter-converted bytes, hard links and links that escape the root,
 enter `.git` or form cycles are refused. A Git submodule pointer (gitlink) is an
 opaque entry: the digest binds its path and commit id and the kit never reads
@@ -25,14 +28,35 @@ anything below it (a populated, empty or absent directory is the same digest). E
 perf-cloud manifest is an additional check when supplied. `RS` and `R`
 select the same ripgrep registration. `GIN` selects gin and `G` selects guava.
 
-Register each `SB.<class>.<entry>` with the acquired package's own tree digest
-and package path. The registry ships the public Git pins and the R4B tree pin. It holds no `SB`
-entries, so `run --corpus SB.<class>.<entry>` against it exits 2 (unknown key)
-until S6b registers digests computed from the authenticated acquired trees (S1 verifies any
-per-package registration now; default `SB` registration follows authenticated acquisition).
-A manifest supplied with `--manifest` can register them earlier. The source-only
-`R4B` fixture is registered against its measured `repo/` tree, and package and extraction registrations
-require digests from the actual acquired trees. An extracted tree with a
+The default registry looks for bench copies under `bench-repos/` alongside the
+Prism checkout when given their common parent as a corpus root. Use
+`--manifest measure/corpora-studies.json` before `corpora` or `run` for the
+provenance, routes and JSX study copies. Those registrations also record the
+relative locations of the original study checkouts, including nested copies.
+Move flat study copies under old names to their registered paths or fetch them again.
+
+`corpora fetch KEY... --corpora-root DIR` uses the same lookup as `verify`
+and follows a linked checkout to its target. When lookup finds no query root,
+fetch publishes a verified depth-one, detached checkout at `DIR/<first local path>`
+and accepts a concurrently published copy if it verifies against the pin. The
+first local path must be a single folder name. Replace `KEY...` with `--all` to
+select eligible Git entries with fetchable HTTPS addresses.
+Fetch refuses to create a checkout when the resolved `DIR` contains a `.git` entry.
+Fetch exits 0 on success, 2 for usage or manifest errors, 3 if any entry is
+refused, and 130 on keyboard interrupt. A hard kill or termination can leave a
+`.measure-fetch-*` staging directory, which may be deleted after fetch has stopped.
+The HTTPS transport can still read `~/.netrc`.
+Disposable copies can be deleted and fetched again. `history` describes a measurement input
+expectation, and fetch always retrieves a single pinned revision. Make an
+archive when a cloud session needs the snapshot or the upstream address may
+vanish. Record a whole-tree asset only when the snapshot can be verified by
+its registered pin.
+
+The shipped manifests exclude private code and the security benchmark. Fetch
+refuses tree and `SB.` entries. For a separately acquired security benchmark,
+verification accepts a separate `--manifest` with the acquired package's own
+tree digest and package path under `SB.<class>.<entry>`. The source-only `R4B`
+fixture is registered against its measured `repo/` tree. An extracted tree with a
 perf-cloud `manifest_sha256` must hold no `.git` file or directory, because the
 reference checksum counts them and the section 2 digest does not.
 

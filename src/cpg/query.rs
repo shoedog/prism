@@ -470,7 +470,7 @@ impl CodePropertyGraph {
         max_depth: usize,
         filter: ConfidenceFilter,
     ) -> Vec<(NodeIndex, usize)> {
-        self.bfs_interproc(callee, max_depth, filter, false)
+        self.bfs_interproc(callee, max_depth, filter, false, false)
     }
 
     /// BFS over Call edges (caller to callee) from a node seed, confidence-filtered.
@@ -481,7 +481,12 @@ impl CodePropertyGraph {
         max_depth: usize,
         filter: ConfidenceFilter,
     ) -> Vec<(NodeIndex, usize)> {
-        self.bfs_interproc(caller, max_depth, filter, true)
+        self.bfs_interproc(caller, max_depth, filter, true, false)
+    }
+
+    /// Incoming paths whose calls participate in value binding, for taint diff dependence.
+    pub fn callers_of_node_for_flow(&self, callee: NodeIndex) -> Vec<(NodeIndex, usize)> {
+        self.bfs_interproc(callee, usize::MAX, ConfidenceFilter::All, false, true)
     }
 
     fn bfs_interproc(
@@ -490,6 +495,7 @@ impl CodePropertyGraph {
         max_depth: usize,
         filter: ConfidenceFilter,
         forward: bool,
+        flow_only: bool,
     ) -> Vec<(NodeIndex, usize)> {
         let mut result = Vec::new();
         let mut visited: BTreeSet<NodeIndex> = BTreeSet::new();
@@ -514,6 +520,9 @@ impl CodePropertyGraph {
                 };
                 if keep && Self::confidence_ok(edge.weight(), filter) {
                     let next = edge.target();
+                    if flow_only && self.is_execution_only_caller(node, next) {
+                        continue;
+                    }
                     if visited.insert(next) {
                         queue.push_back((next, depth + 1));
                     }

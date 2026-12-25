@@ -20,6 +20,44 @@ impl ViewDetails<'_> {
         }
     }
 
+    pub(super) fn constructor_class(
+        self,
+        session: &NavigationSession,
+        item: &EvidenceItem,
+        kind: &NavigationViewKind,
+        index: usize,
+    ) -> Option<String> {
+        if !item.why.iter().any(
+            |reason| matches!(reason, Reason::Resolution { kind } if kind == "python_constructor_call"),
+        ) {
+            return None;
+        }
+        let graph = session.index.call_graph();
+        if matches!(kind, NavigationViewKind::Callers { .. }) {
+            return graph
+                .python_constructor_class(&self.site(index)?.peer)
+                .map(str::to_owned);
+        }
+        let SymbolRef::Function {
+            file,
+            name,
+            start_line,
+            end_line,
+            ..
+        } = item.symbol.as_ref()?
+        else {
+            return None;
+        };
+        graph
+            .python_constructor_class(&prism::call_graph::FunctionId {
+                file: file.clone(),
+                name: name.clone(),
+                start_line: *start_line,
+                end_line: *end_line,
+            })
+            .map(str::to_owned)
+    }
+
     pub(super) fn compact_calls(
         self,
         kind: &NavigationViewKind,
