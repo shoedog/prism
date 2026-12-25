@@ -6,5 +6,13 @@ status = "pass"
 symbol = "real"
 file = "src/util.tsx"
 line = 1
+# The capability name is historical: since #1125 this row has one caller.
+# `src/util.d.ts` beside `src/util.tsx` describes it, and TypeScript names
+# `src/util.tsx` too. The JavaScript twin still refuses.
 [expect]
 exact = true
+resolution_kind = "import_member"
+
+[[expect.callers]]
+file = "app.tsx"
+line = 2
