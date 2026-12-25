@@ -50,6 +50,7 @@ fn record(file: &str, i: usize, kind: BoundaryKind) -> BoundaryRecord {
             member: Some("g".into()),
         },
         kind,
+        constructor_only: false,
     }
 }
 fn boundary(file: &str, n: usize, availability: Availability) -> ReviewBoundaryDiagnostics {

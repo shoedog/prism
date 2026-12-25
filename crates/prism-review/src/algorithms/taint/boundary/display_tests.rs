@@ -41,6 +41,7 @@ fn record(hint: ReviewImportHint, language: Language) -> BoundaryRecord {
         callee: "send".into(),
         language,
         kind,
+        constructor_only: false,
         hint,
     }
 }

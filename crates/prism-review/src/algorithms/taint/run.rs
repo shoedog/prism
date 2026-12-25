@@ -34,7 +34,7 @@ use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOut
 use crate::algorithms::taint::sink_rules::old_visits;
 use crate::algorithms::taint::sink_rules::NameSinks;
 use crate::algorithms::taint::source_scope::admission::RunScope;
-use crate::algorithms::taint::stages::{self, AddedHops, Stage};
+use crate::algorithms::taint::stages::{self, Stage, TargetSeedHops};
 use crate::algorithms::taint::{matches_sink, TaintConfig, TaintSeed};
 use crate::algorithms::taint_sinks;
 use anyhow::Result;
@@ -182,7 +182,7 @@ pub(super) fn slice_attributed_impl(
         ctx.taint_forward_cfg_labeled_adding(&taint_sources, policy, exits.taken_in(scope))
     };
     let walked = paths.len();
-    let mut added = AddedHops::new();
+    let mut added = TargetSeedHops::default();
     if let Some(trace) = trace {
         let sources = super::trace::CaptureSources {
             ipc: &ipc_source_set,
@@ -195,7 +195,14 @@ pub(super) fn slice_attributed_impl(
     } else {
         synthesize_target_seed_paths(&framework_seeds, ctx, &mut paths, &mut added, scope);
     }
-    synthesize_exit_seed_paths(&framework_seeds, ctx, exits.taken_in(scope), scope);
+    let mut constructors = Vec::new();
+    synthesize_exit_seed_paths(
+        &framework_seeds,
+        ctx,
+        exits.taken_in(scope),
+        &mut constructors,
+        scope,
+    );
     exits.leave_inline(&taint_sources, ctx.files);
     #[cfg(test)]
     super::exit_paths::tests::without_a_walk(&mut exits);
@@ -205,7 +212,11 @@ pub(super) fn slice_attributed_impl(
     // call_path occurs there (with paired_check satisfied if required). This
     // happens after path construction but before sink evaluation so the
     // suppression check below can consult the cleansed-for set.
-    for path in paths.iter_mut().chain(exits.paths.iter_mut().flatten()) {
+    for path in paths
+        .iter_mut()
+        .chain(exits.paths.iter_mut().flatten())
+        .chain(&mut constructors)
+    {
         apply_cleansers(path, ctx.files);
     }
 
@@ -217,12 +228,24 @@ pub(super) fn slice_attributed_impl(
     old_visits::replace_fixture_paths(&mut paths);
     // `paths[..added_from]` are the paths without the cross-line hops of wrapped assignments.
     let mut go_returns = stages::take_go_returns(&mut paths, walked, &flow_evidence);
-    let added_from = stages::split(
-        &mut paths,
-        walked - go_returns.len(),
-        &flow_evidence,
-        &added,
-    );
+    let walked = walked - go_returns.len();
+    let walked_end = walked.min(paths.len());
+    let (walked_paths, seed_paths) = paths.split_at_mut(walked_end);
+    if flow_evidence.values().any(|path| path.constructor) {
+        constructors.extend(stages::take_constructors(walked_paths, |edge| {
+            flow_evidence
+                .get(&(edge.from.clone(), edge.to.clone()))
+                .is_some_and(|path| path.constructor)
+        }));
+    }
+    if !added.constructors.is_empty() {
+        constructors.extend(stages::take_constructors(seed_paths, |edge| {
+            added
+                .constructors
+                .contains(&(edge.from.clone(), edge.to.clone()))
+        }));
+    }
+    let added_from = stages::split(&mut paths, walked, &flow_evidence, &added.wrapped);
     // Behind them stand those of each walk with more steps, a stage each.
     let mut starts = vec![0, added_from];
     for more in &mut exits.paths {
@@ -233,8 +256,11 @@ pub(super) fn slice_attributed_impl(
     starts.push(paths.len());
     paths.append(&mut go_returns);
     starts.push(paths.len());
+    let constructor_stage = starts.len() - 1;
+    paths.append(&mut constructors);
+    starts.push(paths.len());
     let stage_of = |at: usize| starts.partition_point(|start| *start <= at) - 1;
-    let mut stages = [(); 5].map(|_| Stage::default());
+    let mut stages = [(); 6].map(|_| Stage::default());
     for (at, path) in paths.iter().enumerate() {
         let index = stage_of(at);
         let stage = &mut stages[index];
@@ -251,6 +277,7 @@ pub(super) fn slice_attributed_impl(
                 edge,
                 at >= added_from,
                 index == go_return_stage,
+                index == constructor_stage,
             );
             keep_best_evidence(
                 &mut stage.evidence_by_lines,
@@ -286,7 +313,8 @@ pub(super) fn slice_attributed_impl(
         };
         for edge in &path.edges {
             let to = (edge.to.file.clone(), edge.to.line);
-            if !exits.may_judge(&to, steps) {
+            let constructor = index == constructor_stage;
+            if !constructor && !exits.may_judge(&to, steps) {
                 continue;
             }
             all_tainted
@@ -332,7 +360,7 @@ pub(super) fn slice_attributed_impl(
                     _ => false,
                 };
                 // A match takes the tainted value, whether it is silenced below or not.
-                if !go_return && matches!(outcome, SinkMatchOutcome::Match(_)) {
+                if !go_return && !constructor && matches!(outcome, SinkMatchOutcome::Match(_)) {
                     exits.judge(&to, steps);
                 }
 
@@ -387,7 +415,7 @@ pub(super) fn slice_attributed_impl(
                         #[cfg(test)]
                         old_visits::flat(&sink_classifier, &names, &paths, path, edge, parsed, id);
                         let sink = (edge.to.file.clone(), edge.to.line);
-                        if !go_return {
+                        if !go_return && !constructor {
                             exits.judge(&sink, steps);
                         }
                         stage.sinks.insert(sink.clone());
@@ -634,7 +662,7 @@ pub(super) fn slice_attributed_impl(
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
     let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
     // By stage: a later one changes no evidence of a source that an earlier one reports.
-    let mut evidence_for_later_sources = [(); 4].map(|_| BTreeMap::new());
+    let mut evidence_for_later_sources = [(); 5].map(|_| BTreeMap::new());
 
     // Only a run seeded from the diff asks which flows the diff has a part in (#622).
     let diff_touch = taint_config.taint_from_diff.then(|| {
@@ -708,18 +736,22 @@ pub(super) fn slice_attributed_impl(
         let across = later.sources.get(&sink).into_iter().flatten();
         let across = across.filter(|source| !first.is_some_and(|set| set.contains(source)));
         let first = first.into_iter().flatten().map(|source| (false, source));
-        let go_returns = &later_stages[go_return_stage - 1];
-        let from_go = go_returns
-            .sources
-            .get(&sink)
+        let from_additive = [go_return_stage - 1, constructor_stage - 1]
             .into_iter()
-            .flatten()
-            .filter(|source| {
-                at != go_return_stage - 1
-                    && !stage
-                        .sources
-                        .get(&sink)
-                        .is_some_and(|set| set.contains(*source))
+            .filter(|&index| at != index)
+            .flat_map(|index| {
+                later_stages[index]
+                    .sources
+                    .get(&sink)
+                    .into_iter()
+                    .flatten()
+                    .map(move |source| (Some(index), source))
+            })
+            .filter(|(_, source)| {
+                !stage
+                    .sources
+                    .get(&sink)
+                    .is_some_and(|set| set.contains(*source))
                     && !later
                         .sources
                         .get(&sink)
@@ -728,9 +760,7 @@ pub(super) fn slice_attributed_impl(
         let from_legacy = first
             .chain(across.map(|source| (true, source)))
             .map(|(across, source)| (across.then_some(at), source));
-        for (stage_index, (sf, sl)) in
-            from_legacy.chain(from_go.map(|source| (Some(go_return_stage - 1), source)))
-        {
+        for (stage_index, (sf, sl)) in from_legacy.chain(from_additive) {
             let (reach, evidence_for_sources) = match stage_index {
                 None => (&stage, &mut evidence_for_sources),
                 Some(index) => (&later_stages[index], &mut evidence_for_later_sources[index]),
@@ -825,9 +855,15 @@ pub(super) fn slice_attributed_impl(
                     "taint: pre-existing finding at {file}:{line} is shown as a suggestion although the diff touches a function on its forward closure (#1115)"
                 );
             }
-            if wrapped.touches_a_source(&sink, touch) {
+            let additive_route = [
+                ("a wrapped assignment", wrapped),
+                ("a class call", &later_stages[constructor_stage - 1]),
+            ]
+            .into_iter()
+            .find(|(_, stage)| stage.touches_a_source(&sink, touch));
+            if let Some((route, _)) = additive_route {
                 eprintln!(
-                    "taint: pre-existing finding at {file}:{line} is shown as a suggestion although a wrapped assignment connects it to a source the diff touches (#1093)"
+                    "taint: pre-existing finding at {file}:{line} is shown as a suggestion although {route} connects it to a source the diff touches (#1093)"
                 );
             }
         }

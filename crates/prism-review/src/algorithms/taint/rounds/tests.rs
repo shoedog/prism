@@ -144,6 +144,7 @@ fn pending(bundle: &mut CompletedBundle, targets: &[(&str, &str)]) {
             language: Language::JavaScript,
             hint,
             first_round: 0,
+            constructor_only: false,
         });
         bundle.frontier.open.push(Request {
             target: (*path).into(),

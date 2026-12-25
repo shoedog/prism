@@ -141,12 +141,17 @@ pub(crate) fn reconcile(
                 callee: p.callee.clone(),
                 language: p.language,
                 hint: p.hint.clone(),
+                constructor_only: p.constructor_only,
                 kind: if unresolved {
                     BoundaryKind::LoadedUnresolved
                 } else {
                     hint_kind(&p.hint, p.language)
                 },
             });
+        }
+        for record in &context.frontier.constructor_argument_boundaries {
+            collection.records.retain(|prior| prior.site != record.site);
+            collection.records.push(record.clone());
         }
     }
     (

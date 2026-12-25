@@ -52,6 +52,10 @@ fn is_preexisting(finding: &SliceFinding) -> bool {
     finding.category.as_deref() == Some(diff_dependence::CATEGORY)
 }
 
+fn is_additive(path: &EvidencePath) -> bool {
+    path.constructor || !path.go_return_notes.is_empty()
+}
+
 /// Inputs are the producer's matching, index-aligned RAW result and attribution.
 /// Baseline values are cloned verbatim; no alignment, graph work or finalization occurs here.
 /// One baseline finding can go: a pre-existing sink that the expanded run calls diff-dependent is
@@ -59,19 +63,19 @@ fn is_preexisting(finding: &SliceFinding) -> bool {
 pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, UnionError> {
     let mut result = input.baseline.clone();
     let mut stats = UnionStats::default();
-    let go_return = |result: &SliceResult, index| {
+    let additive = |result: &SliceResult, index| {
         result
             .evidence
             .get(index)
             .and_then(Option::as_ref)
-            .is_some_and(|path: &EvidencePath| !path.go_return_notes.is_empty())
+            .is_some_and(is_additive)
     };
-    let mut go_baseline = BTreeSet::new();
+    let mut additive_baseline = BTreeSet::new();
     let mut baseline_keys = BTreeSet::new();
     let mut upgradable = BTreeSet::new();
     for (index, finding) in input.baseline.findings.iter().enumerate() {
-        if go_return(input.baseline, index) {
-            go_baseline.insert(key(finding));
+        if additive(input.baseline, index) {
+            additive_baseline.insert(key(finding));
         } else {
             baseline_keys.insert(key(finding));
             if is_preexisting(finding) {
@@ -82,13 +86,13 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
     let mut included = BTreeSet::new();
     let mut superseded = BTreeSet::new();
     let mut occupied = baseline_keys.clone();
-    // Finish the ordinary context union before a Go-only finding can take a key.
+    // Finish the ordinary union before a Go return or constructor can take a key.
     for added in [false, true] {
         if added {
-            occupied.extend(go_baseline.iter().cloned());
+            occupied.extend(additive_baseline.iter().cloned());
         }
         for (index, finding) in input.expanded.findings.iter().enumerate() {
-            if added != go_return(input.expanded, index) {
+            if added != additive(input.expanded, index) {
                 continue;
             }
             let key = key(finding);
@@ -113,14 +117,14 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
                 stats.dropped_sinks += 1;
                 continue;
             }
-            if !added && go_baseline.remove(&key) {
+            if !added && additive_baseline.remove(&key) {
                 superseded.insert(key.clone());
             }
             occupied.insert(key);
             included.insert(index);
         }
     }
-    let [legacy_sources, go_sources] = sources::relations(
+    let [legacy_sources, additive_sources] = sources::relations(
         input.attribution,
         &included,
         input.original_files,
@@ -128,12 +132,12 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
     );
     for (file, line) in legacy_sources.evidence.keys() {
         let key = (Some("taint_source".into()), file.clone(), *line);
-        if go_baseline.remove(&key) {
+        if additive_baseline.remove(&key) {
             superseded.insert(key);
         }
     }
     baseline_keys.retain(|key| !superseded.contains(key));
-    baseline_keys.extend(go_baseline);
+    baseline_keys.extend(additive_baseline);
     if !superseded.is_empty() {
         let baseline = &input.baseline.findings;
         let kept: Vec<bool> = baseline
@@ -180,7 +184,7 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
             let relations = if legacy_sources.evidence.contains_key(&at) {
                 &legacy_sources
             } else {
-                &go_sources
+                &additive_sources
             };
             let Some(evidence) = relations.evidence.get(&at) else {
                 stats.dropped_sources += 1;

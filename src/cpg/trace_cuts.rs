@@ -216,6 +216,14 @@ impl CodePropertyGraph {
             _ => return None,
         };
         let caller = view.ledger_file(self.node(call_owner).file())?;
+        if relation == Relation::CallDescent {
+            if let Some(binding) = self.constructor_argument(from, to) {
+                return Some(SiteEvidence {
+                    location: binding.argument_site(),
+                    grades: vec![ResolutionConfidence::Exact],
+                });
+            }
+        }
         let callee_owner = match relation {
             Relation::CallDescent => Some(self.node_file_fn(to)?),
             Relation::ReturnFlow => Some(self.node_file_fn(from)?),
@@ -416,7 +424,9 @@ impl CodePropertyGraph {
             .graph
             .edges(node)
             .filter_map(|edge| match edge.weight() {
-                CpgEdge::DataFlow(label) => {
+                CpgEdge::DataFlow(label)
+                    if self.constructor_argument(node, edge.target()).is_none() =>
+                {
                     Some((edge.target(), Relation::DataFlow, Some(*label), false))
                 }
                 _ => None,

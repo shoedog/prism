@@ -346,7 +346,19 @@ impl CodePropertyGraph {
                     paths.push(path);
                 };
                 if let Some(added) = added.as_deref_mut() {
-                    let [by_try, by_all] = with_more;
+                    let [mut by_try, mut by_all] = with_more;
+                    for targets in [&mut by_try, &mut by_all] {
+                        targets.retain(|target| {
+                            let constructor = self
+                                .var_node_for_location(target)
+                                .and_then(|node| evidence_by_node.get(&node))
+                                .is_some_and(|path| path.constructor);
+                            if constructor {
+                                filtered.insert(target.clone());
+                            }
+                            !constructor
+                        });
+                    }
                     let new = |target: &VarLocation| {
                         !filtered.contains(target) && !by_try.contains(target)
                     };

@@ -53,6 +53,8 @@ use super::{
 };
 use crate::call_graph::FunctionId;
 
+#[path = "trace_frames/constructor_resume.rs"]
+mod constructor_resume;
 #[cfg(test)]
 #[path = "trace_frames_rule2_tests.rs"]
 pub(super) mod trace_frames_rule2_tests;
@@ -151,6 +153,9 @@ fn descent_frame(
 ) -> Option<Frame> {
     if label != Some(FlowConfidence::Exact) {
         return None;
+    }
+    if let Some(binding) = cpg.constructor_argument(from, to) {
+        return cpg.constructor_frame(binding);
     }
     let build = |selected: Option<&super::go_returns::GoVariant>| {
         let site = cpg.binding_site(from, to).ok()?;
@@ -386,6 +391,14 @@ impl WalkRun for FramedRun {
         proofs: &mut super::walk_proofs::ProofCache,
         projecting_go: bool,
     ) -> Option<ReturnStep> {
+        if self
+            .stacks
+            .top(key.1)
+            .is_some_and(|top| cpg.constructor_return_blocked(top, hop.0))
+        {
+            self.vetoes.record(hop, ReturnStep::Mismatch);
+            return Some(ReturnStep::Mismatch);
+        }
         let ret = if cpg.is_additive_go_return(hop.0, hop.1) {
             view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
                 .map(|(cert, _)| frame_from_certificate(cert))
@@ -413,6 +426,16 @@ impl FramedRun {
         to: &FramedState,
         entry: Option<(usize, Relation)>,
     ) {
+        let visit = self.append_visit(cpg, to, entry);
+        self.best.insert(to.key(), visit);
+    }
+
+    fn append_visit(
+        &mut self,
+        cpg: &CodePropertyGraph,
+        to: &FramedState,
+        entry: Option<(usize, Relation)>,
+    ) -> usize {
         let node = cpg.node(to.node);
         let (start, end) = byte_span(node);
         self.visits.push(Visit {
@@ -423,7 +446,7 @@ impl FramedRun {
             path_len: entry.map_or(0, |(pred, _)| self.visits[pred].path_len + 1),
             place: (node.file().to_owned(), start, end),
         });
-        self.best.insert(to.key(), self.visits.len() - 1);
+        self.visits.len() - 1
     }
 }
 
@@ -564,7 +587,7 @@ impl WalkState for FramedState {
             run.vetoes.go_entries = std::mem::take(&mut vetoes.go_entries);
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());
-            vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
+            vetoes.framed = cpg.has_additive_feeds().then(|| Box::new(run));
             return true;
         }
         let frontier = trace.frontier_by_root.entry(root).or_default();
@@ -580,7 +603,7 @@ impl WalkState for FramedState {
         }
         run.publish_buffers(cpg, trace, root, ledger, &reached);
         // The second stage goes on from the states of this walk (`trace_feeds`).
-        vetoes.framed = cpg.value_feeds.then(|| Box::new(run));
+        vetoes.framed = cpg.has_additive_feeds().then(|| Box::new(run));
         false
     }
 }
