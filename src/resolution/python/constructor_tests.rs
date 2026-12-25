@@ -180,13 +180,11 @@ fn constructor_respects_root_routes_external_decorators_and_cross_file_writes() 
             "{extra:?}"
         );
     }
-    assert_eq!(
-        site_targets(
-            &[app, model, ("tests/test_m.py", "import m\nm.C = factory\n")],
-            "C"
-        ),
-        linked("m.py", 4)
-    );
+    assert!(site_targets(
+        &[app, model, ("tests/test_m.py", "import m\nm.C = factory\n")],
+        "C"
+    )
+    .is_empty());
     assert!(site_targets(
         &[
             ("app.py", "from p.m import C\ndef run(): C()\n"),
@@ -239,6 +237,15 @@ fn constructor_preserves_flow_from_an_independent_direct_call() {
     let flow_callers = graph.callers_of_node_for_flow(init);
     assert_eq!(flow_callers.len(), 1);
     assert_eq!(graph.to_function_id(flow_callers[0].0).unwrap().name, "run");
+    let graph = &graph.call_graph;
+    let init = &graph.functions["__init__"][0];
+    let lines: BTreeSet<_> = graph
+        .resolved_caller_edges(init)
+        .into_iter()
+        .map(|edge| edge.call_site_line)
+        .collect();
+    assert_eq!(lines, BTreeSet::from([4, 5]));
+    assert_eq!(graph.resolve_callers("__init__", "app.py").len(), 2);
 }
 
 #[test]
@@ -341,12 +348,9 @@ fn constructor_detects_base_hooks_descriptors_and_module_alias_writes() {
 }
 
 #[test]
-fn constructor_global_reads_and_potential_class_writes_are_distinguished() {
+fn constructor_global_declarations_leave_the_binding_unproved() {
     let supported = format!("{CLASS}def run():\n    global C\n    return C()\n");
-    assert_eq!(
-        site_targets(&[("app.py", &supported)], "C"),
-        linked("app.py", 2)
-    );
+    assert!(site_targets(&[("app.py", &supported)], "C").is_empty());
     for write in [
         "def replace():\n    global C\n    from elsewhere import C\n",
         "def erase():\n    global C\n    del C\n",
@@ -638,9 +642,9 @@ fn constructor_fold_class_bodies_run_inside_the_enclosing_function() {
 }
 
 #[test]
-fn constructor_fold_only_checks_decorators_on_the_called_class() {
+fn constructor_checks_decorators_on_called_class_and_bases() {
     let model = [("m.py", "@unknown\nclass Base: pass\n")];
-    assert!(!base_target("from m import Base", "Base", &model).is_empty());
+    assert!(base_target("from m import Base", "Base", &model).is_empty());
     let source = format!("@unknown\n{CLASS}def run(): C()\n");
     assert!(site_targets(&[("app.py", &source)], "C").is_empty());
 }
@@ -652,7 +656,8 @@ fn constructor_program_table() {
 
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("constructor_tests/programs.json")).unwrap();
-    assert_eq!(cases.len(), 88);
+    assert!(cases.len() >= 88);
+    let mut failures = Vec::new();
     for (id, description, programs, expected) in cases {
         let sources: Vec<_> = programs
             .iter()
@@ -669,6 +674,31 @@ fn constructor_program_table() {
             })
             .unwrap();
         let graph = CallGraph::build(&fixture(&sources));
+        let forward: BTreeSet<_> = graph
+            .calls
+            .values()
+            .flatten()
+            .flat_map(|site| {
+                graph
+                    .resolve_call_site(site)
+                    .into_iter()
+                    .filter_map(move |hit| {
+                        (hit.kind == crate::resolution::ResolutionKind::PythonConstructorCall)
+                            .then_some((hit.target, site))
+                    })
+            })
+            .map(|(id, site)| (id, &site.caller, site.start_byte, site.end_byte))
+            .collect();
+        let reverse: BTreeSet<_> = graph
+            .python_constructors
+            .incoming()
+            .map(|(id, site)| (id, &site.caller, site.start_byte, site.end_byte))
+            .collect();
+        if forward != reverse {
+            failures.push(format!(
+                "{id} {description}: forward {forward:?}, reverse {reverse:?}"
+            ));
+        }
         let actual: BTreeSet<Edge> = graph
             .calls
             .values()
@@ -678,7 +708,8 @@ fn constructor_program_table() {
             .map(|hit| {
                 assert_eq!(
                     hit.confidence,
-                    crate::resolution::ResolutionConfidence::Exact
+                    crate::resolution::ResolutionConfidence::Exact,
+                    "{id}"
                 );
                 (
                     hit.target.file.clone(),
@@ -688,7 +719,171 @@ fn constructor_program_table() {
                 )
             })
             .collect();
-        assert_eq!(actual, expected.into_iter().collect(), "{id} {description}");
+        let expected = expected.into_iter().collect();
+        if actual != expected {
+            failures.push(format!(
+                "{id} {description}: expected {expected:?}, got {actual:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn constructor_nested_site_only_links_its_executing_owner() {
+    let app = format!("{CLASS}def outer():\n    def inner(): C()\n    return inner\n");
+    let files = fixture(&[("app.py", &app), ("decoy.py", "def C(): pass\n")]);
+    let graph = CallGraph::build(&files);
+    let edges: Vec<_> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| site.callee_name == "C")
+        .flat_map(|site| {
+            graph.resolve_call_site(site).into_iter().map(move |hit| {
+                (
+                    site.caller.name.as_str(),
+                    hit.kind.as_str(),
+                    hit.target.name.as_str(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(edges, [("inner", "python_constructor_call", "__init__")]);
+    let init = &graph.functions["__init__"][0];
+    assert_eq!(graph.python_constructor_class(init), Some("C"));
+    let callers = graph.callers_of_in_file("__init__", 2, Some("app.py"));
+    assert_eq!(callers.len(), 1);
+    assert_eq!((callers[0].0.name.as_str(), callers[0].1), ("inner", 1));
+    let incoming = graph.resolved_caller_edges(init);
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].caller.name, "inner");
+}
+
+#[test]
+fn constructor_partial_build_cache_identity_tracks_unparsed_paths() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+    use std::fs;
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let source =
+        "from sibling import Base\nclass C(Base):\n    def __init__(self): pass\ndef run(): C()\n";
+    fs::write(root.join("app.py"), source).unwrap();
+    let diff = r#"{"files":[{"file_path":"app.py","modify_type":"Modified","diff_lines":[4]}]}"#;
+    let cold = ReviewOptions::new(root.to_path_buf());
+    let mut warm = ReviewOptions::new(root.to_path_buf());
+    warm.cache_dir = Some(root.join(".cache"));
+    let verify = |expected, label| {
+        let input = load_review_inputs(&warm, diff).unwrap();
+        assert_eq!(input.files.len(), 1);
+        let build = |opts| {
+            build_context(&input, opts)
+                .unwrap()
+                .ctx
+                .cpg
+                .call_graph
+                .resolve_callers("__init__", "app.py")
+                .len()
+        };
+        assert_eq!(build(&cold), expected, "cold: {label}");
+        assert_eq!(build(&warm), expected, "warm: {label}");
+    };
+    let sibling = root.join("sibling.py");
+    verify(1, "initial");
+    for (label, bytes) in [
+        ("plain source", b"class Other: pass\n".to_vec()),
+        ("ignored source", b"class Other: pass\n".to_vec()),
+        ("non-UTF-8 source", vec![255]),
+        ("oversized source", vec![b' '; 2 * 1024 * 1024 + 1]),
+        #[cfg(unix)]
+        ("unreadable source", b"class Other: pass\n".to_vec()),
+    ] {
+        if label == "ignored source" {
+            fs::write(root.join(".gitignore"), "sibling.py\n").unwrap();
+        }
+        fs::write(&sibling, bytes).unwrap();
+        #[cfg(unix)]
+        if label == "unreadable source" {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&sibling, fs::Permissions::from_mode(0)).unwrap();
+        }
+        let empty = crate::repo_loader::scope_graph_build_inputs(root, &BTreeMap::new());
+        assert!(!empty
+            .manifest_hashes
+            .contains_key("python-source-inventory"));
+        verify(0, label);
+        fs::remove_file(&sibling).unwrap();
+        verify(1, "removed");
+        if label == "ignored source" {
+            fs::remove_file(root.join(".gitignore")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn constructor_listing_failure_and_non_source_package_obstructions() {
+    use std::fs;
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let app =
+        "from vendor import Base\nclass C(Base):\n    def __init__(self): pass\ndef run(): C()\n";
+    let files = fixture(&[("app.py", app)]);
+    let callers = |root| {
+        let authority = crate::repo_loader::scope_graph_build_inputs(root, &files);
+        CallGraph::build_with_scope_graph_inputs(&files, Some(&authority))
+            .resolve_callers("__init__", "app.py")
+            .len()
+    };
+    assert_eq!(callers(root), 1);
+    fs::create_dir(root.join("vendor")).unwrap();
+    assert_eq!((callers(root), callers(&root.join("missing"))), (0, 0));
+}
+
+#[test]
+fn constructor_package_route_refuses_unparsed_initializers() {
+    use std::fs;
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    fs::create_dir(root.join("p")).unwrap();
+    fs::write(root.join("p/model.py"), CLASS).unwrap();
+    let files = fixture(&[
+        ("app.py", "from p.model import C\ndef run(): C()\n"),
+        ("p/model.py", CLASS),
+    ]);
+    let callers = || {
+        let inputs = crate::repo_loader::scope_graph_build_inputs(root, &files);
+        CallGraph::build_with_scope_graph_inputs(&files, Some(&inputs))
+            .resolve_callers("__init__", "p/model.py")
+            .len()
+    };
+    assert_eq!(callers(), 1);
+    let mut observed = Vec::new();
+    for init in ["__init__.pyc", "__init__.abi3.so", "__init__.pyd"] {
+        let path = root.join("p").join(init);
+        fs::write(&path, []).unwrap();
+        observed.push((init, callers()));
+        fs::remove_file(path).unwrap();
+    }
+    assert!(observed.iter().all(|(_, hits)| *hits == 0), "{observed:?}");
+}
+
+#[test]
+fn constructor_scoped_test_mock_differs_from_a_persistent_write() {
+    let app = ("app.py", "from model import C\ndef run(): C()\n");
+    let model = ("model.py", CLASS);
+    for (patch, expected) in [
+        ("from unittest.mock import patch\ndef test_run():\n    with patch('model.C', object): pass\n", true),
+        ("from unittest import mock\n@mock.patch('model.C', object)\ndef test_run(): pass\n", true),
+        ("from unittest.mock import patch\ndef test_run():\n    with patch.object(C, '__init__', object): pass\n", true),
+        ("from unittest.mock import patch\npatch('model.C', object).start()\n", false),
+        ("def patch(*args): pass\ndef test_run():\n    with patch('model.C', object): pass\n", false),
+    ] {
+        let patch = format!("from model import C\n{patch}");
+        assert_eq!(
+            !site_targets(&[app, model, ("tests/test_model.py", &patch)], "C").is_empty(),
+            expected,
+            "{patch}"
+        );
     }
 }
 

@@ -26,11 +26,33 @@ pub(super) struct Suite<'a> {
     pub(super) names: BTreeMap<&'a str, Vec<Binding<'a>>>,
     pub(super) stars: Vec<Node<'a>>,
     damaged_names: BTreeSet<&'a str>,
+    damaged_scope: bool,
 }
 
 impl<'a> Suite<'a> {
     pub(super) fn read(root: Node<'a>, file: &'a ParsedFile) -> Self {
         let mut suite = Self::default();
+        if root.has_error() {
+            for error in descendants(root).filter(|node| node.is_error()) {
+                let mut cursor = error.walk();
+                for token in error.children(&mut cursor) {
+                    suite.damaged_scope |= matches!(
+                        token.kind(),
+                        "global"
+                            | "nonlocal"
+                            | "global_statement"
+                            | "nonlocal_statement"
+                            | "wildcard_import"
+                    ) || token.kind() == "*"
+                        && file.node_text(&error).contains("import");
+                }
+                suite.damaged_names.extend(
+                    descendants(error)
+                        .filter(|node| node.kind() == "identifier")
+                        .map(|node| file.node_text(&node)),
+                );
+            }
+        }
         for child in children(root) {
             suite.visit(child, true, file);
         }
@@ -38,20 +60,20 @@ impl<'a> Suite<'a> {
     }
 
     pub(super) fn damaged(&self, name: &str) -> bool {
-        self.damaged_names.contains(name)
+        self.damaged_scope || self.damaged_names.contains(name)
     }
 
     pub(super) fn single(&self, name: &str) -> Option<Binding<'a>> {
         let [binding] = self.names.get(name)?.as_slice() else {
             return None;
         };
-        (binding.direct && !binding.statement.has_error() && !self.damaged_names.contains(name))
+        (binding.direct && !binding.statement.has_error() && !self.damaged(name))
             .then_some(*binding)
     }
 
     // Multiple imports of submodules can bind the same package object.
     pub(super) fn package_import(&self, name: &str, at: usize) -> Option<Binding<'a>> {
-        if self.damaged_names.contains(name) {
+        if self.damaged(name) {
             return None;
         }
         let entries = self.names.get(name)?;
@@ -92,13 +114,6 @@ impl<'a> Suite<'a> {
             return;
         }
         match node.kind() {
-            "ERROR" => {
-                self.damaged_names.extend(
-                    descendants(node)
-                        .filter(|n| n.kind() == "identifier")
-                        .map(|n| file.node_text(&n)),
-                );
-            }
             "import_from_statement" | "import_statement" => {
                 if children(node).any(|n| n.kind() == "wildcard_import") {
                     self.stars.push(node);
@@ -175,6 +190,8 @@ impl<'a> Suite<'a> {
     fn targets(&mut self, target: Node<'a>, statement: Node<'a>, file: &'a ParsedFile) {
         if target.kind() == "identifier" {
             self.add(file.node_text(&target), Value::Other, statement, false);
+        } else if let Some(("locals", name)) = namespace_entry(file, target) {
+            self.add(name, Value::Other, statement, false);
         } else {
             let mut names = BTreeSet::new();
             targets(&target, file.source.as_bytes(), &mut |s| {
@@ -235,32 +252,6 @@ pub(super) fn imports<'a>(node: Node<'a>, file: &'a ParsedFile) -> Vec<(&'a str,
         .collect()
 }
 
-pub(super) fn global_writes<'a>(
-    declarations: Vec<Node<'a>>,
-    file: &'a ParsedFile,
-) -> BTreeSet<&'a str> {
-    let mut scopes = BTreeMap::<_, (Node<'a>, BTreeSet<&'a str>)>::new();
-    for node in declarations {
-        let scope = ancestors(node)
-            .find(|p| matches!(p.kind(), "function_definition" | "class_definition"));
-        if let Some(body) = scope.and_then(|s| s.child_by_field_name("body")) {
-            let (_, names) = scopes
-                .entry(body.start_byte())
-                .or_insert_with(|| (body, BTreeSet::new()));
-            names.extend(children(node).map(|n| file.node_text(&n)));
-        }
-    }
-    scopes
-        .into_values()
-        .flat_map(|(body, names)| {
-            let bindings = Suite::read(body, file);
-            names
-                .into_iter()
-                .filter(move |name| bindings.names.contains_key(name))
-        })
-        .collect()
-}
-
 pub(super) fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.named_child_count())
         .filter_map(move |i| node.named_child(i))
@@ -290,4 +281,32 @@ pub(super) fn descendants(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 pub(super) fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(node.parent(), Node::parent)
+}
+
+/// Accept literal spelling without interpolation or escape decoding.
+pub(super) fn plain_string<'a>(file: &'a ParsedFile, node: Node<'_>) -> Option<&'a str> {
+    if node.kind() != "string" || node.has_error() {
+        return None;
+    }
+    let text = file.node_text(&node);
+    let quote = ["\"\"\"", "'''", "\"", "'"]
+        .into_iter()
+        .find(|quote| text.starts_with(quote))?;
+    let body = text.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!body.contains('\\')).then_some(body)
+}
+
+pub(super) fn namespace_entry<'a>(
+    file: &'a ParsedFile,
+    node: Node<'_>,
+) -> Option<(&'a str, &'a str)> {
+    if node.kind() != "subscript" {
+        return None;
+    }
+    let call = node.child_by_field_name("value")?;
+    let scope = file.node_text(&call.child_by_field_name("function")?);
+    let args = call.child_by_field_name("arguments")?;
+    let name = plain_string(file, node.child_by_field_name("subscript")?)?;
+    (matches!(scope, "locals" | "globals") && children(args).next().is_none())
+        .then_some((scope, name))
 }

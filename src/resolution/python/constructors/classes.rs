@@ -1,6 +1,6 @@
 use super::bindings::{ancestors, children, descendants, Suite, Value};
 use super::reexports::Base;
-use super::routes::{has_root, Route};
+use super::routes::Route;
 use super::{Universe, INIT};
 use crate::call_graph::FunctionId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,9 +54,7 @@ pub(super) fn initializer(universe: &Universe<'_>, path: &str, name: &str) -> Op
         return None;
     }
     let mut lineage = Lineage::default();
-    if !decorators(universe, path, class)
-        || !safe_class(universe, path, class, Context::Instance, &mut lineage)
-    {
+    if !safe_class(universe, path, class, Context::Instance, &mut lineage) {
         return None;
     }
     if lineage.abc_meta && !lineage.abstract_names.is_empty() {
@@ -133,39 +131,41 @@ fn check_class<'a>(
         return false;
     };
     // Any visible class/slot replacement also invalidates lineage premises.
-    if universe.mutated(path, file.node_text(&name)) {
-        return false;
-    }
-    let slots = Suite::read(body, file);
-    if !slots.stars.is_empty()
-        || context == Context::Instance && slots.names.contains_key("__new__")
-        || context == Context::Metaclass && slots.names.contains_key("__call__")
+    if universe.mutated(path, file.node_text(&name))
+        || (context == Context::Metaclass
+            && class
+                .parent()
+                .is_some_and(|parent| parent.kind() == "decorated_definition"))
+        || !decorators(universe, path, class)
     {
         return false;
     }
-    for hook in ["__init_subclass__", "__set_name__", "__new__", INIT] {
-        if matches!(hook, "__new__" | INIT) && context != Context::Metaclass {
-            continue;
-        }
-        if let Some(values) = slots.names.get(hook) {
-            if values
-                .iter()
-                .any(|b| !matches!(b.value, Value::Function(_)) || mentions_init(file, b.statement))
-            {
-                return false;
-            }
-        }
-    }
-    // Class suite bindings can install a descriptor, including an inherited
-    // __set_name__ that changes the newly created owner.
-    if slots.names.values().flatten().any(|binding| {
-        binding.statement.kind() == "assignment"
-            && binding
-                .statement
-                .child_by_field_name("right")
-                .and_then(|rhs| rhs.child_by_field_name("function"))
-                .is_some_and(|op| universe.descriptor(path, file.node_text(&op)))
-    }) {
+    let slots = Suite::read(body, file);
+    let blocked: &[&str] = match context {
+        Context::Instance => &["__new__"],
+        Context::Metaclass => &["__call__", "__new__", "__prepare__", "mro"],
+    };
+    if !slots.stars.is_empty()
+        || blocked
+            .iter()
+            .any(|name| slots.damaged(name) || slots.names.contains_key(name))
+        || ["__init_subclass__", INIT]
+            .into_iter()
+            .filter(|hook| *hook != INIT || context == Context::Metaclass)
+            .any(|hook| {
+                slots.damaged(hook)
+                    || slots.names.get(hook).is_some_and(|bindings| {
+                        bindings
+                            .iter()
+                            .any(|binding| !super::hooks::harmless(module, hook, *binding))
+                    })
+            })
+        || slots
+            .names
+            .values()
+            .flatten()
+            .any(|binding| super::descriptors::unsafe_binding(universe, path, *binding))
+    {
         return false;
     }
     if context == Context::Instance && file.source.contains("abstract") {
@@ -284,7 +284,8 @@ fn safe_base<'a>(
     lineage: &mut Lineage<'a>,
 ) -> Option<Parent<'a>> {
     let module = &universe.modules[path];
-    let node = if node.kind() == "subscript" {
+    let subscript = node.kind() == "subscript";
+    let node = if subscript {
         node.child_by_field_name("value")?
     } else {
         node
@@ -293,7 +294,7 @@ fn safe_base<'a>(
         return None;
     }
     let text = module.file.node_text(&node);
-    let base = if let Some((import, member)) = module.imported_member(text, at) {
+    let base = if let Some((import, member)) = universe.qualified_member(path, text, at) {
         universe.imported_base(path, &import, &member)?
     } else if node.kind() != "identifier" {
         return None;
@@ -316,8 +317,14 @@ fn safe_base<'a>(
         Base::Class(path, class)
     };
     match base {
-        Base::Class(path, class) => safe_class(universe, path, class, context, lineage)
-            .then_some(Parent::Class((path, class.start_byte()))),
+        Base::Class(path, class) => {
+            let key = (path, class.start_byte());
+            (safe_class(universe, path, class, context, lineage)
+                && (!subscript
+                    || context != Context::Instance
+                    || !lineage_slot(universe, lineage, key, "__class_getitem__")))
+            .then_some(Parent::Class(key))
+        }
         Base::Outside(module, member) => {
             if matches!(
                 (module.as_str(), member.as_str()),
@@ -365,13 +372,11 @@ fn decorators(universe: &Universe<'_>, path: &str, class: Node<'_>) -> bool {
             };
             let Some(op) = op else { return false };
             let Some((import, member)) =
-                module.imported_member(module.file.node_text(&op), decorator.start_byte())
+                universe.qualified_member(path, module.file.node_text(&op), decorator.start_byte())
             else {
                 return false;
             };
-            let top = import.split('.').next().unwrap_or_default();
-            if matches!(universe.import_route(&import), Route::File(_))
-                || has_root(top, universe.paths)
+            if universe.import_route(&import) != Route::Outside
                 || universe.has_alternate_module(&import)
             {
                 return false;
@@ -427,7 +432,18 @@ fn literal_option(arg: Node<'_>, file: &crate::ast::ParsedFile) -> bool {
     })
 }
 
-pub(super) fn mentions_init(file: &crate::ast::ParsedFile, root: Node<'_>) -> bool {
-    descendants(root)
-        .any(|n| matches!(n.kind(), "identifier" | "string_content") && file.node_text(&n) == INIT)
+fn lineage_slot(
+    universe: &Universe<'_>,
+    lineage: &Lineage<'_>,
+    key: ClassKey<'_>,
+    name: &str,
+) -> bool {
+    let (class, parents) = &lineage.classes[&key];
+    class.child_by_field_name("body").is_some_and(|body| {
+        let suite = Suite::read(body, universe.modules[key.0].file);
+        suite.damaged(name) || suite.names.contains_key(name)
+    }) || parents.iter().any(|parent| match parent {
+        Parent::Class(key) => lineage_slot(universe, lineage, *key, name),
+        Parent::Outside(..) => false,
+    })
 }

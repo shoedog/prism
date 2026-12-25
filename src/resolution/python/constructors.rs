@@ -9,6 +9,8 @@ use tree_sitter::Node;
 
 mod bindings;
 mod classes;
+mod descriptors;
+mod hooks;
 mod mutations;
 mod reexports;
 mod routes;
@@ -23,12 +25,18 @@ type Position = (usize, usize);
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ConstructorCalls {
     // A present site with no target still rules out the ordinary callable ladder.
-    sites: BTreeMap<String, BTreeMap<Position, (String, Option<FunctionId>)>>,
+    sites: BTreeMap<String, BTreeMap<Position, (String, Option<ExecutionLink>)>>,
     incoming: BTreeMap<FunctionId, Vec<CallSite>>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ExecutionLink {
+    caller: FunctionId,
+    target: FunctionId,
+}
+
 impl ConstructorCalls {
-    fn site(&self, site: &CallSite) -> Option<&Option<FunctionId>> {
+    fn site(&self, site: &CallSite) -> Option<&Option<ExecutionLink>> {
         if site.origin != CallSiteOrigin::Source
             || site.qualifier.is_some()
             || site.source_callee_name.is_some()
@@ -47,7 +55,8 @@ impl ConstructorCalls {
     }
 
     pub(crate) fn target(&self, site: &CallSite) -> Option<&FunctionId> {
-        self.site(site)?.as_ref()
+        let link = self.site(site)?.as_ref()?;
+        (link.caller == site.caller).then_some(&link.target)
     }
 
     pub(crate) fn incoming(&self) -> impl Iterator<Item = (&FunctionId, &CallSite)> {
@@ -71,12 +80,15 @@ struct Module<'a> {
 
 impl<'a> Module<'a> {
     fn unique(&self, name: &str) -> Option<Binding<'a>> {
-        // A star import can supply the name before its explicit declaration
-        // executes, or replace it afterwards.
-        if !self.normalized_names || self.globals.contains(name) || !self.suite.stars.is_empty() {
+        if !self.normalized_names || self.globals.contains(name) {
             return None;
         }
-        self.suite.single(name)
+        let binding = self.suite.single(name)?;
+        self.suite
+            .stars
+            .iter()
+            .all(|star| star.end_byte() <= binding.statement.start_byte())
+            .then_some(binding)
     }
 
     fn class(&self, name: &str) -> Option<Node<'a>> {
@@ -87,20 +99,7 @@ impl<'a> Module<'a> {
     }
 
     fn imported_member(&self, expression: &str, at: usize) -> Option<(String, String)> {
-        let (head, tail) = expression.split_once('.').unwrap_or((expression, ""));
-        if !self.normalized_names || self.globals.contains(head) || !self.suite.stars.is_empty() {
-            return None;
-        }
-        let binding = self
-            .suite
-            .single(head)
-            .or_else(|| self.suite.package_import(head, at))?;
-        if binding.statement.end_byte() > at {
-            return None;
-        }
-        let Value::Import { module, member } = binding.value else {
-            return None;
-        };
+        let (module, member, tail) = self.import_binding(expression, at)?;
         let mut path = module.to_owned();
         let mut tail = tail.to_owned();
         if let Some(member) = member {
@@ -114,24 +113,104 @@ impl<'a> Module<'a> {
             return None;
         }
         if !prefix.is_empty() {
-            path.push('.');
+            if !path.ends_with('.') {
+                path.push('.');
+            }
             path.push_str(prefix);
         }
         Some((path, name.to_owned()))
+    }
+
+    fn import_binding<'b>(
+        &self,
+        expression: &'b str,
+        at: usize,
+    ) -> Option<(&'a str, Option<&'a str>, &'b str)> {
+        let (head, tail) = expression.split_once('.').unwrap_or((expression, ""));
+        if !self.normalized_names || self.globals.contains(head) {
+            return None;
+        }
+        let binding = self
+            .suite
+            .single(head)
+            .or_else(|| self.suite.package_import(head, at))?;
+        if self
+            .suite
+            .stars
+            .iter()
+            .any(|star| star.start_byte() >= binding.statement.end_byte() && star.start_byte() < at)
+        {
+            return None;
+        }
+        if binding.statement.end_byte() > at {
+            return None;
+        }
+        let Value::Import { module, member } = binding.value else {
+            return None;
+        };
+        Some((module, member, tail))
     }
 }
 
 struct Universe<'a> {
     modules: BTreeMap<&'a str, Module<'a>>,
     paths: &'a BTreeSet<String>,
-    writes: mutations::Writes<'a>,
+    writes: mutations::Writes,
     alternate_modules: BTreeSet<String>,
+    listing_failed: bool,
 }
 
 impl Universe<'_> {
     fn mutated(&self, file: &str, class: &str) -> bool {
-        self.writes
-            .contains_key(&(file.to_owned(), class.to_owned()))
+        self.writes.mutated(file, class)
+    }
+
+    fn sibling_module(&self, file: &str, module: &str) -> bool {
+        if module.starts_with('.') {
+            return false;
+        }
+        file.rsplit_once('/').is_some_and(|(folder, _)| {
+            let stem = module.replace('.', "/");
+            !self.paths.contains(&format!("{folder}/__init__.py"))
+                && routes::has_root(&stem, self.paths)
+                && routes::has_root(&format!("{folder}/{stem}"), self.paths)
+        })
+    }
+
+    fn qualified_member(&self, file: &str, expr: &str, at: usize) -> Option<(String, String)> {
+        let module = self.modules.get(file)?;
+        let (parent, imported, suffix) = module.import_binding(expr, at)?;
+        if self.writes.rebound(file, expr.split('.').next()?) || self.sibling_module(file, parent) {
+            return None;
+        }
+        if let Some(submodule) = imported.filter(|_| !suffix.is_empty()) {
+            let absolute = import_path(file, parent)?;
+            let init = format!("{}/__init__.py", absolute.replace('.', "/"));
+            if self.paths.contains(&init) {
+                let package = self.modules.get(init.as_str())?;
+                if package.suite.damaged(submodule)
+                    || package.globals.contains(submodule)
+                    || self.writes.rebound(&init, submodule)
+                    || package.suite.names.contains_key("__getattr__")
+                {
+                    return None;
+                }
+                if package.suite.names.contains_key(submodule) {
+                    let Value::Import { module, member } = package.unique(submodule)?.value else {
+                        return None;
+                    };
+                    let resolved = import_path(&init, module)?;
+                    if (resolved.as_str(), member) != (absolute.as_str(), Some(submodule))
+                        && (resolved, member) != (format!("{absolute}.{submodule}"), None)
+                    {
+                        return None;
+                    }
+                } else if !package.suite.stars.is_empty() {
+                    return None;
+                }
+            }
+        }
+        module.imported_member(expr, at)
     }
 
     fn has_alternate_module(&self, module: &str) -> bool {
@@ -140,6 +219,9 @@ impl Universe<'_> {
     }
 
     fn import_route(&self, module: &str) -> Route {
+        if self.listing_failed {
+            return Route::Unproved;
+        }
         let route = route(module, self.paths);
         if let Route::File(path) = &route {
             for (slash, _) in path.match_indices('/') {
@@ -147,7 +229,7 @@ impl Universe<'_> {
                 if init != *path
                     && self.paths.contains(&init)
                     && !self.modules.get(init.as_str()).is_some_and(|module| {
-                        !module.file.tree.root_node().has_error()
+                        !module.suite.damaged("__path__")
                             && !module.path_changed
                             && !self.mutated(&init, "__path__")
                     })
@@ -159,78 +241,31 @@ impl Universe<'_> {
         route
     }
 
-    fn descriptor(&self, path: &str, expr: &str) -> bool {
-        let mut pending = vec![(path.to_owned(), expr.to_owned())];
-        let mut seen = BTreeSet::new();
-        while let Some((path, expression)) = pending.pop() {
-            if !seen.insert((path.clone(), expression.clone())) {
-                continue;
-            }
-            let module = &self.modules[path.as_str()];
-            if let Some(class) = module.class(&expression) {
-                if let Some(body) = class.child_by_field_name("body") {
-                    if Suite::read(body, module.file)
-                        .names
-                        .get("__set_name__")
-                        .is_some_and(|hooks| {
-                            hooks.iter().any(|hook| {
-                                !matches!(hook.value, Value::Function(_))
-                                    || classes::mentions_init(module.file, hook.statement)
-                            })
-                        })
-                    {
-                        return true;
-                    }
-                }
-                if let Some(bases) = class.child_by_field_name("superclasses") {
-                    for base in children(bases) {
-                        let base = if base.kind() == "subscript" {
-                            base.child_by_field_name("value").unwrap_or(base)
-                        } else {
-                            base
-                        };
-                        if matches!(base.kind(), "identifier" | "attribute") {
-                            pending.push((path.clone(), module.file.node_text(&base).to_owned()));
-                        }
-                    }
-                }
-            } else if let Some((import, name)) = module.imported_member(&expression, usize::MAX) {
-                if let Some(Route::File(defining_file)) =
-                    import_path(&path, &import).map(|import| self.import_route(&import))
-                {
-                    if self.modules.contains_key(defining_file.as_str()) {
-                        pending.push((defining_file, name));
-                    }
-                }
-            }
-        }
-        false
-    }
-
     fn class_binding<'a>(
         &'a self,
         file: &'a str,
         name: &'a str,
-        entries: &[Binding<'a>],
     ) -> Option<(&'a str, &'a str, bool)> {
-        if entries.iter().all(|b| matches!(b.value, Value::Class(_))) {
-            return Some((file, name, true));
+        let origin = self.modules.get(file)?;
+        let binding = origin.unique(name)?;
+        if self.writes.rebound(file, name) {
+            return None;
         }
-        let [binding] = entries else { return None };
         match binding.value {
+            Value::Class(_) => Some((file, name, true)),
             Value::Import {
                 module,
                 member: Some(member),
             } => {
+                if self.sibling_module(file, module) {
+                    return None;
+                }
                 let absolute = import_path(file, module)?;
                 let Route::File(path) = self.import_route(&absolute) else {
                     return None;
                 };
                 let (&path, module_facts) = self.modules.get_key_value(path.as_str())?;
-                let bindings = module_facts.suite.names.get(member)?;
-                bindings
-                    .iter()
-                    .all(|b| matches!(b.value, Value::Class(_)))
+                (module_facts.class(member).is_some() && !self.writes.rebound(path, member))
                     .then_some((path, member, !module.starts_with('.')))
             }
             _ => None,
@@ -359,19 +394,20 @@ impl CallGraph {
                     .or_else(|| path.strip_suffix(".py"))
             })
             .collect();
-        let mut writes = mutations::Writes::new();
+        let mut writes = mutations::Writes::default();
         let modules = files
             .iter()
             .filter(|(_, file)| file.language == Language::Python)
             .map(|(path, file)| {
                 let root = file.tree.root_node();
+                let suite = Suite::read(root, file);
                 let (globals, path_changed) =
-                    mutations::collect(path, file, paths, &roots, &mut writes);
+                    mutations::collect(path, file, &suite, paths, &roots, &mut writes);
                 (
                     path.as_str(),
                     Module {
                         file,
-                        suite: Suite::read(root, file),
+                        suite,
                         globals,
                         path_changed,
                         normalized_names: file.source.is_ascii()
@@ -396,11 +432,15 @@ impl CallGraph {
             })
             .flatten()
             .collect();
+        mutations::follow_slot_aliases(&mut writes, &modules, paths);
         let universe = Universe {
             modules,
             paths,
             writes,
             alternate_modules,
+            listing_failed: inputs.is_some_and(|inputs| {
+                !inputs.repo_root.as_os_str().is_empty() && inputs.python_source_paths.is_none()
+            }),
         };
         let mut memo = BTreeMap::new();
         let mut bindings = BTreeMap::new();
@@ -418,12 +458,12 @@ impl CallGraph {
                     continue;
                 }
                 let name = site.callee_name.as_str();
-                let Some(entries) = module.suite.names.get(name) else {
+                if !module.suite.names.contains_key(name) {
                     continue;
-                };
+                }
                 let Some(&(file, class, absolute)) = bindings
                     .entry((caller.file.as_str(), name))
-                    .or_insert_with(|| universe.class_binding(&caller.file, name, entries))
+                    .or_insert_with(|| universe.class_binding(&caller.file, name))
                     .as_ref()
                 else {
                     continue;
@@ -435,20 +475,26 @@ impl CallGraph {
                     .parent()
                     .filter(|p| p.kind() == "decorated_definition")
                     .unwrap_or(function);
-                if crate::anon_owner::emitted_identity(module.file, &owner, &caller.file).as_ref()
-                    != Some(caller)
-                {
-                    continue;
-                }
                 if !scope.is_some_and(|s| s.looks_up_module(lookup, name)) {
                     continue;
                 }
                 // A later builtin shadow may still resolve to the builtin during module load.
+                if stdlib::builtin(name)
+                    && module
+                        .unique(name)
+                        .is_some_and(|binding| binding.statement.end_byte() > outer)
+                {
+                    continue;
+                }
+                let scoped_change = universe.writes.at(site, file, class);
+                if scoped_change == mutations::SiteChange::Binding {
+                    continue;
+                }
                 let target = if absolute
-                    && module.unique(name).is_some_and(|binding| {
-                        !stdlib::builtin(name) || binding.statement.end_byte() <= outer
-                    })
-                    && !universe.mutated(&caller.file, name)
+                    && scoped_change == mutations::SiteChange::None
+                    && crate::anon_owner::emitted_identity(module.file, &owner, &caller.file)
+                        .as_ref()
+                        == Some(caller)
                 {
                     memo.entry((file, class))
                         .or_insert_with(|| {
@@ -460,18 +506,19 @@ impl CallGraph {
                 } else {
                     None
                 };
-                if let Some(id) = &target {
-                    index
-                        .incoming
-                        .entry(id.clone())
-                        .or_default()
-                        .push(site.clone());
-                }
-                index
+                let entry = index
                     .sites
                     .entry(caller.file.clone())
                     .or_default()
-                    .insert((site.start_byte, site.end_byte), (name.to_owned(), target));
+                    .entry((site.start_byte, site.end_byte))
+                    .or_insert_with(|| (name.to_owned(), None));
+                if let Some(id) = target {
+                    entry.1 = Some(ExecutionLink {
+                        caller: caller.clone(),
+                        target: id.clone(),
+                    });
+                    index.incoming.entry(id).or_default().push(site.clone());
+                }
             }
         }
         self.python_constructors = index;

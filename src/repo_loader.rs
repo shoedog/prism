@@ -80,6 +80,7 @@ struct ParseOutcome {
 
 mod go_inventory;
 mod manifest_walk;
+mod python_inventory;
 mod source_files;
 mod walk;
 pub(crate) use go_inventory::{GoHides, GoLoss, LoadId};
@@ -353,23 +354,15 @@ fn scope_graph_build_inputs_from_snapshot(
         .unwrap_or_else(|| RustCrateConfig::from_convention(files));
     let mut python_paths = BTreeSet::new();
     let listing = collect_source_paths(root, &mut python_paths).map(std::sync::Arc::new);
-    let python_source_paths = listing.as_ref().ok().map(|supported| {
-        // Parsed source names already participate in cache identity. Add
-        // only the route obstructions the ordinary file hashes cannot see.
-        let mut obstructions = python_paths.difference(supported).peekable();
-        if python_paths.iter().any(|p| p.ends_with(".py")) && obstructions.peek().is_some() {
-            let mut digest = Sha256::new();
-            for path in obstructions {
-                digest.update(path.as_bytes());
-                digest.update([0]);
-            }
-            manifest_hashes.insert(
-                "python-source-inventory".to_owned(),
-                format!("{:x}", digest.finalize()),
-            );
-        }
-        std::sync::Arc::new(python_paths)
-    });
+    let python_source_paths = listing
+        .as_ref()
+        .ok()
+        .map(|_| std::sync::Arc::new(python_paths));
+    python_inventory::add_cache_identity(
+        &mut manifest_hashes,
+        files,
+        python_source_paths.as_deref(),
+    );
     let complete = has_complete_rust_coverage(listing.as_deref().ok(), files);
     let inputs = ScopeGraphBuildInputs {
         repo_root: root.to_path_buf(),
@@ -569,11 +562,14 @@ fn collect_supported_source_paths_inner(
         let file_type = entry.file_type().map_err(fail)?;
 
         if skip_dir(&name, dir == root) && (file_type.is_dir() || file_type.is_symlink()) {
+            if dir == root && !name.starts_with('.') {
+                python_paths.insert(format!("{name}/"));
+            }
             continue;
         }
         if file_type.is_symlink() {
             let relp = rel(root, &path);
-            if name.ends_with(".py") || name.ends_with(".so") || name.ends_with(".pyd") {
+            if python_inventory::is_import_file(&name) {
                 python_paths.insert(relp);
             } else if !name.starts_with('.') && path.is_dir() {
                 // A symlink can hide a package initializer or any descendant.
@@ -592,7 +588,7 @@ fn collect_supported_source_paths_inner(
         }
 
         let relp = rel(root, &path);
-        if name.ends_with(".py") || name.ends_with(".so") || name.ends_with(".pyd") {
+        if python_inventory::is_import_file(&name) {
             python_paths.insert(relp.clone());
         }
         if Language::from_path(&relp).is_none() {

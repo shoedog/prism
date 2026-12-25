@@ -428,7 +428,7 @@ fn build_items(
                 location,
                 symbol: item.symbol.as_ref().map(symbol_label),
                 symbol_ref: item.symbol.clone(),
-                constructor_class: constructor_class(session, item),
+                constructor_class: details.constructor_class(session, item, kind, index),
                 score: item.score,
                 trust: trust_label(item),
                 reason: reason_label(item, view.profile),
@@ -441,35 +441,6 @@ fn build_items(
             }
         })
         .collect()
-}
-
-fn constructor_class(session: &NavigationSession, item: &EvidenceItem) -> Option<String> {
-    if !item.why.iter().any(
-        |reason| matches!(reason, Reason::Resolution { kind } if kind == "python_constructor_call"),
-    ) {
-        return None;
-    }
-    let SymbolRef::Function {
-        file,
-        name,
-        start_line,
-        end_line,
-        ..
-    } = item.symbol.as_ref()?
-    else {
-        return None;
-    };
-    let target = prism::call_graph::FunctionId {
-        file: file.clone(),
-        name: name.clone(),
-        start_line: *start_line,
-        end_line: *end_line,
-    };
-    session
-        .index
-        .call_graph()
-        .python_constructor_class(&target)
-        .map(str::to_owned)
 }
 
 fn profile_policy(profile: EvidenceProfile) -> ProfilePolicy {

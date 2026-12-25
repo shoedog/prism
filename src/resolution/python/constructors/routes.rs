@@ -36,6 +36,7 @@ pub(super) fn route(module: &str, paths: &BTreeSet<String>) -> Route {
         prefix.push_str(part);
         if paths.contains(&format!("{prefix}/"))
             || extension_at(&prefix, paths)
+            || extension_at(&format!("{prefix}/__init__"), paths)
             || parts.peek().is_some() && paths.contains(&format!("{prefix}.py"))
         {
             return Route::Unproved;
@@ -54,10 +55,11 @@ pub(super) fn route(module: &str, paths: &BTreeSet<String>) -> Route {
 
 fn extension_at(stem: &str, paths: &BTreeSet<String>) -> bool {
     let prefix = format!("{stem}.");
+    let bytecode = format!("{stem}.pyc");
     paths
         .range(prefix.clone()..)
         .take_while(|p| p.starts_with(&prefix))
-        .any(|p| p.ends_with(".pyd") || p.ends_with(".so"))
+        .any(|p| p.ends_with(".pyd") || p.ends_with(".so") || p == &bytecode)
 }
 
 pub(super) fn has_root(name: &str, paths: &BTreeSet<String>) -> bool {
@@ -86,10 +88,4 @@ pub(super) fn import_path(file: &str, module: &str) -> Option<String> {
         parts.push(relative);
     }
     Some(parts.join("."))
-}
-
-pub(super) fn test_file(file: &str) -> bool {
-    file.ends_with("/conftest.py")
-        || file == "conftest.py"
-        || crate::navigation::code_context::classify_file(file).is_test
 }

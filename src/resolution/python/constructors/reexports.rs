@@ -1,4 +1,4 @@
-use super::bindings::{children, Value};
+use super::bindings::{children, plain_string, Value};
 use super::{import_path, Route, Universe};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -38,6 +38,9 @@ impl<'a> Universe<'a> {
         let Some(absolute) = import_path(path, module) else {
             return Lookup::Unknown;
         };
+        if self.sibling_module(path, module) {
+            return Lookup::Unknown;
+        }
         match self.import_route(&absolute) {
             Route::File(path) => self.exported(&path, name, active),
             Route::Outside if !module.starts_with('.') && !self.has_alternate_module(&absolute) => {
@@ -114,9 +117,6 @@ impl<'a> Universe<'a> {
             let Some(provider) = self.modules.get(source.as_str()) else {
                 return Lookup::Unknown;
             };
-            if provider.file.tree.root_node().has_error() {
-                return Lookup::Unknown;
-            }
             if private_star_name(name, provider) && !self.mutated(&source, "__all__") {
                 continue;
             }
@@ -130,11 +130,17 @@ impl<'a> Universe<'a> {
     }
 }
 
-fn private_star_name(name: &str, module: &super::Module<'_>) -> bool {
+pub(super) fn private_star_name(name: &str, module: &super::Module<'_>) -> bool {
+    if module.suite.damaged("__all__")
+        || module.globals.contains("__all__")
+        || !module.suite.stars.is_empty()
+    {
+        return false;
+    }
     let Some(entries) = module.suite.names.get("__all__") else {
         return name.starts_with('_');
     };
-    if module.file.source.matches("__all__").count() != 1 || module.globals.contains("__all__") {
+    if module.file.source.matches("__all__").count() != 1 {
         return false;
     }
     let [entry] = entries.as_slice() else {
@@ -153,20 +159,5 @@ fn private_star_name(name: &str, module: &super::Module<'_>) -> bool {
     else {
         return false;
     };
-    value.named_child_count() == 0
-        || children(value).all(|item| {
-            if item.kind() != "string" {
-                return false;
-            }
-            let literal = module.file.node_text(&item);
-            literal
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| {
-                    literal
-                        .strip_prefix('\'')
-                        .and_then(|s| s.strip_suffix('\''))
-                })
-                .is_some_and(|item| !item.contains('\\') && item != name)
-        })
+    children(value).all(|item| plain_string(module.file, item).is_some_and(|item| item != name))
 }

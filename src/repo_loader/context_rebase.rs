@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// The captured root, manifests, skipped-testdata count and Rust configuration are kept
 /// (no Rust file is ever added, so `cfg` and `complete` are not recomputed). The JS
 /// snapshot is a detached copy primed over the union, and its topology entries replace the
-/// captured ones; every other `manifest_hashes` entry, `c-census:*` included, stays as captured.
+/// captured ones. Python's inventory digest is recalculated against the union.
 ///
 /// One bounded read: a Go context file brings its own directory into the union, and an Exact
 /// `q.F()` edge into it needs that directory's other `.go` files (`go_siblings`). Directories
@@ -24,6 +24,13 @@ pub(crate) fn rebase_scope_inputs(
     prime_js_paths(union_files, &js_paths_snapshot);
     let mut manifest_hashes = captured.manifest_hashes.clone();
     manifest_hashes.extend(js_paths_snapshot.topology());
+    if captured.python_source_paths.is_some() || !captured.repo_root.as_os_str().is_empty() {
+        super::python_inventory::add_cache_identity(
+            &mut manifest_hashes,
+            union_files,
+            captured.python_source_paths.as_deref(),
+        );
+    }
     ScopeGraphBuildInputs {
         repo_root: captured.repo_root.clone(),
         all_file_paths: union_files.keys().cloned().collect(),

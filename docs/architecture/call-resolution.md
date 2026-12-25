@@ -598,38 +598,66 @@ site has no edge.
 ## Python constructor execution links (#1087, S7)
 
 A source call of a bare Python identifier can have an Exact `python_constructor_call` edge
-to the class's own `__init__`. The call must execute in a function body, including an
-ordinary class suite executed by that function, and its lexical lookup must reach the
-calling module. Calls in decorators, parameter defaults and annotations are excluded. The module binds that name once, through
-a class declaration or an absolute from-import. Imported classes must be declared in
-the repository-root module (`a/b.py` or `a/b/__init__.py`), with unique leaf and unshadowed
-prefixes. A non-root namesake does not affect an absolute standard-library import. A root
-namesake makes the route ambiguous. The defining module's binding is checked
-independently. Class-only module bindings preempt same-name function lookup even
-when the initializer proof refuses. Mixed class and function bindings retain the
-ordinary resolution ladder. A builtin spelling must be
-bound before the outer declaration containing the call.
+to the class's own `__init__`. The edge belongs to the function that executes the
+call, including calls in ordinary class suites executed by that function. The
+lexical lookup must reach the calling module. Calls in decorators, parameter
+defaults and annotations are excluded. The module binds the name through a
+class declaration or an absolute from-import. An imported class needs a unique
+repository-root source (`a/b.py` or `a/b/__init__.py`) and unshadowed prefixes.
+A same-path sibling of a standalone caller makes the route unproved. A non-root
+namesake leaves absolute standard-library imports alone.
+
+A proved class binding preempts same-name function lookup, including on copies of
+a nested call and when the initializer itself is unproved. The calling and
+defining modules both need an unambiguous binding, with no later star import,
+relevant global declaration, visible rebinding, relevant parse error, or
+unproved identifier normalization. Otherwise the ordinary ladder applies. A
+builtin spelling must be bound before the outer declaration containing the call.
 
 The proof needs loaded source for the caller, class, repository bases, and package
 initializers and re-export modules along the routes it reads. An unread repository file
-elsewhere is unknown, like external code. The write census covers the loaded sources.
-A package initializer's writes to `__path__` block its route. Reads are allowed.
-Base lookup follows explicit re-exports and unique star sources, with ambiguity,
-cycles, and unread providers refusing the proof.
+elsewhere is unknown, like external code. A failed listing leaves import routes
+unproved, and a skipped root directory obstructs its import name. The cache
+includes the listed Python paths absent from the parsed inputs. Native or bytecode
+package initializers, and package initializers that write, alias, or pass on
+`__path__`, obstruct the route. A parse error matters when it contains a name
+the proof reads, a star import, or a global or nonlocal declaration. Base lookup
+follows explicit re-exports, relative submodule imports and unique star sources.
+A package binding for a from-imported submodule must be consistent with the route.
+Only literal string entries establish a closed `__all__`. A global declaration
+or a star import leaves the export set open.
 
-The proof checks visible writes to the class and its initializer, and checks resolved
-repository bases and metaclasses for custom allocation, dispatch or slot-replacing hooks.
+The proof checks visible writes to the class and its protected slots through
+explicit imports, re-exports, aliases and literal namespace lookups. A
+context-managed or decorated `unittest.mock` patch in a test is scoped to that
+test region. It blocks affected constructor links within the region and leaves
+the ordinary repository-wide binding available elsewhere. Writes
+through parameters or computed names are outside the census. It checks repository
+metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
+`mro`, and refuses subscripted bases with repository-defined `__class_getitem__`
+or bases supplied by instances with `__mro_entries__`. The corresponding method
+on a base class alone has no effect. A class-creation hook may read or act on
+literal unprotected attributes and delegate to the same hook via `super()`.
+An unproved escape of the class or its namespace blocks the link. The same
+proof applies to descriptor hooks discovered through class attributes,
+factories, arguments and re-exports.
 Enum member lookups and known generated construction paths are excluded. For a
 known ABC lineage, each abstract name needs a concrete binding in Python's method
 resolution order. Decorated overrides and class-body assignments can supply that binding.
+The link describes the initializer selected by construction dispatch. An exception
+before initialization can still prevent that initializer from executing.
 The class needs one plain, unconditional, synchronous, non-generator initializer. Each
-decorator on it must be identified through its import from outside the repository and be one of a short list (`dataclass`, `final`, `total_ordering`, ...).
+decorator on the called class or a repository base must be identified through its
+import from outside the repository and be one of a short list (`dataclass`,
+`final`, `total_ordering`, ...).
 A base from outside the repository, other than an enum, is taken not to replace `__init__`
 or the way an instance is made.
 
-The target-keyed incoming index serves navigation and the scoped CPG planner. Call and
+The target-keyed incoming index is the inverse of the forward execution links
+and serves navigation and the scoped CPG planner. Call and
 reverse Return edges carry structural reachability. The separate binding resolver supplies
 argument and return modeling, walk proofs, and review boundary discovery. Taint diff
-dependence follows ordinary caller paths. To query an initializer when several share the
-same name, use its definition location. MCP callee rows show the declaring class and
-keep the spelling of the call in the evidence.
+dependence follows ordinary caller paths. Suppressing an incorrect ordinary target
+can remove a finding that depended on that target. To query an initializer when several share the
+same name, use its definition location. MCP caller and callee rows show the
+target's declaring class at each hop and keep the call spelling in the evidence.
