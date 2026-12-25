@@ -1,0 +1,59 @@
+case	site	go/types	pinned base targets	expected exact
+dot	dot.go:7 Dot	foreign/types.go:6:Dot	foreign/types.go:6:Dot [name_only]	—
+dot_written	dot.go:9 Dot	foreign/types.go:6:Dot	—	—
+short	main.go:43 Mark	main.go:7:Mark	—	main.go:7:Mark
+blank	main.go:46 Mark	main.go:7:Mark	—	main.go:7:Mark
+if	main.go:48 Mark	main.go:7:Mark	—	main.go:7:Mark
+else	main.go:50 Mark	main.go:7:Mark	—	main.go:7:Mark
+negated_else	main.go:55 Mark	main.go:7:Mark	—	main.go:7:Mark
+switch	main.go:59 Mark	main.go:7:Mark	—	main.go:7:Mark
+guard	main.go:65 Mark	main.go:7:Mark	—	main.go:7:Mark
+single	main.go:67 Mark	main.go:7:Mark	—	main.go:7:Mark
+local_var	main.go:69 Mark	main.go:7:Mark	—	main.go:7:Mark
+package_var	main.go:71 Mark	main.go:7:Mark	—	main.go:7:Mark
+package_written	main.go:72 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:Mark
+assignment	main.go:75 Invoke	main.go:14:Invoke	main.go:14:Invoke [exact]	main.go:14:Invoke
+redeclaration	main.go:77 Invoke	main.go:14:Invoke	main.go:14:Invoke [exact]	main.go:14:Invoke
+receive	main.go:80 Mark	main.go:7:Mark	—	—
+map	main.go:82 Mark	main.go:7:Mark	—	—
+written	main.go:84 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:Mark
+pointer	main.go:89 Pointer	main.go:9:Pointer	main.go:9:Pointer [name_only]	main.go:9:Pointer
+pointer_written	main.go:91 Pointer	main.go:9:Pointer	main.go:9:Pointer [exact]	main.go:9:Pointer
+interface	main.go:93 Invoke	main.go:14:Invoke	main.go:14:Invoke [name_only]	main.go:14:Invoke
+interface_written	main.go:95 Invoke	main.go:14:Invoke	main.go:14:Invoke [exact]	main.go:14:Invoke
+imported_interface	main.go:97 Cross	main.go:15:Cross	main.go:15:Cross [name_only]	main.go:15:Cross
+imported_interface_written	main.go:99 Cross	main.go:15:Cross	main.go:15:Cross [exact]	main.go:15:Cross
+alias	main.go:101 Mark	main.go:7:Mark	—	main.go:7:Mark
+alias_written	main.go:103 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:Mark
+promoted	main.go:105 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	main.go:21:Promoted
+promoted_written	main.go:107 Promoted	main.go:21:Promoted	main.go:21:Promoted [exact]	main.go:21:Promoted
+generic	main.go:109 Generic	main.go:27:Generic	main.go:27:Generic [name_only]	—
+generic_written	main.go:111 Generic	main.go:27:Generic	—	—
+unnamed_iface	main.go:113 Invoke	main.go:14:Invoke	main.go:14:Invoke [name_only]	—
+unnamed_iface_written	main.go:115 Invoke	main.go:14:Invoke	—	—
+unnamed_func	main.go:117 f	—	—	—
+unnamed_func_written	main.go:119 fw	—	—	—
+partial	main.go:121 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [name_only]	foreign/types.go:10:Incomplete
+partial_written	main.go:123 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [exact]	foreign/types.go:10:Incomplete
+operand_call	main.go:125 Mark	main.go:7:Mark	—	main.go:7:Mark
+operand_assertion	main.go:127 Mark	main.go:7:Mark	—	main.go:7:Mark
+chain	main.go:128 Flush	main.go:31:Flush	main.go:31:Flush [name_only]	main.go:31:Flush
+chain	main.go:128 Writer	main.go:32:Writer	main.go:32:Writer [name_only]	main.go:32:Writer
+chain_written	main.go:130 Flush	main.go:31:Flush	main.go:31:Flush [exact]	main.go:31:Flush
+chain_written	main.go:130 Writer	main.go:32:Writer	main.go:32:Writer [exact]	main.go:32:Writer
+before_shadow	main.go:137 Mark	main.go:7:Mark	—	main.go:7:Mark
+inner_x	main.go:140 Mark	main.go:36:Mark	main.go:36:Mark [exact]	main.go:36:Mark
+reassignment	main.go:143 Mark	main.go:7:Mark	—	main.go:7:Mark
+address_taken	main.go:145 Mark	main.go:7:Mark	—	main.go:7:Mark
+closure	main.go:147 Mark	main.go:7:Mark	—	main.go:7:Mark
+local_type	main.go:151 Mark	main.go:36:Mark	—	—
+local_type_written	main.go:153 Mark	main.go:36:Mark	—	—
+type_shadow_at_use	main.go:154 Mark	main.go:7:Mark	—	main.go:7:Mark
+package_shadow_at_use	main.go:162 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [name_only]	foreign/types.go:10:Incomplete
+package_shadow_written	main.go:163 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [exact]	foreign/types.go:10:Incomplete
+alias_collision	main.go:168 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	decoy/types.go:5:Promoted
+alias_collision_written	main.go:170 Promoted	main.go:21:Promoted	decoy/types.go:5:Promoted [exact]	decoy/types.go:5:Promoted
+optional_override	main.go:172 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	fast.go:5:Promoted
+optional_override_written	main.go:174 Promoted	main.go:21:Promoted	fast.go:5:Promoted [exact]	fast.go:5:Promoted
+tagged	tagged/use.go:10 Platform	tagged/use.go:7:Platform	tagged/use.go:7:Platform [name_only]	tagged/use.go:7:Platform
+tagged_written	tagged/use.go:12 Platform	tagged/use.go:7:Platform	tagged/use.go:7:Platform [exact]	tagged/use.go:7:Platform

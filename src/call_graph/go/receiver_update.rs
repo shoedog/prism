@@ -6,7 +6,7 @@ use super::receiver_index::{
     GoReceiverFacts, GoReceiverPrereqDrop, GoReceiverPrereqOrigin,
 };
 use crate::call_graph::{CallGraph, CallSite};
-use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
+use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::go::receiver_base::GoReceiverBase;
 use crate::resolution::{ReceiverClassification, ReceiverClassifier, ResolutionConfidence};
@@ -36,6 +36,29 @@ impl CallGraph {
         let (classification, screen_evidence, prereq_drop) =
             screen_go_receiver_prerequisites(ctx, raw_classification, origin, facts);
         evidence.merge(screen_evidence);
+        if matches!(origin, GoReceiverPrereqOrigin::AssertionDeclaration(_)) {
+            let Some(owner) = classification
+                .recovered
+                .as_ref()
+                .and_then(|r| r.owner_identity.as_ref())
+            else {
+                return Some(Default::default());
+            };
+            if facts.declaration_kinds.get(owner).is_some_and(|entry| {
+                matches!(
+                    entry.kind,
+                    GoDeclarationKind::Interface { .. }
+                        | GoDeclarationKind::AliasToInterface { .. }
+                )
+            }) && !self
+                .go_import_facts
+                .asserted
+                .get(ctx.caller_file)
+                .is_some_and(|calls| calls.contains_key(&ctx.span()))
+            {
+                return Some(Default::default());
+            }
+        }
         // A clause of a type that does not declare the method itself, once, says no more than a
         // name without a type.
         if origin == GoReceiverPrereqOrigin::Clause

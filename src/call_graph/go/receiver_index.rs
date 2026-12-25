@@ -47,9 +47,8 @@ pub struct GoTypedFact {
 
 /// S3: extract `(package_dir, var_name) -> declared type` for every
 /// package-scope (top-level, `source_file`-scoped) Go `var` declaration that
-/// carries an explicit type (`var r Runner`; `var a, b T`). Untyped package
-/// vars (`var r = Impl{}`) are out of scope (kept simple, matching the
-/// adjudicated fixture shape). Ambiguous keys drop, same policy as S1.
+/// carries an explicit type or takes the first value of a type assertion.
+/// Ambiguous keys drop, same policy as S1.
 pub fn extract_go_package_vars(
     files: &BTreeMap<String, ParsedFile>,
 ) -> BTreeMap<(String, String), BTreeSet<GoTypedFact>> {
@@ -70,24 +69,30 @@ pub fn extract_go_package_vars(
                 if spec.kind() != "var_spec" {
                     continue;
                 }
-                let Some(ty) = spec.child_by_field_name("type") else {
-                    continue;
-                };
-                let ty_text = parsed.node_text(&ty).trim().to_string();
-                if ty_text.is_empty() {
-                    continue;
-                }
+                let explicit = spec.child_by_field_name("type");
                 let mut ncur = spec.walk();
                 for name_node in spec.children_by_field_name("name", &mut ncur) {
                     let name = parsed.node_text(&name_node).trim().to_string();
                     if name.is_empty() || name == "_" {
                         continue;
                     }
+                    let Some(ty) = explicit.or_else(|| {
+                        parsed
+                            .go_boundary_agreed()
+                            .then(|| parsed.go_var_assertion_type(spec, name_node.start_byte()))
+                            .flatten()
+                    }) else {
+                        continue;
+                    };
+                    let ty_text = parsed.node_text(&ty).trim().to_string();
+                    if ty_text.is_empty() {
+                        continue;
+                    }
                     multi
                         .entry((dir.clone(), name))
                         .or_default()
                         .insert(GoTypedFact {
-                            ty: ty_text.clone(),
+                            ty: ty_text,
                             defining_file: path.clone(),
                         });
                 }
@@ -159,6 +164,8 @@ pub(crate) enum GoReceiverPrereqOrigin {
     CrossFileUncarried,
     /// The caller's file, in a type-switch clause (`receiver_declaration.rs`).
     Clause,
+    /// The type was written at this declaration, which can enclose the caller.
+    AssertionDeclaration(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -291,6 +298,34 @@ pub(crate) fn screen_go_receiver_prerequisites(
     }
 
     let static_type = recovered.static_type.clone();
+    let declaration;
+    let ctx = if let GoReceiverPrereqOrigin::AssertionDeclaration(at) = origin {
+        let Some(fn_node) =
+            super::method_result_receiver::declaration_root(ctx.parsed.tree.root_node(), at)
+        else {
+            return drop_receiver_prerequisite(
+                classification,
+                GoReceiverPrereqDrop::DeclarationUnproven,
+            );
+        };
+        if let Some((qualifier, _)) = static_type.split_once('.') {
+            use crate::ast::go::qualifier_scope::binding_at;
+            if binding_at(ctx.parsed, qualifier, at).is_local() {
+                return drop_receiver_prerequisite(
+                    classification,
+                    GoReceiverPrereqDrop::StrictImportUnresolved,
+                );
+            }
+        }
+        declaration = GoReceiverCtx {
+            fn_node,
+            call_start_byte: at,
+            ..*ctx
+        };
+        &declaration
+    } else {
+        ctx
+    };
     if ctx
         .parsed
         .go_type_parameter_binds_receiver(&ctx.fn_node, &static_type)
@@ -744,13 +779,21 @@ fn classify_nested_selector(
     };
     // Recurse through the SAME simple-ident + S1/S3 machinery for the base —
     // terminates in one level since `base_text` is never dotted.
-    let (base_classification, base_evidence, base_origin) =
+    let (mut base_classification, base_evidence, base_origin) =
         classify_go_receiver_expanded_with_partition(&base_ctx, base_classifier, facts, var_local);
     if base_origin == GoReceiverPrereqOrigin::Clause {
         return (None, evidence, false); // The clause's type is for calls on the name itself.
     }
     evidence.merge(base_evidence);
-    let base_materialized = base_classification.materialized;
+    let assertion_base = matches!(base_origin, GoReceiverPrereqOrigin::AssertionDeclaration(_));
+    if assertion_base {
+        let (screened, proof, _) =
+            screen_go_receiver_prerequisites(&base_ctx, base_classification, base_origin, facts);
+        base_classification = screened;
+        evidence.merge(proof);
+    }
+    // An unread assertion-derived field chain adds no receiver proof.
+    let base_materialized = base_classification.materialized && !assertion_base;
     let Some(base_recovered) = base_classification.recovered else {
         return (None, evidence, base_materialized);
     };
@@ -776,7 +819,7 @@ fn classify_nested_selector(
     for seg in segments {
         let key = (current_owner.clone(), seg.clone());
         let Some(declarations) = facts.field_types.get(&current_owner) else {
-            return (None, evidence, true);
+            return (None, evidence, !assertion_base);
         };
         let same_namespace = facts
             .names
@@ -801,22 +844,25 @@ fn classify_nested_selector(
         );
         evidence.merge(selection.evidence);
         let Some(field) = selection.value else {
-            return (None, evidence, true);
+            return (None, evidence, !assertion_base);
         };
         let selected_target = facts.field_targets.get(&key).cloned();
         let requires_local_struct_proof = field.embedded
             && (field.raw_type.trim_start().starts_with('*') || field.raw_type.contains('.'));
         if requires_local_struct_proof && selected_target.is_none() {
-            return (None, evidence, true);
+            return (None, evidence, !assertion_base);
         }
         if selected_target
             .as_ref()
             .is_some_and(|target| target.owner != field.owner)
         {
-            return (None, evidence, true);
+            return (None, evidence, !assertion_base);
         }
         current_owner = field.owner;
         field_target = selected_target;
+    }
+    if assertion_base && !facts.declaration_kinds.contains_key(&current_owner) {
+        return (None, evidence, false);
     }
     (
         Some(RecoveredReceiver {

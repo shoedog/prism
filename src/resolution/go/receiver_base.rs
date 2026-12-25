@@ -27,7 +27,7 @@ use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::go::receiver_index::{
     declaration_is_admissible, decompose_go_selector_chain, GoReceiverCtx, GoReceiverFacts,
 };
-use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_owner;
+use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_type;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::{
     dir_of, GoFieldTarget, GoOwnerIdentity, GoProvenInterfaceRoute, ReceiverClassification,
@@ -44,18 +44,23 @@ pub(crate) enum GoReceiverBase {
     Proven(ReceiverClassification),
 }
 
-/// The type name of the receiver of the method declaration around `node`, when it is `T` or `*T`.
-fn receiver_type_name<'a>(ctx: &GoReceiverCtx<'a>, node: Node<'_>) -> Option<&'a str> {
+/// The receiver parameter of the method declaration around `node`.
+pub(crate) fn enclosing_receiver(node: Node<'_>) -> Option<Node<'_>> {
     let mut at = node;
     while at.kind() != "method_declaration" {
         at = at.parent()?;
     }
     let list = at.child_by_field_name("receiver")?;
     let mut cursor = list.walk();
-    let mut params = list
+    let receiver = list
         .named_children(&mut cursor)
-        .filter(|child| child.kind() == "parameter_declaration");
-    let mut ty = params.next()?.child_by_field_name("type")?;
+        .find(|child| child.kind() == "parameter_declaration");
+    receiver
+}
+
+/// The type name of a receiver written as `T` or `*T`.
+fn receiver_type_name<'a>(ctx: &GoReceiverCtx<'a>, node: Node<'_>) -> Option<&'a str> {
+    let mut ty = enclosing_receiver(node)?.child_by_field_name("type")?;
     if ty.kind() == "pointer_type" {
         ty = ty.named_child(0)?;
     }
@@ -118,8 +123,27 @@ impl CallGraph {
         let (base, hops) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)
             .filter(|(_, hops)| (1..=2).contains(&hops.len()))
             .ok_or("receiver_base_hops")?;
+        let owner = self
+            .go_header_receiver_owner(ctx, base, facts)
+            .ok_or("receiver_base_type")?;
+        let owner = self.go_walk_written_fields(ctx, facts, owner, &hops, None)?;
+        if ctx
+            .parsed
+            .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
+        {
+            return Err("receiver_base_local_type");
+        }
+        Ok(owner)
+    }
+
+    pub(crate) fn go_header_receiver_owner(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        base: Node<'_>,
+        facts: &GoReceiverFacts<'_>,
+    ) -> Option<GoOwnerIdentity> {
         let profile = self.go_file_profiles.get(ctx.caller_file);
-        let mut owner = receiver_type_name(ctx, base)
+        receiver_type_name(ctx, base)
             .zip(profile)
             .map(|(name, profile)| GoOwnerIdentity {
                 package_dir: dir_of(ctx.caller_file).to_string(),
@@ -132,19 +156,34 @@ impl CallGraph {
                 entry.is_some_and(|e| matches!(e.kind, GoDeclarationKind::Struct { .. }))
                     && declaration_is_admissible(owner, ctx.caller_file, mode, facts).0
             })
-            .ok_or("receiver_base_type")?;
-        for hop in &hops {
+    }
+
+    pub(crate) fn go_walk_written_fields(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        mut owner: GoOwnerIdentity,
+        hops: &[String],
+        project_last: Option<fn(&str) -> Option<&str>>,
+    ) -> Result<GoOwnerIdentity, &'static str> {
+        for (index, hop) in hops.iter().enumerate() {
             if !self.sole_type_declaration(&owner, facts) {
                 return Err("receiver_base_build");
             }
             let declarations = facts.field_types.get(&owner);
-            let field = resolve_go_struct_field_owner(
+            let project = if index + 1 == hops.len() {
+                project_last
+            } else {
+                None
+            };
+            let field = resolve_go_struct_field_type(
                 &owner,
                 ctx.caller_file,
                 self.go_owner_reference_mode(&owner, ctx.caller_file),
                 hop,
                 declarations.ok_or("receiver_base_field")?,
                 facts.names,
+                project,
             );
             owner = match field.value {
                 Some(field) => field.owner,
@@ -154,12 +193,6 @@ impl CallGraph {
                 }
                 None => return Err("receiver_base_field_type"),
             };
-        }
-        if ctx
-            .parsed
-            .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
-        {
-            return Err("receiver_base_local_type");
         }
         Ok(owner)
     }

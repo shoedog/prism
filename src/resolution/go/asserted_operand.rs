@@ -3,7 +3,7 @@
 
 use super::build_profile::{active_profile_partitions, GoBuildProfile};
 use super::concrete_receiver::GoDeclarationKind;
-use super::owner_partition::select_interface_signatures_with_mode;
+use super::owner_partition::{exact_declaration_visibility, select_interface_signatures_with_mode};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::{arity_admits, dir_of, GoOwnerIdentity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,63 @@ use std::collections::{BTreeMap, BTreeSet};
 type Embedders<'a> = BTreeMap<&'a GoOwnerIdentity, BTreeSet<&'a GoOwnerIdentity>>;
 
 impl CallGraph {
+    /// Read the operand interface and any repository-local embeds in their declaration scopes.
+    pub(crate) fn go_local_operand_methods(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller: &str,
+        visiting: &mut BTreeSet<GoOwnerIdentity>,
+    ) -> Option<BTreeSet<String>> {
+        let entry = self.go_declaration_kind_index.get(owner)?;
+        let canonical = match &entry.kind {
+            GoDeclarationKind::Interface { interface_of } => &interface_of.owner,
+            GoDeclarationKind::AliasToInterface { target } => &target.owner,
+            _ => return None,
+        };
+        let mode = self.go_owner_reference_mode(canonical, caller);
+        let declarations = &self.go_interface_declarations;
+        let profiles = &self.go_file_profiles;
+        if let Some(methods) =
+            select_interface_signatures_with_mode(canonical, caller, mode, declarations, profiles)
+                .value
+        {
+            return Some(methods.into_keys().collect());
+        }
+        let choices = declarations.get(canonical)?;
+        let declaration = choices
+            .first()
+            .filter(|d| choices.len() == 1 && d.dispatchable)?;
+        let (_, exact) = exact_declaration_visibility(
+            canonical,
+            caller,
+            mode,
+            &declaration.defining_file,
+            profiles,
+        );
+        if !exact || !visiting.insert(canonical.clone()) {
+            return None;
+        }
+        let mut methods = declaration.methods.clone();
+        for embedded in &declaration.embedded_types {
+            let owner = if embedded.contains('.') {
+                self.go_type_names()
+                    .owner(embedded, &declaration.defining_file)??
+            } else {
+                GoOwnerIdentity {
+                    name: embedded.clone(),
+                    ..canonical.clone()
+                }
+            };
+            methods.extend(self.go_local_operand_methods(
+                &owner,
+                &declaration.defining_file,
+                visiting,
+            )?);
+        }
+        visiting.remove(canonical);
+        Some(methods)
+    }
+
     /// The `targets` of an interface call that its arguments and its receiver admit.
     pub(crate) fn go_admitted_implementers<'a>(
         &'a self,
@@ -25,8 +82,8 @@ impl CallGraph {
         });
         let file = self.go_import_facts.asserted.get(&site.caller.file);
         let operand = file.and_then(|calls| calls.get(&(site.start_byte, site.end_byte)));
-        if let Some(operand) = operand {
-            self.retain_of_operand(operand, asserted, &site.caller.file, &mut targets);
+        if let Some(Some(operand)) = operand {
+            self.retain_of_operand(operand, asserted, site, &mut targets);
         }
         targets
     }
@@ -36,9 +93,10 @@ impl CallGraph {
         &self,
         operand: &GoOwnerIdentity,
         asserted: Option<&GoOwnerIdentity>,
-        caller_file: &str,
+        site: &CallSite,
         targets: &mut Vec<&FunctionId>,
     ) {
+        let caller_file = &site.caller.file;
         let signatures = |owner| {
             select_interface_signatures_with_mode(
                 owner,
@@ -49,7 +107,16 @@ impl CallGraph {
             )
             .value
         };
-        let Some(operand_methods) = signatures(operand) else {
+        let methods = if site
+            .qualifier
+            .as_deref()
+            .is_some_and(crate::call_graph::go::import_sites::is_bare_identifier)
+        {
+            self.go_local_operand_methods(operand, caller_file, &mut BTreeSet::new())
+        } else {
+            signatures(operand).map(|methods| methods.into_keys().collect())
+        };
+        let Some(operand_methods) = methods else {
             return;
         };
         let asserted_methods = asserted.and_then(signatures);
@@ -60,7 +127,7 @@ impl CallGraph {
             };
             let required = || {
                 operand_methods
-                    .keys()
+                    .iter()
                     .chain(asserted_methods.iter().flat_map(|methods| methods.keys()))
             };
             let (mut seen, mut open) = (BTreeSet::from([declaring]), vec![declaring]);
@@ -159,9 +226,25 @@ impl CallGraph {
 
     fn go_embedders(&self) -> Embedders<'_> {
         let mut out = Embedders::new();
-        for (owner, snapshot) in &self.go_promoted_selector_snapshot().owners {
+        let structs = &self.go_promoted_selector_snapshot().owners;
+        for (owner, snapshot) in structs {
             for declaration in &snapshot.declarations {
                 for field in &declaration.embedded_fields {
+                    out.entry(&field.target).or_default().insert(owner);
+                }
+            }
+        }
+        for (owner, entry) in &self.go_declaration_kind_index {
+            if let Some(underlying) = entry
+                .underlying_struct
+                .as_ref()
+                .and_then(|base| structs.get(base))
+            {
+                for field in underlying
+                    .declarations
+                    .iter()
+                    .flat_map(|d| &d.embedded_fields)
+                {
                     out.entry(&field.target).or_default().insert(owner);
                 }
             }
@@ -190,9 +273,13 @@ impl CallGraph {
         if entry.fieldless {
             return false;
         }
-        let snapshot = self.go_promoted_selector_snapshot().owners.get(owner);
+        let shape = entry.underlying_struct.as_ref().unwrap_or(owner);
+        let snapshot = self.go_promoted_selector_snapshot().owners.get(shape);
         match (&entry.kind, snapshot.map(|s| s.declarations.as_slice())) {
-            (GoDeclarationKind::Struct { .. }, Some([declaration])) => {
+            (
+                GoDeclarationKind::Struct { .. } | GoDeclarationKind::DefinedNonInterface { .. },
+                Some([declaration]),
+            ) => {
                 !declaration.unresolved_embedded_fields.is_empty()
                     || declaration
                         .embedded_fields

@@ -75,6 +75,27 @@ pub(crate) fn resolve_go_struct_field_owner(
     declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedStructField> {
+    resolve_go_struct_field_type(
+        owner,
+        caller_file,
+        mode,
+        field_name,
+        declarations,
+        names,
+        None,
+    )
+}
+
+/// Resolve either the written field type or a type inside it, in the field's namespace.
+pub(crate) fn resolve_go_struct_field_type(
+    owner: &GoOwnerIdentity,
+    caller_file: &str,
+    mode: GoOwnerReferenceMode,
+    field_name: &str,
+    declarations: &BTreeSet<crate::resolution::go::owner_partition::GoStructDeclaration>,
+    names: GoTypeNames<'_>,
+    project: Option<fn(&str) -> Option<&str>>,
+) -> GoPartitionSelection<GoResolvedStructField> {
     let all_values: BTreeSet<Option<String>> = declarations
         .iter()
         .map(|declaration| declaration.fields.get(field_name).cloned())
@@ -107,9 +128,10 @@ pub(crate) fn resolve_go_struct_field_owner(
         let Some(field_type) = field_type else {
             continue;
         };
-        let Some(field_owner) =
-            resolve_go_receiver_owner_identity(&field_type, &declaration.defining_file, names)
-        else {
+        let projected = project.map_or(Some(field_type.as_str()), |project| project(&field_type));
+        let Some(field_owner) = projected.and_then(|ty| {
+            resolve_go_receiver_owner_identity(ty, &declaration.defining_file, names)
+        }) else {
             evidence.uncertain = true;
             return GoPartitionSelection {
                 value: None,

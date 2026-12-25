@@ -4,11 +4,12 @@
 use super::import_sites::GoSiteBinding;
 use super::receiver_declaration::typed;
 use super::receiver_index::{
-    classify_go_receiver_expanded_with_partition, screen_go_receiver_prerequisites, GoReceiverCtx,
-    GoReceiverFacts, GoReceiverPrereqOrigin,
+    classify_go_receiver_expanded_with_partition, decompose_go_selector_chain,
+    screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
 };
 use crate::ast::ParsedFile;
-use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
+use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin};
+use crate::resolution::go::receiver_base::enclosing_receiver;
 use crate::resolution::{
     owner_key, peel_type, GoOwnerIdentity, ReceiverClassifier, ReceiverRecovery,
     ReceiverRecoveryConfig,
@@ -16,8 +17,10 @@ use crate::resolution::{
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
-/// By file and span of the call, the type of the asserted operand.
-pub(crate) type GoAssertedOperands = BTreeMap<String, BTreeMap<(usize, usize), GoOwnerIdentity>>;
+/// By file and call span, a known operand. A local entry without an owner imposes no
+/// method requirements, either because the operand is empty or the local can change.
+pub(crate) type GoAssertedOperands =
+    BTreeMap<String, BTreeMap<(usize, usize), Option<GoOwnerIdentity>>>;
 
 /// The operand of the assertion `call` is made on, and the span of the assertion.
 pub(super) fn asserted_operand<'t>(
@@ -25,12 +28,16 @@ pub(super) fn asserted_operand<'t>(
     call: Node<'t>,
 ) -> Option<(Node<'t>, (usize, usize))> {
     let assertion = unparenthesized(parsed.call_function_qualifier(&call)?)?;
+    assertion_operand(assertion)
+}
+
+pub(super) fn assertion_operand(assertion: Node<'_>) -> Option<(Node<'_>, (usize, usize))> {
     (assertion.kind() == "type_assertion_expression").then_some(())?;
     let operand = unparenthesized(assertion.child_by_field_name("operand")?)?;
     Some((operand, (assertion.start_byte(), assertion.end_byte())))
 }
 
-fn unparenthesized(mut node: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn unparenthesized(mut node: Node<'_>) -> Option<Node<'_>> {
     while node.kind() == "parenthesized_expression" {
         node = node.named_child(0)?;
     }
@@ -63,47 +70,82 @@ impl CallGraph {
                 continue;
             };
             for site in sites.iter().filter(|site| may_be_asserted(site)) {
-                let scope = (caller, parsed, fn_node);
-                let owner = operand_type(scope, site, facts, classifier.as_ref(), config.var_local);
+                let Some(operand) = call_operand(parsed, site) else {
+                    continue;
+                };
+                let scope = (caller.file.as_str(), parsed, fn_node, site.line);
+                let owner =
+                    operand_type(scope, operand, facts, classifier.as_ref(), config.var_local);
                 if let Some(owner) = owner {
                     let file = out.entry(caller.file.clone()).or_default();
-                    file.insert((site.start_byte, site.end_byte), owner);
+                    file.insert((site.start_byte, site.end_byte), Some(owner));
                 }
             }
+        }
+        if config.var_local {
+            super::assertion_locals::read_local_operands(
+                files,
+                facts,
+                classifier.as_ref(),
+                &mut out,
+            );
         }
         out
     }
 }
 
-/// The type that the receiver classification gives the operand; for a name declared as
-/// `x := v.(I)` or `x, ok := v.(I)`, which gives a receiver no type, the `I` written there.
-fn operand_type(
-    (caller, parsed, fn_node): (&FunctionId, &ParsedFile, Node<'_>),
-    site: &CallSite,
-    facts: &GoReceiverFacts<'_>,
-    classifier: &dyn ReceiverClassifier,
-    var_local: bool,
-) -> Option<GoOwnerIdentity> {
+fn call_operand<'a>(parsed: &'a ParsedFile, site: &CallSite) -> Option<(Node<'a>, (usize, usize))> {
     let root = parsed.tree.root_node();
     let mut call = root.descendant_for_byte_range(site.start_byte, site.end_byte)?;
     while call.kind() != "call_expression" {
         call = call.parent().filter(|up| up.end_byte() == site.end_byte)?;
     }
-    let (operand, span) = asserted_operand(parsed, call)?;
+    asserted_operand(parsed, call)
+}
+
+/// Read the operand at the assertion, whether the assertion directly receives the
+/// call or initializes the call's receiver.
+pub(super) fn operand_type(
+    (caller_file, parsed, fn_node, line): (&str, &ParsedFile, Node<'_>, usize),
+    (operand, span): (Node<'_>, (usize, usize)),
+    facts: &GoReceiverFacts<'_>,
+    classifier: &dyn ReceiverClassifier,
+    var_local: bool,
+) -> Option<GoOwnerIdentity> {
     let recv_var = parsed.language.go_receiver_var(&fn_node);
     let ctx = GoReceiverCtx {
         parsed,
         fn_node,
         qualifier: parsed.node_text(&operand),
         receiver_expr: operand,
-        call_line: site.line,
+        call_line: line,
         call_start_byte: span.0,
         call_end_byte: span.1,
         recv_var: recv_var.as_ref().map(|name| parsed.node_text(name)),
-        file_imports: facts.names.imports.get(&caller.file),
-        caller_file: &caller.file,
+        file_imports: facts.names.imports.get(caller_file),
+        caller_file,
     };
-    let written = match facts.names.receiver_binding(&caller.file, span)? {
+    let binding = facts.names.receiver_binding(caller_file, span)?;
+    let graph = facts.satisfiers.graph();
+    if let Some((base, _)) = decompose_go_selector_chain(operand, parsed) {
+        if let Some(name) = enclosing_receiver(base).and_then(|r| r.child_by_field_name("name")) {
+            if parsed.node_text(&name) == parsed.node_text(&base) {
+                if !matches!(binding, GoSiteBinding::Local(kind, Some(at))
+                    if kind == "receiver" && *at == name.start_byte())
+                {
+                    return None;
+                }
+                let owner = graph.go_receiver_field_owner(&ctx, facts).ok()?;
+                return carried_operand(&ctx, facts, owner);
+            }
+        }
+    }
+    let written = match binding {
+        GoSiteBinding::Local(kind, Some(at))
+            if operand.kind() == "identifier" && kind == "range" =>
+        {
+            return super::assertion_range::range_value_owner(&ctx, facts, *at, var_local);
+        }
         GoSiteBinding::Local(_, Some(at)) if operand.kind() == "identifier" => {
             parsed.go_asserted_type(*at)
         }
@@ -130,4 +172,20 @@ fn operand_type(
         return None;
     }
     known.recovered?.owner_identity
+}
+
+pub(super) fn carried_operand(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    owner: GoOwnerIdentity,
+) -> Option<GoOwnerIdentity> {
+    let field = typed(
+        owner.name.clone(),
+        Some(owner),
+        ReceiverRecovery::FieldTyped,
+    );
+    screen_go_receiver_prerequisites(ctx, field, GoReceiverPrereqOrigin::CarriedOwner, facts)
+        .0
+        .recovered?
+        .owner_identity
 }

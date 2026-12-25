@@ -78,6 +78,13 @@ fn classify_local(
         .written
         .filter(|(_, how)| var_local || *how != ReceiverRecovery::VarDecl)
         .map(|(ty, how)| (owner_key(&peel_type(&ty)), how));
+    if let Some((ty, how)) = written.as_ref().filter(|_| declared.assertion) {
+        return (
+            typed(ty.clone(), None, *how),
+            Default::default(),
+            GoReceiverPrereqOrigin::AssertionDeclaration(at),
+        );
+    }
     // No type: the rungs for an untyped receiver follow.
     let open = |evidence| {
         let none = ReceiverClassification::default();

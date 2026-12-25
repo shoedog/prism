@@ -3827,14 +3827,14 @@ impl CallGraph {
             crate::resolution::GoFieldTarget,
         >,
     ) {
-        let (updates, asserted) = {
+        self.go_import_facts.asserted = {
             let facts = self.go_receiver_facts(field_targets, files);
-            (
-                self.compute_go_receiver_updates(files, &facts, receiver_config),
-                self.go_asserted_operands(files, &facts, receiver_config),
-            )
+            self.go_asserted_operands(files, &facts, receiver_config)
         };
-        self.go_import_facts.asserted = asserted;
+        let updates = {
+            let facts = self.go_receiver_facts(field_targets, files);
+            self.compute_go_receiver_updates(files, &facts, receiver_config)
+        };
         for (caller, old_site, classification, evidence, prereq_drop) in updates {
             if let Some(reason) = prereq_drop {
                 *self

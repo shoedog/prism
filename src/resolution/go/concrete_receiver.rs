@@ -94,6 +94,7 @@ pub struct GoDeclarationKindEntry {
     pub fieldless: bool,
     #[serde(default)]
     pub(super) embed_fieldless: bool,
+    pub(super) underlying_struct: Option<GoOwnerIdentity>,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -111,6 +112,7 @@ pub(crate) fn declaration_kind_index(
                 .iter()
                 .map(|declaration| declaration.defining_file.clone())
                 .collect();
+            let mut underlying = ConcreteShape::Unknown;
             let (declaring_file, kind) = if declaring_files.len() > 1 {
                 (None, GoDeclarationKind::AmbiguousProfileConflict)
             } else if owner_declarations.len() != 1 {
@@ -138,7 +140,8 @@ pub(crate) fn declaration_kind_index(
                         ResolvedDeclaration::Interface(interface_of) => {
                             GoDeclarationKind::Interface { interface_of }
                         }
-                        ResolvedDeclaration::Concrete(_) => {
+                        ResolvedDeclaration::Concrete(_, shape) => {
+                            underlying = shape;
                             GoDeclarationKind::DefinedNonInterface {
                                 target: canonical_target(owner, declaration),
                             }
@@ -159,7 +162,7 @@ pub(crate) fn declaration_kind_index(
                         ResolvedDeclaration::Interface(target) => {
                             GoDeclarationKind::AliasToInterface { target }
                         }
-                        ResolvedDeclaration::Concrete(target) => {
+                        ResolvedDeclaration::Concrete(target, _) => {
                             GoDeclarationKind::AliasToConcrete { target }
                         }
                     })
@@ -175,10 +178,11 @@ pub(crate) fn declaration_kind_index(
                     package_basenames,
                     file_profiles,
                 );
-            let fieldless = declaring_file.is_some()
-                && owner_declarations
-                    .iter()
-                    .all(|declaration| declaration.form.is_fieldless());
+            let fieldless = matches!(underlying, ConcreteShape::Fieldless)
+                || declaring_file.is_some()
+                    && owner_declarations
+                        .iter()
+                        .all(|declaration| declaration.form.is_fieldless());
             (
                 owner.clone(),
                 GoDeclarationKindEntry {
@@ -187,6 +191,10 @@ pub(crate) fn declaration_kind_index(
                     underlying_func,
                     fieldless,
                     embed_fieldless: GoTypeDeclarationForm::embed_is_fieldless(owner, declarations),
+                    underlying_struct: match underlying {
+                        ConcreteShape::Struct(owner) => Some(owner),
+                        _ => None,
+                    },
                 },
             )
         })
@@ -196,7 +204,14 @@ pub(crate) fn declaration_kind_index(
 #[derive(Debug, Clone)]
 enum ResolvedDeclaration {
     Interface(GoCanonicalTypeTarget),
-    Concrete(GoCanonicalTypeTarget),
+    Concrete(GoCanonicalTypeTarget, ConcreteShape),
+}
+
+#[derive(Debug, Clone)]
+enum ConcreteShape {
+    Unknown,
+    Fieldless,
+    Struct(GoOwnerIdentity),
 }
 
 fn canonical_target(
@@ -225,11 +240,23 @@ fn resolve_target_text(
     let bare = trimmed.trim_start_matches('*').trim();
     let is_pointer = bare.len() != trimmed.len();
     if is_definitely_concrete_type(bare) {
-        return Some(ResolvedDeclaration::Concrete(GoCanonicalTypeTarget {
-            owner: declaring_owner.clone(),
-            defining_file: declaring_file.to_string(),
-            is_pointer,
-        }));
+        let shadow = GoOwnerIdentity {
+            name: bare.to_owned(),
+            ..declaring_owner.clone()
+        };
+        let shape = if !declarations.contains_key(&shadow) && !bare.starts_with("struct") {
+            ConcreteShape::Fieldless
+        } else {
+            ConcreteShape::Unknown
+        };
+        return Some(ResolvedDeclaration::Concrete(
+            GoCanonicalTypeTarget {
+                owner: declaring_owner.clone(),
+                defining_file: declaring_file.to_string(),
+                is_pointer,
+            },
+            shape,
+        ));
     }
     let target_owner = crate::resolution::resolve_go_owner_identity(
         bare,
@@ -255,9 +282,28 @@ fn resolve_target_text(
             target.is_pointer = true;
             Some(ResolvedDeclaration::Interface(target))
         }
-        (true, ResolvedDeclaration::Concrete(mut target)) => {
+        (true, ResolvedDeclaration::Concrete(mut target, _)) => {
             target.is_pointer = true;
-            Some(ResolvedDeclaration::Concrete(target))
+            Some(ResolvedDeclaration::Concrete(
+                target,
+                ConcreteShape::Fieldless,
+            ))
+        }
+        (false, ResolvedDeclaration::Concrete(target, shape)) if bare.contains('.') => {
+            let exact = crate::resolution::resolve_go_owner_identity_with_mode(
+                bare,
+                declaring_file,
+                imports,
+                package_basenames,
+                file_profiles,
+                crate::resolution::GoOwnerResolutionMode::ReceiverExact,
+            );
+            let shape = if exact.as_ref() == Some(&target_owner) {
+                shape
+            } else {
+                ConcreteShape::Unknown
+            };
+            Some(ResolvedDeclaration::Concrete(target, shape))
         }
         (false, resolved) => Some(resolved),
     }
@@ -283,7 +329,10 @@ fn resolve_declared_owner(
     let declaration = candidates.iter().next()?;
     let own_target = canonical_target(owner, declaration);
     match &declaration.form {
-        GoTypeDeclarationForm::Struct => Some(ResolvedDeclaration::Concrete(own_target)),
+        GoTypeDeclarationForm::Struct => Some(ResolvedDeclaration::Concrete(
+            own_target,
+            ConcreteShape::Struct(owner.clone()),
+        )),
         GoTypeDeclarationForm::Interface => Some(ResolvedDeclaration::Interface(own_target)),
         GoTypeDeclarationForm::Defined { target } => resolve_target_text(
             target,
@@ -299,7 +348,9 @@ fn resolve_declared_owner(
             ResolvedDeclaration::Interface(interface_of) => {
                 ResolvedDeclaration::Interface(interface_of)
             }
-            ResolvedDeclaration::Concrete(_) => ResolvedDeclaration::Concrete(own_target),
+            ResolvedDeclaration::Concrete(_, shape) => {
+                ResolvedDeclaration::Concrete(own_target, shape)
+            }
         }),
         GoTypeDeclarationForm::Alias { target } => resolve_target_text(
             target,
