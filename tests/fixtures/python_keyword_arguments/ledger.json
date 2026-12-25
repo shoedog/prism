@@ -1,0 +1,3 @@
+[
+["exact receiver beside a name-only receiver", "class C:\n    @staticmethod\n    def g(p, q):\n        return p, q\n\ndef run(x, other):\n    c = C()\n    sure = c.g(\n        x,\n        q=x,\n    )\n    maybe = other.g(\n        p=x,\n        q=x,\n    )\n    return sure, maybe\n\nprint(run(9, C()))\n", "((9, 9), (9, 9))"]
+]

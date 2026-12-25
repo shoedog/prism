@@ -367,7 +367,10 @@ pub(super) fn compute_param_def_nodes(
     ))
 }
 
-pub(super) fn locate_function<'a>(parsed: &'a ParsedFile, callee: &FunctionId) -> Option<Node<'a>> {
+pub(in crate::cpg) fn locate_function<'a>(
+    parsed: &'a ParsedFile,
+    callee: &FunctionId,
+) -> Option<Node<'a>> {
     if crate::anon_owner::is_anonymous_owner_name(&callee.name) {
         // The facts are computed for every anonymous callable; `admit_anonymous_slots`
         // withholds the fixed slots from every route but `argument_follow`.

@@ -25,7 +25,7 @@ mod init_profile;
 pub mod js_ts;
 mod js_ts_facts;
 mod level4;
-mod python_import_proofs;
+pub(crate) mod python_import_proofs;
 pub mod rust;
 pub(crate) use python_import_proofs::{
     python_imported_class_proof_keys, python_imported_class_route,

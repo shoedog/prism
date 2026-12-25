@@ -187,11 +187,59 @@ respects `/`, defaults and the end of the fixed prefix, and checks the caller Us
 source span. A projected operand supplies its bare base only from the base's own bytes.
 An existing DataFlow edge owns its node pair, and a pair claimed by different constructor sites
 gets no constructor edge. Visible argument binding errors and keyword checks involving private
-names withhold edges. Starred and keyword operands and
-values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
+names withhold edges. Starred operands and values packed into a variadic tuple have no edge. Plain operands after the first `*` have no
 certified position. Python retains its line-keyed occurrence index, so a later use of the same
 path on a line can lack a node. Computed arguments and formals without a parameter Def can also
 lack an edge. See [constructor execution links](call-resolution.md#python-constructor-execution-links-1087-s7).
+
+Python keyword arguments (#1223) can feed a fixed formal from a bare variable value.
+The binder shares the constructor signature reader and the positional receiver proof.
+A call needs one Exact target and one source site. The site check counts same-name
+calls on the value's line and enclosing same-name calls that start on other lines.
+Import aliases, private names and unproved receivers can leave the keyword without
+a binding. A decorated target is eligible only for a method with a single unshadowed
+`@staticmethod` or `@classmethod`. For example, `@lru_cache` leaves `g(p=x)` without a
+keyword edge even when `g(x)` has a positional edge. An argument that already fills the formal, a
+duplicate name or an argument expansion blocks the keyword edge. The keyword label
+has no value read.
+
+A competing binding in the defining scope withholds keyword edges, including another
+branch's definition and writes through a declared global or nonlocal name. The check
+uses Python's normalized identifier spellings. The import walk follows supported
+module-scope imports. In a relay it checks competing assignments, definitions and
+named imports. Repeated imports and named re-exports that reach the same declaration
+can keep the edge. An unaliased dotted import binds its root package. Wildcard imports
+supply no rebinding evidence.
+
+An attribute write in the caller or class file withholds the edge for a proved
+owning class reference, a directly bound method receiver, or a receiver with a
+proved construction. Constructor keywords check the class name and enter the
+initializer frame under its existing return rule.
+
+Contract: a name, class or attribute that a program binds to something else at run time is out
+of scope, as for Exact call targets. The checks above refuse common forms. They do not prove that
+no such binding exists.
+
+Known limits (#1230). A caller's reassignment of an imported name, a write through
+`model.g`, or `C = D` before `C.g(p=x)` can leave a wrong edge. So can a relay's
+`for` or `with` binding, or a relay overwrite reached through a function-local
+import or `from pkg import relay`. Stores through a nested function, a method with
+an unsupported decorator, an alias of the instance, a parameter that receives it
+(`def patch(o): o.g = other`) or `self.__class__` can escape the receiver
+check. A competing import in a relay's `if TYPE_CHECKING:` block can suppress a
+valid edge. A proved instance store `c.g = other` can also suppress the edge for
+`C.g(p=x)`. Exact describes static resolution. Subclass overrides, reflective
+writes, custom attribute lookup and runtime replacement by decorators or descriptors
+are outside that proof.
+
+Known limit (#1232). A second read of a variable on a line has no node. `g(x, p=x)` feeds only
+the first parameter, as `g(x, x)` does.
+
+The keyword edges arrive after the assignment return pass. If `g` returns a constant,
+`y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.
+The positional spelling `y = g(x)` can suppress that shortcut using return-flow evidence.
+A keyword binding can support a walk into an async or generator body even when the call
+only creates the deferred object.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 
@@ -296,7 +344,7 @@ through parentheses and runtime-transparent TypeScript wrappers. A hole, a sprea
 array, or a non-literal spread operand makes later positions unknown. A spread operand and its
 elements supply no fixed-slot bindings. Object-literal field flow retains its spread-argument exclusion.
 
-Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. Keyword arguments bind to no formal (unchanged; keyword binding is not modelled). Other languages keep the index-based slot.
+Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. The separate Python keyword binder described above handles eligible named arguments. Other languages keep the index-based slot.
 A read inside a call's callee expression is skipped as a callee label (`ParsedFile::is_semantic_value_use`). For the return-flow CERTIFICATE only (`ParsedFile::is_certificate_value_use`, read by the caller-side read set of Step 5b/5c; graph inputs such as return inputs, the walk proofs and review occurrences keep the label rule, so no edge or input is added), a read counts when the callee expression is a function literal (Go `func`, JS/TS function or arrow expression, a Python lambda, a closure) or an index expression (Python `t[k]()`, JS `t[k]()`, Go `table[i]()` when it does not read as a generic instantiation), possibly in parentheses or under a unary operator, `await`, or a TS `as`/`satisfies`/`!` wrapper: a call-site certificate then no longer holds over reads that were never checked and turns void (C3, #1069). A Go index callee that reads as a generic instantiation (`f[x](..)`) keeps the label rule. Known limits, on #1069: a literal under a sequence expression, ternary, logical operand or a type-assertion `<T>f`, a curried callee `f(r)(y)`, Lua `t[k]()`, Rust receiver chains and every other callee shape keep the label rule.
 
 JS/TS/TSX identifier rest formals (lane 9, slice B) receive ordinary Uses and dense spread-element

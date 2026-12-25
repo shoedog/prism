@@ -315,8 +315,9 @@ for `max_candidates`, sums otherwise) and summed into `DfgLabelStats::dfg_elemen
 the `stats.rs` module doc and `docs/superpowers/plans/2026-11-20-lanes/lane10-keyed-subscripts/DESIGN.md`
 section 5. Losses: stores whose completion needs `try`, `with` or `match`, loop re-entry, aliases of the
 container (`e = d; e[k]`) and `global`/`nonlocal` roots publish nothing; a same-slot overwrite or an
-alias mutation leaves a stale weak edge; keyword arguments are not bound to formals by Step 5b, so a keyword
-argument reaches no callee sink (matrix row `Q01.keyword.py`).
+alias mutation leaves a stale weak edge. The Python keyword binder (#1223) can carry a whole-container
+keyword value into an eligible callee formal. Matrix row `Q01.keyword.py` exercises the store-to-read
+edge followed by the `value=d` binding.
 
 ## 4. Open Questions & Uncertainties
 

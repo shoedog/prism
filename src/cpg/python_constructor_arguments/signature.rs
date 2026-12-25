@@ -1,23 +1,27 @@
-//! Python call and signature shape for constructor-only fixed-slot binding.
+//! Python call and signature shape shared by fixed-slot argument binding.
 
 use crate::ast::{ParsedFile, PythonArgument};
 use crate::call_graph::CallSite;
 use crate::cpg::go_returns::source_call;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 use unicode_normalization::UnicodeNormalization;
 
-pub(super) struct Actuals<'tree> {
-    pub(super) prefix: Vec<Node<'tree>>,
+pub(in crate::cpg) struct Actuals<'tree> {
+    pub(in crate::cpg) prefix: Vec<Node<'tree>>,
     positional_count: usize,
     star: bool,
     double_star: bool,
-    keywords: BTreeSet<String>,
+    keywords: BTreeMap<String, (usize, Node<'tree>)>,
+    positional_after_keyword: bool,
 }
 
 impl<'tree> Actuals<'tree> {
-    pub(super) fn read(parsed: &'tree ParsedFile, site: &CallSite) -> Option<Self> {
-        let call = source_call(parsed, site)?;
+    pub(in crate::cpg) fn read(parsed: &'tree ParsedFile, site: &CallSite) -> Option<Self> {
+        Self::at_call(parsed, source_call(parsed, site)?)
+    }
+
+    pub(in crate::cpg) fn at_call(parsed: &'tree ParsedFile, call: Node<'tree>) -> Option<Self> {
         let args = call.child_by_field_name("arguments")?;
         if args.kind() != "argument_list" {
             return None;
@@ -27,16 +31,19 @@ impl<'tree> Actuals<'tree> {
             positional_count: 0,
             star: false,
             double_star: false,
-            keywords: BTreeSet::new(),
+            keywords: BTreeMap::new(),
+            positional_after_keyword: false,
         };
         let mut cursor = args.walk();
-        for node in args
+        for (position, node) in args
             .named_children(&mut cursor)
             .filter(|node| !node.is_extra())
+            .enumerate()
         {
             match parsed.python_argument_class(&node.byte_range()) {
                 PythonArgument::Expression => {
                     actuals.positional_count += 1;
+                    actuals.positional_after_keyword |= !actuals.keywords.is_empty();
                     if !actuals.star {
                         actuals.prefix.push(node);
                     }
@@ -47,24 +54,25 @@ impl<'tree> Actuals<'tree> {
                 }
                 PythonArgument::NoSlot => {
                     let name = identifier(parsed, node.child_by_field_name("name")?)?;
-                    if !actuals.keywords.insert(name) {
+                    let value = node.child_by_field_name("value")?;
+                    if actuals.keywords.insert(name, (position, value)).is_some() {
                         return None;
                     }
                 }
             }
         }
-        (!actuals.prefix.is_empty()).then_some(actuals)
+        Some(actuals)
     }
 }
 
-pub(super) struct Formal<'tree> {
-    pub(super) name: Node<'tree>,
+pub(in crate::cpg) struct Formal<'tree> {
+    pub(in crate::cpg) name: Node<'tree>,
     keyword: String,
     required: bool,
 }
 
-pub(super) struct Signature<'tree> {
-    pub(super) fixed: Vec<Formal<'tree>>,
+pub(in crate::cpg) struct Signature<'tree> {
+    pub(in crate::cpg) fixed: Vec<Formal<'tree>>,
     positional_only: usize,
     keyword_only: Vec<Formal<'tree>>,
     rest: bool,
@@ -72,7 +80,7 @@ pub(super) struct Signature<'tree> {
 }
 
 impl<'tree> Signature<'tree> {
-    pub(super) fn read(parsed: &ParsedFile, function: Node<'tree>) -> Option<Self> {
+    pub(in crate::cpg) fn read(parsed: &ParsedFile, function: Node<'tree>) -> Option<Self> {
         let params = function.child_by_field_name("parameters")?;
         if params.has_error() {
             return None;
@@ -135,21 +143,23 @@ impl<'tree> Signature<'tree> {
                 }
             }
         }
-        // The allocated instance itself must have an ordinary first positional slot.
-        (!signature.fixed.is_empty()).then_some(signature)
+        Some(signature)
     }
 
     /// An expansion may still fail at runtime. Reject syntactically certain binding
     /// errors while keeping the fixed prefix whose ordinals do not depend on it.
-    pub(super) fn accepts(&self, actuals: &Actuals<'_>) -> bool {
-        let positional = 1 + actuals.positional_count;
+    pub(in crate::cpg) fn accepts(&self, actuals: &Actuals<'_>, receiver: usize) -> bool {
+        let positional = receiver + actuals.positional_count;
+        if receiver > self.fixed.len() {
+            return false;
+        }
         if positional > self.fixed.len() && !self.rest {
             return false;
         }
         let (only, either) = self.fixed.split_at(self.positional_only);
         let private = |name: &str| name.starts_with("__") && !name.ends_with("__");
         if !actuals.keywords.is_empty()
-            && (actuals.keywords.iter().any(|name| private(name))
+            && (actuals.keywords.keys().any(|name| private(name))
                 || either
                     .iter()
                     .chain(&self.keyword_only)
@@ -160,7 +170,7 @@ impl<'tree> Signature<'tree> {
         let assigned = positional.saturating_sub(only.len()).min(either.len());
         let (assigned_by_position, remaining) = either.split_at(assigned);
         let available_keywords = remaining.iter().chain(&self.keyword_only);
-        let has_unknown_keyword = actuals.keywords.iter().any(|name| {
+        let has_unknown_keyword = actuals.keywords.keys().any(|name| {
             !self.kw_rest
                 && !available_keywords
                     .clone()
@@ -168,15 +178,44 @@ impl<'tree> Signature<'tree> {
         });
         let has_duplicate = assigned_by_position
             .iter()
-            .any(|formal| actuals.keywords.contains(&formal.keyword));
+            .any(|formal| actuals.keywords.contains_key(&formal.keyword));
         let missing_positional =
             !actuals.star && only.iter().skip(positional).any(|formal| formal.required);
         let required_keyword_missing = |formal: &Formal<'_>| {
-            formal.required && !actuals.double_star && !actuals.keywords.contains(&formal.keyword)
+            formal.required
+                && !actuals.double_star
+                && !actuals.keywords.contains_key(&formal.keyword)
         };
         let missing_keyword = self.keyword_only.iter().any(required_keyword_missing)
             || (!actuals.star && remaining.iter().any(required_keyword_missing));
         !(has_unknown_keyword || has_duplicate || missing_positional || missing_keyword)
+    }
+
+    /// A fixed named formal whose entire operand is a bare identifier.
+    pub(in crate::cpg) fn named_bindings<'a, 'caller>(
+        &'a self,
+        actuals: &'a Actuals<'caller>,
+        receiver: usize,
+    ) -> impl Iterator<Item = (usize, Node<'caller>, Node<'tree>)> + 'a {
+        let admitted = !actuals.star
+            && !actuals.double_star
+            && !actuals.positional_after_keyword
+            && !actuals.keywords.is_empty()
+            && self.accepts(actuals, receiver);
+        self.fixed
+            .iter()
+            .skip(
+                self.positional_only
+                    .max(actuals.positional_count + receiver),
+            )
+            .chain(&self.keyword_only)
+            .filter_map(move |formal| {
+                if !admitted {
+                    return None;
+                }
+                let &(position, value) = actuals.keywords.get(&formal.keyword)?;
+                (value.kind() == "identifier").then_some((position, value, formal.name))
+            })
     }
 }
 

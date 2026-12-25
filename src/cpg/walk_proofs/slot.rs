@@ -5,7 +5,7 @@
 //! array spread, JS/TS rest membership (a dense literal, or a spread operand the producer proves
 //! non-empty, `rest_yield::at_spread`), and an object literal into a destructured formal
 //! (`destructure.rs`). Everything else the syntax view cannot map refuses `unproven_slot`:
-//! keyword arguments, Python `*args`/`**kwargs` and expansion at or before the slot, Go variadic
+//! unproved keyword arguments, Python `*args`/`**kwargs` and expansion at or before the slot, Go variadic
 //! slots and method expressions, the call/apply/bind adapters (a callee itself named so is an
 //! ordinary method), a JS default fed `undefined`, a non-built-in
 //! decorator, a wrong ordinal after the receiver offset, a later spread that provably throws.
@@ -125,6 +125,20 @@ fn decide(
     let function = owner(at(target, to))
         .filter(|function| owned_by(target, Some(*function), &cert.target))
         .ok_or(unknown("target_unbound"))?;
+    if caller.language == Language::Python && args[idx].kind() == "keyword_argument" {
+        return if crate::cpg::python_keyword_arguments::proves_slot(
+            caller,
+            call,
+            target,
+            function,
+            cert.actual,
+            to,
+        ) {
+            Ok("python_keyword")
+        } else {
+            refuse("keyword")
+        };
+    }
     let formals = formals(function).ok_or(unknown("no_formal_list"))?;
     let mut matching = formals
         .iter()
@@ -159,8 +173,7 @@ fn refuse(family: &'static str) -> Decision {
     Err(Reject::Refused(family))
 }
 
-/// Python: keywords, `*args`/`**kwargs` and expansion refuse; the receiver offset and
-/// descriptor come from `python_binding`.
+/// Python positional proof. The receiver offset and descriptor come from `python_binding`.
 fn python(slot: &Slot<'_>) -> Decision {
     let formal = slot.formal();
     if formal.keyword_only
@@ -170,7 +183,13 @@ fn python(slot: &Slot<'_>) -> Decision {
     {
         return refuse("keyword");
     }
-    let (family, offset) = match python_binding::binding(slot)? {
+    let (family, offset) = match python_binding::binding(
+        slot.caller,
+        slot.call,
+        slot.target,
+        slot.function,
+        &slot.formals,
+    )? {
         Binding::Plain(family) => (family, 0),
         Binding::Offset(family) => (family, 1),
     };

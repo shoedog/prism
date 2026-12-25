@@ -394,7 +394,7 @@ impl CodePropertyGraph {
 
     /// Nominate sites from the executing caller by the legacy line or byte
     /// rule. A same-line collision remains ambiguous before containment.
-    fn call_site_is_candidate(
+    pub(super) fn call_site_is_candidate(
         site: &CallSite,
         caller_file: &str,
         caller_name: &str,

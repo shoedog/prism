@@ -272,7 +272,7 @@ today's values on a0f2c427):
 | c12 | `exec(\n u,\n t\n)` with `u = t` (`c2`) | review reports lines 6 and 7 | catalog: as review, both lines |
 | d01 | Go `r.Run(t)`, interface with two implementations, both Exact (`d1`) | review exact; Reached d1 | control: Reached d1 under DESIGN 5.2 (iii) |
 | d02, d03 | Go embedding promotion; Python instance of typed `Base` | both Reached d1 | walk: both stay Reached d1. d03 certifies the instance offset to `Base.run` only |
-| p01 | Python `g(b=t, a='fixed')` keyword arguments (`b2`) | no edge; NotReached | control; truth flows; reason `no_graph_edge` |
+| p01 | Python `f(b=t, a='fixed')` keyword arguments (`b2`) | no edge; NotReached | control; truth flows; Reached d1 after #1223 binds `t` to `b` |
 
 - [ ] Write fixtures, rows, README (schema, vocabularies) and test. Control rows GREEN on main; every other
       row RED once with its group enabled by hand (ledger). Commit; CI green; one reviewer (test-only).

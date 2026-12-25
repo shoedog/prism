@@ -16,7 +16,7 @@ mod tests;
 /// The indexed-file universe is immutable and belongs to this memo, so it need
 /// not be repeated in each key. Only relative matching reads the caller's
 /// directory; absolute matching never reads the caller at all.
-struct ModuleFileMemo<'a> {
+pub(crate) struct ModuleFileMemo<'a> {
     indexed_files: &'a BTreeSet<String>,
     results: BTreeMap<(String, Option<String>), Option<&'a String>>,
     #[cfg(test)]
@@ -24,7 +24,7 @@ struct ModuleFileMemo<'a> {
 }
 
 impl<'a> ModuleFileMemo<'a> {
-    fn new(indexed_files: &'a BTreeSet<String>) -> Self {
+    pub(crate) fn new(indexed_files: &'a BTreeSet<String>) -> Self {
         Self {
             indexed_files,
             results: BTreeMap::new(),
@@ -33,7 +33,7 @@ impl<'a> ModuleFileMemo<'a> {
         }
     }
 
-    fn resolve(&mut self, module_path: &str, caller_file: &str) -> Option<&'a String> {
+    pub(crate) fn resolve(&mut self, module_path: &str, caller_file: &str) -> Option<&'a String> {
         // Match file_matches_module's classification after whitespace trimming,
         // including slash-style relative paths in malformed/synthetic bindings.
         let trimmed = module_path.trim();

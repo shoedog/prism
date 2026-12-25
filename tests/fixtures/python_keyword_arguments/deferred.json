@@ -1,0 +1,6 @@
+[
+["async_unawaited", "async def g(p):\n    print(p)\n    return p\ndef run():\n    x = 9\n    c = g(p=x)\n    c.close()\n    return 1\nprint(run())\n", "1"],
+["generator_uniterated", "def g(p):\n    print(p)\n    yield p\ndef run():\n    x = 9\n    it = g(p=x)\n    return 1\nprint(run())\n", "1"],
+["awaited", "import asyncio\nasync def g(p):\n    print(p)\n    return p\nasync def run():\n    x = 9\n    return await g(p=x)\nprint(asyncio.run(run()))\n", "9\n9"],
+["iterated", "def g(q=0, *, p=0):\n    print(p)\n    yield p\ndef run():\n    x = 9\n    for value in g(p=x):\n        return value\nprint(run())\n", "9\n9"]
+]

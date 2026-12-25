@@ -43,14 +43,19 @@
         6,
         "t",
         "p"
+      ],
+      [
+        6,
+        "safe",
+        "k"
       ]
     ],
     "result": false
   },
   {
-    "id": "ordinary keyword unbound",
+    "id": "ordinary keyword binds fixed formal",
     "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C(p=t)\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
-    "bindings": [],
+    "bindings": [[6, "t", "p"]],
     "result": false
   },
   {

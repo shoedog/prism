@@ -195,7 +195,7 @@ fn initializer_sanitizer_does_not_cleanse_the_callers_object() {
 }
 
 #[test]
-fn resolved_constructor_keeps_a_boundary_for_its_unbound_keyword() {
+fn resolved_constructor_reports_a_boundary_only_for_the_unbound_argument() {
     let repo = tempfile::tempdir().unwrap();
     fs::write(repo.path().join("model.py"),
         "def redirect(value):\n    return value\nclass C:\n    def __init__(receiver, p):\n        redirect(p)\n").unwrap();
@@ -205,7 +205,8 @@ fn resolved_constructor_keeps_a_boundary_for_its_unbound_keyword() {
         r#"{"files":[{"file_path":"app.py","modify_type":"Modified","diff_lines":[3]}]}"#,
     )
     .unwrap();
-    for (arg, binds) in [("t", true), ("p=t", false)] {
+    // A keyword expansion still leaves the explicit keyword without a binding.
+    for (arg, binds) in [("t", true), ("p=t", true), ("p=t, **{}", false)] {
         fs::write(repo.path().join("app.py"), format!("from model import C as Alias\ndef run():\n    t = 'token'\n    return Alias({arg})\n")).unwrap();
         let output = crate::prism_std()
             .args(["--no-cache", "--repo"])
@@ -238,14 +239,14 @@ fn resolved_constructor_keeps_a_boundary_for_its_unbound_keyword() {
             .collect::<Vec<_>>();
         assert!(
             !warnings.iter().any(|note| note.contains("did not resolve")),
-            "{warnings:?}"
+            "{arg}: {warnings:?}"
         );
         assert_eq!(
             warnings
                 .iter()
                 .any(|note| note.contains("tainted argument has no modeled binding")),
             !binds,
-            "{warnings:?}"
+            "{arg}: {warnings:?}"
         );
         assert_eq!(
             result["findings"]
@@ -255,7 +256,8 @@ fn resolved_constructor_keeps_a_boundary_for_its_unbound_keyword() {
                 .any(|finding| finding["file"] == "model.py"
                     && finding["line"] == 5
                     && finding["category"] == "taint_sink"),
-            binds
+            binds,
+            "{arg}: {result}"
         );
     }
 }

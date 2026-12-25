@@ -4,13 +4,13 @@ use super::{Binding, CallSite, CpgEdge, CpgNode, DiGraph, NodeIndex};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 #[derive(Default)]
-pub(super) struct PairClaims {
+pub(in crate::cpg) struct PairClaims {
     bindings: BTreeMap<(usize, usize), Binding>,
     ambiguous: BTreeSet<(usize, usize)>,
 }
 
 impl PairClaims {
-    pub(super) fn claim(
+    pub(in crate::cpg) fn claim(
         &mut self,
         graph: &DiGraph<CpgNode, CpgEdge>,
         from: NodeIndex,
@@ -43,7 +43,7 @@ impl PairClaims {
         }
     }
 
-    pub(super) fn finish(self) -> BTreeMap<(usize, usize), Binding> {
+    pub(in crate::cpg) fn finish(self) -> BTreeMap<(usize, usize), Binding> {
         self.bindings
     }
 }
