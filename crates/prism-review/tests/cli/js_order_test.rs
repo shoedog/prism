@@ -137,7 +137,7 @@ fn js_order_rebinding_keeps_alias_mutation_outside_the_graph() {
 }
 
 #[test]
-fn js_order_nested_calls_need_a_variable_to_carry_the_result() {
+fn js_order_nested_calls_follow_the_result_that_feeds_the_second_call() {
     let dir = tempfile::tempdir().unwrap();
     let step = r#"const cp = require("child_process");
 function run(req) {
@@ -151,7 +151,7 @@ function run(req) {
   }
 "#;
     for (calls, expected) in [
-        ("return step(step(\"original\", 0), 1);", "NotReached"),
+        ("return step(step(\"original\", 0), 1);", "Reached"),
         (
             "step(\"original\", 0);\n  return step(\"other\", 1);",
             "NotReached",

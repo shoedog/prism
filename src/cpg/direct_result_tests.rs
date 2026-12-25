@@ -26,22 +26,46 @@ fn direct_result_keeps_the_two_crossing_limit() {
 }
 
 fn assert_flow(file: &str, language: Language, source: &str, expected: bool) {
-    let files = BTreeMap::from([(
-        file.to_string(),
-        ParsedFile::parse(file, source, language).unwrap(),
-    )]);
+    assert_flow_between(
+        file,
+        &[(file, language, source)],
+        file,
+        file,
+        "(b)",
+        expected,
+    );
+}
+
+fn assert_flow_between(
+    case: &str,
+    sources: &[(&str, Language, &str)],
+    producer: &str,
+    consumer: &str,
+    sink: &str,
+    expected: bool,
+) -> CodePropertyGraph {
+    let files = sources
+        .iter()
+        .map(|&(file, language, source)| {
+            let parsed = ParsedFile::parse(file, source, language).unwrap();
+            assert_eq!(parsed.parse_error_count, 0, "{case}: {file}");
+            (file.to_string(), parsed)
+        })
+        .collect();
     let graph = CodePropertyGraph::build(&files);
     let view = AstOrderView::new(&graph, &files);
-    let line = |marker| {
+    let line = |file, marker| {
+        let source = sources.iter().find(|entry| entry.0 == file).unwrap().2;
         1 + source
             .lines()
             .position(|line| line.contains(marker))
             .unwrap()
     };
-    let roots = graph.nodes_at(file, line("tracked"));
-    let sinks = graph.nodes_at(file, line("(b)"));
+    let roots = graph.nodes_at(producer, line(producer, "tracked"));
+    let sinks = graph.nodes_at(consumer, line(consumer, sink));
+    assert!(!roots.is_empty() && !sinks.is_empty(), "{case}");
     let off = graph.taint_trace_nodes_with_mode(&roots, Some(&view), ReturnFlowMode::Off);
-    assert!(!sinks.iter().any(|&sink| off.in_frontier(sink)), "{file}");
+    assert!(!sinks.iter().any(|&sink| off.in_frontier(sink)), "{case}");
     let on = graph.taint_trace_nodes_with_mode(&roots, Some(&view), ReturnFlowMode::On);
     let witness = sinks.iter().find_map(|&sink| {
         roots.iter().find_map(|&root| {
@@ -49,7 +73,7 @@ fn assert_flow(file: &str, language: Language, source: &str, expected: bool) {
             (!path.is_empty()).then_some(path)
         })
     });
-    assert_eq!(witness.is_some(), expected, "{file}");
+    assert_eq!(witness.is_some(), expected, "{case}");
     if let Some(path) = witness {
         let crossings: Vec<_> = path
             .iter()
@@ -59,9 +83,49 @@ fn assert_flow(file: &str, language: Language, source: &str, expected: bool) {
         assert_eq!(
             crossings,
             [Relation::CallDescent, Relation::ReturnFlow],
-            "{file}"
+            "{case}"
         );
     }
+    graph
+}
+
+#[test]
+fn direct_result_crossing_evidence_names_the_inner_and_outer_calls() {
+    let file = "main.py";
+    let source = "def read():\n    token = 'tracked'\n    return token\n\ndef show(a, b):\n    print(b)\n\ndef run():\n    show('clean', read())\n\nrun()\n";
+    let files = BTreeMap::from([(
+        file.into(),
+        ParsedFile::parse(file, source, Language::Python).unwrap(),
+    )]);
+    let graph = CodePropertyGraph::build(&files);
+    let view = AstOrderView::new(&graph, &files);
+    let roots = graph.nodes_at(file, 2);
+    let trace = graph.taint_trace_nodes_with_mode(&roots, Some(&view), ReturnFlowMode::On);
+    let witness = graph
+        .nodes_at(file, 6)
+        .into_iter()
+        .flat_map(|sink| roots.iter().map(move |&root| (root, sink)))
+        .map(|(root, sink)| trace.witness_hops(root, sink))
+        .find(|hops| !hops.is_empty())
+        .expect("read's value reaches show");
+    let sites: Vec<_> = witness
+        .into_iter()
+        .filter(|hop| matches!(hop.2, Relation::CallDescent | Relation::ReturnFlow))
+        .map(|(from, to, relation)| {
+            let site = graph
+                .ledger_site(from, to, relation, None)
+                .unwrap()
+                .location;
+            (relation, &source[site.start_byte..site.end_byte], site.slot)
+        })
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (Relation::CallDescent, "show('clean', read())", Some(1)),
+            (Relation::ReturnFlow, "read()", Some(0)),
+        ],
+    );
 }
 
 #[test]
@@ -137,4 +201,256 @@ fn direct_results_refuse_a_producer_spread_and_an_ambiguous_formal() {
         "function f() {\n    const v = 'tracked';\n    return v;\n}\nfunction g(b, b) {\n    console.log(b);\n}\nfunction run() {\n    g(f(), 'clean');\n}\n",
         false,
     );
+}
+
+#[test]
+fn direct_results_distinguish_fixed_defaults_from_rest_and_spread() {
+    let read = "function read() {\n    const token = 'tracked';\n    return token;\n}\n";
+    for (case, formal, call, expected) in [
+        ("fixed default", "b = 'default'", "show(read())", true),
+        ("rest formal", "...b", "show(read())", false),
+        ("outer spread", "b", "show(read(), ...[])", false),
+    ] {
+        let source = format!(
+            "{read}function show({formal}) {{\n    console.log(b);\n}}\n\
+             function run() {{\n    {call};\n}}\nrun();\n"
+        );
+        assert_flow_between(
+            case,
+            &[("main.js", Language::JavaScript, &source)],
+            "main.js",
+            "main.js",
+            "console.log",
+            expected,
+        );
+    }
+}
+
+#[test]
+fn direct_results_distinguish_generator_bodies_from_nested_generators() {
+    let js = r#"function* read() {
+    const token = 'tracked';
+    yield 'clean';
+    return token;
+}
+function show(b) {
+    console.log(b.next().value);
+}
+function run() {
+    show(read());
+}
+run();
+"#;
+    assert_flow_between(
+        "JS generator",
+        &[("main.js", Language::JavaScript, js)],
+        "main.js",
+        "main.js",
+        "console.log",
+        false,
+    );
+    for (case, body, print, expected) in [
+        (
+            "Python generator",
+            "    yield 'clean'\n",
+            "print(next(b))",
+            false,
+        ),
+        (
+            "nested Python generator",
+            "    def generate():\n        yield 'clean'\n",
+            "print(b)",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "def read():\n    token = 'tracked'\n{body}    return token\n\
+             def show(b):\n    {print}\ndef run():\n    show(read())\nrun()\n"
+        );
+        assert_flow_between(
+            case,
+            &[("main.py", Language::Python, &source)],
+            "main.py",
+            "main.py",
+            print,
+            expected,
+        );
+    }
+}
+
+#[test]
+fn direct_go_results_distinguish_one_named_result_from_a_tuple() {
+    for (signature, returned, formals, expected) in [
+        ("(value string)", "token", "b string", true),
+        (
+            "(string, string)",
+            "token, \"clean\"",
+            "b, other string",
+            false,
+        ),
+        (
+            "(value, other string)",
+            "token, \"clean\"",
+            "b, other string",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "package main\nfunc read() {signature} {{\n    token := \"tracked\"\n    return {returned}\n}}\n\
+             func show({formals}) {{\n    println(b)\n}}\nfunc main() {{\n    show(read())\n}}\n"
+        );
+        assert_flow_between(
+            signature,
+            &[("main.go", Language::Go, &source)],
+            "main.go",
+            "main.go",
+            "println",
+            expected,
+        );
+    }
+}
+
+#[test]
+fn direct_python_results_refuse_a_decorated_producer() {
+    let source = r#"def replace(fn):
+    def clean():
+        return 'clean'
+    return clean
+
+@replace
+def read():
+    token = 'tracked'
+    return token
+
+def show(b):
+    print(b)
+
+def run():
+    show(read())
+
+run()
+"#;
+    assert_flow("main.py", Language::Python, source, false);
+}
+
+#[test]
+fn direct_python_results_require_the_imported_name_to_stay_bound() {
+    let library = "def read():\n    token = 'tracked'\n    return token\n";
+    for (case, rebind, expected) in [
+        ("unwritten import", "", true),
+        (
+            "rebound import",
+            "if True:\n    def read():\n        return 'clean'\n",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "from library import read\n{rebind}def show(b):\n    print(b)\n\
+             def run():\n    show(read())\nrun()\n"
+        );
+        assert_flow_between(
+            case,
+            &[
+                ("main.py", Language::Python, &source),
+                ("library.py", Language::Python, library),
+            ],
+            "library.py",
+            "main.py",
+            "print(b)",
+            expected,
+        );
+    }
+}
+
+#[test]
+fn direct_js_results_require_the_spelled_namespace_export() {
+    let source = r#"import * as api from './library.js';
+function show(b) {
+    console.log(b);
+}
+function run() {
+    show(api.read());
+}
+run();
+"#;
+    for (export, expected) in [("read", true), ("clean as read", false)] {
+        let library = format!(
+            "function read() {{\n    const token = 'tracked';\n    return token;\n}}\n\
+             function clean() {{ return 'clean'; }}\nexport {{ {export} }};\n"
+        );
+        assert_flow_between(
+            export,
+            &[
+                ("main.js", Language::JavaScript, source),
+                ("library.js", Language::JavaScript, &library),
+            ],
+            "library.js",
+            "main.js",
+            "console.log",
+            expected,
+        );
+    }
+}
+
+#[test]
+fn direct_python_results_refuse_several_possible_methods() {
+    let source = r#"class Tracked:
+    def read(self):
+        token = 'tracked'
+        return token
+
+class Clean:
+    def read(self):
+        return 'clean'
+
+def show(b):
+    print(b)
+
+def run(reader):
+    show(reader.read())
+
+run(Clean())
+"#;
+    let graph = assert_flow_between(
+        "several method candidates",
+        &[("main.py", Language::Python, source)],
+        "main.py",
+        "main.py",
+        "print(b)",
+        false,
+    );
+    let site = graph
+        .call_graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "run" && site.callee_name == "read")
+        .unwrap();
+    assert_eq!(
+        graph
+            .call_graph
+            .resolve_call_site_binding(site)
+            .resolved
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn direct_python_results_refuse_generator_expression_arguments() {
+    let read = "def read(ignored=None):\n    token = 'tracked'\n    return token\n";
+    for (call, sink) in [
+        ("show(read() for i in [0])", "print(next(b))"),
+        ("show(read(i for i in [0]))", "print(b)"),
+    ] {
+        let source = format!("{read}def show(b):\n    {sink}\ndef run():\n    {call}\nrun()\n");
+        assert_flow_between(
+            call,
+            &[("main.py", Language::Python, &source)],
+            "main.py",
+            "main.py",
+            sink,
+            false,
+        );
+    }
 }
