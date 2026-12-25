@@ -64,7 +64,11 @@ class CorporaTests(Workbench):
         self.assertEqual(registry["EX"]["commit"], "18e5985b8a9d5e8423db0a9121f22bdaecd5b120")
         self.assertSetEqual(set(registry), set(
             "X EX T P1 P2 G1 G2 R RS R4B G GIN D M GO PY C leveldb click httpx clap "
-            "apache-answer calcom-cal.com directus-directus miniflux-v2".split()))
+            "apache-answer calcom-cal.com directus-directus miniflux-v2 "
+            "axum black botocore cockroach cpython delve fastapi fxa go go-github go-redis "
+            "hapijs-starterkit hapipal-realworld-example-app hugo kubernetes packaging pandas "
+            "prometheus pydantic rich ruff rust-analyzer screwdriver starlette tokio ty typer "
+            "uv vitess zap".split()))
 
     def test_sb_registrations_bind_individual_package_roots(self):
         entries = {}
@@ -107,6 +111,27 @@ class CorporaTests(Workbench):
         self.assert_exit(result, 3)
         self.assertIn("Z\trefused\t", result.stdout)
         self.assertIn("other\trefused\t", result.stdout)
+
+    def test_lookup_uses_only_registered_paths_for_verify_and_run(self):
+        fallback = self.work / "fallback"
+        registered = fallback / "group" / self.source.name
+        registered.parent.mkdir(parents=True)
+        self.source.rename(registered)
+        self.source.mkdir()  # An unrelated basename in the earlier search root.
+        self.env["PRISM_MEASURE_CORPORA"] = str(fallback)
+        self.entry["local"] = [f"group/{self.source.name}"]
+        self.write_manifest()
+        self.assert_exit(self.verify(), 0)
+        self.assert_exit(self.run_kit(), 0)
+
+    def test_git_executable_bit_is_bound_even_when_filemode_is_disabled(self):
+        self.git("config", "core.filemode", "false")
+        self.git("update-index", "--assume-unchanged", "a.ts")
+        path = self.source / "a.ts"
+        path.chmod(0o744)
+        self.assert_exit(self.verify(), 3)
+        path.chmod(0o644)
+        self.assert_exit(self.verify(), 0)
 
     def test_strict_manifest(self):
         valid = self.manifest.read_text(encoding="utf-8")
