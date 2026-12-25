@@ -408,6 +408,10 @@ mod stream;
 /// - v238: Remove write-only Uses from Go function literals and Rust closure `let` patterns.
 /// - v239: bounded Go interface ReturnFlow edges, their inputs, and assigned-site bindings (#1172).
 /// - v241: Python class calls get a link to the initializer they run, with an index by target.
+/// - v242: Go dispatch resolves interface fields of method receivers and counts promoted methods
+///   through embedded interfaces (#1180). Call edges and their flows change.
+/// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
+///   edges change, and the interface return-flow limit counts declaring types.
 /// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
 const CACHE_VERSION: u32 = 244;
 

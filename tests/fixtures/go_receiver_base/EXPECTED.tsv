@@ -24,7 +24,7 @@ app/rb_rows.go	14	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	15	s.tv.String	RED	exact/field_typed lib/lib.go:7	lib/lib.go:7
 app/rb_rows.go	16	s.n.add	RED	exact/field_typed app/types.go:24	app/types.go:24
 app/rb_rows.go	17	s.in.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
-app/rb_rows.go	18	s.d.Do	STAY	drop MultiOwnerCollision	app/pr_rows.go:9,app/types.go:20,app/types.go:32,lib/lib.go:19,lib/lib.go:23
+app/rb_rows.go	18	s.d.Do	RED	exact/interface_dispatch app/pr_rows.go:9;exact/interface_dispatch app/types.go:20;exact/interface_dispatch app/types.go:32;exact/interface_dispatch lib/lib.go:19;exact/interface_dispatch lib/lib.go:23	app/pr_rows.go:9,app/types.go:20,app/types.go:32,lib/lib.go:19,lib/lib.go:23
 app/rb_rows.go	19	s.hook	STAY	drop UnknownName	funcval
 app/rb_rows.go	20	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	24	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6

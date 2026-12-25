@@ -537,3 +537,109 @@ fn build_each_file_matches_per_file_builds_under_the_tree_census() {
         );
     });
 }
+
+#[test]
+fn go_embedded_return_cache_five_six_five() {
+    let caller = "package p\ntype I interface { M() string; Tag() }\ntype Wrapper struct{ I }\nfunc run(w Wrapper) string {\n    result := w.M()\n    return result\n}\n";
+    let methods = "package p\ntype Direct struct{}\nfunc (Direct) Tag() {}\nfunc (Direct) M() string {\n    input := \"direct\"\n    return input\n}\n";
+    let promoted = |i| {
+        format!("type Extra{i} struct{{ I }}\nfunc (Extra{i}) M() string {{\n    input := \"extra\"\n    return input\n}}\n")
+    };
+    let methods = methods.to_owned() + &(0..4).map(promoted).collect::<String>();
+    let parse = |path: &str, source: &str| ParsedFile::parse(path, source, Language::Go).unwrap();
+    let mut files = BTreeMap::from([
+        ("caller.go".to_owned(), parse("caller.go", caller)),
+        ("methods.go".to_owned(), parse("methods.go", &methods)),
+    ]);
+    let cache = TempDir::new().unwrap();
+    for (round, above_cap) in [false, true, false].into_iter().enumerate() {
+        let sixth = if above_cap {
+            promoted(4)
+        } else {
+            String::new()
+        };
+        files.insert(
+            "sixth.go".to_owned(),
+            parse("sixth.go", &format!("package p\n{sixth}")),
+        );
+        let hashes = compute_file_hashes(
+            &files
+                .iter()
+                .map(|(path, file)| (path.clone(), file.source.clone()))
+                .collect(),
+        );
+        let cold = CodePropertyGraph::build(&files);
+        let saved = match load_cache(&hashes, false, cache.path()) {
+            CacheResult::Miss if round == 0 => CodePropertyGraph::build(&files),
+            CacheResult::PartialHit {
+                cached_call_graph,
+                cached_dfg,
+                changed_files,
+            } if round > 0 => {
+                assert_eq!(changed_files, BTreeSet::from(["sixth.go".to_owned()]));
+                CodePropertyGraph::build_incremental(
+                    cached_call_graph,
+                    cached_dfg,
+                    &changed_files,
+                    &files,
+                    None,
+                )
+            }
+            _ => panic!("expected a cache miss followed by partial hits"),
+        };
+        save_cache(&saved, &hashes, false, cache.path()).unwrap();
+        let CacheResult::Hit(warm) = load_cache(&hashes, false, cache.path()) else {
+            panic!("expected a full cache hit");
+        };
+        assert_eq!(cpg_bytes(&warm), cpg_bytes(&saved));
+        for graph in [&cold, &saved, &warm] {
+            let view = prism::reasoning::order::AstOrderView::new(graph, &files);
+            let result = graph
+                .nodes_at("caller.go", 5)
+                .into_iter()
+                .find(|&node| {
+                    matches!(
+                        graph.node(node),
+                        prism::cpg::CpgNode::Variable {
+                            access: prism::cpg::VarAccess::Def,
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            for (line, additive) in [(5, false), (10, true)] {
+                let seeds: Vec<_> = graph
+                    .nodes_at("methods.go", line)
+                    .into_iter()
+                    .filter(|&node| {
+                        matches!(graph.node(node), prism::cpg::CpgNode::Variable {
+                            access: prism::cpg::VarAccess::Def, path, ..
+                        } if path.base == "input")
+                    })
+                    .collect();
+                assert_eq!(seeds.len(), 1);
+                let trace = graph.taint_trace_nodes_with_mode(
+                    &seeds,
+                    Some(&view),
+                    prism::cpg::ReturnFlowMode::On,
+                );
+                let reached = !additive || !above_cap;
+                assert_eq!(
+                    trace.in_frontier(result),
+                    reached,
+                    "round {round}, additive={additive}"
+                );
+                assert_eq!(
+                    !trace.go_return_hops.is_empty(),
+                    additive && reached,
+                    "round {round}"
+                );
+            }
+            assert_eq!(
+                graph.return_flow_stats.return_flow_edges,
+                if above_cap { 1 } else { 5 }
+            );
+            assert_eq!(graph.return_flow_stats, cold.return_flow_stats);
+        }
+    }
+}

@@ -161,7 +161,7 @@ fn go_multi_return_walk_budget_stops_when_the_argument_cannot_feed_the_operand()
             ReturnFlowMode::On,
         )
     });
-    assert!(case.cpg.go_return_sites.is_result(result));
+    assert!(case.cpg.go_return_sites.result_binding(result).is_some());
     assert!(trace.in_frontier(formal));
     assert!(!trace.in_frontier(result));
     assert_eq!(projections(), 0);
@@ -413,12 +413,17 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
     assert_eq!(outcome.resolved.len(), 2);
     let parsed = &case.files["a.go"];
     assert!(
-        matches!(ReturnPool::classify(parsed, Some(site), &outcome.resolved),
-        ReturnPool::Interface(targets) if targets.len() == 2)
+        matches!(ReturnPool::classify(&case.cpg.call_graph, parsed, Some(site), &outcome.resolved, None),
+        ReturnPool::Interface { targets, .. } if targets.len() == 2)
     );
     outcome.resolved[1].confidence = crate::resolution::ResolutionConfidence::NameOnly;
-    let ReturnPool::Skipped(reason) = ReturnPool::classify(parsed, Some(site), &outcome.resolved)
-    else {
+    let ReturnPool::Skipped(reason) = ReturnPool::classify(
+        &case.cpg.call_graph,
+        parsed,
+        Some(site),
+        &outcome.resolved,
+        None,
+    ) else {
         panic!("mixed Go dispatch pool must omit every return");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
@@ -426,7 +431,8 @@ fn go_multi_return_mixed_binding_pool_is_counted_and_refused() {
     assert_eq!(stats.return_flow_skipped_mixed, 1);
     assert_eq!(stats.return_flow_skipped_go_target_limit, 0);
 
-    let ReturnPool::Skipped(untracked) = ReturnPool::classify(parsed, None, &outcome.resolved)
+    let ReturnPool::Skipped(untracked) =
+        ReturnPool::classify(&case.cpg.call_graph, parsed, None, &outcome.resolved, None)
     else {
         panic!("mixed grades must still be refused without a tracked site");
     };
@@ -450,15 +456,19 @@ fn go_multi_return_rejects_unmatched_call_syntax() {
     let outcome = case.cpg.call_graph.resolve_call_site_binding(site);
     let parsed = &case.files["a.go"];
     assert!(
-        matches!(ReturnPool::classify(parsed, Some(site), &outcome.resolved),
-        ReturnPool::Interface(targets) if targets.len() == 2)
+        matches!(ReturnPool::classify(&case.cpg.call_graph, parsed, Some(site), &outcome.resolved, None),
+        ReturnPool::Interface { targets, .. } if targets.len() == 2)
     );
 
     let mut mismatched = site.clone();
     mismatched.start_byte += 1;
-    let ReturnPool::Skipped(reason) =
-        ReturnPool::classify(parsed, Some(&mismatched), &outcome.resolved)
-    else {
+    let ReturnPool::Skipped(reason) = ReturnPool::classify(
+        &case.cpg.call_graph,
+        parsed,
+        Some(&mismatched),
+        &outcome.resolved,
+        None,
+    ) else {
         panic!("a span that is not the source call cannot admit the dispatch pool");
     };
     let mut stats = crate::cpg::ReturnFlowStats::default();
@@ -540,6 +550,7 @@ func (l Logged) Get(s Store) string {
 type I interface{ M() int }
 type A struct{}
 type W struct{ inner I }
+func (A) Tag() {}
 func (A) M() int {
     x := 7
     return x
@@ -571,12 +582,15 @@ func (w W) M() int {
             wrapper.replace("Get(Store) string }", "Get(Store) string; Tag() }"),
             "println(y)",
         ),
+        (
+            field,
+            field.replace("M() int }", "M() int; Tag() }"),
+            "println(y)",
+        ),
     ] {
         assert_eq!(reached(&narrow, read), (true, false));
         assert_eq!(reached(source, read), (true, true), "{source}");
     }
-    // #1180 opens the field row by supplying its targets through ordinary call resolution.
-    assert_eq!(reached(field, "println(y)"), (false, false));
 }
 
 #[test]
@@ -653,4 +667,49 @@ func Run(i I, j J) {
             .is_some());
     }
     assert_eq!(projections(), 1);
+}
+
+#[path = "trace_go_platform_return_tests.rs"]
+mod platform;
+
+#[test]
+fn go_embedded_return_frames_only_the_preserved_target() {
+    let source = r#"package p
+type I interface { M(string) string; Tag() }
+type Direct struct{}
+func (Direct) Tag() {}
+func (Direct) M(value string) string { return value }
+type Added struct{ I }
+func (Added) M(other string) string { return other }
+type Wrapper struct{ I }
+func run(w Wrapper, input string) string {
+    result := w.M(input)
+    return result
+}
+"#;
+    let case = go(source);
+    let view = AstOrderView::new(&case.cpg, &case.files);
+    let actual = case.use_(source, "M(input)", 2);
+    let direct = case.def(source, "value string", 0);
+    let added = case.def(source, "other string", 0);
+    for formal in [direct, added] {
+        assert!(case
+            .cpg
+            .taint_neighbors(actual, ReturnFlowMode::On)
+            .iter()
+            .any(|edge| edge.0 == formal && edge.2 == Some(FlowConfidence::Exact)));
+    }
+    let frame = |formal| {
+        frame_for_descent(
+            &case.cpg,
+            Some(&view),
+            (actual, formal, Some(FlowConfidence::Exact)),
+        )
+    };
+    let original = frame(direct).expect("the original descent still pushes a frame");
+    assert_eq!(original.callee.start_line, 5);
+    assert!(
+        frame(added).is_none(),
+        "an added sibling cannot borrow the frame"
+    );
 }

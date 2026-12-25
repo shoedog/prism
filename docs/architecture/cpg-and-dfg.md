@@ -171,8 +171,9 @@ findings. The filter is supported only by finding-bearing `json`, `review`, `sar
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
 CPG cache (currently v244) persists DataFlow labels, per-file RD statistics, Go interface return
-bindings, and Python constructor argument provenance. Partial hits recompute bindings against current
-sources, including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
+bindings for result definitions and their return inputs, and Python constructor argument provenance.
+Partial hits recompute both kinds of bindings against the current sources and implementers,
+including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
 Python class calls with an Exact `python_constructor_call` link can feed fixed positional

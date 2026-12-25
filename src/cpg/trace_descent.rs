@@ -422,7 +422,7 @@ impl CodePropertyGraph {
             let matches_owner = |target: &crate::call_graph::FunctionId| {
                 (&target.file, &target.name, target.start_line) == (&owner.0, &owner.1, owner.2)
             };
-            if super::build::singleton_exact(&resolved)
+            if super::go_returns::ordinary_return_target(&resolved)
                 .is_some_and(|entry| matches_owner(entry.target))
             {
                 return Ok(());

@@ -599,5 +599,8 @@ mod interface_dispatch_tests;
 #[path = "receiver_base_tests.rs"]
 mod receiver_base_tests;
 #[cfg(test)]
+#[path = "receiver_field_tests.rs"]
+mod receiver_field_tests;
+#[cfg(test)]
 #[path = "receiver_scope_tests.rs"]
 mod receiver_scope_tests;

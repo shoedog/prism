@@ -66,7 +66,7 @@ fn table(mark: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     let (expected, actual) = table("RED");
-    assert_eq!(expected.len(), 19);
+    assert_eq!(expected.len(), 20);
     assert_eq!(actual, expected);
 }
 
@@ -161,11 +161,13 @@ fn control_an_interface_declared_once_per_build_gives_no_exact_edge() {
     assert!(exact(&found).is_empty(), "{found:?}");
 }
 
-/// Interface satisfaction may miss an implementer (`two`: a signature with a `<-chan struct{}` is
-/// not matched), and an Exact set would not say so: the site keeps the edges by the method's name.
+/// An empty satisfier set keeps the name-only fallback and its prerequisite counter.
 #[test]
-fn control_a_field_of_an_interface_type_keeps_the_answer() {
-    for (row, done) in ["error", "<-chan struct{}"].iter().enumerate() {
+fn an_interface_field_withholds_an_empty_set() {
+    for (done, expected, withheld) in [
+        ("error", "app/svc.go:10 exact", None),
+        ("<-chan struct{}", "app/svc.go:10 nameonly", Some(&1)),
+    ] {
         let types = format!(
             "package app\n\ntype api interface {{\n\tOnly()\n\tDone() {done}\n}}\n\ntype one struct{{}}\n\nfunc (o one) Only() {{}}\n\nfunc (o one) Done() {done} {{ return nil }}\n\ntype Svc struct{{ t api }}\n"
         );
@@ -177,10 +179,42 @@ fn control_a_field_of_an_interface_type_keeps_the_answer() {
             ("app/svc.go", &types),
         ]);
         let found = edges(&cg, "app/use.go", "s.t.Only");
-        assert_eq!(found, ["app/svc.go:10 nameonly"], "{row}");
+        assert_eq!(found, [expected], "{done}");
         let drops = &cg.go_receiver_prereq_drops;
-        assert_eq!(drops.get("receiver_base_interface"), Some(&1), "{drops:?}");
+        assert_eq!(drops.get("receiver_base_interface"), withheld, "{drops:?}");
     }
+}
+
+#[test]
+fn an_interface_field_withholds_a_set_that_rejects_the_recorded_arity() {
+    let cg = graph(&[(
+        "app/app.go",
+        "\
+package app
+type I interface{ Sum(int, int) }
+type Svc struct{ t I }
+type One struct{}
+func (One) Sum(int, int) {}
+func pair() (int, int) { return 0, 0 }
+func (s Svc) Run() { s.t.Sum(0, 0); s.t.Sum(pair()) }
+",
+    )]);
+    let mut sites: Vec<_> = cg
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| site.callee_name == "Sum")
+        .collect();
+    sites.sort_by_key(|site| site.start_byte);
+    let [direct, tuple] = sites.as_slice() else {
+        panic!("expected both calls to Sum");
+    };
+    assert!(direct.receiver_owner_identity.is_some());
+    assert!(tuple.receiver_owner_identity.is_none());
+    assert_eq!(
+        cg.go_receiver_prereq_drops.get("receiver_base_interface"),
+        Some(&1)
+    );
 }
 
 /// `M` is declared once per build: the type is known, the method's declaration is not one.
@@ -335,6 +369,16 @@ fn a_review_is_no_surer_than_a_full_load() {
                 FILES[1],
                 format!("{field}\ntype conn = mid\n{}{}", send("win"), send("unix")),
             ),
+        ],
+        vec![
+            ("app/conn_other.go", conn(NOT_LINUX, "interface{ M() }")),
+            ("app/conn_linux.go", conn("", "interface{ M(); N() }")),
+            (FILES[1], format!("package app\ntype Svc struct{{ t conn }}\n{}", send("win"))),
+        ],
+        vec![
+            ("app/conn_other.go", conn(NOT_LINUX, "= api").replace("conn", "mid")),
+            ("app/conn_linux.go", conn("", "= other").replace("conn", "mid")),
+            (FILES[1], format!("package app\ntype Svc struct{{ t conn }}\ntype conn mid\ntype api interface{{ M() }}\ntype other interface{{ M(); N() }}\n{}", send("win"))),
         ],
     ];
     let mut wrong = Vec::new();

@@ -1,6 +1,7 @@
 //! The implementers that a call `x.(T).M()` can reach: a value in `x` has the methods of the
 //! type of `x` too (#1155).
 
+use super::build_profile::{active_profile_partitions, GoBuildProfile};
 use super::concrete_receiver::GoDeclarationKind;
 use super::owner_partition::select_interface_signatures_with_mode;
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
@@ -54,16 +55,26 @@ impl CallGraph {
         let asserted_methods = asserted.and_then(signatures);
         let mut embedders = None;
         targets.retain(|target| {
-            let Some(owner) = self.go_declaring_type(target) else {
+            let Some(declaring) = self.go_declaring_type(target) else {
                 return true;
             };
-            let (mut seen, mut open) = (BTreeSet::from([owner]), vec![owner]);
-            while let Some(owner) = open.pop() {
-                let may_have = |method| self.go_may_have(owner, method, &mut BTreeSet::new());
-                if operand_methods
+            let required = || {
+                operand_methods
                     .keys()
                     .chain(asserted_methods.iter().flat_map(|methods| methods.keys()))
-                    .all(may_have)
+            };
+            let (mut seen, mut open) = (BTreeSet::from([declaring]), vec![declaring]);
+            while let Some(owner) = open.pop() {
+                let may_have = |method| self.go_may_have(owner, method, &mut BTreeSet::new());
+                if required().all(may_have)
+                    && (owner != declaring
+                        || asserted_methods.is_none()
+                        || self.go_assertion_body_shares_build(
+                            owner,
+                            caller_file,
+                            target,
+                            required(),
+                        ))
                 {
                     return true;
                 }
@@ -73,6 +84,62 @@ impl CallGraph {
             }
             false
         });
+    }
+
+    /// Refine the name check for a struct with one read declaration and no embedded fields.
+    fn go_assertion_body_shares_build<'a>(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller_file: &str,
+        target: &FunctionId,
+        required: impl Iterator<Item = &'a String>,
+    ) -> bool {
+        let Some(entry) = self.go_declaration_kind_index.get(owner) else {
+            return true;
+        };
+        if !matches!(&entry.kind, GoDeclarationKind::Struct { .. }) {
+            return true;
+        }
+        let snapshot = self.go_promoted_selector_snapshot().owners.get(owner);
+        if !matches!(
+            snapshot.map(|s| s.declarations.as_slice()),
+            Some([declaration])
+                if declaration.embedded_fields.is_empty()
+                    && declaration.unresolved_embedded_fields.is_empty()
+        ) {
+            return true;
+        }
+        let own = &self.go_method_declarations[owner];
+        let mut deciding = BTreeSet::from([caller_file.to_owned(), target.file.clone()]);
+        let mut requirements = Vec::new();
+        for name in required {
+            let files: Vec<_> = own
+                .iter()
+                .filter(|method| method.method_name == *name)
+                .map(|method| method.defining_file.as_str())
+                .collect();
+            if files.is_empty() {
+                return true;
+            }
+            deciding.extend(files.iter().map(|file| (*file).to_owned()));
+            requirements.push(files);
+        }
+        if !deciding.iter().any(|file| {
+            self.go_file_profiles
+                .get(file)
+                .is_some_and(GoBuildProfile::is_constrained)
+        }) {
+            return true;
+        }
+        active_profile_partitions(&self.go_file_profiles, &deciding).is_none_or(|builds| {
+            builds.iter().any(|build| {
+                build.contains(caller_file)
+                    && build.contains(&target.file)
+                    && requirements
+                        .iter()
+                        .all(|files| files.iter().any(|file| build.contains(*file)))
+            })
+        })
     }
 
     /// The type that declares the method.

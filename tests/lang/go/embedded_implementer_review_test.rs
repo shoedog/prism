@@ -235,8 +235,13 @@ fn direct_interface_manifest_includes_promotions() {
 }
 
 #[test]
-fn concrete_forwarding_manifest_keeps_declared_targets() {
-    check_dispatch("Forward", "embedded_interface_dispatch", &["Direct"], false);
+fn concrete_forwarding_manifest_includes_promotions() {
+    check_dispatch(
+        "Forward",
+        "embedded_interface_dispatch",
+        &["Base", "Direct"],
+        false,
+    );
 }
 
 #[test]
@@ -245,11 +250,11 @@ fn carried_interface_fallback_and_manifest_include_promotions() {
 }
 
 #[test]
-fn concrete_forwarding_fallback_and_manifest_keep_declared_targets() {
+fn concrete_forwarding_fallback_and_manifest_include_promotions() {
     check_dispatch(
         "ForwardFallback",
         "embedded_interface_dispatch",
-        &["Direct"],
+        &["Base", "Direct"],
         true,
     );
 }

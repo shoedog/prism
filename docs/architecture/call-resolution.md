@@ -262,8 +262,13 @@ a parse error. A class whose premises are not all proved (below) makes nothing E
 edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
 (`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
-requires a single `Exact` target or a Go interface pool of two to five distinct `Exact` dispatch
-targets. A pool with mixed grades omits the entire return set.
+requires a single `Exact` target or a pool of `Exact` Go interface dispatch bodies from at most
+five declaring types. The sole target under the previous caller-visible method rules keeps
+ordinary return flow if it is still present, even above the limit. Those rules require one
+visible body per required method and include promotion. On calls through embedded interfaces
+with several previous targets, a sole direct supplier can still keep ordinary flow.
+Other targets use additive return flow within the five-type limit. Mixed grades
+omit the return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
@@ -316,9 +321,17 @@ version path the older scan can type a receiver there by a wrong declaration.
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
-element, a zero value, a generic or `reflect`. A set has no size limit. Declared methods are checked
-in builds visible to the caller. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it.
+element, a zero value, a generic or `reflect`. Dispatch has no size limit. Prism checks each build
+that contains the caller. Every required method needs one active declaration with the matching
+signature or a proved promotion. The call keeps the bodies from builds that satisfy the interface.
+When the build join exceeds its tag budget, a type with at most one visible declaration per
+required method uses the previous caller-visible rule. A type with multiple declarations for a
+required method stays out.
+Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
+share a slot. The build model uses file names and explicit build lines, treats optional tags as free
+within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
+embeddings and interfaces, and implicit cgo constraints remain outside this rule. Test-file
+implementers are visible only to tests of their package.
 
 Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
 methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
@@ -328,6 +341,8 @@ Competing selectors at the same depth prevent promotion. An embedded interface s
 at one depth, including methods it inherits from other interfaces. Its methods can complete the
 satisfier's method set, but the embedded value's dynamic type determines the body that runs.
 The interface manifest and dispatch oracle identify each target by its method body's declaring type and location.
+A call that selects a method on an embedded interface uses the satisfiers of that interface,
+including implementers that supply methods by embedding.
 
 For interface satisfaction, an unread named embed in a struct, such as one from the standard library
 or an unloaded module,
@@ -350,13 +365,20 @@ The remaining embedding cases are tracked in #1179.
 
 - An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
 - An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
-- Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
+- The selector snapshot can miss promoted methods whose declarations vary by platform.
+- For a defined type that is no struct, a struct with an embedded field, an outer type that embeds the declaring
+  type, or a method signature that varies by platform, assertion admission compares method names and can keep a
+  body on a platform where the value does not satisfy both interfaces.
+- A declaration in a file Prism did not read, such as a file over 2 MiB or one omitted in a partial review,
+  can make a struct appear to have only one declaration.
+- A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
 - A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
+- A call `s.M()` to an embedded interface method from the embedding struct's own method has no target.
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
 - A promoted signature or its interface requirement with a nonliteral array length introduced by
@@ -369,8 +391,10 @@ Return flow for a call with several targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names
-(`src/resolution/go/asserted_operand.rs`). This prunes where prism can tell and proves nothing about the targets
-that stay. The type of `x` is
+(`src/resolution/go/asserted_operand.rs`). When both interfaces are known and the declaring type is a struct with
+one read declaration and no embedded fields, Prism checks whether one build can contain the call, the target body and a
+declaration for each required name. This prunes where prism can tell and proves nothing about the targets that stay.
+The type of `x` is
 the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A
@@ -384,15 +408,21 @@ A call `b.f.M(..)` or `b.f1.f2.M(..)` whose `b` is the receiver of the method ar
 declared type of the field (#1088 PR 4b, `src/resolution/go/receiver_base.rs`): `Exact` when every step is
 proved. `b` must be the receiver by the declaration at that byte (a shadowing local, a parameter or a loop
 variable of the same name is not); the receiver's type a struct of the caller's package, `T` or `*T`; each hop
-a field written in that struct itself, its type read in the file that declares it; `M` one method the caller
-sees on the last type, which is no interface. Every declaration used, the last type and any alias of it
-included, must be the only one of its name in any build: it is in a file without a build constraint, or every
-file of its directory was read (a review does not load all siblings). A site with a step not proved keeps the
-answer it had and is counted by that step in `go_receiver_prereq_drops` (`receiver_base_*`): a promoted field,
-an alias or defined type or a generic type as the receiver, three or more hops, and a field of an interface
-type (`receiver_base_interface`): interface satisfaction can miss an implementer, and an `Exact` set would
-hide it. Known limit: a review marks a directory as read only when a loaded file has a plain or dot import or
-another package imports it, so in a package with no import a chain can be withheld that a full load proves.
+a field written in that struct itself, its type read in the file that declares it. The last type supplies
+either a directly declared method that the caller sees or a named interface whose satisfiers are
+found as for a parameter of that type. The interface route requires at least one visible target that
+admits the arguments. An empty set keeps the earlier answer and counts `receiver_base_interface`.
+Every declaration used, including the last type and any intervening alias or defined interface,
+must be the only one of its name in any build. The declaration must be in a file without a build
+constraint or every file of its directory must have been read.
+
+A site with an unproved step keeps its earlier answer and counts the step in
+`go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
+method receiver. Promoted fields, calls through an interface embedded by a struct field, generic
+or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
+the field follow the earlier resolution rules. A review marks a directory as read when a loaded
+file has a plain or dot import or another package imports it, so it can withhold a chain a full load
+proves.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 

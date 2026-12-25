@@ -4,7 +4,7 @@ use prism::cpg::CodePropertyGraph;
 use prism::data_flow::DataFlowGraph;
 use prism::languages::Language;
 use prism::navigation::queries;
-use prism::resolution::{DropReason, GoOwnerIdentity};
+use prism::resolution::{DropReason, GoOwnerIdentity, ResolutionConfidence, ResolutionKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn build_go(sources: &[(&str, &str)]) -> CallGraph {
@@ -454,7 +454,7 @@ fn an_active_inner_shadow_has_its_own_type() {
     assert_eq!(found.collect::<Vec<_>>(), [7], "{outcome:?}");
 }
 
-fn tagged_name_collision_fixture(include_independent: bool) -> CallGraph {
+fn tagged_implementer_fixture(include_independent: bool) -> CallGraph {
     let mut sources = vec![
         (
             "api/decoder.go",
@@ -502,57 +502,61 @@ fn tagged_name_collision_fixture(include_independent: bool) -> CallGraph {
     build_go(&sources)
 }
 
-#[test]
-fn ended_scope_owner_keeps_independent_implementer_with_tagged_name_collision() {
-    let cg = tagged_name_collision_fixture(true);
+fn assert_tagged_implementers(include_independent: bool) {
+    let cg = tagged_implementer_fixture(include_independent);
     let call = site(&cg, "api/decoder.go", "parse", "Add");
-
     assert!(!call.receiver_local_type_shadowed, "{call:?}");
     assert_eq!(
         call.receiver_owner_identity.as_ref(),
         Some(&owner("api", "api", "Adder")),
         "{call:?}"
     );
+
+    let mut expected = BTreeSet::from([
+        "labels/labels_dedupe.go",
+        "labels/labels_default.go",
+        "labels/labels_slice.go",
+    ]);
+    if include_independent {
+        expected.insert("schema/good.go");
+    }
     let outcome = cg.resolve_call_site_full(call);
     assert_eq!(
         outcome
             .resolved
             .iter()
-            .map(|resolved| resolved.target.file.clone())
+            .map(|resolved| {
+                assert_eq!(resolved.confidence, ResolutionConfidence::Exact);
+                assert_eq!(resolved.kind, ResolutionKind::InterfaceDispatch);
+                resolved.target.file.as_str()
+            })
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(["schema/good.go".to_string()]),
-        "an unrelated build-tag collision must not erase the exact implementer: {call:?}"
+        expected,
+        "{outcome:?}"
     );
+    assert_eq!(outcome.drop, None);
     assert_eq!(outcome.telemetry.go_owner_identity_partition.drops, 0);
-    assert_eq!(outcome.telemetry.go_owner_identity_partition.recovered, 1);
-    assert_eq!(
-        outcome.telemetry.go_owner_identity_partition.affected_edges,
-        1
-    );
-    assert_eq!(manifest_fanout(&cg, call), 1, "{call:?}");
-}
-
-#[test]
-fn ended_scope_owner_drops_a_conflict_only_implementer_population() {
-    let cg = tagged_name_collision_fixture(false);
-    let call = site(&cg, "api/decoder.go", "parse", "Add");
-
-    assert!(!call.receiver_local_type_shadowed, "{call:?}");
-    assert_eq!(
-        call.receiver_owner_identity.as_ref(),
-        Some(&owner("api", "api", "Adder")),
-        "{call:?}"
-    );
-    let outcome = cg.resolve_call_site_full(call);
-    assert!(outcome.resolved.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.drop, Some(DropReason::ExternalReceiver));
-    assert_eq!(outcome.telemetry.go_owner_identity_partition.drops, 1);
     assert_eq!(outcome.telemetry.go_owner_identity_partition.recovered, 0);
     assert_eq!(
         outcome.telemetry.go_owner_identity_partition.affected_edges,
-        1
+        0
     );
-    assert_eq!(manifest_fanout(&cg, call), 0, "{call:?}");
+    assert_eq!(
+        manifest_fanout(&cg, call),
+        1 + u64::from(include_independent)
+    );
+}
+
+#[test]
+fn ended_scope_owner_keeps_tagged_and_independent_implementers() {
+    assert_tagged_implementers(true);
+}
+
+#[test]
+fn ended_scope_owner_keeps_a_tagged_implementer_on_its_valid_builds() {
+    // The slice and dedupe declarations collide with both tags enabled.
+    // Each body still has a build where it is the only declaration.
+    assert_tagged_implementers(false);
 }
 
 fn uncertain_profile_fixture(include_independent: bool) -> CallGraph {

@@ -11,8 +11,8 @@
 //! - H  each hop is a field in the owner's own struct declaration, one or two hops, its type a
 //!   plain name read in the declaring file.
 //! - O  the type key of the last hop names one declared type of the repository.
-//! - D  that type is no interface, and `M` is a direct method of it with one declaration the
-//!   caller sees.
+//! - D  `M` is a direct method with one declaration the caller sees, or the last type is an
+//!   interface with at least one visible implementer whose method admits the arguments.
 //! - B  each declaration used is the only one of its name in any build: it is in a file without a
 //!   build constraint, where Go allows no second one, or every file of its directory was read.
 //!
@@ -22,6 +22,7 @@
 use super::build_profile::GoBuildProfile;
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use super::owner_partition::exact_declaration_visibility;
+use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::go::receiver_index::{
     declaration_is_admissible, decompose_go_selector_chain, GoReceiverCtx, GoReceiverFacts,
@@ -29,8 +30,10 @@ use crate::call_graph::go::receiver_index::{
 use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_owner;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::{
-    dir_of, GoOwnerIdentity, ReceiverClassification, ReceiverRecovery, RecoveredReceiver,
+    dir_of, GoFieldTarget, GoOwnerIdentity, GoProvenInterfaceRoute, ReceiverClassification,
+    ReceiverRecovery, RecoveredReceiver,
 };
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 pub(crate) enum GoReceiverBase {
@@ -60,6 +63,22 @@ fn receiver_type_name<'a>(ctx: &GoReceiverCtx<'a>, node: Node<'_>) -> Option<&'a
 }
 
 impl CallGraph {
+    pub(crate) fn go_receiver_facts<'a>(
+        &'a self,
+        field_targets: &'a BTreeMap<(GoOwnerIdentity, String), GoFieldTarget>,
+    ) -> GoReceiverFacts<'a> {
+        GoReceiverFacts {
+            return_types: &self.go_return_types,
+            package_vars: &self.go_package_vars,
+            field_types: &self.go_field_types,
+            field_targets,
+            names: self.go_type_names(),
+            declaration_kinds: &self.go_declaration_kind_index,
+            dot_import_files: &self.go_dot_import_files,
+            satisfiers: GoSatisfierMemo::for_receiver_pass(self),
+        }
+    }
+
     pub(crate) fn go_receiver_base(
         &self,
         ctx: &GoReceiverCtx<'_>,
@@ -150,9 +169,31 @@ impl CallGraph {
             method,
             ctx.caller_file,
         ) {
-            // Interface satisfaction misses implementers (a signature it cannot compare): an Exact
-            // set without them would hide the ones the site has by the method's name.
-            GoConcreteReceiverRoute::InterfaceDispatch { .. } => Err("receiver_base_interface"),
+            GoConcreteReceiverRoute::InterfaceDispatch {
+                owner: interface, ..
+            } => {
+                if !self.sole_type_and_aliases(&owner, &interface, facts) {
+                    return Err("receiver_base_build");
+                }
+                let graph = facts.satisfiers.graph();
+                let satisfiers = graph.go_caller_scoped_satisfiers(
+                    &interface,
+                    method,
+                    ctx.caller_file,
+                    true,
+                    Some(&facts.satisfiers),
+                );
+                let consult = graph.go_finish_proven_interface_consult(
+                    satisfiers,
+                    site.arg_count,
+                    site.arg_spread,
+                );
+                if consult.route == GoProvenInterfaceRoute::Hit {
+                    Ok(owner)
+                } else {
+                    Err("receiver_base_interface")
+                }
+            }
             GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
                 if !self.sole_type_and_aliases(&owner, &direct, facts) =>
             {
@@ -176,8 +217,8 @@ impl CallGraph {
             .is_some_and(|file| self.no_other_build_unread(file))
     }
 
-    /// Line B for the type of the last hop: `direct`, or an alias of it. An alias between the two
-    /// is not known by name, so every alias of `direct` has to pass.
+    /// Line B for the type of the last hop. The index flattens aliases and defined
+    /// interfaces, so every name that resolves to `direct` has to pass for an indirect hop.
     fn sole_type_and_aliases(
         &self,
         owner: &GoOwnerIdentity,
@@ -188,6 +229,8 @@ impl CallGraph {
             && (owner == direct
                 || facts.declaration_kinds.iter().all(|(alias, entry)| {
                     !matches!(&entry.kind, GoDeclarationKind::AliasToConcrete { target }
+                        | GoDeclarationKind::AliasToInterface { target }
+                        | GoDeclarationKind::Interface { interface_of: target }
                         if target.owner == *direct)
                         || self.sole_type_declaration(alias, facts)
                 }))

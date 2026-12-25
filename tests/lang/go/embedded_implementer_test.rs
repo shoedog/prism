@@ -114,14 +114,12 @@ fn a_shallower_method_is_proved_beside_an_unread_embed() {
 }
 
 #[test]
-#[ignore = "slice 2: per platform"]
 fn a_type_declared_per_platform_implements_where_one_build_has_every_method() {
     assert_cases(|case| case.starts_with("platform"), 5);
 }
 
 /// linux has `Do` and windows has `Name`: no build has both.
 #[test]
-#[ignore = "slice 2: per platform"]
 fn two_platforms_together_make_no_implementer() {
     assert_cases(|case| case == "no_platform_mix", 2);
 }
@@ -290,7 +288,7 @@ fn embedded_interface_signatures_can_name_distinct_types() {
 }
 
 #[test]
-fn concrete_dispatch_matches_main_on_every_concrete_fixture_call() {
+fn concrete_fixture_calls_match_main_with_the_embedded_interface_delta() {
     let graph = load_graph(&root());
     let mut rows = Vec::new();
     for site in graph.calls.values().flatten().filter(|site| {
@@ -315,10 +313,20 @@ fn concrete_dispatch_matches_main_on_every_concrete_fixture_call() {
     rows.sort();
     // Recorded on 2e9272c0a with the same fixture tree and ordinary resolver.
     let main = std::fs::read_to_string(root().join("concrete-main.txt")).unwrap();
+    // Holder's Forwarded value can be a Promoted, whose Ping body comes from Base.
+    let expected = main.replacen(
+        "r2_sonnet/lib/a.go ConcreteEmbedded.Ping Some(ExternalReceiver) []",
+        "r2_sonnet/lib/a.go ConcreteEmbedded.Ping None [\"Exact r2_sonnet/lib/a.go:5\"]",
+        1,
+    );
+    assert_ne!(
+        expected, main,
+        "the historical embedded-interface row is required"
+    );
     let differences: Vec<_> = rows
         .iter()
         .map(String::as_str)
-        .zip(main.lines())
+        .zip(expected.lines())
         .filter(|(actual, expected)| actual != expected)
         .collect();
     assert_eq!(rows.len(), main.lines().count());

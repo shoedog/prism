@@ -38,7 +38,9 @@ impl ReturnIndex {
             let to = NodeIndex::new(node);
             for edge in cpg.graph.edges_directed(to, petgraph::Direction::Incoming) {
                 let from = edge.source();
-                if matches!(edge.weight(), CpgEdge::ReturnFlow { .. }) {
+                if matches!(edge.weight(), CpgEdge::ReturnFlow { .. })
+                    && cpg.is_additive_go_return(from, to)
+                {
                     if let (Some(target), Some(caller)) =
                         (cpg.node_file_fn(from), cpg.node_file_fn(to))
                     {
@@ -392,7 +394,7 @@ impl CodePropertyGraph {
                 // After the added return there is only one crossing left. The value
                 // cannot have entered another call and still have budget to return.
                 Relation::ReturnFlow if note.is_some() => return None,
-                Relation::ReturnFlow if self.go_return_sites.is_result(to) => {
+                Relation::ReturnFlow if self.is_additive_go_return(from, to) => {
                     let (call, _) = self.go_return_sites.result_binding(to)?;
                     let entered = match crossing {
                         None => self.node_file_fn(root) == self.node_file_fn(from),

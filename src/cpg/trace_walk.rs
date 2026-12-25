@@ -329,7 +329,7 @@ impl CodePropertyGraph {
             };
             for (next, rel, label, mut shortcut) in hops {
                 let interface_return =
-                    rel == Relation::ReturnFlow && self.go_return_sites.is_result(next);
+                    rel == Relation::ReturnFlow && self.is_additive_go_return(node, next);
                 let interface_input = rel == Relation::ReturnInput
                     && self.go_return_sites.extra_inputs.contains(&next.index());
                 if let Some(variant) = vetoes.go_variant.as_deref() {
@@ -342,12 +342,19 @@ impl CodePropertyGraph {
                     if (interface_return
                         && !variant.admits(&self.go_return_sites, self, node, next))
                         || (interface_input && !variant.supplies_input(self, next))
+                        || (rel == Relation::ReturnFlow
+                            && !interface_return
+                            && variant.blocks_ordinary_return(self, node, next))
                     {
                         continue;
                     }
-                    shortcut |= return_flow_mode == ReturnFlowMode::On
+                    if return_flow_mode == ReturnFlowMode::On
                         && rel == Relation::AssignmentPropagation
-                        && variant.suppresses(&self.go_return_sites, self, node, next);
+                    {
+                        shortcut = variant
+                            .shortcut_override(&self.go_return_sites, self, node, next)
+                            .unwrap_or(shortcut);
+                    }
                 } else if interface_return || interface_input {
                     continue;
                 }

@@ -12,10 +12,12 @@ use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
-use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
+use crate::resolution::{
+    dir_of, ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee,
+};
 use petgraph::visit::EdgeRef;
 
-pub(super) const MAX_GO_INTERFACE_RETURN_TARGETS: usize = 5;
+pub(super) const MAX_GO_INTERFACE_RETURN_TYPES: usize = 5;
 
 pub(super) fn source_call<'a>(
     parsed: &'a ParsedFile,
@@ -55,9 +57,30 @@ pub(super) fn tracked_site<'a>(
     .then_some(site)
 }
 
+pub(super) fn ordinary_return_target<'a>(
+    outcome: &'a ResolutionOutcome<'a>,
+) -> Option<&'a ResolvedCallee<'a>> {
+    super::build::singleton_exact(outcome)
+        .or_else(|| preserved_target(&outcome.resolved, outcome.preserved_return_target))
+}
+
+fn preserved_target<'a>(
+    candidates: &'a [ResolvedCallee<'a>],
+    preserved: Option<&FunctionId>,
+) -> Option<&'a ResolvedCallee<'a>> {
+    let target = preserved?;
+    candidates
+        .iter()
+        .find(|entry| entry.target == target && entry.confidence == ResolutionConfidence::Exact)
+}
+
 pub(super) enum ReturnPool<'a> {
     Single(&'a ResolvedCallee<'a>),
-    Interface(Vec<&'a ResolvedCallee<'a>>),
+    Interface {
+        targets: Vec<&'a ResolvedCallee<'a>>,
+        ordinary: Option<&'a ResolvedCallee<'a>>,
+        capped: bool,
+    },
     Skipped(Skipped),
 }
 
@@ -83,9 +106,11 @@ impl Skipped {
 
 impl<'a> ReturnPool<'a> {
     pub(super) fn classify(
+        graph: &CallGraph,
         parsed: &ParsedFile,
         interface_site: Option<&CallSite>,
         candidates: &'a [ResolvedCallee<'a>],
+        preserved: Option<&FunctionId>,
     ) -> Self {
         use ResolutionConfidence::{Exact, NameOnly};
         if let [only] = candidates {
@@ -95,9 +120,10 @@ impl<'a> ReturnPool<'a> {
         }
         let has_exact = candidates.iter().any(|entry| entry.confidence == Exact);
         let mixed = has_exact && candidates.iter().any(|entry| entry.confidence == NameOnly);
+        let ordinary = preserved_target(candidates, preserved);
         if let Some(site) = interface_site.and_then(|site| tracked_site(parsed, site, candidates)) {
             if source_call(parsed, site).is_none() {
-                return Self::Skipped(Skipped::UnsupportedCall);
+                return ordinary.map_or(Self::Skipped(Skipped::UnsupportedCall), Self::Single);
             }
             let mut seen = BTreeSet::new();
             let targets: Vec<_> = candidates
@@ -110,12 +136,41 @@ impl<'a> ReturnPool<'a> {
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed);
             }
-            match targets.len() {
-                2..=MAX_GO_INTERFACE_RETURN_TARGETS => return Self::Interface(targets),
-                count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
-                    return Self::Skipped(Skipped::GoTargetLimit)
+            if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
+                let mut types = BTreeSet::new();
+                let distinct = targets.iter().filter(|entry| {
+                    let file = &entry.target.file;
+                    let package = graph
+                        .go_file_profiles
+                        .get(file)
+                        .map(|profile| profile.package_clause.as_str())
+                        .filter(|clause| !clause.is_empty());
+                    graph
+                        .method_owners
+                        .get(entry.target)
+                        .zip(package)
+                        .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+                });
+                // Bodies with unknown owner or package identities count separately.
+                if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
+                    > MAX_GO_INTERFACE_RETURN_TYPES
+                {
+                    return match ordinary {
+                        Some(target) => Self::Interface {
+                            targets: vec![target],
+                            ordinary,
+                            capped: true,
+                        },
+                        None => Self::Skipped(Skipped::GoTargetLimit),
+                    };
                 }
-                _ => {}
+            }
+            if targets.len() > 1 {
+                return Self::Interface {
+                    targets,
+                    ordinary,
+                    capped: false,
+                };
             }
         }
         Self::Skipped(if mixed {
@@ -165,7 +220,7 @@ pub(super) fn method_name(cg: &CallGraph, target: &FunctionId) -> String {
 pub(crate) struct GoReturnSites {
     results: BTreeMap<usize, GoCall>,
     bindings: BTreeMap<GoCall, Vec<FunctionId>>,
-    // Only methods that produced a return edge can start an extra walk.
+    // Only methods that produced an additive return edge can start an extra walk.
     by_owner: BTreeMap<Owner, BTreeSet<GoCall>>,
     /// ReturnValue endpoints that no singleton call uses.
     pub(super) extra_inputs: BTreeSet<usize>,
@@ -175,11 +230,7 @@ pub(crate) struct GoReturnSites {
 
 impl GoReturnSites {
     pub(super) fn is_empty(&self) -> bool {
-        self.results.is_empty()
-    }
-
-    pub(crate) fn is_result(&self, node: NodeIndex) -> bool {
-        self.results.contains_key(&node.index())
+        self.by_owner.is_empty()
     }
 
     pub(super) fn result_binding(&self, node: NodeIndex) -> Option<(&GoCall, &[FunctionId])> {
@@ -204,6 +255,7 @@ impl GoReturnSites {
         site: &CallSite,
         targets: &[&ResolvedCallee<'_>],
         target: &FunctionId,
+        additive: bool,
         certified: bool,
         results: impl IntoIterator<Item = NodeIndex>,
     ) {
@@ -211,16 +263,33 @@ impl GoReturnSites {
         for result in results {
             self.results.insert(result.index(), call.clone());
         }
-        self.by_owner
-            .entry((target.file.clone(), target.name.clone(), target.start_line))
-            .or_default()
-            .insert(call.clone());
+        if additive {
+            self.by_owner
+                .entry((target.file.clone(), target.name.clone(), target.start_line))
+                .or_default()
+                .insert(call.clone());
+        }
         self.bindings
             .entry(call.clone())
             .or_insert_with(|| targets.iter().map(|entry| entry.target.clone()).collect());
         if certified {
             self.certified.insert((call, target.clone()));
         }
+    }
+}
+
+impl CodePropertyGraph {
+    pub(super) fn is_additive_go_return(&self, from: NodeIndex, to: NodeIndex) -> bool {
+        self.go_return_sites
+            .result_binding(to)
+            .is_some_and(|(call, _)| {
+                self.node_file_fn(from).is_some_and(|owner| {
+                    self.go_return_sites
+                        .by_owner
+                        .get(&owner)
+                        .is_some_and(|calls| calls.contains(call))
+                })
+            })
     }
 }
 
@@ -308,20 +377,30 @@ impl GoVariant {
         })
     }
 
-    pub(super) fn suppresses(
+    pub(super) fn shortcut_override(
         &self,
         sites: &GoReturnSites,
         cpg: &CodePropertyGraph,
         from: NodeIndex,
         to: NodeIndex,
+    ) -> Option<bool> {
+        let (call, targets) = sites.result_binding(to)?;
+        let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
+        (self.restricts(targets) && call.span.0 <= start && end <= call.span.1)
+            .then(|| sites.certified(call, &self.kept))
+    }
+
+    pub(super) fn blocks_ordinary_return(
+        &self,
+        cpg: &CodePropertyGraph,
+        from: NodeIndex,
+        to: NodeIndex,
     ) -> bool {
-        sites.result_binding(to).is_some_and(|(call, targets)| {
-            let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
-            self.restricts(targets)
-                && call.span.0 <= start
-                && end <= call.span.1
-                && sites.certified(call, &self.kept)
-        })
+        cpg.go_return_sites
+            .result_binding(to)
+            .is_some_and(|(_, targets)| {
+                self.restricts(targets) && cpg.node_owner(from) != Some(borrow_owner(&self.kept))
+            })
     }
 }
 

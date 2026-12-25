@@ -143,6 +143,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v103: a dispatch table is read in C and C++ only, from its braced initializer (#1174, CPG v236).
 // v104: Go interface dispatch counts promoted methods (#1155 slice 1, CPG v237).
 // v106: Python class calls get a link to the initializer they run.
+// v107: Go calls through interface fields of receivers and embedded interfaces (#1180, CPG v242).
+// v108: Go interface dispatch keeps method bodies from builds that satisfy the interface (CPG v243).
 // v109: Python constructor calls supply fixed positional argument bindings (CPG v244).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 109;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
