@@ -328,7 +328,9 @@ interface assertions on the pre-#1180 path.
 
 For an interface assertion, Prism asks whether one type selects the body and supplies
 the asserted and operand interfaces in one build of the caller. A proved local target
-is Exact and can contribute return flow. A disproved target is absent. An unread
+is Exact and can contribute return flow. A disproved target is absent. Disproved is relative
+to what the caller can see: a declaration in `_test.go` stays invisible to a call in another
+file, also where Go includes it in a test build (#1237). An unread
 carrier or signature keeps a possible local target at NameOnly. If no local target
 can be proved or the asserted interface cannot be selected, Prism uses the pre-#1180
 answer. Direct assertions start from the pre-#1180 candidate set and remove a body
