@@ -407,11 +407,12 @@ mod stream;
 ///   flows change, and the Go selector snapshot holds a second table of owners for interface calls.
 /// - v238: Remove write-only Uses from Go function literals and Rust closure `let` patterns.
 /// - v239: bounded Go interface ReturnFlow edges, their inputs, and assigned-site bindings (#1172).
-/// - v240: Go dispatch resolves interface fields of method receivers and counts promoted methods
+/// - v241: Python class calls get a link to the initializer they run, with an index by target.
+/// - v242: Go dispatch resolves interface fields of method receivers and counts promoted methods
 ///   through embedded interfaces (#1180). Call edges and their flows change.
-/// - v242: Go interface satisfaction checks method bodies in each shared build. Call and flow
+/// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
 ///   edges change, and the interface return-flow limit counts declaring types.
-const CACHE_VERSION: u32 = 242;
+const CACHE_VERSION: u32 = 243;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -949,7 +950,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 242);
+        assert_eq!(super::CACHE_VERSION, 243);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

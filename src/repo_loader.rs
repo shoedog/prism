@@ -80,6 +80,7 @@ struct ParseOutcome {
 
 mod go_inventory;
 mod manifest_walk;
+mod python_inventory;
 mod source_files;
 mod walk;
 pub(crate) use go_inventory::{GoHides, GoLoss, LoadId};
@@ -351,7 +352,17 @@ fn scope_graph_build_inputs_from_snapshot(
     manifest_hashes.extend(js_paths_snapshot.topology());
     let cfg = parse_rust_crate_config(files, &manifest_snapshot)
         .unwrap_or_else(|| RustCrateConfig::from_convention(files));
-    let listing = collect_supported_source_paths(root).map(std::sync::Arc::new);
+    let mut python_paths = BTreeSet::new();
+    let listing = collect_source_paths(root, &mut python_paths).map(std::sync::Arc::new);
+    let python_source_paths = listing
+        .as_ref()
+        .ok()
+        .map(|_| std::sync::Arc::new(python_paths));
+    python_inventory::add_cache_identity(
+        &mut manifest_hashes,
+        files,
+        python_source_paths.as_deref(),
+    );
     let complete = has_complete_rust_coverage(listing.as_deref().ok(), files);
     let inputs = ScopeGraphBuildInputs {
         repo_root: root.to_path_buf(),
@@ -360,6 +371,7 @@ fn scope_graph_build_inputs_from_snapshot(
         manifest_snapshot,
         skipped_go_testdata_files: 0,
         go_inventory: None,
+        python_source_paths,
         go_siblings: None,
         js_paths_snapshot,
         cfg,
@@ -517,11 +529,19 @@ impl std::fmt::Display for ListingError {
     }
 }
 
+#[cfg(test)]
 fn collect_supported_source_paths(
     root: &Path,
 ) -> std::result::Result<BTreeSet<String>, ListingError> {
+    collect_source_paths(root, &mut BTreeSet::new())
+}
+
+fn collect_source_paths(
+    root: &Path,
+    python_paths: &mut BTreeSet<String>,
+) -> std::result::Result<BTreeSet<String>, ListingError> {
     let mut out = BTreeSet::new();
-    collect_supported_source_paths_inner(root, root, &mut out)?;
+    collect_supported_source_paths_inner(root, root, &mut out, python_paths)?;
     Ok(out)
 }
 
@@ -529,6 +549,7 @@ fn collect_supported_source_paths_inner(
     root: &Path,
     dir: &Path,
     out: &mut BTreeSet<String>,
+    python_paths: &mut BTreeSet<String>,
 ) -> std::result::Result<(), ListingError> {
     let fail = |e: std::io::Error| ListingError {
         dir: rel(root, dir).trim_end_matches('/').to_string(),
@@ -541,14 +562,24 @@ fn collect_supported_source_paths_inner(
         let file_type = entry.file_type().map_err(fail)?;
 
         if skip_dir(&name, dir == root) && (file_type.is_dir() || file_type.is_symlink()) {
+            if dir == root && !name.starts_with('.') {
+                python_paths.insert(format!("{name}/"));
+            }
             continue;
         }
         if file_type.is_symlink() {
+            let relp = rel(root, &path);
+            if python_inventory::is_import_file(&name) {
+                python_paths.insert(relp);
+            } else if !name.starts_with('.') && path.is_dir() {
+                // A symlink can hide a package initializer or any descendant.
+                python_paths.insert(format!("{relp}/"));
+            }
             continue;
         }
         if file_type.is_dir() {
             if !name.starts_with('.') {
-                collect_supported_source_paths_inner(root, &path, out)?;
+                collect_supported_source_paths_inner(root, &path, out, python_paths)?;
             }
             continue;
         }
@@ -557,6 +588,9 @@ fn collect_supported_source_paths_inner(
         }
 
         let relp = rel(root, &path);
+        if python_inventory::is_import_file(&name) {
+            python_paths.insert(relp.clone());
+        }
         if Language::from_path(&relp).is_none() {
             continue;
         }

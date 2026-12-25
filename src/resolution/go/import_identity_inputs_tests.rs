@@ -264,9 +264,15 @@ fn a_scoped_subset_build_is_a_partial_build() {
         .filter(|(path, _)| matches!(path.as_str(), "app/app.go" | "lib/f_linux.go"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let cg =
-        crate::cpg::CodePropertyGraph::build_scoped_subset(&subset, &repo.files, None, None, None)
-            .call_graph;
+    let cg = crate::cpg::CodePropertyGraph::build_scoped_subset(
+        &subset,
+        &repo.files,
+        None,
+        None,
+        None,
+        None,
+    )
+    .call_graph;
     for call in ["lib.F", "other.O"] {
         assert_eq!(
             class_of(&cg, "app/app.go", call).outcome,

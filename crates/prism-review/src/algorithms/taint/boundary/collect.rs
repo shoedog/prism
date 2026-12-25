@@ -161,7 +161,7 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
 fn loaded_callable(ctx: &CpgContext<'_>, call: &CallSite) -> bool {
     ctx.cpg
         .call_graph
-        .resolve_call_site_full(call)
+        .resolve_call_site_binding(call)
         .resolved
         .iter()
         .any(|resolved| ctx.files.contains_key(&resolved.target.file))

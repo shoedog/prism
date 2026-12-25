@@ -605,6 +605,7 @@ pub(crate) fn call_stats_with_go_import_trace(
         "embedding_gaps": cg.embedding_gaps,
         "interface_gaps": cg.interface_gaps,
         "interface_fanout": interface_fanout,
+        "python_constructor_call": kinds.get("python_constructor_call").copied().unwrap_or(0),
         "kind_exact": kind_exact,
         "kind_nameonly": kind_nameonly,
         "nameonly_by_recovery_methodkind": nameonly_recovery_mk,

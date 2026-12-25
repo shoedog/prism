@@ -96,3 +96,56 @@ pub(super) fn nav_callees(ctx: &ToolContext<'_>, args: &serde_json::Value) -> Mc
         },
     )
 }
+
+#[cfg(test)]
+mod constructor_tests {
+    use super::*;
+    use crate::tools::test_support;
+    use serde_json::json;
+
+    #[test]
+    fn constructor_callers_names_the_target_class_at_each_depth() {
+        let s = test_support::session(&[
+            ("model.py", "class Model:\n    def __init__(self): pass\n"),
+            ("app.py", "from model import Model as Alias\nclass Caller:\n    def __init__(self): Alias()\ndef start(): Caller()\n"),
+        ]);
+        let registry = ToolRegistry::nav_v1();
+        let handler = &registry.get("nav_callers").unwrap().handler;
+        for depth in [1, 2] {
+            let output = |format| {
+                handler(
+                    &ToolContext::for_test(&s),
+                    &json!({
+                        "seed":{"kind":"symbol","name":"__init__","file":"model.py"},
+                        "format":format,
+                        "depth":depth,
+                        "group_by":"none"
+                    }),
+                )
+                .content_text
+            };
+            let markdown = output("agent_markdown");
+            assert!(markdown.contains("constructor of Model"), "{markdown}");
+            assert_eq!(
+                markdown.contains("constructor of Caller"),
+                depth == 2,
+                "{markdown}"
+            );
+            let view: serde_json::Value = serde_json::from_str(&output("agent_json")).unwrap();
+            let classes: Vec<_> = view["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["constructor_class"].as_str())
+                .collect();
+            assert_eq!(
+                classes,
+                if depth == 1 {
+                    vec!["Model"]
+                } else {
+                    vec!["Model", "Caller"]
+                }
+            );
+        }
+    }
+}

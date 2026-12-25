@@ -36,6 +36,20 @@ class GitlinkCorpus(Workbench):
 
 
 class AdmissionTests(GitlinkCorpus):
+    def test_index_pin_compares_gitlink_object_mode_and_path(self):
+        self.point(POINTER_A)
+        self.assert_exit(self.verify(), 0)
+        for mode, oid, path in (("160000", POINTER_B, PATH),
+                                ("160000", POINTER_A, "moved"),
+                                ("100644", self.git("rev-parse", "HEAD:a.ts"), PATH)):
+            with self.subTest(mode=mode, oid=oid, path=path):
+                self.git("update-index", "--force-remove", PATH)
+                self.git("update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}")
+                self.assert_exit(self.verify(), 3)
+                self.git("update-index", "--force-remove", path)
+                self.git("update-index", "--add", "--cacheinfo", f"160000,{POINTER_A},{PATH}")
+        self.assert_exit(self.verify(), 0)
+
     def test_a_gitlink_is_admitted_with_its_pointer_bound_whatever_the_disk_holds(self):
         self.point(POINTER_A)
         expected = fixture_digest(self.source, gitlinks={PATH: POINTER_A})

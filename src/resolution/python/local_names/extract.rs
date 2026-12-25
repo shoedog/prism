@@ -269,7 +269,7 @@ impl Walk<'_> {
                     .filter(|n| n.kind() == "identifier")
                 {
                     let binding = if node.kind() == "global_statement" {
-                        Binding::Keep
+                        Binding::Global
                     } else {
                         Binding::Nonlocal
                     };
@@ -310,7 +310,7 @@ impl Scope {
             }
             Entry::Occupied(mut entry) => {
                 let next = match (entry.get(), &binding) {
-                    (Binding::Keep | Binding::NonlocalKeep, _)
+                    (Binding::Keep | Binding::Global | Binding::NonlocalKeep, _)
                     | (Binding::Local, Binding::Local)
                     | (Binding::NonlocalWrite, Binding::Local) => return,
                     // `nonlocal n` then a plain write defers, and marks the cell as stored to.
@@ -369,7 +369,7 @@ fn find_cell(
     }
 }
 
-fn has_non_ascii_identifier(n: &Node<'_>, src: &[u8]) -> bool {
+pub(in crate::resolution::python) fn has_non_ascii_identifier(n: &Node<'_>, src: &[u8]) -> bool {
     if n.kind() == "identifier" && !n.utf8_text(src).unwrap_or_default().is_ascii() {
         return true;
     }
@@ -385,7 +385,11 @@ fn text(n: &Node<'_>, src: &[u8]) -> String {
 }
 
 /// Names a pattern, tuple, list or starred target binds (never an attribute or subscript).
-fn targets(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
+pub(in crate::resolution::python) fn targets(
+    n: &Node<'_>,
+    src: &[u8],
+    out: &mut impl FnMut(String),
+) {
     match n.kind() {
         "identifier" => {
             out(text(n, src));
@@ -433,7 +437,11 @@ fn parameters(params: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
 
 /// Capture names of a `case` pattern: a lone name is a capture, a dotted name a value,
 /// the class of a class pattern a reference.
-fn captures(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
+pub(in crate::resolution::python) fn captures(
+    n: &Node<'_>,
+    src: &[u8],
+    out: &mut impl FnMut(String),
+) {
     match n.kind() {
         "dotted_name" => {
             if n.named_child_count() == 1 {

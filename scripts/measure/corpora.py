@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 
 from .inputs import (PinError, SHA256, TreeBinding, bind_tree, git, git_tree_inventory,
                      has_git_member, json_object, manifest_hash)
@@ -76,25 +77,27 @@ def load_manifest(path):
     return entries
 
 
-def lookup(entry, search_roots):
-    suffix = entry["root"]
+def query_root(checkout, suffix):
     if not relative(suffix):
         raise PinError("query root escapes the selected checkout or enters .git")
+    current = checkout
+    for part in PurePosixPath(suffix).parts:
+        current /= part
+        if current.is_symlink():
+            raise PinError("linked query root is not a bound directory")
+    return current
+
+
+def lookup(entry, search_roots):
     env_roots = os.environ.get("PRISM_MEASURE_CORPORA", "").split(os.pathsep)
     bases = [*search_roots, *(Path(path) for path in env_roots if path), REPO]
     for base in bases:
         for path in entry["local"]:
             checkout = (base / path).resolve()
-            if not checkout.is_dir():
-                continue
-            current = checkout
-            for part in PurePosixPath(suffix).parts:
-                current /= part
-                if current.is_symlink():
-                    raise PinError("linked query root is not a bound directory")
-            if current.is_dir():
-                return checkout, current
-    raise PinError("no local query root")
+            root = query_root(checkout, entry["root"])
+            if root.is_dir():
+                return checkout, root
+    return None
 
 
 @dataclass(frozen=True)
@@ -108,16 +111,42 @@ class Corpus:
 
 def verify(key, entry, search_roots):
     try:
-        checkout, root = lookup(entry, search_roots)
+        selected = lookup(entry, search_roots)
+        if selected is None:
+            raise PinError("no local query root")
+        return verify_checkout(key, entry, *selected)
+    except (OSError, RuntimeError) as error:
+        raise PinError(str(error)) from error
+
+
+def pinned_index_modes(checkout, commit, env):
+    tree = git(checkout, "ls-tree", "-rz", commit, env=env)
+    index = git(checkout, "ls-files", "--stage", "-z", env=env)
+    expected = set()
+    modes = {}
+    for row in tree.split(b"\0")[:-1]:
+        metadata, path = row.split(b"\t", 1)
+        mode, _, oid = metadata.split()
+        modes[path] = mode
+        expected.add(mode + b" " + oid + b" 0\t" + path)
+    if set(index.split(b"\0")[:-1]) != expected:
+        raise PinError("Git index differs from the pinned tree")
+    return modes
+
+
+def verify_checkout(key, entry, checkout, root, *, env=None):
+    try:
         git_checkout = entry["kind"] == "git" and os.path.lexists(checkout / ".git")
         if entry["kind"] == "git" and not git_checkout and os.path.lexists(root / ".git"):
             raise PinError("Git metadata is not at the registered checkout root")
         tree_pin = entry["tree_sha256"]
         if git_checkout:
-            top = os.fsdecode(git(checkout, "rev-parse", "--show-toplevel").rstrip(b"\n"))
-            if Path(top).resolve() != checkout or git(checkout, "rev-parse", "HEAD").strip().decode() != entry["commit"]:
+            top = os.fsdecode(git(checkout, "rev-parse", "--show-toplevel", env=env).rstrip(b"\n"))
+            head = git(checkout, "rev-parse", "HEAD", env=env).strip().decode()
+            if Path(top).resolve() != checkout or head != entry["commit"]:
                 raise PinError("Git checkout or commit pin mismatch")
-            expected, gitlinks = git_tree_inventory(checkout, entry["commit"], entry["root"])
+            modes = pinned_index_modes(checkout, head, env)
+            expected, gitlinks = git_tree_inventory(checkout, entry["commit"], entry["root"], env=env)
             if tree_pin is not None and expected != tree_pin:
                 raise PinError("registered tree pin disagrees with the Git commit")
         else:
@@ -129,11 +158,15 @@ def verify(key, entry, search_roots):
         if binding.sha256 != expected:
             raise PinError("query root differs from its pinned bytes or entry types")
         if git_checkout:
+            prefix = tuple(map(os.fsencode, root.relative_to(checkout).parts))
+            for parts, member in binding.members.items():
+                if member.kind == b"F":
+                    name = b"/".join(prefix + parts)
+                    if bool(member.info.st_mode & stat.S_IXUSR) != (modes[name] == b"100755"):
+                        raise PinError(f"executable bit differs from the pinned tree: {os.fsdecode(name)!r}")
             status = git(checkout, "--literal-pathspecs", "status", "--porcelain=v1", "-z",
                          "--untracked-files=all", "--ignored=matching",
-                         # A gitlink is opaque: the submodule's own state is not examined.
-                         "--ignore-submodules=all" if gitlinks else "--ignore-submodules=none",
-                         "--", entry["root"])
+                         "--ignore-submodules=all", "--", entry["root"], env=env)
             if status:
                 raise PinError("dirty Git query root")
         if entry["manifest_sha256"] is not None:

@@ -88,6 +88,8 @@ pub enum ResolutionKind {
     /// #1088 PR 1g: one of several declarations of `F` in the imported Go package, of which
     /// each build compiles one. Always NameOnly.
     BuildAlternative,
+    /// A module-bound Python class invocation executing its own initializer.
+    PythonConstructorCall,
 }
 
 impl ResolutionKind {
@@ -124,6 +126,7 @@ impl ResolutionKind {
             ResolutionKind::ArgumentFollow => "argument_follow",
             ResolutionKind::ContextualOwner => "contextual_owner",
             ResolutionKind::BuildAlternative => "build_alternative",
+            ResolutionKind::PythonConstructorCall => "python_constructor_call",
         }
     }
 }

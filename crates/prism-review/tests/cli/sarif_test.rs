@@ -506,3 +506,69 @@ mod document {
         assert!(doc["runs"][0]["properties"].get("errors").is_none());
     }
 }
+
+#[test]
+fn python_constructor_calls_are_structural_evidence_for_echo_and_membrane() {
+    let (_tmp, repo, diff) = write_repo(
+        &[
+            ("model.py", "class C:\n    def __init__(self):\n        return None\n\ndef ordinary():\n    return None\n"),
+            ("app.py", "from model import C, ordinary\ndef build():\n    C()\n    ordinary()\n"),
+        ],
+        &[("model.py", &[3, 6]), ("app.py", &[])],
+    );
+    for algorithm in ["echo", "membrane"] {
+        let (_, doc) = run_sarif(&repo, &diff, algorithm);
+        let lines: Vec<_> = results(&doc)
+            .iter()
+            .filter(|result| {
+                result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "app.py"
+            })
+            .map(|result| {
+                result["locations"][0]["physicalLocation"]["region"]["startLine"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert!(
+            lines.contains(&4),
+            "ordinary call must remain eligible: {algorithm}"
+        );
+        assert!(
+            !lines.contains(&3),
+            "constructor must not produce a finding: {algorithm}"
+        );
+    }
+}
+
+#[test]
+fn python_constructor_in_nested_function_preserves_preexisting_review_finding() {
+    let source = concat!(
+        "import os\nfrom django.http import HttpResponse\n\n",
+        "class Foo:\n    def __init__(self, request):\n",
+        "        cmd = request.GET['cmd']\n        os.system(cmd)\n\n\n",
+        "class View:\n    def get(self, request):\n        def build():\n",
+        "            return Foo(request)\n\n        return build()\n\n\n",
+        "def other():\n    return 1\n\n\nHANDLERS = [View.get]\n",
+    );
+    let (_tmp, repo, diff) = write_repo(&[("app.py", source)], &[("app.py", &[20, 21, 22])]);
+    let output = prism_cmd()
+        .arg("--repo")
+        .arg(repo)
+        .arg("--diff")
+        .arg(diff)
+        .args([
+            "--algorithm",
+            "taint",
+            "--taint-return-flow",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success();
+    let doc: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let findings = doc["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{doc}");
+    assert_eq!(findings[0]["line"], 7);
+    assert_eq!(findings[0]["category"], "taint_sink_preexisting");
+    assert_eq!(findings[0]["severity"], "suggestion");
+}

@@ -283,13 +283,20 @@ impl<'a> CpgContext<'a> {
         files: &'a BTreeMap<String, ParsedFile>,
         type_db: Option<&'a TypeDatabase>,
         go_inputs: Option<&ScopeGraphBuildInputs>,
+        python_inputs: Option<&ScopeGraphBuildInputs>,
     ) -> Self {
-        if go_inputs.is_none() {
+        if go_inputs.is_none() && python_inputs.is_none() {
             return Self::build(files, type_db);
         }
         let scope = ScopeGraphBuildInputs::from_files_convention(files); // as `build` has
-        let cpg =
-            CodePropertyGraph::build_scoped_subset(files, files, type_db, Some(&scope), go_inputs);
+        let cpg = CodePropertyGraph::build_scoped_subset(
+            files,
+            files,
+            type_db,
+            Some(&scope),
+            go_inputs,
+            python_inputs,
+        );
         Self::from_built_cpg(files, cpg, type_db, None)
     }
 
@@ -303,17 +310,23 @@ impl<'a> CpgContext<'a> {
     ) -> Self {
         let is_go = |f: &ParsedFile| f.language == crate::languages::Language::Go;
         let go_inputs = scope_inputs.filter(|_| files.values().any(is_go));
+        let python_inputs = scope_inputs.filter(|_| {
+            files
+                .values()
+                .any(|file| file.language == crate::languages::Language::Python)
+        });
         // Collect changed file paths from the diff.
         let changed_files: BTreeSet<String> =
             diff.files.iter().map(|d| d.file_path.clone()).collect();
 
         // If there are no changed files or only one file total, just do a full build.
         if changed_files.is_empty() || files.len() <= 1 {
-            return Self::build_unscoped(files, type_db, go_inputs);
+            return Self::build_unscoped(files, type_db, go_inputs, python_inputs);
         }
 
         // Pass 1: skeleton call graph (Phases 1-2 only, no indirect resolution).
-        let skeleton_cg = CallGraph::build_skeleton(files);
+        let mut skeleton_cg = CallGraph::build_skeleton(files);
+        skeleton_cg.prepare_python_constructor_scope(files, scope_inputs);
         #[cfg(test)]
         let lifetime = super::fallback_lifetime_tests::Probe::current();
         #[cfg(test)]
@@ -327,7 +340,7 @@ impl<'a> CpgContext<'a> {
         if scoped_files.len() > files.len() / 2 {
             #[cfg(test)]
             lifetime.record("context_scope");
-            return Self::build_unscoped(files, type_db, go_inputs);
+            return Self::build_unscoped(files, type_db, go_inputs, python_inputs);
         }
 
         // Pass 2: build full CPG on scoped subset.
@@ -337,8 +350,14 @@ impl<'a> CpgContext<'a> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
 
-        let mut cpg =
-            CodePropertyGraph::build_scoped_subset(&filtered, files, type_db, None, go_inputs);
+        let mut cpg = CodePropertyGraph::build_scoped_subset(
+            &filtered,
+            files,
+            type_db,
+            None,
+            go_inputs,
+            python_inputs,
+        );
         // P15a-fix2: the filtered CPG was built from `filtered`, but this
         // context's registry is built over ALL `files` — a different file set.
         // Its stashed provider must NOT be reused; drop it so the scoped CPG
@@ -571,10 +590,22 @@ fn compute_scope(
         }
     }
 
+    for target in &changed_fn_ids {
+        scope.extend(
+            skeleton_cg
+                .python_constructors
+                .callers(target)
+                .map(|site| site.caller.file.clone()),
+        );
+    }
+
     // Tier 2: files containing direct callees of changed functions.
     for fid in &changed_fn_ids {
         if let Some(sites) = skeleton_cg.calls.get(fid) {
             for site in sites {
+                if let Some(target) = skeleton_cg.python_constructors.target(site) {
+                    scope.insert(target.file.clone());
+                }
                 // S3 contract: scope computation deliberately uses the
                 // recall-biased name-only resolver — scope is a superset
                 // heuristic, not a truth claim (spec §3.4). Edge creation
