@@ -347,3 +347,171 @@ fn python_keyword_deferred_bodies_are_a_known_walk_limit() {
         );
     }
 }
+
+#[test]
+fn python_keyword_coverage_rebindings() {
+    let rows: Vec<Rebinding> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/python_keyword_arguments/coverage.json"
+    ))
+    .unwrap();
+    assert_rebinding_edges(rows);
+}
+
+#[test]
+fn python_keyword_repeated_actual_limits_1232_and_crossing_slots() {
+    use petgraph::visit::EdgeRef;
+
+    type Fixture = (
+        String,
+        BTreeMap<String, String>,
+        [String; 2],
+        [bool; 2],
+        String,
+    );
+    let rows: Vec<Fixture> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/python_keyword_arguments/trace.json"
+    ))
+    .unwrap();
+    let mut failures = Vec::new();
+    for (case, sources, formals, reached, _) in rows {
+        let source = &sources["app.py"];
+        let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
+        let files = BTreeMap::from([("app.py".into(), parsed)]);
+        let cpg = CodePropertyGraph::build(&files);
+        let x = cpg
+            .all_defs_of("app.py", "x")
+            .into_iter()
+            .find(|loc| loc.function == "run")
+            .and_then(|loc| cpg.var_node_for_location(&loc))
+            .expect("run's formal x");
+        let view = AstOrderView::new(&cpg, &files);
+        let trace = cpg.taint_trace_nodes_with_mode(&[x], Some(&view), ReturnFlowMode::On);
+        let site = &cpg.call_graph.callers["g"][0];
+        let resolved = cpg.call_graph.resolve_call_site_binding(site);
+        assert!(
+            resolved.resolved.iter().any(|entry| {
+                entry.target.file == "app.py"
+                    && entry.confidence == crate::resolution::ResolutionConfidence::Exact
+            }),
+            "{case}: g resolves exactly"
+        );
+        let actuals = source[site.start_byte..site.end_byte].match_indices('x');
+        assert_eq!(actuals.clone().count(), formals.len(), "{case}");
+        for (slot, ((offset, _), (formal, expected))) in
+            actuals.zip(formals.iter().zip(reached)).enumerate()
+        {
+            let target = cpg
+                .all_defs_of("app.py", formal)
+                .into_iter()
+                .find(|loc| loc.function == "g")
+                .and_then(|loc| cpg.var_node_for_location(&loc))
+                .expect("callee formal");
+            let arrived = trace.frontier_by_root[&x].contains(&target);
+            if arrived != expected {
+                failures.push(format!(
+                    "{case}: {formal} reached = {arrived}, expected {expected}"
+                ));
+            }
+            if expected {
+                let actual = cpg
+                    .graph
+                    .edges_directed(target, petgraph::Incoming)
+                    .find(|edge| {
+                        matches!(
+                            edge.weight(),
+                            super::CpgEdge::DataFlow(FlowConfidence::Exact)
+                        ) && cpg.to_var_location(edge.source()).is_some_and(|loc| {
+                            loc.function == "run"
+                                && loc.path.base == "x"
+                                && loc.start_byte == site.start_byte + offset
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("{case}: no Exact edge for actual {slot} to {formal}")
+                    });
+                let evidence = cpg
+                    .ledger_site(
+                        actual.source(),
+                        target,
+                        super::Relation::CallDescent,
+                        Some(&view),
+                    )
+                    .unwrap_or_else(|| panic!("{case}: no crossing ledger site for {formal}"));
+                assert_eq!(
+                    evidence.location,
+                    super::trace_cuts::CrossingSite {
+                        start_byte: site.start_byte,
+                        end_byte: site.end_byte,
+                        slot: Some(slot),
+                    },
+                    "{case}: crossing for {formal}"
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn python_keyword_crossing_ledger_refuses_uncertain_target() {
+    use super::{trace_cuts::CrossingSite, Relation};
+    use crate::resolution::ResolutionConfidence;
+
+    let [(_, source, _)]: [(String, String, String); 1] = serde_json::from_str(include_str!(
+        "../../tests/fixtures/python_keyword_arguments/ledger.json"
+    ))
+    .unwrap();
+    let parsed = ParsedFile::parse("app.py", &source, Language::Python).unwrap();
+    let files = BTreeMap::from([("app.py".into(), parsed)]);
+    let cpg = CodePropertyGraph::build(&files);
+    let view = AstOrderView::new(&cpg, &files);
+    let formal = cpg
+        .all_defs_of("app.py", "q")
+        .into_iter()
+        .find(|loc| loc.function == "g")
+        .and_then(|loc| cpg.var_node_for_location(&loc))
+        .expect("g's formal q");
+
+    for (call_prefix, exact) in [("c.g(", true), ("other.g(", false)] {
+        let site = cpg.call_graph.callers["g"]
+            .iter()
+            .find(|site| source[site.start_byte..site.end_byte].starts_with(call_prefix))
+            .expect("source call site");
+        let resolved = cpg.call_graph.resolve_call_site_binding(site);
+        assert!(
+            resolved.resolved.iter().any(|entry| {
+                entry.target.file == "app.py"
+                    && entry.target.name == "g"
+                    && (entry.confidence == ResolutionConfidence::Exact) == exact
+            }),
+            "{call_prefix}: expected a candidate with Exact = {exact}"
+        );
+        let byte = site.start_byte
+            + source[site.start_byte..site.end_byte].find("q=x").unwrap()
+            + "q=".len();
+        let actual = cpg
+            .graph
+            .node_indices()
+            .find(|&node| {
+                cpg.to_var_location(node).is_some_and(|loc| {
+                    loc.function == "run"
+                        && loc.kind == VarAccessKind::Use
+                        && loc.path.base == "x"
+                        && loc.start_byte == byte
+                })
+            })
+            .expect("the second read is on its own line");
+        let evidence = cpg
+            .ledger_site(actual, formal, Relation::CallDescent, Some(&view))
+            .map(|evidence| evidence.location);
+        assert_eq!(
+            evidence,
+            exact.then_some(CrossingSite {
+                start_byte: site.start_byte,
+                end_byte: site.end_byte,
+                slot: Some(1),
+            }),
+            "{call_prefix}"
+        );
+    }
+}
