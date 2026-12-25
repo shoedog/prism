@@ -127,3 +127,204 @@ fn method_receiver_results_table() {
     results_table("go_method_results", "STAY", 13);
     results_table("go_method_results", "LIMIT", 1);
 }
+
+#[test]
+fn method_receiver_results_review_fold() {
+    results_table("go_method_results_r1", "RED", 15);
+    results_table("go_method_results_r1", "STAY", 18);
+}
+
+#[test]
+fn method_receiver_results_review_cache_parity() {
+    use crate::api::{build_context, load_review_inputs, ReviewOptions};
+    use crate::cpg_cache::{self, CacheResult};
+    use std::{collections::BTreeSet, fs};
+
+    let repo = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let write = |file: &str, source: &str| fs::write(repo.path().join(file), source).unwrap();
+    write("go.mod", "module example.test/parity\n\ngo 1.22\n");
+    let caller = "package p\nimport \"fmt\"\nvar _ = fmt.Sprint\n\
+        func use(a Maker) { a.Build().Next().Mark() }\n\
+        func local(a Maker) { x := a.Build(); x.Next().Mark() }\n\
+        func function() { _, x := Make(); x.Mark() }\n\
+        func constructor() { x := NewOld(); x.Mark() }\n";
+    let types = "package p\ntype Old struct{}\nfunc (Old) Mark() {}\n\
+        type New struct{}\nfunc (New) Mark() {}\n\
+        type Maker struct{}\nfunc (Maker) Build() Old { return Old{} }\n\
+        func Make() (int, Old) { return 0, Old{} }\n\
+        func NewOld() Old { return Old{} }\n";
+    let middle = "package p\nfunc (Old) Next() Old { return Old{} }\n\
+        func (New) Next() New { return New{} }\n";
+    let note = "package p\n";
+    let diff: String = ["use.go", "types.go", "middle.go", "note.go"]
+        .into_iter()
+        .map(|file| format!("diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n-old\n+new\n"))
+        .collect();
+    let mut cached = ReviewOptions::new(repo.path());
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(repo.path());
+    cold.no_cache = true;
+
+    fn resolve<'a>(graph: &'a CallGraph, caller: &str) -> crate::resolution::ResolutionOutcome<'a> {
+        let site = graph
+            .calls
+            .values()
+            .flatten()
+            .find(|site| site.caller.name == caller && site.callee_name == "Mark")
+            .unwrap();
+        graph.resolve_call_site_full(site)
+    }
+    let mut failures = Vec::new();
+    for (case, file, edited, method_line, function_line, constructor_line) in [
+        (
+            "signature",
+            "types.go",
+            types.replace("Build() Old { return Old{}", "Build() New { return New{}"),
+            Some(5),
+            3,
+            3,
+        ),
+        (
+            "body",
+            "types.go",
+            types.replace(
+                "Build() Old { return Old{}",
+                "Build() Old { _ = 1; return Old{}",
+            ),
+            Some(3),
+            3,
+            3,
+        ),
+        (
+            "comment",
+            "note.go",
+            format!("{note}// unrelated\n"),
+            Some(3),
+            3,
+            3,
+        ),
+        (
+            "caller",
+            "use.go",
+            caller.replace("x := a.Build();", "x := a.Build(); _ = x;"),
+            Some(3),
+            3,
+            3,
+        ),
+        (
+            "middle",
+            "middle.go",
+            middle.replace("Next() Old { return Old{}", "Next() New { return New{}"),
+            Some(5),
+            3,
+            3,
+        ),
+        (
+            "remove",
+            "middle.go",
+            middle.replace("func (Old) Next() Old { return Old{} }", ""),
+            None,
+            3,
+            3,
+        ),
+        (
+            "ambiguous",
+            "middle.go",
+            format!("{middle}func (Old) Next() New {{ return New{{}} }}\n"),
+            None,
+            3,
+            3,
+        ),
+        (
+            "function signature",
+            "types.go",
+            types.replace(
+                "(int, Old) { return 0, Old{}",
+                "(int, New) { return 0, New{}",
+            ),
+            Some(3),
+            5,
+            3,
+        ),
+        (
+            "constructor signature",
+            "types.go",
+            types.replace("NewOld() Old { return Old{}", "NewOld() New { return New{}"),
+            Some(3),
+            3,
+            5,
+        ),
+    ] {
+        for (file, src) in [
+            ("use.go", caller),
+            ("types.go", types),
+            ("middle.go", middle),
+            ("note.go", note),
+        ] {
+            write(file, src);
+        }
+        let before = load_review_inputs(&cached, &diff).unwrap();
+        let seeded = build_context(&before, &cached).unwrap();
+        for name in ["use", "local", "function", "constructor"] {
+            assert!(
+                resolve(&seeded.ctx.cpg.call_graph, name)
+                    .resolved
+                    .iter()
+                    .any(|edge| {
+                        edge.confidence == ResolutionConfidence::Exact
+                            && edge.target.start_line == 3
+                    }),
+                "seed edge missing for {name}"
+            );
+        }
+        drop(seeded);
+        let mut edits = vec![edited];
+        if case == "comment" {
+            edits.push(format!("{note}// a second unrelated edit\n"));
+        }
+        for edited in edits {
+            write(file, &edited);
+            let after = load_review_inputs(&cached, &diff).unwrap();
+            let hashes = cpg_cache::compute_file_hashes(&after.sources);
+            let key =
+                cpg_cache::compute_topology_key(&hashes, &after.scope_graph_inputs.manifest_hashes);
+            assert!(
+                matches!(
+                    cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path()),
+                    CacheResult::PartialHit { changed_files, .. } if changed_files == BTreeSet::from([file.to_string()])
+                ),
+                "{case} did not exercise a native partial hit"
+            );
+            let rebuilt = build_context(&after, &cached).unwrap();
+            let fresh = build_context(&after, &cold).unwrap();
+            for (name, expected) in [
+                ("use", method_line),
+                ("local", method_line),
+                ("function", Some(function_line)),
+                ("constructor", Some(constructor_line)),
+            ] {
+                let actual = resolve(&rebuilt.ctx.cpg.call_graph, name);
+                let reference = resolve(&fresh.ctx.cpg.call_graph, name);
+                let exact: Vec<_> = reference
+                    .resolved
+                    .iter()
+                    .filter(|edge| edge.confidence == ResolutionConfidence::Exact)
+                    .map(|edge| (edge.target.file.as_str(), edge.target.start_line))
+                    .collect();
+                let wanted: Vec<_> = expected
+                    .into_iter()
+                    .map(|line| ("types.go", line))
+                    .collect();
+                assert_eq!(exact, wanted, "{case}, {name} cold");
+                if actual.resolved != reference.resolved || actual.drop != reference.drop {
+                    failures.push(format!(
+                        "{case}, {name}: partial {:?} / {:?}, cold {:?} / {:?}",
+                        actual.resolved, actual.drop, reference.resolved, reference.drop,
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

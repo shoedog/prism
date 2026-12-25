@@ -46,11 +46,21 @@ impl CallGraph {
         let same_scope_reuse = ctx.reuses_unread_local(facts);
         if !same_scope_reuse && classification.recovered.is_none() && !classification.proof_shadowed
         {
-            if let Some((recovered, method_evidence)) =
-                recover_method_result(ctx, facts, classifier, var_local)
+            if let Some((recovered, method_evidence)) = recover_method_result(ctx, facts, var_local)
             {
-                if !self
-                    .resolve_call_site_full(site)
+                // A partial build can retain the receiver written by the last
+                // pass. Resolve the fallback this pass would actually write.
+                let mut baseline = site.clone();
+                baseline.receiver_type = None;
+                baseline.receiver_owner_identity = None;
+                baseline.receiver_recovery = None;
+                baseline.receiver_outcome = None;
+                baseline.receiver_local_type_shadowed = classification.proof_shadowed;
+                baseline.receiver_materialized = classification.materialized;
+                baseline.receiver_newly_recovered = false;
+                if !facts
+                    .satisfiers
+                    .resolve_call_site_reported(&baseline)
                     .resolved
                     .iter()
                     .any(|edge| edge.confidence == ResolutionConfidence::Exact)
