@@ -34,6 +34,15 @@ fn measure() -> (Measurement, Probe) {
     ACTIVE.with_borrow_mut(|p| *p = probe.clone());
     (Measurement, probe)
 }
+
+pub(super) fn assert_incremental_without_fallback<T>(build: impl FnOnce() -> T) -> T {
+    let (_measurement, probe) = measure();
+    let result = build();
+    probe.no_fallback();
+    assert_eq!(probe.0.as_ref().unwrap().lock().unwrap().clones, 2);
+    result
+}
+
 impl Probe {
     pub(crate) fn current() -> Self {
         ACTIVE.with_borrow(Clone::clone)

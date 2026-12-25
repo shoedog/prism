@@ -192,11 +192,32 @@ lack an edge. See [constructor execution links](call-resolution.md#python-constr
 
 Python keyword arguments (#1223) can feed a fixed formal from a bare variable value.
 The binder shares the constructor signature reader and the positional receiver proof.
-The call needs one Exact target and a unique source site. The formal must accept its name.
-An argument that already fills the formal, a duplicate name, or an argument expansion
-blocks the keyword edge. The keyword label has no value read. Constructor keywords enter
-the initializer frame and use its existing return rule. The edges are added after the
-assignment return pass, so they cannot certify suppression of its caller-side shortcut.
+A call needs one Exact target and one source site. Import aliases, several calls of
+the same name on a line, `@overload`, private names and unproved receivers can leave
+the keyword without a binding. An argument that already fills the formal, a duplicate
+name or an argument expansion blocks the keyword edge. The keyword label has no value read.
+
+A competing binding in the defining scope withholds keyword edges, including another
+branch's definition and writes through a declared global or nonlocal name. The check
+uses Python's normalized identifier spellings. Along a named import route, a concrete
+competing assignment, definition or import in a relay withholds the edge. Repeated
+imports of the same module or member count once, including named re-exports that
+reach the same declaration. An unaliased dotted import binds its root package.
+Wildcard imports supply no rebinding evidence in either check.
+
+An attribute write in the caller or class file counts when its receiver is proved to
+be the method's owning class or one of its instances. This includes a proved class
+reference, the bound receiver of a method of that class, and a receiver with a
+proved construction. Constructor keywords check the class name and enter the
+initializer frame under its existing return rule. Exact describes static resolution.
+Subclass overrides, reflective writes, custom attribute lookup, and runtime replacement
+by decorators or descriptors are outside that proof.
+
+The keyword edges arrive after the assignment return pass. If `g` returns a constant,
+`y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.
+The positional spelling `y = g(x)` can suppress that shortcut using return-flow evidence.
+A keyword binding can support a walk into an async or generator body even when the call
+only creates the deferred object.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 
@@ -301,7 +322,7 @@ through parentheses and runtime-transparent TypeScript wrappers. A hole, a sprea
 array, or a non-literal spread operand makes later positions unknown. A spread operand and its
 elements supply no fixed-slot bindings. Object-literal field flow retains its spread-argument exclusion.
 
-Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. Keyword arguments bind to no formal (unchanged; keyword binding is not modelled). Other languages keep the index-based slot.
+Python positional bindings (C2, #1069, `cpg/spread_args.rs` `python_offsets`, `ParsedFile::python_argument_class`) count expression arguments only: a comment, a backslash line continuation (any grammar extra), a keyword argument and `**x` take no slot and bind nothing, and `*x` (its length is unknown) and every argument after it bind nothing, so `f(x, # note\n y)` binds `y` to the second formal and `f(*xs, y)` binds neither. An argument whose node has a parse error is treated like a star. The separate Python keyword binder described above handles eligible named arguments. Other languages keep the index-based slot.
 A read inside a call's callee expression is skipped as a callee label (`ParsedFile::is_semantic_value_use`). For the return-flow CERTIFICATE only (`ParsedFile::is_certificate_value_use`, read by the caller-side read set of Step 5b/5c; graph inputs such as return inputs, the walk proofs and review occurrences keep the label rule, so no edge or input is added), a read counts when the callee expression is a function literal (Go `func`, JS/TS function or arrow expression, a Python lambda, a closure) or an index expression (Python `t[k]()`, JS `t[k]()`, Go `table[i]()` when it does not read as a generic instantiation), possibly in parentheses or under a unary operator, `await`, or a TS `as`/`satisfies`/`!` wrapper: a call-site certificate then no longer holds over reads that were never checked and turns void (C3, #1069). A Go index callee that reads as a generic instantiation (`f[x](..)`) keeps the label rule. Known limits, on #1069: a literal under a sequence expression, ternary, logical operand or a type-assertion `<T>f`, a curried callee `f(r)(y)`, Lua `t[k]()`, Rust receiver chains and every other callee shape keep the label rule.
 
 JS/TS/TSX identifier rest formals (lane 9, slice B) receive ordinary Uses and dense spread-element

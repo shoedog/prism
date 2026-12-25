@@ -76,6 +76,9 @@ pub(super) fn collect(
     let mut bindings = Bindings::default();
     let mut pairs = pairs::PairClaims::default();
     let mut signatures = BTreeMap::new();
+    let mut class_rebindings = BTreeMap::new();
+    let mut rebindings =
+        crate::cpg::python_keyword_arguments::rebindings::Rebindings::new(cg, files);
     for (target, site) in cg.python_constructors.incoming() {
         let (Some(caller), Some(callee)) = (files.get(&site.caller.file), files.get(&target.file))
         else {
@@ -115,6 +118,23 @@ pub(super) fn collect(
             }
         }
         for (position, actual, formal) in signature.named_bindings(&actuals, 1) {
+            let (class_name, rebound) = class_rebindings.entry(target).or_insert_with(|| {
+                let class = crate::cpg::walk_proofs::python_binding::keyword_names::lexical_scope(
+                    *function,
+                );
+                (
+                    class
+                        .child_by_field_name("name")
+                        .map(|name| callee.node_text(&name)),
+                    rebindings.declaration_rebound(callee, class),
+                )
+            });
+            if *rebound
+                || class_name
+                    .is_some_and(|name| rebindings.import_rebound(site, (&target.file, name)))
+            {
+                break;
+            }
             if let Some(from) = crate::cpg::python_keyword_arguments::bare_use(
                 site, caller, actual, lookup, exact, graph,
             ) {

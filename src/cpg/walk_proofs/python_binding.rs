@@ -19,6 +19,10 @@ use super::syntax::{
 };
 use crate::ast::ParsedFile;
 
+#[path = "python_scope_names.rs"]
+pub(in crate::cpg) mod keyword_names;
+use keyword_names::ScopeNames;
+
 /// What the call binds the first formal to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Binding {
@@ -41,7 +45,7 @@ pub(super) fn decorators(function: Node<'_>) -> Vec<Node<'_>> {
         .unwrap_or_default()
 }
 
-pub(super) fn python_class(function: Node<'_>) -> Option<Node<'_>> {
+pub(in crate::cpg) fn python_class(function: Node<'_>) -> Option<Node<'_>> {
     let mut parent = function.parent()?;
     if parent.kind() == "decorated_definition" {
         parent = parent.parent()?;
@@ -72,7 +76,7 @@ fn scope_names<'a>(
         let bound = binding_leaves(lhs_rhs(node).0)
             .into_iter()
             .any(|leaf| txt(parsed, Some(leaf)) == Some(name));
-        let named = nested && txt(parsed, field(Some(node), &["name"])) == Some(name);
+        let named = nested && txt(parsed, keyword_names::definition_name(node)) == Some(name);
         let imported = matches!(node.kind(), "import_statement" | "import_from_statement") && {
             let parts = children(node);
             parts.iter().any(|part| part.kind() == "wildcard_import")
@@ -202,18 +206,8 @@ fn receiver_mode(
         }
         other => other,
     }?;
-    if !same_file || txt(caller_parsed, Some(constructor)) != Some(class_name) {
-        return None;
-    }
-    let mut top = class;
-    while let Some(parent) = top
-        .parent()
-        .filter(|p| owner(Some(*p)) == owner(Some(class)))
-    {
-        top = parent;
-    }
-    let declared = scope_names(target, top, class_name, constructor.start_byte());
-    if declared != [class]
+    if !same_file
+        || !receiver_names_class(target, class, constructor, None)
         || !writes(caller_parsed, caller, class_name, constructor.start_byte()).is_empty()
     {
         return None;
@@ -225,6 +219,36 @@ fn receiver_mode(
     })
 }
 
+pub(in crate::cpg) fn receiver_names_class<'tree>(
+    parsed: &ParsedFile,
+    class: Node<'tree>,
+    receiver: Node<'tree>,
+    names: Option<&ScopeNames<'tree>>,
+) -> bool {
+    let Some(class_name) = txt(parsed, field(Some(class), &["name"])) else {
+        return false;
+    };
+    let spelling = parsed.node_text(&receiver);
+    if let Some(names) = names {
+        return keyword_names::identifier(spelling) == keyword_names::identifier(class_name)
+            && names
+                .scope_names(keyword_names::lexical_scope(class), spelling)
+                .filter(|node| node.start_byte() < receiver.start_byte())
+                .eq([class]);
+    }
+    if spelling != class_name {
+        return false;
+    }
+    let mut top = class;
+    while let Some(parent) = top
+        .parent()
+        .filter(|p| owner(Some(*p)) == owner(Some(class)))
+    {
+        top = parent;
+    }
+    scope_names(parsed, top, class_name, receiver.start_byte()) == [class]
+}
+
 /// How the call binds formal 0 of the Python function, or why that is unproved.
 pub(super) fn binding(
     caller: &ParsedFile,
@@ -233,7 +257,24 @@ pub(super) fn binding(
     function: Node<'_>,
     formals: &[Formal<'_>],
 ) -> Result<Binding, Reject> {
-    let descriptor = builtin_descriptor(target, function)?;
+    binding_with_descriptor(
+        caller,
+        call,
+        target,
+        function,
+        formals,
+        builtin_descriptor(target, function)?,
+    )
+}
+
+fn binding_with_descriptor(
+    caller: &ParsedFile,
+    call: Node<'_>,
+    target: &ParsedFile,
+    function: Node<'_>,
+    formals: &[Formal<'_>],
+    descriptor: Option<&str>,
+) -> Result<Binding, Reject> {
     let Some(class) = python_class(function) else {
         let explicit_self = formals
             .first()
@@ -285,14 +326,82 @@ pub(in crate::cpg) fn keyword_receiver(
     target: &ParsedFile,
     function: Node<'_>,
 ) -> Option<usize> {
-    let formals = formals(function)?;
-    let implicit = matches!(
-        binding(caller, call, target, function, &formals).ok()?,
-        Binding::Offset(_)
-    );
-    let strips_first = python_class(function).is_some()
-        && formals
-            .first()
-            .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
-    (implicit == strips_first).then_some(usize::from(implicit))
+    KeywordReceiver::read(target, function, None)?.offset(caller, call, target, function)
+}
+
+/// Target-side descriptor and signature proof shared by all calls into one target.
+pub(in crate::cpg) struct KeywordReceiver<'tree> {
+    formals: Vec<Formal<'tree>>,
+    descriptor: Option<&'static str>,
+    strips_first: bool,
+}
+
+impl<'tree> KeywordReceiver<'tree> {
+    pub(in crate::cpg) fn read(
+        target: &ParsedFile,
+        function: Node<'tree>,
+        names: Option<&ScopeNames<'_>>,
+    ) -> Option<Self> {
+        let formals = formals(function)?;
+        let descriptor = builtin_descriptor(target, function)
+            .ok()?
+            .map(|name| match name {
+                "staticmethod" => "staticmethod",
+                _ => "classmethod",
+            });
+        if let (Some(name), Some(names)) = (descriptor, names) {
+            let class = python_class(function)?;
+            let cutoff = decorators(function).first()?.start_byte();
+            let enclosing = keyword_names::lexical_scope(class);
+            let scopes = [class, enclosing, target.tree.root_node()];
+            if scopes
+                .into_iter()
+                .any(|scope| names.before(scope, name, cutoff))
+            {
+                return None;
+            }
+        }
+        let strips_first = python_class(function).is_some()
+            && formals
+                .first()
+                .is_some_and(|first| matches!(txt(target, first.binding), Some("self" | "cls")));
+        Some(Self {
+            formals,
+            descriptor,
+            strips_first,
+        })
+    }
+
+    pub(in crate::cpg) fn offset(
+        &self,
+        caller: &ParsedFile,
+        call: Node<'_>,
+        target: &ParsedFile,
+        function: Node<'_>,
+    ) -> Option<usize> {
+        let implicit = matches!(
+            binding_with_descriptor(
+                caller,
+                call,
+                target,
+                function,
+                &self.formals,
+                self.descriptor
+            )
+            .ok()?,
+            Binding::Offset(_)
+        );
+        (implicit == self.strips_first).then_some(usize::from(implicit))
+    }
+
+    pub(in crate::cpg) fn binds_receiver(&self, parsed: &ParsedFile, name: &str) -> bool {
+        self.descriptor != Some("staticmethod")
+            && self.formals.first().is_some_and(|first| {
+                !first.rest
+                    && !first.keyword_only
+                    && txt(parsed, first.binding).is_some_and(|binding| {
+                        keyword_names::identifier(binding) == keyword_names::identifier(name)
+                    })
+            })
+    }
 }

@@ -1,5 +1,9 @@
 //! Fixed bare keyword operands for ordinary Python calls.
 
+mod attribute_stores;
+pub(super) mod rebindings;
+mod sites;
+
 use super::build::{
     callee_params::locate_function,
     python_constructor_arguments::{
@@ -11,7 +15,10 @@ use super::build::{
 };
 use super::go_returns::source_call;
 use super::var_index::VarIndex;
-use super::walk_proofs::{python_binding::keyword_receiver, syntax};
+use super::walk_proofs::{
+    python_binding::{keyword_names::lexical_scope, keyword_receiver, KeywordReceiver},
+    syntax,
+};
 use super::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, FlowConfidence, VarAccess};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
@@ -31,6 +38,8 @@ pub(super) fn collect(
 ) -> PairClaims {
     let mut claims = PairClaims::default();
     let mut signatures = BTreeMap::new();
+    let mut sites_by_name = sites::Sites::default();
+    let mut rebindings = rebindings::Rebindings::new(cg, files);
     for (caller_id, sites) in &cg.calls {
         let Some(caller) = files
             .get(&caller_id.file)
@@ -75,20 +84,41 @@ pub(super) fn collect(
             else {
                 continue;
             };
-            let Some((function, signature)) = signatures.entry(target).or_insert_with(|| {
-                let function = target_file.unwrap_decorated(locate_function(target_file, target)?);
-                Some((function, Signature::read(target_file, function)?))
-            }) else {
+            let Some((function, signature, receiver)) =
+                signatures.entry(target).or_insert_with(|| {
+                    let function =
+                        target_file.unwrap_decorated(locate_function(target_file, target)?);
+                    if rebindings.declaration_rebound(target_file, function) {
+                        return None;
+                    }
+                    let receiver = KeywordReceiver::read(
+                        target_file,
+                        function,
+                        Some(rebindings.names(target_file)),
+                    )?;
+                    Some((function, Signature::read(target_file, function)?, receiver))
+                })
+            else {
                 continue;
             };
-            let Some(receiver) = keyword_receiver(caller, call, target_file, *function) else {
+            let scope = lexical_scope(*function);
+            if scope.kind() == "class_definition" {
+                if rebindings.attribute_rebound(target_file, target_file, scope, &target.name)
+                    || rebindings.attribute_rebound(caller, target_file, scope, &target.name)
+                {
+                    continue;
+                }
+            } else if rebindings.import_rebound(site, (&target.file, &target.name)) {
+                continue;
+            }
+            let Some(receiver) = receiver.offset(caller, call, target_file, *function) else {
                 continue;
             };
             let Some(actuals) = Actuals::at_call(caller, call) else {
                 continue;
             };
             for (position, value, formal) in signature.named_bindings(&actuals, receiver) {
-                if !unique_site(cg, site, &target.name, value) {
+                if !sites_by_name.unique(cg, site, &target.name, value) {
                     continue;
                 }
                 if let (Some(from), Some(to)) = (
@@ -116,25 +146,6 @@ pub(super) fn insert_edges(
             CpgEdge::DataFlow(FlowConfidence::Exact),
         );
     }
-}
-
-/// Nominate the same single site that positional descent and return frames will use.
-fn unique_site(cg: &CallGraph, site: &CallSite, target: &str, value: Node<'_>) -> bool {
-    let Some(sites) = cg.callers.get(target) else {
-        return false;
-    };
-    let mut matches = sites.iter().filter(|candidate| {
-        CodePropertyGraph::call_site_is_candidate(
-            candidate,
-            &site.caller.file,
-            &site.caller.name,
-            site.caller.start_line,
-            value.start_position().row + 1,
-            value.start_byte(),
-            value.end_byte(),
-        )
-    });
-    matches.next() == Some(site) && matches.next().is_none()
 }
 
 pub(super) fn bare_use(
