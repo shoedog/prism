@@ -66,8 +66,13 @@ impl CodePropertyGraph {
             let interface = metadata.interface.get(&index).copied();
             let interface_site = interface.map(|(site, _)| site);
             let preserved_return_target = interface.and_then(|(_, target)| target);
-            let pool =
-                ReturnPool::classify(caller, interface_site, candidates, preserved_return_target);
+            let pool = ReturnPool::classify(
+                go_satisfiers.graph(),
+                caller,
+                interface_site,
+                candidates,
+                preserved_return_target,
+            );
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
                 continue;

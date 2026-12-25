@@ -65,6 +65,52 @@ fn targets(value: &GoCallerScopedSatisfiers<'_>) -> Vec<String> {
 }
 
 #[test]
+fn platform_proven_interface_outcome_preserves_the_sole_promoted_target() {
+    let mut files = files();
+    for (path, source) in [
+        (
+            "p/return_pair.go",
+            "package p\ntype PlatformPair struct{}\nfunc (PlatformPair) N() {}\nfunc load(i Pair) int { return i.M(1) }",
+        ),
+        (
+            "p/return_pair_linux.go",
+            "package p\nfunc (PlatformPair) M(x int) int { return x }",
+        ),
+        (
+            "p/return_pair_windows.go",
+            "package p\nfunc (PlatformPair) M(x int) int { return x+1 }",
+        ),
+    ] {
+        files.insert(
+            path.into(),
+            ParsedFile::parse(path, source, Language::Go).unwrap(),
+        );
+    }
+    let graph = CallGraph::build(&files);
+    let site = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "load" && site.callee_name == "M")
+        .unwrap();
+    let (consult, outcome) = graph.go_proven_interface_outcome(site, &owner("Pair"));
+    assert_eq!(consult.route, GoProvenInterfaceRoute::Hit);
+    assert_eq!(outcome.resolved.len(), 3);
+    let preserved = outcome.preserved_return_target.unwrap();
+    assert_eq!(
+        (preserved.file.as_str(), preserved.start_line),
+        ("p/api.go", 6)
+    );
+
+    let mut wrong_arity = site.clone();
+    wrong_arity.arg_count = Some(2);
+    let (consult, outcome) = graph.go_proven_interface_outcome(&wrong_arity, &owner("Pair"));
+    assert_eq!(consult.route, GoProvenInterfaceRoute::ArityDrop);
+    assert!(outcome.resolved.is_empty());
+    assert!(outcome.preserved_return_target.is_none());
+}
+
+#[test]
 fn full_values_match_reference_and_repeated_queries_compute_once() {
     let files = files();
     let graph = CallGraph::build(&files);
@@ -119,7 +165,7 @@ fn full_values_match_reference_and_repeated_queries_compute_once() {
 }
 
 #[test]
-fn caller_file_and_promoted_and_method_and_owner_are_discriminators() {
+fn platform_caller_file_and_promoted_and_method_and_owner_are_discriminators() {
     let graph = CallGraph::build(&files());
     let memo = GoSatisfierMemo::new(&graph);
     let linux = memo.get(&owner("I"), "M", "p/use_linux.go", false);
@@ -132,6 +178,10 @@ fn caller_file_and_promoted_and_method_and_owner_are_discriminators() {
         windows,
         graph.go_reference_caller_scoped_satisfiers(&owner("I"), "M", "p/use_windows.go", false)
     );
+    let all = targets(&memo.get(&owner("I"), "M", "p/many.go", false));
+    for target in ["p/variant_linux.go:3", "p/variant_windows.go:3"] {
+        assert!(all.iter().any(|hit| hit == target), "{target}: {all:?}");
+    }
     let test = memo.get(&owner("I"), "M", "p/local_test.go", false);
     let external = memo.get(&owner("I"), "M", "p/external_test.go", false);
     assert!(targets(&test).contains(&"p/local_test.go:3".into()));
@@ -341,4 +391,20 @@ func (Base) M() {}
     let result = graph.go_compute_caller_scoped_satisfiers(&owner("I"), "M", "p/a.go", true);
     assert_eq!(targets(&result), ["p/a.go:7"]);
     assert_eq!(result.promoted.conflict_drop, 0, "visited NoSupplier");
+}
+
+#[test]
+fn platform_direct_subset_requires_promoted_mode() {
+    let source = "package p\ntype I interface{ M() }\ntype A struct{}\nfunc (A) M() {}";
+    let graph = CallGraph::build(&BTreeMap::from([(
+        "p/a.go".into(),
+        ParsedFile::parse("p/a.go", source, Language::Go).unwrap(),
+    )]));
+    for include_promoted in [false, true] {
+        let result =
+            graph.go_compute_caller_scoped_satisfiers(&owner("I"), "M", "p/a.go", include_promoted);
+        assert_eq!(targets(&result), ["p/a.go:4"]);
+        assert_eq!(result.previous.len(), 1);
+        assert_eq!(result.direct.len(), usize::from(include_promoted));
+    }
 }

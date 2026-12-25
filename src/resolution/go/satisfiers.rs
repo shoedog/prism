@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod array_lengths;
 pub(crate) use array_lengths::is_length_literal;
+mod builds;
 mod compute;
 #[cfg(test)]
 mod reference;
@@ -56,7 +57,9 @@ pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
     pub(in crate::resolution) selection:
         super::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>>,
     pub(in crate::resolution) promoted: GoProvenPromotedSupplyTelemetry,
-    // Target bodies whose entire required method set was supplied by direct declarations.
+    // Caller-visible single-body selection before per-build matching.
+    previous: Vec<&'a FunctionId>,
+    // The same selection restricted to types supplying every method directly.
     direct: Vec<&'a FunctionId>,
 }
 
@@ -111,6 +114,7 @@ impl CallGraph {
         );
         let GoCallerScopedSatisfiers {
             selection: visible,
+            previous,
             direct,
             ..
         } = satisfiers;
@@ -129,20 +133,128 @@ impl CallGraph {
             )
         } else {
             let affected_edges = kept.len();
-            // Only the two embedded-interface routes gained promoted suppliers in #1207.
             let mut outcome = ResolutionOutcome::hit_with_telemetry(
                 exact(kept, ResolutionKind::InterfaceDispatch),
                 ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
             );
-            if asserted.is_none() && affected_edges > 1 {
-                if let [only] = self
-                    .go_admitted_implementers(site, asserted, direct)
-                    .as_slice()
-                {
-                    outcome.preserved_return_target = Some(*only);
+            if affected_edges > 1 {
+                let mut previous = self.go_admitted_implementers(site, asserted, previous);
+                if asserted.is_none() && previous.len() != 1 {
+                    // The embedded-interface routes also kept a sole direct supplier.
+                    previous = self.go_admitted_implementers(site, asserted, direct);
                 }
+                preserve_previous_target(&mut outcome, &previous);
             }
             outcome
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn go_proven_interface_consult<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        method_name: &str,
+        caller_file: &str,
+        arg_count: Option<usize>,
+        arg_spread: bool,
+    ) -> GoProvenInterfaceConsult<'a> {
+        let satisfiers =
+            self.go_caller_scoped_satisfiers(owner, method_name, caller_file, true, None);
+        self.go_finish_proven_interface_consult(satisfiers, arg_count, arg_spread)
+    }
+
+    pub(in crate::resolution) fn go_finish_proven_interface_consult<'a>(
+        &'a self,
+        satisfiers: GoCallerScopedSatisfiers<'a>,
+        arg_count: Option<usize>,
+        arg_spread: bool,
+    ) -> GoProvenInterfaceConsult<'a> {
+        let GoCallerScopedSatisfiers {
+            interface_selected,
+            mut selection,
+            promoted,
+            ..
+        } = satisfiers;
+        let all_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
+        if let Some(targets) = selection.value.as_mut() {
+            targets.retain(|target| {
+                arity_admits(arg_count, arg_spread, self.method_arity.get(*target))
+            });
+        }
+        let final_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
+        let route = if !interface_selected {
+            GoProvenInterfaceRoute::InvalidDrop
+        } else if all_satisfiers == 0 {
+            GoProvenInterfaceRoute::WalkDrop
+        } else if final_satisfiers == 0 {
+            GoProvenInterfaceRoute::ArityDrop
+        } else {
+            GoProvenInterfaceRoute::Hit
+        };
+        GoProvenInterfaceConsult {
+            route,
+            selection,
+            all_satisfiers,
+            final_satisfiers,
+            promoted,
+        }
+    }
+
+    pub(crate) fn go_proven_interface_outcome<'a>(
+        &'a self,
+        site: &CallSite,
+        owner: &GoOwnerIdentity,
+    ) -> (GoProvenInterfaceConsult<'a>, ResolutionOutcome<'a>) {
+        self.go_proven_interface_outcome_with_memo(site, owner, None)
+    }
+
+    pub(in crate::resolution) fn go_proven_interface_outcome_with_memo<'a>(
+        &'a self,
+        site: &CallSite,
+        owner: &GoOwnerIdentity,
+        memo: Option<&GoSatisfierMemo<'a>>,
+    ) -> (GoProvenInterfaceConsult<'a>, ResolutionOutcome<'a>) {
+        let mut satisfiers = self.go_caller_scoped_satisfiers(
+            owner,
+            &site.callee_name,
+            &site.caller.file,
+            true,
+            memo,
+        );
+        let mut previous = std::mem::take(&mut satisfiers.previous);
+        let consult =
+            self.go_finish_proven_interface_consult(satisfiers, site.arg_count, site.arg_spread);
+        let targets = consult.selection.value.clone().unwrap_or_default();
+        let outcome = if targets.is_empty() {
+            self.func_value_field_or_external_drop(
+                site.receiver_type.as_deref().unwrap_or_default(),
+                Some(owner),
+                &site.callee_name,
+                &site.caller.file,
+            )
+        } else {
+            let mut outcome =
+                ResolutionOutcome::hit(exact(targets, ResolutionKind::InterfaceDispatch));
+            if outcome.resolved.len() > 1 {
+                previous.retain(|target| {
+                    arity_admits(
+                        site.arg_count,
+                        site.arg_spread,
+                        self.method_arity.get(*target),
+                    )
+                });
+                preserve_previous_target(&mut outcome, &previous);
+            }
+            outcome
+        };
+        (consult, outcome)
+    }
+}
+
+fn preserve_previous_target<'a>(outcome: &mut ResolutionOutcome<'a>, previous: &[&'a FunctionId]) {
+    if let [only] = previous {
+        if outcome.resolved.iter().any(|entry| entry.target == *only) {
+            outcome.preserved_return_target = Some(*only);
         }
     }
 }

@@ -262,11 +262,13 @@ a parse error. A class whose premises are not all proved (below) makes nothing E
 edges are the identity targets, those of other builds included, and the ladder's, all `NameOnly`. One case narrows all the same: where the only doubt is how the qualifier is bound (`binding_unknown`: a parse error in the file, a disputed line break, conflicting bindings), the class is `NameOnly` already and the declarations of builds that exclude the caller's file are left out of it (known limit; no occurrence known). A NameOnly
 call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, and the trace stops at it
 (`BoundaryExited`, `not_exact`). Level-3 callback edges require an `Exact` call. Assigned return flow
-requires a single `Exact` target or a Go interface pool of two to five distinct `Exact` dispatch
-targets. When a Go call through an embedded interface gains implementers through embedding,
-its sole previous Exact target keeps ordinary return flow even above five targets. The added
-targets use additive return flow only when the full pool has two to five targets. A pool with
-mixed grades omits the entire return set.
+requires a single `Exact` target or a pool of `Exact` Go interface dispatch bodies from at most
+five declaring types. The sole target under the previous caller-visible method rules keeps
+ordinary return flow if it is still present, even above the limit. Those rules require one
+visible body per required method and include promotion. On calls through embedded interfaces
+with several previous targets, a sole direct supplier can still keep ordinary flow.
+Other targets use additive return flow within the five-type limit. Mixed grades
+omit the return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
 of `x := q.F(..)` is read the same way (#1088 PR 1d, `src/resolution/go/type_name.rs`): the one import of the
@@ -319,9 +321,17 @@ version path the older scan can type a receiver there by a wrong declaration.
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not
 asked: Go converts to an interface without a word in the source, and a type can be made by `new`, a composite
-element, a zero value, a generic or `reflect`. A set has no size limit. Declared methods are checked
-in builds visible to the caller. An implementer in a `_test.go` file is a target only for a call in a
-`_test.go` file that can see it.
+element, a zero value, a generic or `reflect`. Dispatch has no size limit. Prism checks each build
+that contains the caller. Every required method needs one active declaration with the matching
+signature or a proved promotion. The call keeps the bodies from builds that satisfy the interface.
+When the build join exceeds its tag budget, a type with at most one visible declaration per
+required method uses the previous caller-visible rule. A type with multiple declarations for a
+required method stays out.
+Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
+share a slot. The build model uses file names and explicit build lines, treats optional tags as free
+within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
+embeddings and interfaces, and implicit cgo constraints remain outside this rule. Test-file
+implementers are visible only to tests of their package.
 
 Concrete receiver calls use the concrete selector snapshot. Interface satisfaction also counts
 methods promoted from embedded fields. Either `T` or `*T` can supply an interface value, so
@@ -355,7 +365,13 @@ The remaining embedding cases are tracked in #1179.
 
 - An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
 - An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
-- Methods declared once per platform can be missed, and separately proved methods can come from incompatible builds.
+- The selector snapshot can miss promoted methods whose declarations vary by platform.
+- For a defined type that is no struct, a struct with an embedded field, an outer type that embeds the declaring
+  type, or a method signature that varies by platform, assertion admission compares method names and can keep a
+  body on a platform where the value does not satisfy both interfaces.
+- A declaration in a file Prism did not read, such as a file over 2 MiB or one omitted in a partial review,
+  can make a struct appear to have only one declaration.
+- A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
 - A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
@@ -375,8 +391,10 @@ Return flow for a call with several targets is tracked in #1172.
 
 A value in `x` of `x.(T).M()` has the methods of the type of `x` too, so a target goes when neither its type
 nor a struct known to embed it can have a method of each of their names
-(`src/resolution/go/asserted_operand.rs`). This prunes where prism can tell and proves nothing about the targets
-that stay. The type of `x` is
+(`src/resolution/go/asserted_operand.rs`). When both interfaces are known and the declaring type is a struct with
+one read declaration and no embedded fields, Prism checks whether one build can contain the call, the target body and a
+declaration for each required name. This prunes where prism can tell and proves nothing about the targets that stay.
+The type of `x` is
 the one a receiver `x` would have, or the `I` of `x := v.(I)` (`src/call_graph/go/asserted_operand.rs`). The
 set stays whole where that gives no type (a range variable, an element of a map, a field of the method's own
 receiver, the name of a type switch, a call `f().(T)`) or an interface that embeds one of another package. A

@@ -57,6 +57,7 @@ impl CodePropertyGraph {
             let interface_site = tracked_site(caller, site, &candidates);
 
             let pool = ReturnPool::classify(
+                cg,
                 caller,
                 interface_site,
                 &candidates,

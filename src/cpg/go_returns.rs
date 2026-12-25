@@ -12,10 +12,12 @@ use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
-use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee};
+use crate::resolution::{
+    dir_of, ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee,
+};
 use petgraph::visit::EdgeRef;
 
-pub(super) const MAX_GO_INTERFACE_RETURN_TARGETS: usize = 5;
+pub(super) const MAX_GO_INTERFACE_RETURN_TYPES: usize = 5;
 
 pub(super) fn source_call<'a>(
     parsed: &'a ParsedFile,
@@ -104,6 +106,7 @@ impl Skipped {
 
 impl<'a> ReturnPool<'a> {
     pub(super) fn classify(
+        graph: &CallGraph,
         parsed: &ParsedFile,
         interface_site: Option<&CallSite>,
         candidates: &'a [ResolvedCallee<'a>],
@@ -133,15 +136,25 @@ impl<'a> ReturnPool<'a> {
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed);
             }
-            match targets.len() {
-                2..=MAX_GO_INTERFACE_RETURN_TARGETS => {
-                    return Self::Interface {
-                        targets,
-                        ordinary,
-                        capped: false,
-                    };
-                }
-                count if count > MAX_GO_INTERFACE_RETURN_TARGETS => {
+            if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
+                let mut types = BTreeSet::new();
+                let distinct = targets.iter().filter(|entry| {
+                    let file = &entry.target.file;
+                    let package = graph
+                        .go_file_profiles
+                        .get(file)
+                        .map(|profile| profile.package_clause.as_str())
+                        .filter(|clause| !clause.is_empty());
+                    graph
+                        .method_owners
+                        .get(entry.target)
+                        .zip(package)
+                        .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+                });
+                // Bodies with unknown owner or package identities count separately.
+                if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
+                    > MAX_GO_INTERFACE_RETURN_TYPES
+                {
                     return match ordinary {
                         Some(target) => Self::Interface {
                             targets: vec![target],
@@ -151,7 +164,13 @@ impl<'a> ReturnPool<'a> {
                         None => Self::Skipped(Skipped::GoTargetLimit),
                     };
                 }
-                _ => {}
+            }
+            if targets.len() > 1 {
+                return Self::Interface {
+                    targets,
+                    ordinary,
+                    capped: false,
+                };
             }
         }
         Self::Skipped(if mixed {

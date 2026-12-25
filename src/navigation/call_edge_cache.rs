@@ -144,7 +144,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v104: Go interface dispatch counts promoted methods (#1155 slice 1, CPG v237).
 // v106: Python class calls get a link to the initializer they run.
 // v107: Go calls through interface fields of receivers and embedded interfaces (#1180, CPG v242).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 107;
+// v108: Go interface dispatch keeps method bodies from builds that satisfy the interface (CPG v243).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 108;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -782,7 +783,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 107);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 108);
     }
 
     #[test]

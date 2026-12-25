@@ -11,8 +11,8 @@
 
   The walk cannot follow a value that leaves in a response and comes back in a later request (#1065). One of 226 examined removals was such a flow. The frame rule leaves uncertified singleton returns to the ordinary gates. The crossing cap permits at most two frames.
 
-  Go interface returns (#1172) use calls with two to five distinct, exact interface-dispatch
-  targets and byte-matched result definitions. A sole call can supply the tuple. A call among
+  Go interface returns (#1172) use calls with multiple exact interface-dispatch bodies from at most
+  five declaring types and byte-matched result definitions. A sole call can supply the tuple. A call among
   several right-hand values supplies its corresponding slot. Step 5c uses the same operands as
   for a singleton, including its usual CFG rules and Go blank slots. Call statistics count
   sites above the limit, mixed pools, and partial return sets.
