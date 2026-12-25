@@ -2,16 +2,25 @@
 
 use super::import_index::GoCoverage;
 use super::import_sites::GoStoredName;
-use super::receiver_index::{declaration_is_admissible, GoReceiverCtx, GoReceiverFacts};
+use super::receiver_declaration::typed;
+use super::receiver_index::{
+    declaration_is_admissible, screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts,
+    GoReceiverPrereqOrigin,
+};
 use super::receiver_index_visibility::unique_visible_return_owner;
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
+use crate::resolution::go::build_profile::{
+    build_profile_implies, build_profile_implies_any, GoBuildImplication,
+};
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoOwnerReferenceMode, GoPartitionEvidence,
 };
 use crate::resolution::go::type_name::{GoTypeNames, GoTypePackage};
-use crate::resolution::{dir_of, resolve_go_receiver_owner_identity, GoOwnerIdentity};
+use crate::resolution::{
+    dir_of, resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery,
+};
 use crate::type_providers::go::GoTypeProvider;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -212,10 +221,27 @@ pub(super) fn resolve_positional_result(
     facts: &GoReceiverFacts<'_>,
     at: usize,
     var_local: bool,
+    legacy_spelling: Option<&(String, ReceiverRecovery)>,
 ) -> Option<(GoOwnerIdentity, GoPartitionEvidence)> {
     let (rhs, position, arity) = local_result_source(ctx.parsed, at, var_local)?;
+    if arity == 1
+        && legacy_spelling.is_some_and(|(ty, recovery)| {
+            screen_go_receiver_prerequisites(
+                ctx,
+                typed(ty.clone(), None, *recovery),
+                GoReceiverPrereqOrigin::CallerFile,
+                facts,
+            )
+            .0
+            .recovered
+            .is_some()
+        })
+    {
+        return None;
+    }
     let names = facts.names;
     let file = ctx.caller_file;
+    let caller_profile = names.profiles.get(file)?;
     if !names.callee_is_package_level(&rhs.callee, file, rhs.span) {
         return None;
     }
@@ -241,6 +267,7 @@ pub(super) fn resolve_positional_result(
 
     let mut selected = None;
     let mut evidence = GoPartitionEvidence::default();
+    let mut visible_profiles = Vec::new();
     for decl in declarations {
         let (visible, exact) =
             exact_declaration_visibility(&callee, file, mode, &decl.defining_file, names.profiles);
@@ -252,6 +279,7 @@ pub(super) fn resolve_positional_result(
             return None;
         }
         evidence.visible_declarations += 1;
+        visible_profiles.push(names.profiles.get(&decl.defining_file)?);
         if position == 0 && legacy.value.is_some() {
             continue;
         }
@@ -272,14 +300,27 @@ pub(super) fn resolve_positional_result(
     } else {
         selected.map(|(owner, _)| owner)
     }?;
-    let (admissible, screen, _) = super::receiver_index::screen_go_receiver_prerequisites(
+    // The selected owner is shared by all visible signatures, so both the callee
+    // set and that owner's declaration must cover every caller build.
+    let type_file = facts
+        .declaration_kinds
+        .get(&owner)?
+        .declaring_file
+        .as_deref()?;
+    let type_profile = names.profiles.get(type_file)?;
+    if build_profile_implies_any(caller_profile, &visible_profiles) != GoBuildImplication::Proven
+        || build_profile_implies(caller_profile, type_profile) != GoBuildImplication::Proven
+    {
+        return None;
+    }
+    let (admissible, screen, _) = screen_go_receiver_prerequisites(
         ctx,
-        super::receiver_declaration::typed(
+        typed(
             owner.name.clone(),
             Some(owner.clone()),
-            crate::resolution::ReceiverRecovery::ReturnTyped,
+            ReceiverRecovery::ReturnTyped,
         ),
-        super::receiver_index::GoReceiverPrereqOrigin::CarriedOwner,
+        GoReceiverPrereqOrigin::CarriedOwner,
         facts,
     );
     admissible.recovered?;

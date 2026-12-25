@@ -111,8 +111,24 @@ fn classify_local(
             }
         }
     }
+    // A constructor spelling has a proved owner only when the short declaration's
+    // callee names a function.
+    let origin = match &declared.call {
+        Some(call)
+            if written.is_some()
+                && !facts.names.declares_function(&call.callee, ctx.caller_file) =>
+        {
+            GoReceiverPrereqOrigin::CarriedOwner
+        }
+        _ => GoReceiverPrereqOrigin::CallerFile,
+    };
     if !legacy_result_read && !evidence.conflict {
-        if let Some((owner, evidence)) = resolve_positional_result(ctx, facts, at, var_local) {
+        let legacy_spelling = written
+            .as_ref()
+            .filter(|_| !evidence.uncertain && origin == GoReceiverPrereqOrigin::CallerFile);
+        if let Some((owner, evidence)) =
+            resolve_positional_result(ctx, facts, at, var_local, legacy_spelling)
+        {
             return (
                 typed(
                     owner.name.clone(),
@@ -144,15 +160,6 @@ fn classify_local(
     if declared.clause {
         return classify_clause(ctx, facts, typed(ty, None, how)).unwrap_or(open(evidence));
     }
-    // `NewT()` spells a T only when `NewT` is a function. If it is none, the type has no proved
-    // owner: `CarriedOwner` without an owner is dropped and counted as such.
-    let call = declared.call.as_ref();
-    let origin = match call {
-        Some(call) if !facts.names.declares_function(&call.callee, ctx.caller_file) => {
-            GoReceiverPrereqOrigin::CarriedOwner
-        }
-        _ => GoReceiverPrereqOrigin::CallerFile,
-    };
     (typed(ty, None, how), evidence, origin)
 }
 

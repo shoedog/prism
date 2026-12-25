@@ -2,12 +2,14 @@ use crate::call_graph::CallGraph;
 use crate::resolution::ResolutionConfidence;
 use std::path::Path;
 
-fn results_table(status: &str, expected_count: usize) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_receiver_results");
+fn results_table(fixture: &str, status: &str, expected_count: usize) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(fixture);
     let repo = crate::repo_loader::load_repo(&root).unwrap();
     let graph =
         CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
-    let table = include_str!("../../../tests/fixtures/go_receiver_results/EXPECTED.tsv");
+    let table = std::fs::read_to_string(root.join("EXPECTED.tsv")).unwrap();
     let mut failures = Vec::new();
     let mut count = 0;
     for line in table.lines().skip(1) {
@@ -84,10 +86,16 @@ fn results_table(status: &str, expected_count: usize) {
 
 #[test]
 fn receiver_results_red() {
-    results_table("RED", 21);
+    results_table("go_receiver_results", "RED", 21);
 }
 
 #[test]
 fn receiver_results_stay() {
-    results_table("STAY", 16);
+    results_table("go_receiver_results", "STAY", 16);
+}
+
+#[test]
+fn receiver_results_review() {
+    results_table("go_receiver_results_r1", "RED", 9);
+    results_table("go_receiver_results_r1", "STAY", 1);
 }

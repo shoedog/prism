@@ -322,12 +322,17 @@ name's position in the declaration. The call must be the sole right-hand express
 and name counts must agree. Blanks occupy positions, and grouped result names each occupy one slot.
 The signature's file supplies the imports for the type. A dot-imported function needs one readable
 provider. Positional recovery excludes method results, assignments with `=`, package variables, generic
-functions, and unnamed or generic types. An unread list gives no positional type. The selected type
-must name an admissible repository declaration.
-Visible declarations must agree at the selected position. The original single-result and
-`(T, error)` lookup has priority for position one. A conflict in that lookup blocks new recovery at
-every position. When only one build has a result covered by the original lookup, its answer can
-stand for a caller shared by several builds, leaving another build's target undiscovered.
+functions, and unnamed or generic types. An unread list gives no positional type. Visible declarations
+must agree at the selected position, and the callee declarations and the selected type declaration must
+each cover every build of the caller. A one-name declaration keeps any type the original lookup or
+constructor spelling already gives it. The original `(T, error)` lookup also has priority for position
+one, and a conflict in that lookup blocks positional recovery at every position.
+
+Coverage checks declaration files. A signature name or callee that binds differently across builds
+beyond those checks can still give a partial answer. Multiple dot-import providers or an unread dot
+import, equivalent types spelled through different aliases across builds, parentheses around the
+call, callee or result type, and comments inside a selector or before a call can still leave targets
+undiscovered, as on main.
 
 A Go call on an interface value (`src/resolution/go/satisfiers.rs`) has the method of every type that prism
 finds to satisfy the interface as an `Exact` target (#1155). Whether some code makes a value of the type is not

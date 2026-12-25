@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod implication;
-pub(crate) use implication::{build_profile_implies, GoBuildImplication};
+pub(crate) use implication::{
+    build_profile_implies, build_profile_implies_any, GoBuildImplication,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GoBuildProfile {
