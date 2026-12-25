@@ -7,9 +7,8 @@
 //! that are not available until the whole program has been parsed and
 //! merged:
 //!
-//! - S1 `go_return_types`: clause-bearing function identity -> declared return type
-//!   for functions whose `result` is a single type or a
-//!   `(T, error)` pair. Feeds `d := newDemux(...)` call-RHS recovery.
+//! - S1 `go_return_types`: clause-bearing function identity -> declared result lists.
+//!   Feeds receiver recovery from the call on the right of a local declaration.
 //! - S3 `go_package_vars`: `(package_dir, var_name) -> declared type` for
 //!   package-scope `var` declarations. Feeds a receiver whose qualifier has
 //!   no function-local binding at all.
@@ -30,13 +29,13 @@
 use super::import_sites::GoSiteBinding;
 use super::receiver_declaration::{classify_declared_receiver, classify_package_var};
 use super::receiver_index_visibility::resolve_go_return_type_call;
+pub use super::receiver_results::{extract_go_return_types, GoReturnTypes};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::{
     dir_of, owner_key, peel_type, resolve_go_receiver_owner_identity, GoOwnerIdentity,
     ReceiverClassification, ReceiverClassifier, ReceiverCtx, ReceiverRecovery, RecoveredReceiver,
 };
-use crate::type_providers::go::GoTypeProvider;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -44,132 +43,6 @@ use tree_sitter::Node;
 pub struct GoTypedFact {
     pub ty: String,
     pub defining_file: String,
-}
-
-pub type GoReturnTypes = BTreeMap<crate::resolution::GoOwnerIdentity, BTreeSet<GoTypedFact>>;
-
-/// S1: extract a clause-bearing function identity -> declared return type for every
-/// Go `function_declaration` whose return shape is either a single type or a
-/// `(T, error)` pair. A method is no function of the package: `F()` and `p.F()`
-/// never call it. Ambiguous keys (two declarations of one name, by build
-/// profile, with DIFFERENT recorded types) drop entirely rather than pick one.
-pub fn extract_go_return_types(files: &BTreeMap<String, ParsedFile>) -> GoReturnTypes {
-    let mut multi = GoReturnTypes::new();
-    for (path, parsed) in files {
-        if parsed.language != Language::Go {
-            continue;
-        }
-        let (profile, _) =
-            crate::resolution::go::build_profile::extract_go_file_profile(path, parsed);
-        if profile.package_clause.trim().is_empty() {
-            continue;
-        }
-        let root = parsed.tree.root_node();
-        let mut cursor = root.walk();
-        for child in root.children(&mut cursor) {
-            if child.kind() == "function_declaration" {
-                if let Some((name, ty)) = extract_one_return_type(&child, parsed) {
-                    multi
-                        .entry(crate::resolution::GoOwnerIdentity {
-                            package_dir: dir_of(path).to_string(),
-                            package_clause: profile.package_clause.clone(),
-                            name,
-                        })
-                        .or_default()
-                        .insert(GoTypedFact {
-                            ty,
-                            defining_file: path.clone(),
-                        });
-                }
-            }
-        }
-    }
-    multi
-}
-
-/// Single function declaration -> `(name, raw return-type text)`, or
-/// `None` when the declaration doesn't qualify (drop cases below).
-fn extract_one_return_type(decl: &Node, parsed: &ParsedFile) -> Option<(String, String)> {
-    // Generic decl (type params on the func itself) -> drop (spec: "Generic/
-    // type-param returns: drop"). Reuses the provider's signature-scoped
-    // generic-syntax gate so this stays consistent with the dispatch
-    // provider's own generic exclusion (never re-derive independently).
-    if GoTypeProvider::signature_has_generic_syntax(decl) {
-        return None;
-    }
-    let name_node = decl.child_by_field_name("name")?;
-    let name = parsed.node_text(&name_node).trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let result = decl.child_by_field_name("result")?;
-    let ty = match result.kind() {
-        "parameter_list" => {
-            let elems = expand_go_result_list(&result, parsed);
-            if elems.len() != 2 {
-                // Multi-return beyond (T, error): out of scope, drop. Known
-                // asymmetry (Opus impl-review minor): a single NAMED return
-                // like `func f() (d *Demux)` also lands here (parenthesized
-                // `parameter_list` of one), producing `elems.len() == 1` and
-                // dropping even though it's semantically identical to the
-                // unparenthesized `func f() *Demux` the `_ =>` arm below
-                // recovers fine. Safe (favor drop over a guess), just a
-                // missed opportunity — not attempted here.
-                return None;
-            }
-            let second_bare = elems[1]
-                .trim()
-                .rsplit('.')
-                .next()
-                .unwrap_or(elems[1].trim())
-                .trim();
-            if second_bare != "error" {
-                return None;
-            }
-            elems[0].clone()
-        }
-        _ => parsed.node_text(&result).trim().to_string(),
-    };
-    if ty.is_empty() || ty.contains('[') {
-        // `contains('[')` rejects generic instantiations (`Foo[T]`) — mirrors
-        // `iface_key`'s identical gate. Also conservatively rejects slice/array
-        // return types (`[]Foo`); that's a missed opportunity, not a bug (favor
-        // drop over a guess, per the safe-failure-direction doctrine).
-        return None;
-    }
-    Some((name, ty))
-}
-
-/// Expand a Go result `parameter_list` to one raw type-text entry per return
-/// slot (grouped names repeat the type). After comments are skipped, any child that is not a plain
-/// `parameter_declaration` (an unrecognized shape — returns never carry a
-/// variadic slot) makes the whole list unrecognized -> empty (the caller's
-/// `len() != 2` check then drops safely).
-fn expand_go_result_list(list: &Node, parsed: &ParsedFile) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cursor = list.walk();
-    for decl in list
-        .named_children(&mut cursor)
-        .filter(Language::is_positional_list_child)
-    {
-        if decl.kind() != "parameter_declaration" {
-            return Vec::new();
-        }
-        let Some(ty) = decl.child_by_field_name("type") else {
-            return Vec::new();
-        };
-        let txt = parsed.node_text(&ty).trim().to_string();
-        let mut ncur = decl.walk();
-        let names = decl
-            .children(&mut ncur)
-            .filter(|c| c.kind() == "identifier")
-            .count()
-            .max(1);
-        for _ in 0..names {
-            out.push(txt.clone());
-        }
-    }
-    out
 }
 
 /// S3: extract `(package_dir, var_name) -> declared type` for every

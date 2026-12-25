@@ -1,0 +1,38 @@
+case	status	site	exact targets	other targets	drop
+by_clause	RED	aliasless/use.go:3 Pick	r/r.go:3:Pick	—	—
+by_clause_first	RED	aliasless/use.go:4 Pick	q/q.go:3:Pick	—	—
+pair_first	RED	app/use.go:9 Pick	q/q.go:3:Pick	—	—
+pair_second	RED	app/use.go:10 Pick	r/r.go:3:Pick	—	—
+triple_first	RED	app/use.go:11 Pick	q/q.go:3:Pick	—	—
+triple_second	RED	app/use.go:12 Pick	r/r.go:3:Pick	—	—
+triple_third	RED	app/use.go:13 Pick	q/q.go:3:Pick	—	—
+grouped_second	RED	app/use.go:14 Pick	q/q.go:3:Pick	—	—
+named_fourth	RED	app/use.go:15 Pick	q/q.go:3:Pick	—	—
+comments	RED	app/use.go:16 Pick	r/r.go:3:Pick	—	—
+one_named	RED	app/use.go:17 Pick	q/q.go:3:Pick	—	—
+one_plain	STAY	app/use.go:18 Pick	q/q.go:3:Pick	—	—
+old_pair	STAY	app/use.go:19 Pick	q/q.go:3:Pick	—	—
+same_package	RED	app/use.go:20 Pick	r/r.go:3:Pick	—	—
+local_var	RED	app/use.go:21 Pick	r/r.go:3:Pick	—	—
+later_assignment	STAY	app/use.go:22 Pick	q/q.go:3:Pick	—	—
+branch_assignment	STAY	app/use.go:26 Work	factory/p.go:12:Work, factory/p.go:9:Work	—	—
+old_name	STAY	app/use.go:28 Work	factory/p.go:9:Work	—	—
+new_name	RED	app/use.go:29 Pick	q/q.go:3:Pick	—	—
+shadow	RED	app/use.go:30 Pick	r/r.go:3:Pick	—	—
+closure	RED	app/use.go:31 Pick	r/r.go:3:Pick	—	—
+result_alias	RED	app/use.go:32 Pick	q/q.go:3:Pick	—	—
+result_defined	RED	app/use.go:33 x.Defined	q/q.go:6:Defined	—	—
+result_interface	RED	app/use.go:34 Work	factory/p.go:9:Work	—	—
+result_stdlib	STAY	app/use.go:35 Done	—	—	UnknownName
+same_profile	RED	app/use.go:36 Pick	q/q.go:3:Pick	—	—
+different_profile	STAY	app/use.go:37 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+generic_fn	STAY	app/use.go:38 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+generic_type	STAY	app/use.go:39 Get	—	factory/p.go:27:Get [name_only]	—
+method_result	STAY	app/use.go:40 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+variable_call	STAY	app/use.go:41 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+several_rhs	STAY	app/use.go:42 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+local_var_rhs	STAY	app/use.go:43 Pick	q/q.go:3:Pick	—	—
+later_different_type	STAY	app/use.go:44 Work	factory/p.go:9:Work	—	—
+package_var	STAY	app/use.go:46 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+mixed_profile	STAY	app/use.go:48 Pick	q/q.go:3:Pick	—	—
+by_dot	RED	dot/use.go:3 Pick	r/r.go:3:Pick	—	—

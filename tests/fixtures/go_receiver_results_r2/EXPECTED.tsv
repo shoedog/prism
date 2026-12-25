@@ -1,0 +1,10 @@
+case	status	site	exact targets	other targets	drop
+cgocallee	RED	cgocallee/native.go:6 x.Mark	cgocallee/types.go:4:Mark	—	—
+cgocalleetype	RED	cgocalleetype/native.go:4 x.Mark	cgocalleetype/types.go:7:Mark	—	—
+cgoinvent	RED	cgoinvent/use.go:2 x.Mark	—	—	MultiOwnerCollision
+pair_grouped	RED	pair/grouped.go:7 version	pair/compiler.go:5:version	—	—
+pair_any	STAY	pair/use.go:3 version	—	pair/compiler.go:5:version [name_only], pair/compiler_nocgo.go:5:version [name_only]	—
+pair_string	STAY	pair/string.go:5 version	—	pair/compiler.go:5:version [name_only], pair/compiler_nocgo.go:5:version [name_only]	—
+pair_comment	STAY	pair/comment.go:4 version	—	pair/compiler.go:5:version [name_only], pair/compiler_nocgo.go:5:version [name_only]	—
+cgo_only_library	LIMIT	cgoonly/app/app.go:5 v.Mark	—	—	MultiOwnerCollision
+cgo_only_library_typed	LIMIT	cgoonly/app/app.go:7 v.Mark	cgoonly/lib/native.go:7:Mark	—	—

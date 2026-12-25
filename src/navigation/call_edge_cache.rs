@@ -146,7 +146,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v107: Go calls through interface fields of receivers and embedded interfaces (#1180, CPG v242).
 // v108: Go interface dispatch keeps method bodies from builds that satisfy the interface (CPG v243).
 // v109: Python constructor calls supply fixed positional argument bindings (CPG v244).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 109;
+// v110: Go local receiver types are read from function result positions (CPG v245).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 110;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -784,7 +785,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 109);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 110);
     }
 
     #[test]

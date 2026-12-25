@@ -413,6 +413,8 @@ mod stream;
 /// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
 ///   edges change, and the interface return-flow limit counts declaring types.
 /// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
+/// - v245: Go local receivers take the declared type at their result position (#1180). The
+///   function result index layout, call edges and their flows change.
 /// - v246: Python rule O removes impossible backward local-name data-flow edges (#1219).
 const CACHE_VERSION: u32 = 246;
 
