@@ -119,13 +119,9 @@ fn uncertain_indentation(source: &str) -> bool {
         .as_bytes()
         .split_inclusive(|&byte| byte == b'\n')
         .any(|line| {
-            let line = line
-                .strip_suffix(b"\r\n")
-                .or_else(|| line.strip_suffix(b"\n"))
-                .unwrap_or(line);
-            if line.contains(&b'\r') {
+            let Some(line) = super::line_without_bare_cr(line) else {
                 return true;
-            }
+            };
             // The grammar adds eight per tab and accumulates indentation across
             // leading continuations. Python can put a statement in a different suite.
             let mut space = false;
