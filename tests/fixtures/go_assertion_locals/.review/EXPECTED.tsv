@@ -66,3 +66,21 @@ mixed-package-var	use	main.go:6 M	main.go:5:M	main.go:5:M [exact]	main.go:5:M [e
 global	explicitGroup	main.go:50 M	main.go:10:M	—	—
 global	assertedGroup	main.go:51 M	main.go:10:M	—	—
 global	concreteGroup	main.go:52 M	main.go:10:M	—	main.go:10:M [exact]
+fallback	anonymousCarrier	main.go:18 M	main.go:7:M	main.go:7:M [name_only]	main.go:7:M [name_only]
+refusals	packageRange	main.go:21 M	main.go:9:M	—	—
+refusals	tooDeep	main.go:35 M	main.go:9:M	—	—
+refusals	named	main.go:43 M	main.go:9:M	—	—
+refusals	namedMap	main.go:51 M	main.go:9:M	—	—
+refusals	literalElement	main.go:59 M	main.go:9:M	—	—
+refusals	assertedCollection	main.go:68 M	main.go:9:M	—	—
+refusals	alias	main.go:75 M	main.go:9:M	—	main.go:9:M [exact]
+refusals	switched	main.go:82 M	main.go:9:M	—	main.go:9:M [exact]
+refusals	universeField	main.go:94 Error	main.go:90:Error	main.go:90:Error [name_only]	main.go:90:Error [name_only]
+fallback	rangeDirect	main.go:24 M	main.go:7:M	main.go:7:M [exact]	main.go:7:M [exact]
+selectors	embeddedInterface	main.go:14 Dispatch	main.go:8:Dispatch	main.go:8:Dispatch [name_only]	main.go:8:Dispatch [name_only]
+selectors	recursive	main.go:29 Deep	main.go:19:Deep	main.go:19:Deep [name_only]	main.go:19:Deep [exact]
+selectors	unreadEmbedLock	main.go:36 Lock	sync.(*Mutex).Lock	—	—
+selectors	unreadEmbedUnlock	main.go:37 Unlock	sync.(*Mutex).Unlock	—	—
+operand-profiles	externalAlias	main.go:22 M	main.go:14:M	—	—
+operand-profiles	taggedInterface	main.go:27 M	main.go:14:M	—	—
+unknown-shape	unreadDefinedCarrier	main.go:17 Deep	main.go:8:Deep	main.go:8:Deep [name_only]	main.go:8:Deep [name_only]

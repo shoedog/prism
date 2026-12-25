@@ -737,6 +737,47 @@ fn assertion_locals_review_programs() {
 }
 
 #[test]
+fn assertion_locals_range_with_var_recovery_disabled() {
+    use crate::resolution::ReceiverRecoveryConfig;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/go_assertion_locals/.review/fallback");
+    let repo = crate::repo_loader::load_repo(&root).unwrap();
+    let config = ReceiverRecoveryConfig {
+        var_local: false,
+        ..ReceiverRecoveryConfig::default()
+    };
+    let graph = CallGraph::build_with_receiver_config_and_scope_graph_inputs(
+        &repo.files,
+        &config,
+        repo.scope_graph_inputs.as_ref(),
+    );
+    let site = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "rangeDirect" && site.callee_name == "M")
+        .unwrap();
+    let outcome = graph.resolve_call_site_full(site);
+    let [edge] = outcome.resolved.as_slice() else {
+        panic!(
+            "expected the sole interface supplier: {:?}",
+            outcome.resolved
+        );
+    };
+    // Go runs Marker.M through the anonymous carrier, and main binds that same body.
+    assert_eq!(
+        (
+            edge.target.file.as_str(),
+            edge.target.start_line,
+            edge.target.name.as_str(),
+            edge.confidence,
+        ),
+        ("main.go", 7, "M", ResolutionConfidence::Exact),
+    );
+}
+
+#[test]
 fn assertion_receiver_partial_carrier_and_interface_edits_match_cold() {
     use crate::api::{build_context, load_review_inputs, ReviewOptions};
     use crate::cpg_cache::{self, CacheResult};
