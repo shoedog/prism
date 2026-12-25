@@ -184,7 +184,10 @@ including for callers in retained files. The B8 rule that capture reads in defer
 
 Python and Go later bare arguments (#1232) can reuse the first graph read's incoming definitions
 when the reads share a callable and binding and no overlapping statement writes that name
-or storage reached through its fields, indices, or dereferences. Each added Use
+or storage reached through its fields, indices, or dereferences. A Go function literal
+can reuse a representative read inside its own body for a local or captured binding.
+The write and address-taking checks cover the enclosing declaration. Python nested
+functions and methods use the same rule as other `def` bodies. Each added Use
 carries the physical call span and argument slot. Argument edges use the existing positional,
 keyword and constructor binders. Line indexes, assignment propagation, and return input assembly
 read the ordinary Use projection. The added Use remains available in the physical crossing witness.
@@ -240,8 +243,8 @@ valid edge. A proved instance store `c.g = other` can also suppress the edge for
 writes, custom attribute lookup and runtime replacement by decorators or descriptors
 are outside that proof.
 
-Known limit (#1232). A second read of a variable on a line has no node. `g(x, p=x)` feeds only
-the first parameter, as `g(x, x)` does.
+The later-read rule above allows `g(x, p=x)` and `g(x, x)` to feed both
+parameters when their two reads satisfy the scope and write checks (#1232).
 
 The keyword edges arrive after the assignment return pass. If `g` returns a constant,
 `y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.

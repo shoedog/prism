@@ -231,7 +231,7 @@ fn bare(mut node: Node<'_>) -> Option<Node<'_>> {
 
 struct Facts<'a> {
     parsed: &'a ParsedFile,
-    owners: BTreeMap<usize, BTreeMap<&'a str, Vec<Node<'a>>>>,
+    identifiers_by_scope: BTreeMap<usize, BTreeMap<&'a str, Vec<Node<'a>>>>,
     go: GoFileBindings<'a>,
     descent: Descent<'a>,
 }
@@ -240,7 +240,7 @@ impl<'a> Facts<'a> {
     fn new(parsed: &'a ParsedFile) -> Self {
         Self {
             parsed,
-            owners: BTreeMap::new(),
+            identifiers_by_scope: BTreeMap::new(),
             go: GoFileBindings::new(parsed),
             descent: Descent::new(parsed),
         }
@@ -249,16 +249,27 @@ impl<'a> Facts<'a> {
     fn stable(&mut self, name: &str, first: (usize, usize), actual: Node<'a>) -> bool {
         let parsed = self.parsed;
         let python = parsed.language == Language::Python;
-        let Some(owner) = owner(actual) else {
+        let Some(callable) = owner(actual) else {
             return false;
         };
-        if owner.has_error() || python && parsed.python_file_hidden_hazard() {
+        if callable.has_error() || python && parsed.python_file_hidden_hazard() {
             return false;
         }
+        let literal = callable.kind() == "func_literal";
+        // A captured variable can be written on this row outside the literal.
+        // Check the whole enclosing declaration for writes and address-taking.
+        let scope = if literal {
+            ancestors(Some(callable))
+                .take_while(|node| node.kind() != "source_file")
+                .last()
+                .unwrap_or(callable)
+        } else {
+            callable
+        };
         let names = self
-            .owners
-            .entry(owner.id())
-            .or_insert_with(|| identifiers(parsed, owner));
+            .identifiers_by_scope
+            .entry(scope.id())
+            .or_insert_with(|| identifiers(parsed, scope));
         let Some(sites) = names.get(name) else {
             return false;
         };
@@ -279,8 +290,6 @@ impl<'a> Facts<'a> {
         }
         let mut earliest = None;
         for &site in sites {
-            let here = site.start_position().row == row;
-            let same_owner = owner_id(site) == Some(owner.id());
             if python {
                 if py_write(site, &line) {
                     return false;
@@ -290,17 +299,24 @@ impl<'a> Facts<'a> {
                     return false;
                 }
             }
-            if !here || python && !reads_name(site) {
+            if site.start_position().row != row || python && !reads_name(site) {
                 continue;
             }
-            if !same_owner
-                || python
-                    && (parsed.python_bound_between(site, owner, name)
-                        || ancestors(site.parent())
-                            .take_while(|n| *n != owner)
-                            .any(|n| {
-                                matches!(n.kind(), "generator_expression" | "type_alias_statement")
-                            }))
+            if owner(site) != Some(callable) {
+                // A different callable cannot supply the representative read.
+                // A later read there does not affect a pair within this literal.
+                if literal && site.start_byte() > first.0 {
+                    continue;
+                }
+                return false;
+            }
+            if python
+                && (parsed.python_bound_between(site, callable, name)
+                    || ancestors(site.parent())
+                        .take_while(|n| *n != callable)
+                        .any(|n| {
+                            matches!(n.kind(), "generator_expression" | "type_alias_statement")
+                        }))
             {
                 return false;
             }
@@ -330,17 +346,10 @@ fn owner(node: Node<'_>) -> Option<Node<'_>> {
             )
         })
         .filter(|n| {
-            matches!(
-                n.kind(),
-                "function_definition" | "function_declaration" | "method_declaration"
-            ) && n
-                .child_by_field_name("body")
-                .is_some_and(|body| body.byte_range().contains(&node.start_byte()))
+            !matches!(n.kind(), "lambda" | "class_definition")
+                && n.child_by_field_name("body")
+                    .is_some_and(|body| body.byte_range().contains(&node.start_byte()))
         })
-}
-
-fn owner_id(node: Node<'_>) -> Option<usize> {
-    owner(node).map(|owner| owner.id())
 }
 
 fn identifiers<'a>(parsed: &'a ParsedFile, owner: Node<'a>) -> BTreeMap<&'a str, Vec<Node<'a>>> {

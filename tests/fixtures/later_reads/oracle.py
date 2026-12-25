@@ -67,6 +67,7 @@ func value(q, p int) int { return p }
 func ident(p int) int { return p }
 func right(p int) int { return p }
 func three(a, b, c int) { println(a, b, c) }
+func invoke(f func()) { f() }
 
 type Box struct { id int; p int }
 func ignoreBox(p Box) { _ = p.id }
@@ -159,6 +160,43 @@ rows = [
     ("py", "escaped_store", "def change():\n    nonlocal x\n    x = 2\n    return 0\ng(h(x) + change(), @read@x)", "def change():\n    nonlocal x\n    x = 2\n    return 0\ng(h(x) + change(),\n    @read@x)", "2"),
     ("go", "escaped_store", "ref := &x\nchange := func() int { *ref = 2; return 0 }\ng(h(x) + change(), @read@x)", "ref := &x\nchange := func() int { *ref = 2; return 0 }\ng(h(x) + change(),\n    @read@x)", "2"),
     ("go", "implicit_address", "@source@x := Number(7)\nnumber(x.change(), @read@x)", "@source@x := Number(7)\nnumber(x.change(),\n    @read@x)", "2"),
+]
+
+for form, before, after in [
+    ("bound", "f := func() {", "}\nf()"),
+    ("callback", "invoke(func() {", "})"),
+    ("iife", "func() {", "}()"),
+    ("goroutine", "done := make(chan struct{})\ngo func() {", "close(done)\n}()\n<-done"),
+    ("defer", "defer func() {", "}()"),
+]:
+    rows.append(("go", "literal_" + form,
+                 f"{before}\n    @source@x := 7\n    h(@first@x); g(0, @read@x)\n{after}",
+                 f"{before}\n    @source@x := 7\n    h(@first@x)\n    g(0, @read@x)\n{after}", "7"))
+
+rows += [
+    ("go", "literal_capture", "func() { h(@first@x); g(0, @read@x) }()",
+     "func() {\n    h(@first@x)\n    g(0, @read@x)\n}()", "7"),
+    ("go", "literal_then_outside", "func() { h(@first@x); g(0, @read@x) }(); seen(@outside@x)",
+     "func() {\n    h(@first@x)\n    g(0, @read@x)\n}()\nseen(@outside@x)", "7\n7"),
+    ("go", "literal_outside_first", "h(@first@x); func() { g(0, @read@x) }()",
+     "h(@first@x)\nfunc() {\n    g(0, @read@x)\n}()", "7"),
+    ("go", "literal_inside_first", "func() { h(@first@x) }(); g(0, @read@x)",
+     "func() {\n    h(@first@x)\n}()\ng(0, @read@x)", "7"),
+    ("go", "sibling_literals", "func() { h(@first@x) }(); func() { g(0, @read@x) }()",
+     "func() {\n    h(@first@x)\n}()\nfunc() {\n    g(0, @read@x)\n}()", "7"),
+    ("go", "literal_capture_write", "func() { seen(@first@x); @write@x = 2; g(0, @read@x) }()",
+     "func() {\n    seen(@first@x)\n    @write@x = 2\n    g(0, @read@x)\n}()", "7\n2"),
+    ("go", "literal_outer_write", "@write@x = 2; func() { h(@first@x); g(0, @read@x) }()",
+     "@write@x = 2\nfunc() {\n    h(@first@x)\n    g(0, @read@x)\n}()", "2"),
+    ("py", "nested_own", "def inner():\n    @source@x = 7\n    h(@first@x); g(0, @read@x)\ninner()",
+     "def inner():\n    @source@x = 7\n    h(@first@x)\n    g(0, @read@x)\ninner()", "7"),
+    ("py", "nested_capture", "def inner(): h(@first@x); g(0, p=@read@x)\ninner()",
+     "def inner():\n    h(@first@x)\n    g(0, p=@read@x)\ninner()", "7"),
+    ("py", "nested_method", "class Outer:\n    class Inner:\n        def run(self): h(@first@x); g(0, @read@x)\nOuter.Inner().run()",
+     "class Outer:\n    class Inner:\n        def run(self):\n            h(@first@x)\n            g(0, @read@x)\nOuter.Inner().run()", "7"),
+    ("py", "nested_capture_write",
+     "def inner():\n    nonlocal x\n    seen(@first@x); @write@x = 2; g(0, @read@x)\ninner()",
+     "def inner():\n    nonlocal x\n    seen(@first@x)\n    @write@x = 2\n    g(0, @read@x)\ninner()", "7\n2"),
 ]
 
 def program(lang, name, body):
