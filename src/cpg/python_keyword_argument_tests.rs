@@ -150,22 +150,35 @@ fn python_keyword_cache_revalidates_after_signature_edit() {
     }
 }
 
+type Rebinding = (String, BTreeMap<String, String>, bool, String);
+
 #[test]
 fn python_keyword_refuses_rebound_targets() {
-    use petgraph::visit::EdgeRef;
-
-    type Rebinding = (String, BTreeMap<String, String>, bool, String);
     let rows: Vec<Rebinding> = serde_json::from_str(include_str!(
         "../../tests/fixtures/python_keyword_arguments/rebindings.json"
     ))
     .unwrap();
+    assert_rebinding_edges(rows.into_iter().filter(|(name, _, refuse, runtime)| {
+        // Positional and explicitly out-of-model rows belong to the runtime matrix.
+        *refuse || runtime == "9" || name.starts_with("staticmethod_from_class_decorator/kw/")
+    }));
+}
+
+#[test]
+fn python_keyword_rebinding_limits_1230() {
+    let rows: Vec<Rebinding> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/python_keyword_arguments/rebinding_limits_1230.json"
+    ))
+    .unwrap();
+    assert_rebinding_edges(rows);
+}
+
+fn assert_rebinding_edges(rows: impl IntoIterator<Item = Rebinding>) {
+    use petgraph::visit::EdgeRef;
+
+    // Each row records expected refusal of the Exact x -> p edge and Python's stdout.
     let mut failures = Vec::new();
     for (name, sources, refuse, runtime) in rows {
-        let class_decorator_limit = name.starts_with("staticmethod_from_class_decorator/kw/");
-        if !refuse && runtime != "9" && !class_decorator_limit {
-            // Positional and explicitly out-of-model rows belong to the runtime matrix.
-            continue;
-        }
         let files = sources
             .into_iter()
             .map(|(path, source)| {
@@ -191,7 +204,8 @@ fn python_keyword_refuses_rebound_targets() {
         });
         if bound == refuse {
             failures.push(format!(
-                "{name}: Python returned {runtime}, exact edge = {bound}"
+                "{name}: expected Python stdout {runtime:?} and Exact x -> p edge = {}, got edge = {bound}",
+                !refuse
             ));
         }
     }

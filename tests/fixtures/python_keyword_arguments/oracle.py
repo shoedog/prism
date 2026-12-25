@@ -1,4 +1,4 @@
-"""Run the synthetic Python argument-binding fixture programs."""
+"""Run the fixture programs with Python 3.10 or later (the match row needs 3.10)."""
 import asyncio
 import json
 import subprocess
@@ -32,7 +32,7 @@ for name, declaration, positional, keyword, formal, expected_binding, expected i
     assert observed == expected, (name, observed, expected)
 
 
-for fixture in ("rebindings.json", "deferred.json"):
+for fixture in ("rebindings.json", "rebinding_limits_1230.json", "deferred.json"):
     rows = json.loads(Path(__file__).with_name(fixture).read_text())
     for case, source, *expected in rows:
         files = source if isinstance(source, dict) else {"app.py": source}

@@ -1,5 +1,6 @@
 [
   ["plain", "def g(p):\n    return p\n", "g(x)", "g(p=x)", "p", [true,true], ["7","7"]],
+  ["enclosing same-name call on another line", "def g(p):\n    return p\n", "g(x)", "g(\n        g(p=x)\n    )", "p", [true,false], ["7","7"]],
   ["same name", "def g(x):\n    return x\n", "g(x)", "g(x=x)", "x", [true,true], ["7","7"]],
   ["default and typed", "def g(p: int = 1):\n    return p\n", "g(x)", "g(p=x)", "p", [true,true], ["7","7"]],
   ["keyword after positional", "def g(q, p):\n    return p\n", "g(1, x)", "g(1, p=x)", "p", [true,true], ["7","7"]],

@@ -194,26 +194,38 @@ lack an edge. See [constructor execution links](call-resolution.md#python-constr
 
 Python keyword arguments (#1223) can feed a fixed formal from a bare variable value.
 The binder shares the constructor signature reader and the positional receiver proof.
-A call needs one Exact target and one source site. Import aliases, several calls of
-the same name on a line, `@overload`, private names and unproved receivers can leave
-the keyword without a binding. An argument that already fills the formal, a duplicate
-name or an argument expansion blocks the keyword edge. The keyword label has no value read.
+A call needs one Exact target and one source site. The site check counts same-name
+calls on the value's line and enclosing same-name calls that start on other lines.
+Import aliases, private names and unproved receivers can leave the keyword without
+a binding. A decorated target is eligible only for a method with a single unshadowed
+`@staticmethod` or `@classmethod`. For example, `@lru_cache` leaves `g(p=x)` without a
+keyword edge even when `g(x)` has a positional edge. An argument that already fills the formal, a
+duplicate name or an argument expansion blocks the keyword edge. The keyword label
+has no value read.
 
 A competing binding in the defining scope withholds keyword edges, including another
 branch's definition and writes through a declared global or nonlocal name. The check
-uses Python's normalized identifier spellings. Along a named import route, a concrete
-competing assignment, definition or import in a relay withholds the edge. Repeated
-imports of the same module or member count once, including named re-exports that
-reach the same declaration. An unaliased dotted import binds its root package.
-Wildcard imports supply no rebinding evidence in either check.
+uses Python's normalized identifier spellings. The import walk follows supported
+module-scope imports. In a relay it checks competing assignments, definitions and
+named imports. Repeated imports and named re-exports that reach the same declaration
+can keep the edge. An unaliased dotted import binds its root package. Wildcard imports
+supply no rebinding evidence.
 
-An attribute write in the caller or class file counts when its receiver is proved to
-be the method's owning class or one of its instances. This includes a proved class
-reference, the bound receiver of a method of that class, and a receiver with a
+An attribute write in the caller or class file withholds the edge for a proved
+owning class reference, a directly bound method receiver, or a receiver with a
 proved construction. Constructor keywords check the class name and enter the
-initializer frame under its existing return rule. Exact describes static resolution.
-Subclass overrides, reflective writes, custom attribute lookup, and runtime replacement
-by decorators or descriptors are outside that proof.
+initializer frame under its existing return rule.
+
+Known limits (#1230). A caller's reassignment of an imported name, a write through
+`model.g`, or `C = D` before `C.g(p=x)` can leave a wrong edge. So can a relay's
+`for` or `with` binding, or a relay overwrite reached through a function-local
+import or `from pkg import relay`. Stores through a nested function, a method with
+an unsupported decorator, or an alias of the instance can escape the receiver
+check. A competing import in a relay's `if TYPE_CHECKING:` block can suppress a
+valid edge. A proved instance store `c.g = other` can also suppress the edge for
+`C.g(p=x)`. Exact describes static resolution. Subclass overrides, reflective
+writes, custom attribute lookup and runtime replacement by decorators or descriptors
+are outside that proof.
 
 The keyword edges arrive after the assignment return pass. If `g` returns a constant,
 `y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.

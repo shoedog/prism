@@ -338,9 +338,12 @@ Defer. If backtesting shows comprehension-related false negatives as a significa
 
 Python only. `element_recall::publish` adds one `DataFlow Def(d[]) -> Use(d)` edge per surviving pair, labelled `nameonly/cfg_incomplete`; the admitted roles are `Role::{Argument, Keyword, Return, AssignmentRhs}`. Caps (`element_recall/limits.rs`): 1,000,000 raw pairs per owner, 8 sources per read, 256 edges per owner (equality passes). Counters `dfg_element_recall_*` (`stats::NAMES`) appear in `nav dfg-stats` and `nav call-stats.dfg_labels` only when one is non-zero: `candidates`/`max_candidates` count raw work of available owners (capped ones included), `edges` the published pairs, the cap counters the refusals, and `functions_over_rd_cap`/`functions_without_cfg` the owners with an eligible store and read skipped by reaching definitions.
 
+The Python keyword binder (#1223) carries an eligible bare variable keyword value to its formal.
+In `Q01.keyword.py`, the local `d[]` → `d` edge and the `value=d` binding reach the callee sink.
+
 ### Remaining losses
 
-No edge for stores whose route needs `try`, `with`, `match`, loop re-entry or an alias of the container; `global` and `nonlocal` roots are refused. A same-slot overwrite or an alias mutation leaves a stale weak edge, which review consumers see as candidate evidence (severity describes the sink). Keyword arguments are not bound to callee formals (pre-existing; `Q01.keyword.py`), and the callee-return shortcut of `v = take(d)` is not suppressed for a dict-literal return (the shortcut predates element recall, but the new weak edge now feeds it through a formal the callee does not return: issue #1027, `Q02.clean-return.py`). JS/TS and Go publish nothing (`recall-js`, `recall-go` groups stay disabled).
+No edge for stores whose route needs `try`, `with`, `match`, loop re-entry or an alias of the container; `global` and `nonlocal` roots are refused. A same-slot overwrite or an alias mutation leaves a stale weak edge, which review consumers see as candidate evidence (severity describes the sink). The callee-return shortcut of `v = take(d)` is not suppressed for a dict-literal return (the shortcut predates element recall, but the new weak edge now feeds it through a formal the callee does not return: issue #1027, `Q02.clean-return.py`). JS/TS and Go publish nothing (`recall-js`, `recall-go` groups stay disabled).
 
 ---
 
