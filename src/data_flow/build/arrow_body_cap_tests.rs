@@ -27,13 +27,16 @@ fn owner_edges(refs: &FileRefs, owner: &str) -> usize {
 
 #[test]
 fn a_belt_refused_arrow_owner_is_cap_eligible() {
-    let old = refs(BELT, None);
-    let outer = owner_edges(&old, "outer");
-    assert!(outer > 1, "{outer}");
+    let before_order = super::js_order::without_rule(|| refs(BELT, None));
+    let uncapped = refs(BELT, None);
+    let outer = owner_edges(&before_order, "outer");
+    // Rule O drops the enclosing owner's backward initializer anchor after the cap.
+    assert_eq!(uncapped.rd_function_stats.dfg_pruned_order, 1);
+    assert_eq!(owner_edges(&uncapped, "outer"), outer - 1);
     // At the cap and above it, nothing moves.
     for cap in [outer, outer + 1] {
         let at = refs(BELT, Some(cap));
-        assert_eq!(at.edges, old.edges, "cap {cap}");
+        assert_eq!(at.edges, uncapped.edges, "cap {cap}");
         assert_eq!(at.rd_function_stats.fallback_functions_capped, 0);
     }
     // One below: the owner's emissions are dropped, the nested callable's own are kept.
@@ -41,13 +44,13 @@ fn a_belt_refused_arrow_owner_is_cap_eligible() {
     assert_eq!(owner_edges(&capped, "outer"), 0);
     assert_eq!(
         owner_edges(&capped, "<anon@2:3>"),
-        owner_edges(&old, "<anon@2:3>")
+        owner_edges(&uncapped, "<anon@2:3>")
     );
     assert_eq!(capped.rd_function_stats.fallback_functions_capped, 1);
     assert_eq!(capped.rd_function_stats.fallback_edges_capped, outer);
     // The refused owner is a `functions_without_cfg` owner with or without the cap (main's multi-statement
     // universe made it RD-available: 0); the cap does not count it twice.
-    assert_eq!(old.rd_function_stats.functions_without_cfg, 1);
+    assert_eq!(uncapped.rd_function_stats.functions_without_cfg, 1);
     assert_eq!(capped.rd_function_stats.functions_without_cfg, 1);
 }
 

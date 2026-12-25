@@ -147,7 +147,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v108: Go interface dispatch keeps method bodies from builds that satisfy the interface (CPG v243).
 // v109: Python constructor calls supply fixed positional argument bindings (CPG v244).
 // v110: Go local receiver types are read from function result positions (CPG v245).
-// v111: Go method result positions and chains can supply receiver types (CPG v247).
+// v111: Go method result positions and chains can supply receiver types (CPG v248).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 111;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
