@@ -274,6 +274,7 @@ pub struct GoReceiverFacts<'a> {
     pub(crate) names: crate::resolution::go::type_name::GoTypeNames<'a>,
     pub declaration_kinds: &'a crate::resolution::go::concrete_receiver::GoDeclarationKindIndex,
     pub dot_import_files: &'a BTreeSet<String>,
+    pub(crate) satisfiers: crate::resolution::go::satisfiers::GoSatisfierMemo<'a>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

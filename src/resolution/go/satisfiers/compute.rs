@@ -1,6 +1,8 @@
 //! Caller-dependent selection of declared and promoted method suppliers.
 use super::supply::Supply;
 use super::*;
+use crate::resolution::go::owner_partition::{exact_cross_package_visibility, GoMethodDeclaration};
+use std::collections::HashMap;
 
 impl CallGraph {
     pub(in crate::resolution) fn go_compute_caller_scoped_satisfiers<'a>(
@@ -24,21 +26,30 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         };
         let requires_interface_namespace = required
             .keys()
             .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
         let mut all_satisfiers: BTreeSet<&'a FunctionId> = BTreeSet::new();
+        let mut direct_satisfiers = BTreeSet::new();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
+        // Visibility depends only on the two files and their profiles. The caller
+        // and profiles are fixed throughout this search.
+        let mut visibility_by_file = HashMap::new();
         let methods = &self.go_method_declarations;
+        let declared_owners = methods
+            .iter()
+            .map(|(owner, declarations)| (owner, Some(declarations)));
         let promoted_owners = include_promoted
             .then(|| self.go_promoted_selector_snapshot().supply_owners.iter())
             .into_iter()
             .flatten()
-            .filter(|owner| !methods.contains_key(*owner));
-        for concrete_owner in methods.keys().chain(promoted_owners) {
+            .filter(|owner| !methods.contains_key(*owner))
+            .map(|owner| (owner, None));
+        for (concrete_owner, declarations) in declared_owners.chain(promoted_owners) {
             if requires_interface_namespace
                 && (concrete_owner.package_dir != interface_owner.package_dir
                     || concrete_owner.package_clause != interface_owner.package_clause)
@@ -50,23 +61,18 @@ impl CallGraph {
             {
                 continue;
             }
-            let mut visible_methods: BTreeMap<
-                &str,
-                Vec<&crate::resolution::go::owner_partition::GoMethodDeclaration>,
-            > = BTreeMap::new();
+            let mut visible_methods: BTreeMap<&str, Vec<&GoMethodDeclaration>> = BTreeMap::new();
             let mut owner_uncertain = false;
-            for declaration in self
-                .go_method_declarations
-                .get(concrete_owner)
-                .into_iter()
-                .flatten()
-            {
+            for declaration in declarations.into_iter().flatten() {
+                let defining_file = declaration.defining_file.as_str();
                 let (visible, exact) =
-                    crate::resolution::go::owner_partition::exact_cross_package_visibility(
-                        caller_file,
-                        &declaration.defining_file,
-                        &self.go_file_profiles,
-                    );
+                    *visibility_by_file.entry(defining_file).or_insert_with(|| {
+                        exact_cross_package_visibility(
+                            caller_file,
+                            defining_file,
+                            &self.go_file_profiles,
+                        )
+                    });
                 if !visible {
                     continue;
                 }
@@ -74,10 +80,14 @@ impl CallGraph {
                     owner_uncertain = true;
                     break;
                 }
-                visible_methods
-                    .entry(&declaration.method_name)
-                    .or_default()
-                    .push(declaration);
+                // Any visible declaration can make the owner uncertain.
+                // Only required names participate in the remaining checks.
+                if required.contains_key(&declaration.method_name) {
+                    visible_methods
+                        .entry(&declaration.method_name)
+                        .or_default()
+                        .push(declaration);
+                }
             }
             if owner_uncertain {
                 // Exactness belongs to this concrete owner's method set. An
@@ -99,6 +109,7 @@ impl CallGraph {
                 continue;
             }
             let mut target = None;
+            let mut direct = true;
             let satisfies = required.iter().all(|(name, signature)| {
                 let own = visible_methods.get(name.as_str());
                 let of_package = self.go_may_supply_name(concrete_owner, interface_owner, name);
@@ -110,6 +121,7 @@ impl CallGraph {
                             && self.go_method_supplies(method, interface_owner, signature);
                         supplies.then_some(Supply::Method(&method.function_id))
                     } else if include_promoted {
+                        direct = false;
                         self.go_promoted_supply(
                             concrete_owner,
                             interface_owner,
@@ -125,7 +137,12 @@ impl CallGraph {
                 }
                 supply.is_some()
             });
-            all_satisfiers.extend(target.filter(|_| satisfies));
+            if let Some(target) = target.filter(|_| satisfies) {
+                all_satisfiers.insert(target);
+                if include_promoted && direct {
+                    direct_satisfiers.insert(target);
+                }
+            }
         }
         if all_satisfiers.is_empty() && (conflicting_owners > 0 || uncertain_owners > 0) {
             evidence.conflict |= conflicting_owners > 0;
@@ -137,6 +154,7 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
@@ -148,6 +166,7 @@ impl CallGraph {
                 evidence,
             },
             promoted: promoted_telemetry,
+            direct: direct_satisfiers.into_iter().collect(),
         }
     }
 }

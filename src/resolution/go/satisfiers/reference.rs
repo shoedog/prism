@@ -24,6 +24,7 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         };
         let requires_interface_namespace = required
@@ -136,6 +137,7 @@ impl CallGraph {
                     evidence,
                 },
                 promoted: promoted_telemetry,
+                direct: Vec::new(),
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
@@ -147,6 +149,19 @@ impl CallGraph {
                 evidence,
             },
             promoted: promoted_telemetry,
+            direct: if include_promoted {
+                self.go_reference_caller_scoped_satisfiers(
+                    interface_owner,
+                    method_name,
+                    caller_file,
+                    false,
+                )
+                .selection
+                .value
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
