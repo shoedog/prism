@@ -216,16 +216,24 @@ owning class reference, a directly bound method receiver, or a receiver with a
 proved construction. Constructor keywords check the class name and enter the
 initializer frame under its existing return rule.
 
+Contract: a name, class or attribute that a program binds to something else at run time is out
+of scope, as for Exact call targets. The checks above refuse common forms. They do not prove that
+no such binding exists.
+
 Known limits (#1230). A caller's reassignment of an imported name, a write through
 `model.g`, or `C = D` before `C.g(p=x)` can leave a wrong edge. So can a relay's
 `for` or `with` binding, or a relay overwrite reached through a function-local
 import or `from pkg import relay`. Stores through a nested function, a method with
-an unsupported decorator, or an alias of the instance can escape the receiver
+an unsupported decorator, an alias of the instance, a parameter that receives it
+(`def patch(o): o.g = other`) or `self.__class__` can escape the receiver
 check. A competing import in a relay's `if TYPE_CHECKING:` block can suppress a
 valid edge. A proved instance store `c.g = other` can also suppress the edge for
 `C.g(p=x)`. Exact describes static resolution. Subclass overrides, reflective
 writes, custom attribute lookup and runtime replacement by decorators or descriptors
 are outside that proof.
+
+Known limit (#1232). A second read of a variable on a line has no node. `g(x, p=x)` feeds only
+the first parameter, as `g(x, x)` does.
 
 The keyword edges arrive after the assignment return pass. If `g` returns a constant,
 `y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.
