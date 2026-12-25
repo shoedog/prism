@@ -11,8 +11,10 @@ use super::receiver_results::{
 };
 use crate::ast::{go::declared_local::GoCallRhs, ParsedFile};
 use crate::call_graph::CallGraph;
-use crate::resolution::go::build_profile::{build_profile_implies, GoBuildImplication};
-use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
+use crate::resolution::go::build_profile::{
+    active_profile_partitions, build_profile_implies, build_profile_implies_any, GoBuildImplication,
+};
+use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoMethodDeclaration, GoPartitionEvidence,
 };
@@ -31,6 +33,7 @@ pub(super) fn recover_method_result(
     ctx: &GoReceiverCtx<'_>,
     facts: &GoReceiverFacts<'_>,
     var_local: bool,
+    method: &str,
 ) -> Option<(ReceiverClassification, GoPartitionEvidence)> {
     if !ctx.parsed.go_boundary_agreed() {
         return None;
@@ -38,14 +41,33 @@ pub(super) fn recover_method_result(
     let reader = ResultReader { facts, var_local };
     let (call, slot) = reader.result_source(ctx)?;
     let (owner, evidence) = reader.method_result(ctx, call, slot, METHOD_RESULT_DEPTH)?;
-    Some((
-        typed(
-            owner.name.clone(),
-            Some(owner),
-            ReceiverRecovery::ReturnTyped,
-        ),
-        evidence,
-    ))
+    // The post-merge resolver treats this spelling as shadowed in the caller.
+    // Its fallback would bypass the selector proved for the returned owner.
+    if ctx
+        .parsed
+        .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
+    {
+        return None;
+    }
+    let supplier = facts.satisfiers.graph().go_method_result_signatures(
+        facts,
+        &owner,
+        method,
+        ctx.caller_file,
+    )?;
+    // Split bodies can agree on a result type, but the existing concrete
+    // dispatch emits a single body only when one declaration is visible.
+    if matches!(&supplier, MethodSignatures::Direct(signatures) if signatures.len() != 1)
+        || !signatures_cover_caller(facts, ctx.caller_file, supplier.as_slice())
+    {
+        return None;
+    }
+    let recovery = if matches!(supplier, MethodSignatures::Promoted(_)) {
+        ReceiverRecovery::GoPromotedMethodResult
+    } else {
+        ReceiverRecovery::ReturnTyped
+    };
+    Some((typed(owner.name.clone(), Some(owner), recovery), evidence))
 }
 
 struct ResultReader<'a, 'f> {
@@ -110,7 +132,7 @@ impl ResultReader<'_, '_> {
             ctx,
             self.facts,
             slot,
-            signatures.iter().map(|s| {
+            signatures.as_slice().iter().map(|s| {
                 (
                     &s.owner,
                     graph.go_owner_reference_mode(&s.owner, ctx.caller_file),
@@ -249,6 +271,21 @@ struct Signature<'a> {
     positions: Vec<Option<String>>,
 }
 
+enum MethodSignatures<'a> {
+    Direct(Vec<Signature<'a>>),
+    Promoted([Signature<'a>; 1]),
+    Interface(Vec<Signature<'a>>),
+}
+
+impl<'a> MethodSignatures<'a> {
+    fn as_slice(&self) -> &[Signature<'a>] {
+        match self {
+            Self::Direct(signatures) | Self::Interface(signatures) => signatures,
+            Self::Promoted(signature) => signature,
+        }
+    }
+}
+
 impl CallGraph {
     fn go_method_result_signatures<'a>(
         &'a self,
@@ -256,10 +293,17 @@ impl CallGraph {
         receiver: &GoOwnerIdentity,
         method: &str,
         caller: &str,
-    ) -> Option<Vec<Signature<'a>>> {
-        let caller_profile = facts.names.profiles.get(caller)?;
+    ) -> Option<MethodSignatures<'a>> {
         if !covered_owner(facts, caller, receiver) {
             return None;
+        }
+        if let GoDeclarationKind::AliasToConcrete { target }
+        | GoDeclarationKind::AliasToInterface { target } =
+            &facts.declaration_kinds.get(receiver)?.kind
+        {
+            if !covered_owner(facts, caller, &target.owner) {
+                return None;
+            }
         }
         let route = self.go_concrete_receiver_route(
             &receiver.name,
@@ -271,54 +315,50 @@ impl CallGraph {
         );
         match &route {
             GoConcreteReceiverRoute::ConcreteDirect { owner, .. } => {
-                let mode = self.go_owner_reference_mode(&owner, caller);
-                self.go_method_declarations
-                    .get(&owner)?
-                    .iter()
-                    .filter(|d| d.method_name == method)
-                    .filter(|d| {
-                        exact_declaration_visibility(
-                            &owner,
-                            caller,
-                            mode,
-                            &d.defining_file,
-                            facts.names.profiles,
-                        )
-                        .0
-                    })
-                    .map(|d| read_method(facts, &owner, d, caller))
-                    .collect()
+                let mode = self.go_owner_reference_mode(owner, caller);
+                let mut signatures = Vec::new();
+                for decl in self.go_method_declarations.get(owner)? {
+                    if decl.method_name != method {
+                        continue;
+                    }
+                    let (visible, exact) = exact_declaration_visibility(
+                        owner,
+                        caller,
+                        mode,
+                        &decl.defining_file,
+                        facts.names.profiles,
+                    );
+                    if visible {
+                        if !exact {
+                            return None;
+                        }
+                        signatures.push(read_method(facts, owner, decl, caller)?);
+                    }
+                }
+                Some(MethodSignatures::Direct(signatures))
             }
-            GoConcreteReceiverRoute::InterfaceDispatch { owner, .. } => {
-                self.go_interface_result_signatures(facts, &owner, method, caller, None)
-            }
+            GoConcreteReceiverRoute::InterfaceDispatch { owner, .. } => self
+                .go_interface_result_signatures(facts, owner, method, caller, None)
+                .map(MethodSignatures::Interface),
             GoConcreteReceiverRoute::ConcretePromoted { owner }
             | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner }
             | GoConcreteReceiverRoute::EmbeddedInterfaceDispatch { owner, .. } => {
                 match consult_promoted_snapshot_method(
                     self.go_promoted_selector_snapshot(),
                     &self.go_method_declarations,
-                    &owner,
+                    owner,
                     method,
                 ) {
                     GoPromotedSnapshotMethodConsult::Hit(hit) => {
-                        if !hit.promoted.profile_paths.iter().any(|path| {
-                            path.iter().all(|file| {
-                                complete_package(facts, file)
-                                    && facts.names.profiles.get(file).is_some_and(|profile| {
-                                        build_profile_implies(caller_profile, profile)
-                                            == GoBuildImplication::Proven
-                                    })
-                            })
-                        }) {
+                        if !paths_cover_caller(facts, caller, hit.promoted.profile_paths.iter()) {
                             return None;
                         }
-                        Some(vec![read_method(
+                        Some(MethodSignatures::Promoted([read_method(
                             facts,
                             &hit.promoted.target_owner,
                             hit.declaration,
                             caller,
-                        )?])
+                        )?]))
                     }
                     GoPromotedSnapshotMethodConsult::Interface(promoted) => {
                         let GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
@@ -339,6 +379,7 @@ impl CallGraph {
                             caller,
                             Some(promoted),
                         )
+                        .map(MethodSignatures::Interface)
                     }
                     _ => None,
                 }
@@ -380,6 +421,11 @@ impl CallGraph {
                 .collect();
             if selected_files != promoted_files
                 || promoted.iter().any(|entry| entry.signature != signature)
+                || !paths_cover_caller(
+                    facts,
+                    caller,
+                    promoted.iter().map(|entry| &entry.required_profiles),
+                )
             {
                 return None;
             }
@@ -403,6 +449,64 @@ impl CallGraph {
             })
             .collect()
     }
+}
+
+fn signatures_cover_caller(
+    facts: &GoReceiverFacts<'_>,
+    caller: &str,
+    signatures: &[Signature<'_>],
+) -> bool {
+    let profiles = facts.names.profiles;
+    let Some(caller_profile) = profiles.get(caller) else {
+        return false;
+    };
+    let suppliers = signatures
+        .iter()
+        .map(|signature| profiles.get(signature.file))
+        .collect::<Option<Vec<_>>>();
+    suppliers.is_some_and(|suppliers| {
+        !suppliers.is_empty()
+            && build_profile_implies_any(caller_profile, &suppliers) == GoBuildImplication::Proven
+    })
+}
+
+// A promotion path requires all its files. Alternative paths to the same
+// declaration can together cover the caller without any one path covering it.
+fn paths_cover_caller<'a>(
+    facts: &GoReceiverFacts<'_>,
+    caller: &str,
+    paths: impl Iterator<Item = &'a BTreeSet<String>>,
+) -> bool {
+    let profiles = facts.names.profiles;
+    let Some(caller_profile) = profiles.get(caller) else {
+        return false;
+    };
+    let paths: Vec<_> = paths
+        .filter(|path| !path.is_empty() && path.iter().all(|file| complete_package(facts, file)))
+        .collect();
+    if paths.iter().any(|path| {
+        path.iter().all(|file| {
+            profiles.get(file).is_some_and(|profile| {
+                build_profile_implies(caller_profile, profile) == GoBuildImplication::Proven
+            })
+        })
+    }) {
+        return true;
+    }
+    if paths.len() < 2 {
+        return false;
+    }
+    let files = paths
+        .iter()
+        .flat_map(|path| path.iter().cloned())
+        .chain(std::iter::once(caller.to_owned()))
+        .collect();
+    active_profile_partitions(profiles, &files).is_some_and(|partitions| {
+        partitions
+            .iter()
+            .filter(|active| active.contains(caller))
+            .all(|active| paths.iter().any(|path| path.is_subset(active)))
+    })
 }
 
 fn method_accessible(

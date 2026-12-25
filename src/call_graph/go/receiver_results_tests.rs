@@ -131,7 +131,17 @@ fn method_receiver_results_table() {
 #[test]
 fn method_receiver_results_review_fold() {
     results_table("go_method_results_r1", "RED", 15);
-    results_table("go_method_results_r1", "STAY", 18);
+    results_table("go_method_results_r1", "STAY", 19);
+}
+
+#[test]
+fn method_receiver_results_terminal_red() {
+    results_table("go_method_results_r2", "RED", 15);
+}
+
+#[test]
+fn method_receiver_results_terminal_controls() {
+    results_table("go_method_results_r2", "STAY", 21);
 }
 
 #[test]

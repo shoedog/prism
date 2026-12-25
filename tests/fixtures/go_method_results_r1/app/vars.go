@@ -1,3 +1,5 @@
+//go:build !shadow
+
 package app
 
 type Holder struct{ F Bad }

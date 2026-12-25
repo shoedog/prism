@@ -336,8 +336,14 @@ promoted method, or a declaration from the receiver's interface or its same-pack
 The interface declaration supplies its result types. The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
-and each field hop need a complete package and coverage of the caller's builds. A package
-variable also needs a binding free of competing imports. Existing recovery takes priority.
+and each field hop need a complete package and coverage of the caller's builds. A chain
+starting at a package variable stops if an import may bind that name, or if any plain
+import's package clause was unread, including standard library imports such as `fmt`.
+Existing recovery takes priority. The final selector also needs a proved owner and supplier
+files that together cover the caller's builds. Promotion uses the canonical owner through
+aliases. Disjoint own methods can supply an intermediate result when their result types
+agree. If they leave no single final body, or the final selector lacks proof, Prism keeps
+the existing call resolution.
 An unread package or competing signatures leave the result unknown. Function fields, method
 values, generic or unnamed types, and cross-package interface embeds remain outside this recovery.
 
@@ -351,6 +357,8 @@ feature levels such as `GOAMD64` and its equivalents on other architectures.
 A caller without a constraint gets no type from a library that builds only with `cgo` or on one
 platform, although its other builds cannot compile (#1220).
 A method of an embedded type from another package can be passed over for a deeper method (#1169).
+Calls on receivers with written types can still pick the wrong promoted method when an
+unrelated type shares the alias's name, or select an override outside the caller's build (#1226).
 An alias that shadows a predeclared type name in a build-specific file can also give interface
 dispatch the wrong signature. For example, `type string = int` in a cgo file changes a common
 interface's `Mark() string` to require an integer result in that build (#1220).
