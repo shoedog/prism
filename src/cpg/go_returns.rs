@@ -139,12 +139,19 @@ impl<'a> ReturnPool<'a> {
             if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
                 let mut types = BTreeSet::new();
                 let distinct = targets.iter().filter(|entry| {
+                    let file = &entry.target.file;
+                    let package = graph
+                        .go_file_profiles
+                        .get(file)
+                        .map(|profile| profile.package_clause.as_str())
+                        .filter(|clause| !clause.is_empty());
                     graph
                         .method_owners
                         .get(entry.target)
-                        .is_none_or(|owner| types.insert((dir_of(&entry.target.file), owner)))
+                        .zip(package)
+                        .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
                 });
-                // An unrecorded owner counts separately rather than merging unrelated bodies.
+                // Bodies with unknown owner or package identities count separately.
                 if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
                     > MAX_GO_INTERFACE_RETURN_TYPES
                 {

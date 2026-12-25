@@ -392,3 +392,19 @@ func (Base) M() {}
     assert_eq!(targets(&result), ["p/a.go:7"]);
     assert_eq!(result.promoted.conflict_drop, 0, "visited NoSupplier");
 }
+
+#[test]
+fn platform_direct_subset_requires_promoted_mode() {
+    let source = "package p\ntype I interface{ M() }\ntype A struct{}\nfunc (A) M() {}";
+    let graph = CallGraph::build(&BTreeMap::from([(
+        "p/a.go".into(),
+        ParsedFile::parse("p/a.go", source, Language::Go).unwrap(),
+    )]));
+    for include_promoted in [false, true] {
+        let result =
+            graph.go_compute_caller_scoped_satisfiers(&owner("I"), "M", "p/a.go", include_promoted);
+        assert_eq!(targets(&result), ["p/a.go:4"]);
+        assert_eq!(result.previous.len(), 1);
+        assert_eq!(result.direct.len(), usize::from(include_promoted));
+    }
+}

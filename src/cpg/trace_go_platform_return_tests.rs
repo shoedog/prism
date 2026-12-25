@@ -223,3 +223,155 @@ fn second_return(
         .collect();
     assert_eq!(reached, expected.iter().copied().collect(), "{row}");
 }
+
+#[test]
+fn platform_embedded_interface_keeps_former_returns() {
+    let embedded = fixture!("second/a.go")
+        .replace(
+            "\ntype T struct{ id int }",
+            "type Box struct{ I }\ntype T struct{ id int }",
+        )
+        .replace("(i I)", "(b Box)")
+        .replace("i.ID()", "b.ID()")
+        .replace("inner(i)", "inner(b)");
+    let own_called = embedded
+        .replace(
+            "type G struct{ id int }",
+            "type G struct{ id int; Stopper }",
+        )
+        .replace("func (g *G) Stop() {}", "type Stopper interface{ Stop() }");
+    let promoted_called = embedded
+        .replace("type G struct{ id int }", "type Base struct{ id int }")
+        .replace("(g *G) ID()", "(g *Base) ID()")
+        .replace(
+            "func (g *G) Stop() {}",
+            "type G struct{ Base }; func (g *G) Stop() {}",
+        );
+    let sole_direct =
+        format!("{embedded}\ntype Other struct{{ I }}\nfunc (Other) ID() int {{ return 0 }}\n");
+
+    let mut failures = Vec::new();
+    for (row, source, targets) in [
+        ("own ID, promoted Stop", own_called, 2),
+        ("promoted ID, own Stop", promoted_called, 2),
+        ("several previous targets, sole direct", sole_direct, 3),
+    ] {
+        let files = parse_files(
+            Language::Go,
+            &[
+                ("a", &source),
+                ("t_linux", fixture!("second/t_linux.go")),
+                ("t_windows", fixture!("second/t_windows.go")),
+            ],
+            "go",
+        );
+        let mut case = Case {
+            cpg: CodePropertyGraph::build(&files),
+            files,
+        };
+        let roots = case.cpg.graph.node_indices().filter(|&id| {
+            matches!(case.cpg.node(id), CpgNode::Variable { file, line: 11, access: VarAccess::Use, .. }
+                if file == "a.go")
+        }).collect::<Vec<_>>();
+        assert!(!roots.is_empty());
+        let trace = case.walk(true, true, &roots);
+        let reached = trace
+            .frontier_by_root
+            .values()
+            .flatten()
+            .map(|&id| case.cpg.node(id))
+            .filter(|node| node.file() == "a.go" && node.line() != 11)
+            .map(CpgNode::line)
+            .collect::<BTreeSet<_>>();
+        if reached != BTreeSet::from([23, 24, 28, 29, 30]) {
+            failures.push(format!("{row}: reached {reached:?}"));
+        }
+
+        let graph = &mut case.cpg.call_graph;
+        let site = graph
+            .calls
+            .values()
+            .flatten()
+            .find(|site| site.caller.name == "inner" && site.callee_name == "ID")
+            .unwrap()
+            .clone();
+        for route in ["concrete receiver", "S4 fallback"] {
+            if route == "S4 fallback" {
+                // Force the legacy S4 route while keeping the embedded-interface index.
+                graph
+                    .go_declaration_kind_index
+                    .retain(|owner, _| owner.name != "Box");
+            }
+            let outcome = graph.resolve_call_site_binding(&site);
+            assert_eq!(outcome.resolved.len(), targets, "{row}, {route}");
+            let preserved = outcome
+                .preserved_return_target
+                .map(|target| target.start_line);
+            if preserved != Some(10) {
+                failures.push(format!("{row}, {route}: preserved {preserved:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn platform_return_limit_distinguishes_external_test_package() {
+    let mut production = "package p\ntype I interface{ M(int) int }\n".to_owned();
+    for name in ["T", "U1", "U2", "U3", "U4"] {
+        production.push_str(&format!(
+            "type {name} struct{{}}\nfunc ({name}) M(x int) int {{ return x }}\n"
+        ));
+    }
+    let external = "package p_test\nimport \"mod/p\"\ntype T struct{}\nfunc (T) M(x int) int { return x }\nfunc use(i p.I) int { v := i.M(1); return v }";
+    let files = parse_files(
+        Language::Go,
+        &[("p/iface", &production), ("p/ext_test", external)],
+        "go",
+    );
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("go.mod"), "module mod\n\ngo 1.22\n").unwrap();
+    let inputs = crate::repo_loader::scope_graph_build_inputs(repo.path(), &files);
+    let cpg =
+        CodePropertyGraph::build_enriched_with_scope_graph_inputs(&files, None, Some(&inputs));
+    let graph = &cpg.call_graph;
+    let site = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "use" && site.callee_name == "M")
+        .unwrap();
+    let outcome = graph.resolve_call_site_binding(site);
+    assert_eq!(outcome.resolved.len(), 6);
+    let mut count_graph = graph.clone();
+    for clause in [Some("p_test"), Some(""), None] {
+        match clause {
+            Some(clause) => {
+                count_graph
+                    .go_file_profiles
+                    .get_mut("p/ext_test.go")
+                    .unwrap()
+                    .package_clause = clause.into()
+            }
+            None => {
+                count_graph.go_file_profiles.remove("p/ext_test.go");
+            }
+        }
+        let pool = crate::cpg::go_returns::ReturnPool::classify(
+            &count_graph,
+            &files["p/ext_test.go"],
+            Some(site),
+            &outcome.resolved,
+            None,
+        );
+        assert!(
+            matches!(
+                pool,
+                crate::cpg::go_returns::ReturnPool::Skipped(
+                    crate::cpg::go_returns::Skipped::GoTargetLimit
+                )
+            ),
+            "clause {clause:?}"
+        );
+    }
+}

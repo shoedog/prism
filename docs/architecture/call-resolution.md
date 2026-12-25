@@ -265,8 +265,9 @@ call publishes its Call, Return and argument edges as `nameonly/call_nameonly`, 
 requires a single `Exact` target or a pool of `Exact` Go interface dispatch bodies from at most
 five declaring types. The sole target under the previous caller-visible method rules keeps
 ordinary return flow if it is still present, even above the limit. Those rules require one
-visible body per required method and exclude promoted suppliers on calls through embedded
-interfaces. Other targets use additive return flow within the five-type limit. Mixed grades
+visible body per required method and include promotion. On calls through embedded interfaces
+with several previous targets, a sole direct supplier can still keep ordinary flow.
+Other targets use additive return flow within the five-type limit. Mixed grades
 omit the return set.
 
 The package of a Go type name `q.T` (a parameter, a variable, a field, a result) and of the call on the right
@@ -323,6 +324,9 @@ asked: Go converts to an interface without a word in the source, and a type can 
 element, a zero value, a generic or `reflect`. Dispatch has no size limit. Prism checks each build
 that contains the caller. Every required method needs one active declaration with the matching
 signature or a proved promotion. The call keeps the bodies from builds that satisfy the interface.
+When the build join exceeds its tag budget, a type with at most one visible declaration per
+required method uses the previous caller-visible rule. A type with multiple declarations for a
+required method stays out.
 Go interface return flow counts declaring types toward its pool limit, so one type's platform bodies
 share a slot. The build model uses file names and explicit build lines, treats optional tags as free
 within the tag budget, and pairs every known OS and architecture. Platform-varying aliases,
@@ -362,6 +366,7 @@ The remaining embedding cases are tracked in #1179.
 - An optional tagged method can suppress otherwise stable promotions even at a call in a file with the same tag.
 - An owner snapshot or caller path above the build solver’s eight-free-tag budget supplies no promotion.
 - The selector snapshot can miss promoted methods whose declarations vary by platform.
+- A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
 - A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.

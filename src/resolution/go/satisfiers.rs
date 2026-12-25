@@ -133,17 +133,17 @@ impl CallGraph {
             )
         } else {
             let affected_edges = kept.len();
-            // Only the two embedded-interface routes excluded promoted suppliers on main.
             let mut outcome = ResolutionOutcome::hit_with_telemetry(
                 exact(kept, ResolutionKind::InterfaceDispatch),
                 ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
             );
             if affected_edges > 1 {
-                let previous = if asserted.is_some() { previous } else { direct };
-                preserve_previous_target(
-                    &mut outcome,
-                    &self.go_admitted_implementers(site, asserted, previous),
-                );
+                let mut previous = self.go_admitted_implementers(site, asserted, previous);
+                if asserted.is_none() && previous.len() != 1 {
+                    // The embedded-interface routes also kept a sole direct supplier.
+                    previous = self.go_admitted_implementers(site, asserted, direct);
+                }
+                preserve_previous_target(&mut outcome, &previous);
             }
             outcome
         }

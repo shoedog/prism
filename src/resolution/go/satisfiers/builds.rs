@@ -67,7 +67,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
         if duplicate && !constrained_own {
             return true;
         }
-        if !duplicate {
+        let previous = if !duplicate {
             // Main checked caller visibility method by method. Keep its complete set
             // for the uniqueness check, including competitors rejected per build.
             let mut previous_telemetry = GoProvenPromotedSupplyTelemetry::default();
@@ -109,14 +109,17 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             });
             let target = target.filter(|_| satisfies);
             targets.previous.extend(target);
-            if direct {
+            if include_promoted && direct {
                 targets.direct.extend(target);
             }
             if !constrained_own && (!satisfies || !constrained_path) {
                 targets.current.extend(target);
                 return false;
             }
-        }
+            target
+        } else {
+            None
+        };
 
         let mut methods = Vec::with_capacity(self.required.len());
         let mut deciding = BTreeSet::from([self.caller.to_owned()]);
@@ -127,10 +130,10 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             let mut paths = Vec::new();
             let promoted = if include_promoted
                 && (!of_package
-                    || own
-                        .iter()
-                        .all(|method| self.constrained(&method.defining_file)))
-            {
+                    || own.iter().all(|method| {
+                        method.defining_file != self.caller
+                            && self.constrained(&method.defining_file)
+                    })) {
                 self.graph.go_promoted_supply(
                     owner,
                     self.interface,
@@ -170,15 +173,22 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             });
         }
 
-        let Some(builds) = self.partitions.entry(deciding.clone()).or_insert_with(|| {
-            active_profile_partitions(&self.graph.go_file_profiles, &deciding).map(|partitions| {
-                partitions
-                    .into_iter()
-                    .filter(|build| build.contains(self.caller))
-                    .collect()
-            })
-        }) else {
-            return true;
+        let builds = if self.partitions.contains_key(&deciding) {
+            &self.partitions[&deciding]
+        } else {
+            let builds = active_profile_partitions(&self.graph.go_file_profiles, &deciding).map(
+                |partitions| {
+                    partitions
+                        .into_iter()
+                        .filter(|build| build.contains(self.caller))
+                        .collect()
+                },
+            );
+            self.partitions.entry(deciding).or_insert(builds)
+        };
+        let Some(builds) = builds else {
+            targets.current.extend(previous);
+            return duplicate;
         };
 
         let mut conflict = false;
