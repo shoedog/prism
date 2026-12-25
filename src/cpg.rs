@@ -24,6 +24,7 @@ pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
 mod bare_arrow_cross_file_tests;
 mod build;
+pub(crate) use build::python_constructor_arguments::Bindings as ConstructorArgumentBindings;
 #[cfg(test)]
 mod callback_identity_tests;
 #[cfg(test)]
@@ -141,6 +142,8 @@ mod required_parameter_tests;
 mod review_reach;
 pub use crate::cfg::exits::ExitWalk;
 pub(crate) mod go_returns;
+#[cfg(test)]
+mod python_constructor_argument_tests;
 pub(crate) mod s1_trace;
 #[cfg(test)]
 mod s1_trace_tests;

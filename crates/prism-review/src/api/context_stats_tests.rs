@@ -73,5 +73,6 @@ fn provenance(site: usize) -> CallProvenance {
             member: Some("f".into()),
         },
         first_round: 0,
+        constructor_only: false,
     }
 }

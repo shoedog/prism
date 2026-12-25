@@ -145,6 +145,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v106: Python class calls get a link to the initializer they run.
 // v107: Go calls through interface fields of receivers and embedded interfaces (#1180, CPG v242).
 // v108: Go interface dispatch keeps method bodies from builds that satisfy the interface (CPG v243).
+// v109: Python constructor calls supply fixed positional argument bindings (CPG v244).
 // v110: Go local receiver types are read from function result positions (CPG v245).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 110;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

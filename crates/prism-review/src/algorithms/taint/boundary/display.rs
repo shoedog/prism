@@ -111,6 +111,12 @@ fn display_order_key(record: &BoundaryRecord) -> (&str, usize, &str, &[String], 
     )
 }
 fn message(record: &BoundaryRecord) -> String {
+    if record.kind == BoundaryKind::ConstructorArgumentUnbound {
+        return format!(
+            "taint-context: tainted value reaches {}(...) at {}:{}. The initializer resolved, and the tainted argument has no modeled binding.",
+            quoted_token(&record.callee), quoted_token(&record.site.caller.file), record.line,
+        );
+    }
     if record.kind == BoundaryKind::LoadedUnresolved {
         return format!("taint-context: tainted value reaches {}(...) at {}:{}; context was loaded as taint context but the call did not resolve to a definition", quoted_token(&record.callee), quoted_token(&record.site.caller.file), record.line);
     }

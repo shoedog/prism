@@ -61,8 +61,8 @@ pub(super) struct ReturnVetoes {
     fallback: Option<BTreeSet<NodeIndex>>,
     /// The replay's vetoed hops, published when the replay is over.
     deferred: Vec<(TraceCut, Option<FlowConfidence>)>,
-    /// The framed pass, once it is over; only in a graph with cross-line hops, whose second stage
-    /// goes on from it (`trace_feeds`).
+    /// The completed framed pass retained for wrapped assignments or constructor continuation
+    /// (`trace_feeds`).
     pub(super) framed: Option<Box<FramedRun>>,
 }
 

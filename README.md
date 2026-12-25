@@ -958,8 +958,8 @@ Cache behavior:
 - **Miss:** Cache stale or absent → full rebuild
 
 The current CPG cache format is v245. DataFlow confidence labels, reaching-definition function
-statistics, and bounded Go interface return bindings agree across cold builds, full hits, and
-partial hits. Capture reads inside deferred or nested
+statistics, bounded Go interface return bindings, and positional Python constructor bindings
+agree across cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
 callable-timing work.
 

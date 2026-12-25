@@ -25,8 +25,7 @@ pub(super) fn relations(
         }
         for license in &sink.licensed {
             let key = (license.file.clone(), license.line);
-            let go_return = !license.evidence.go_return_notes.is_empty();
-            let relations = &mut relations[usize::from(go_return)];
+            let relations = &mut relations[usize::from(super::is_additive(&license.evidence))];
             keep_best_evidence(&mut relations.evidence, key, license.evidence.clone());
             if sink.file == license.file || !allowed(&sink.file, original, context) {
                 continue;

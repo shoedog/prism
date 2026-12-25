@@ -113,6 +113,9 @@ impl CodePropertyGraph {
         if rel != Relation::DataFlow {
             return false;
         }
+        if self.constructor_argument(from, to).is_some() {
+            return true;
+        }
         let CpgNode::Variable {
             access: VarAccess::Def,
             function: callee_name,
@@ -277,6 +280,9 @@ impl CodePropertyGraph {
         to: NodeIndex,
         descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
     ) -> Result<(), LossReason> {
+        if self.constructor_argument(from, to).is_some() {
+            return Ok(());
+        }
         let CpgNode::Variable {
             file: target_file,
             function: target_fn,
@@ -341,6 +347,9 @@ impl CodePropertyGraph {
         from: NodeIndex,
         to: NodeIndex,
     ) -> Result<&CallSite, LossReason> {
+        if let Some(binding) = self.constructor_argument(from, to) {
+            return Ok(&binding.site);
+        }
         let CpgNode::Variable {
             function: target, ..
         } = &self.graph[to]

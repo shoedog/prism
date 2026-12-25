@@ -254,6 +254,9 @@ pub(super) fn prove_rule(
     from: NodeIndex,
     to: NodeIndex,
 ) -> Verdict {
+    if let Some(verdict) = constructor_proof(rule, cpg, from, to) {
+        return verdict;
+    }
     match rule {
         Rule::I => occurrence::prove_occurrence(cpg, view, from, to),
         Rule::Iii => match dispatch::certify(cpg, view, from, to) {
@@ -292,6 +295,9 @@ pub(super) fn prove(
     let Some(view) = ctx.evidence(cpg, from, to) else {
         return Verdict::Unknown("no_view");
     };
+    if let Some(verdict) = constructor_proof(rule, cpg, from, to) {
+        return verdict;
+    }
     if rule == Rule::ReturnInput {
         // Cheap (one return list and a walk up the expression), and not keyed by a variable pair.
         return prove_return_input(cpg, view, from, to);
@@ -317,6 +323,18 @@ pub(super) fn prove(
     let verdict = prove_rule(rule, cpg, view, from, to);
     ctx.cache.verdicts.insert(key, verdict.clone());
     verdict
+}
+
+fn constructor_proof(
+    rule: Rule,
+    cpg: &CodePropertyGraph,
+    from: NodeIndex,
+    to: NodeIndex,
+) -> Option<Verdict> {
+    if !matches!(rule, Rule::I | Rule::Ii | Rule::Iii | Rule::Iv) {
+        return None;
+    }
+    cpg.constructor_certificate(from, to).map(Verdict::Proved)
 }
 
 /// [`prove`] for any rule; rule (v) also reads the walk's `root` (and is cached under it).

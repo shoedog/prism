@@ -33,6 +33,9 @@ mod object_literal_args;
 #[path = "props_binding.rs"]
 pub(super) mod props_binding;
 
+#[path = "python_constructor_arguments.rs"]
+pub(super) mod python_constructor_arguments;
+
 #[path = "rest_params.rs"]
 pub(in crate::cpg) mod rest_params;
 
@@ -398,6 +401,7 @@ pub struct CodePropertyGraph {
     pub return_flow_stats: ReturnFlowStats,
     pub(crate) go_return_sites: super::go_returns::GoReturnSites,
     pub(super) go_return_index: std::sync::OnceLock<super::go_returns::ReturnIndex>,
+    pub(crate) constructor_arguments: python_constructor_arguments::Bindings,
 
     /// Additive telemetry derived from every assembled DataFlow edge label.
     pub dfg_label_stats: DfgLabelStats,
@@ -556,6 +560,7 @@ impl CodePropertyGraph {
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
+            constructor_arguments: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
         }
     }
@@ -577,6 +582,7 @@ impl CodePropertyGraph {
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
+            constructor_arguments: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
             value_feeds: false,
         }
@@ -1237,7 +1243,9 @@ impl CodePropertyGraph {
             }
         }
 
-        // Nothing reads the build-local exact index after Step 5b.
+        let constructor_arguments =
+            python_constructor_arguments::collect(&cg, files, lookup, exact_lookup, &graph);
+        // Nothing reads the build-local exact index after argument collection.
         drop(exact_var_index);
 
         profile.next("cpg.step5c");
@@ -1251,6 +1259,8 @@ impl CodePropertyGraph {
             &mut location_index,
             files,
         );
+        // An inner constructor's binding cannot certify an outer call's RHS.
+        constructor_arguments.insert_edges(&mut graph, &mut dfg_label_stats);
         // Put the hidden entries back before anything reads `var_index` again.
         drop(detached);
         drop(go_satisfiers);
@@ -1421,6 +1431,7 @@ impl CodePropertyGraph {
             return_flow_stats,
             go_return_sites,
             go_return_index: Default::default(),
+            constructor_arguments,
             dfg_label_stats,
             value_feeds,
         };

@@ -708,9 +708,10 @@ A base from outside the repository, other than an enum, is taken not to replace 
 or the way an instance is made.
 
 The target-keyed incoming index is the inverse of the forward execution links
-and serves navigation and the scoped CPG planner. Call and
-reverse Return edges carry structural reachability. The separate binding resolver supplies
-argument and return modeling, walk proofs, and review boundary discovery. Taint diff
+and serves navigation, the scoped CPG planner, and constructor argument binding. Call and
+reverse Return edges carry structural reachability. Ordinary call arguments and returns use
+the binding resolver. Class calls use a dedicated fixed-positional argument rule and retain the
+site and argument slot with each edge. Taint diff
 dependence follows ordinary caller paths. Suppressing an incorrect ordinary target
 can remove a finding that depended on that target. To query an initializer when several share the
 same name, use its definition location. MCP caller and callee rows show the

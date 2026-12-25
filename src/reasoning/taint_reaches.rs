@@ -455,7 +455,8 @@ fn nearest_source<'a>(
         })
         .min_by_key(|(source, depth, go_return)| {
             let added = trace.added.contains(source.node, node);
-            (go_return.is_some(), added, *depth)
+            let constructor = trace.added.constructor(source.node, node);
+            (constructor, go_return.is_some(), added, *depth)
         })
 }
 

@@ -51,6 +51,7 @@ fn record(i: usize) -> BoundaryRecord {
             member: Some("g".into()),
         },
         kind: BoundaryKind::InRepo,
+        constructor_only: false,
     }
 }
 fn collection(n: usize) -> BoundaryCollection {
@@ -67,6 +68,7 @@ fn prov(r: &BoundaryRecord, round: u8) -> CallProvenance {
         language: r.language,
         hint: r.hint.clone(),
         first_round: round,
+        constructor_only: r.constructor_only,
     }
 }
 fn state(frontier: FrontierState, stop: Stop) -> ContextState {

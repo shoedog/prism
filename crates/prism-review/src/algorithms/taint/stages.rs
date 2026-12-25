@@ -18,8 +18,9 @@
 //!
 //! Two more stages take the paths of the walks with more steps than the graph has
 //! (`exit_paths.rs`, #1131, #1137). They defer to earlier walks' decisions, including cleansing.
-//! The final stage checks cleansing on its own Go interface return paths and also defers to
-//! earlier sink judgments. The wrapped-assignment stage gives precedence to reported sinks.
+//! Go interface returns check cleansing on their own paths and defer to earlier sink judgments.
+//! Constructor paths enter the last stage. Both wrapped assignments and constructors give
+//! precedence to previously reported sinks.
 //!
 //! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.
@@ -33,7 +34,32 @@ pub(super) type FlowEvidence = BTreeMap<(VarLocation, VarLocation), EvidencePath
 /// The `(source, target)` hops of framework target seeds that only the second stage of their flat
 /// walk has.
 pub(super) type AddedHops = BTreeSet<(VarLocation, VarLocation)>;
+
+#[derive(Default)]
+pub(super) struct TargetSeedHops {
+    pub(super) wrapped: AddedHops,
+    pub(super) constructors: AddedHops,
+}
+
 type Line = (String, usize);
+
+/// Preserve the complete earlier paths and send constructor-only targets to
+/// the last finding stage, after wrapped assignments, exits and Go returns.
+pub(super) fn take_constructors(
+    paths: &mut [FlowPath],
+    constructor: impl Fn(&FlowEdge) -> bool,
+) -> Vec<FlowPath> {
+    let mut constructors = Vec::new();
+    for path in paths {
+        if path.edges.iter().any(&constructor) {
+            let mut added = path.clone();
+            added.edges.retain(&constructor);
+            constructors.push(added);
+            path.edges.retain(|edge| !constructor(edge));
+        }
+    }
+    constructors
+}
 
 /// Remove the Go return paths before running the existing wrapped and exit stages.
 pub(super) fn take_go_returns(
@@ -101,13 +127,20 @@ pub(super) fn evidence_of(
     edge: &FlowEdge,
     across: bool,
     go_return: bool,
+    constructor: bool,
 ) -> EvidencePath {
     let walked = evidence.get(&(edge.from.clone(), edge.to.clone()));
-    let walked = walked
-        .filter(|path| go_return != path.go_return_notes.is_empty() && (across || !path.added));
-    walked
-        .cloned()
-        .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"))
+    let walked = walked.filter(|path| {
+        constructor == path.constructor
+            && go_return != path.go_return_notes.is_empty()
+            && (across || !path.added)
+    });
+    walked.cloned().unwrap_or_else(|| {
+        let mut path = EvidencePath::unlabeled_for("taint");
+        path.constructor = constructor;
+        path.added = constructor;
+        path
+    })
 }
 
 /// What one stage gave.

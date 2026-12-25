@@ -31,7 +31,7 @@ macro_rules! walk_root {
         } else if !$framed || fallback {
             $cpg.taint_trace_from_root::<NodeState>($($arg),+, vetoes);
         }
-        $cpg.add_wrapped_reach($framed, $($arg),+, vetoes);
+        $cpg.add_feed_reach($crate::cpg::trace_feeds::FeedKind::Wrapped, $($arg),+, vetoes);
     };
 }
 
@@ -55,6 +55,11 @@ macro_rules! walk_and_add_go_returns {
                 &vetoes, $descent, $proof,
             );
         }
+        $cpg.add_feed_reach(
+            super::trace_feeds::FeedKind::Constructor,
+            $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof), $descent,
+            $excluded, $mode, $policy, $ledger, &mut vetoes,
+        );
     };
 }
 
@@ -149,8 +154,8 @@ pub struct Trace {
     pub degraded: bool,
     pub warnings: Vec<String>,
     pub ordering_warnings: Vec<OrderingWarning>,
-    /// What wrapped assignments and Go interface returns added, with their routes. Of the maps above only
-    /// `frontier_by_root`, `data_flow_hops`, and the Go return evidence include the added routes.
+    /// What the additive stages reached, with their routes. They extend the frontier and
+    /// hop evidence without replacing earlier parents or refusals.
     pub added: super::trace_feeds::AddedReach,
 }
 
@@ -707,7 +712,13 @@ impl CodePropertyGraph {
                 })
                 .collect();
             // Of two nodes at one location, the one the walk reached in its first stage stands.
-            targets.sort_by_key(|(at, node)| (at.clone(), trace.added.contains(*root, *node)));
+            targets.sort_by_key(|(at, node)| {
+                (
+                    at.clone(),
+                    trace.added.constructor(*root, *node),
+                    trace.added.contains(*root, *node),
+                )
+            });
             targets.dedup_by(|left, right| left.0 == right.0);
             if targets.is_empty() {
                 continue;

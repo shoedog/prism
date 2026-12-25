@@ -10,6 +10,8 @@ mod fixtures;
 use fixtures::*;
 #[path = "collect_tests/policy.rs"]
 mod policy;
+#[path = "collect_tests/python_constructor.rs"]
+mod python_constructor;
 
 #[test]
 fn actual_imports_use_the_same_run_for_all_five_languages() {

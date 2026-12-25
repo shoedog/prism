@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithms::taint::boundary::{
-    collect::site_has_loaded_callable, records::BoundaryCollection,
+    collect::site_has_loaded_callable,
+    records::{BoundaryCollection, BoundaryKind},
 };
 use prism::cpg::CpgContext;
 use std::collections::BTreeSet;
@@ -19,6 +20,18 @@ pub(crate) fn plan_round(
     let mut state = carried.clone();
     state.open.clear();
     state.load_order.clear();
+    state.constructor_argument_boundaries.clear();
+    let ordinary_sites: BTreeSet<_> = collection
+        .records
+        .iter()
+        .filter(|record| !record.constructor_only)
+        .map(|record| &record.site)
+        .collect();
+    for origin in &mut state.provenance {
+        if origin.constructor_only && ordinary_sites.contains(&origin.site) {
+            origin.constructor_only = false;
+        }
+    }
     let mut candidates = Vec::new();
     for mut request in carried.open.clone() {
         state.dispositions.retain(|(origin, target, disposition)| {
@@ -109,6 +122,10 @@ pub(crate) fn plan_round(
         }
     }
     for record in records {
+        if record.kind == BoundaryKind::ConstructorArgumentUnbound {
+            state.constructor_argument_boundaries.push(record.clone());
+            continue;
+        }
         let unseen: Vec<_> = match &record.hint {
             ReviewImportHint::InRepo {
                 files,
@@ -149,6 +166,7 @@ pub(crate) fn plan_round(
             language: record.language,
             hint: record.hint.clone(),
             first_round: next_round.saturating_sub(1),
+            constructor_only: record.constructor_only,
         });
         match &record.hint {
             ReviewImportHint::InRepo {
@@ -211,6 +229,7 @@ pub(crate) fn plan_round(
             ))
     });
     let mut seen = BTreeSet::new();
+    let mut constructor_targets = Vec::new();
     for request in candidates {
         if request.depth > depth {
             state
@@ -221,11 +240,12 @@ pub(crate) fn plan_round(
                 .dispositions
                 .push((request.origin, request.target, Disposition::TargetRefused));
         } else {
-            if request.depth == next_round
-                && !ctx.files.contains_key(&request.target)
-                && seen.insert(request.target.clone())
-            {
-                state.load_order.push(request.target.clone());
+            if request.depth == next_round && !ctx.files.contains_key(&request.target) {
+                if state.provenance[request.origin].constructor_only {
+                    constructor_targets.push(request.target.clone());
+                } else if seen.insert(request.target.clone()) {
+                    state.load_order.push(request.target.clone());
+                }
             }
             state.dispositions.push((
                 request.origin,
@@ -235,5 +255,10 @@ pub(crate) fn plan_round(
             state.open.push(request);
         }
     }
+    state.load_order.extend(
+        constructor_targets
+            .into_iter()
+            .filter(|target| seen.insert(target.clone())),
+    );
     state
 }

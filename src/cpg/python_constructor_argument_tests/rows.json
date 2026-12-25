@@ -1,0 +1,248 @@
+[
+  {
+    "id": "renamed receiver and positional-only slot",
+    "source": "events = []\nclass C:\n    def __init__(receiver, p, /, q='default', *rest, k='kw'):\n        events.append((p, q, rest, k))\n        return None\ndef run(t, safe, spread, kw):\n    y = C(t)\nrun('token', 'safe', (), {})\nassert events == [('token', 'default', (), 'kw')], events\n",
+    "bindings": [
+      [
+        7,
+        "t",
+        "p"
+      ]
+    ],
+    "result": true
+  },
+  {
+    "id": "multiline fixed argument",
+    "source": "events = []\nclass C:\n    def __init__(self, p='default'):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    y = C(\n        t\n    )\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [
+      [
+        7,
+        "t",
+        "p"
+      ]
+    ],
+    "result": true
+  },
+  {
+    "id": "wrapped constructor value",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\n        return\ndef run(t, safe, spread, kw):\n    y = ((C(\n        t\n    )))\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [
+      [
+        8,
+        "t",
+        "p"
+      ]
+    ],
+    "result": true
+  },
+  {
+    "id": "default bypassed by positional",
+    "source": "events = []\nclass C:\n    def __init__(self, p='default', *, k='kw'):\n        events.append((p, k))\ndef run(t, safe, spread, kw):\n    C(t, k=safe)\nrun('token', 'safe', (), {})\nassert events == [('token', 'safe')], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "ordinary keyword unbound",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C(p=t)\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "star expansion unbound",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C(*[t])\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "double-star expansion unbound",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C(**{'p': t})\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "prefix survives star while later slots withheld",
+    "source": "events = []\nclass C:\n    def __init__(receiver, p, /, q):\n        events.append((p, q))\ndef run(t, safe, spread, kw):\n    C(t, *spread, safe)\nrun('token', 'safe', (), {})\nassert events == [('token', 'safe')], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "overflow into rest tuple",
+    "source": "events = []\nclass C:\n    def __init__(self, p, *rest, k='kw'):\n        events.append((p, rest, k))\ndef run(t, safe, spread, kw):\n    C(t, safe)\nrun('token', 'safe', (), {})\nassert events == [('token', ('safe',), 'kw')], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "duplicate explicit keyword aborts initializer",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    try:\n        C(t, p=safe)\n    except TypeError:\n        events.append('TypeError')\nrun('token', 'safe', (), {})\nassert events == ['TypeError'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "positional-only spelling allowed in double-star formal",
+    "source": "events = []\nclass C:\n    def __init__(receiver, p, /, **kw):\n        events.append((p, kw))\ndef run(t, safe, spread, kw):\n    C(t, p=safe)\nrun('token', 'safe', (), {})\nassert events == [('token', {'p': 'safe'})], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "absent primary parameter",
+    "source": "events = []\nclass C:\n    def __init__(*rest):\n        events.append(rest[1:])\ndef run(t, safe, spread, kw):\n    C(t)\nrun('token', 'safe', (), {})\nassert events == [('token',)], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "same-line paired sites",
+    "source": "events = []\nclass C:\n    def __init__(receiver, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    pair = (C(t), D(t))\nclass D:\n    def __init__(self, q):\n        events.append(('D', q))\nrun('token', 'safe', (), {})\nassert events == ['token', ('D', 'token')], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "same-line duplicated actual",
+    "source": "events = []\nclass C:\n    def __init__(self, p, q):\n        events.append((p, q))\ndef run(t, safe, spread, kw):\n    C(t, t)\nrun('token', 'safe', (), {})\nassert events == [('token', 'token')], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "earlier same-line use",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    x = t; C(t)\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "outer call opaque",
+    "source": "events = []\ndef f(obj):\n    events.append(type(obj).__name__)\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    f(C(t))\nrun('token', 'safe', (), {})\nassert events == ['token', 'C'], events\n",
+    "bindings": [
+      [
+        8,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "explicit initializer on constructed receiver",
+    "source": "events = []\nclass C:\n    def __init__(self, p='default'):\n        events.append(p)\n        return None\ndef run(incoming, safe, spread, kw):\n    t = incoming\n    y = C(t).__init__()\nrun('token', 'safe', (), {})\nassert events == ['token', 'default'], events\n",
+    "bindings": [
+      [
+        8,
+        "t",
+        "p"
+      ]
+    ],
+    "result": true
+  },
+  {
+    "id": "local field flow",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        self.x = p\n        events.append(self.x)\ndef run(t, safe, spread, kw):\n    y = C(t)\n    events.append(y.x)\nrun('token', 'safe', (), {})\nassert events == ['token', 'token'], events\n",
+    "bindings": [
+      [
+        7,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "field store with clean parameter used by caller",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        p = 'clean'\n        self.x = p\n        events.append(self.x)\ndef run(t, safe, spread, kw):\n    y = C(t)\n    events.append(y.x)\nrun('token', 'safe', (), {})\nassert events == ['clean', 'clean'], events\n",
+    "bindings": [
+      [
+        8,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "parenthesized actual and multiline typed formal",
+    "source": "events = []\nclass C:\n    def __init__(self,\n                 p: str = 'default',\n                 *rest: str, b: str = 'b'):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C((t))\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [
+      [
+        8,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "computed actual remains opaque",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    C(str(t))\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "attribute is a scoped argument operand",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p())\ndef run(t, safe, spread, kw):\n    C(t.upper)\nrun('token', 'safe', (), {})\nassert events == ['TOKEN'], events\n",
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
+    "result": false
+  },
+  {
+    "id": "keyword-only required formal missing",
+    "source": "events = []\nclass C:\n    def __init__(self, p, *, q):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    try:\n        C(t)\n    except TypeError:\n        events.append('TypeError')\nrun('token', 'safe', (), {})\nassert events == ['TypeError'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "positional-only required formal missing",
+    "source": "events = []\nclass C:\n    def __init__(self, p, q, /, **kwargs):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    try:\n        C(t, q=safe)\n    except TypeError:\n        events.append('TypeError')\nrun('token', 'safe', (), {})\nassert events == ['TypeError'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "too many positionals for the fixed signature",
+    "source": "events = []\nclass C:\n    def __init__(self, p, *, q='q'):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    try:\n        C(t, safe)\n    except TypeError:\n        events.append('TypeError')\nrun('token', 'safe', (), {})\nassert events == ['TypeError'], events\n",
+    "bindings": [],
+    "result": false
+  },
+  {
+    "id": "keyword not declared",
+    "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    try:\n        C(t, wrong=safe)\n    except TypeError:\n        events.append('TypeError')\nrun('token', 'safe', (), {})\nassert events == ['TypeError'], events\n",
+    "bindings": [],
+    "result": false
+  }
+]

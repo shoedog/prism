@@ -1,13 +1,14 @@
-//! The second stage of the forward walk: what a wrapped assignment feeds across lines
-//! (`value_feed.rs`).
+//! Additive stages of the forward walk: wrapped assignments and Python constructor arguments.
 //!
 //! The walk of a root runs to its end first (projection, vetoes, replay and publication included)
-//! and does not know the `ValueFeed` edges. This stage starts from the nodes that walk published
-//! for the root and only adds nodes it did not publish:
+//! and does not know the additive edges. Each stage starts from published nodes
+//! and only adds nodes without a published witness. Constructor continuation runs after
+//! wrapped assignments and Go returns. A new constructor arrival can take ordinary hops,
+//! wrapped assignments and further constructor edges under the same crossing budget.
 //!
-//! - It resumes the framed pass from the states that pass visited, so a return still leaves by the
-//!   call the walk entered. A published node the framed pass did not visit starts nothing. Without
-//!   frames it resumes the node-keyed walk from the published nodes.
+//! - Framed continuation resumes published nodes with their frames. Constructor continuation can
+//!   also resume a replay-only witness with its crossing depth and an unknown stack prefix.
+//!   Without frames the walk resumes the published nodes directly.
 //! - A new node gets a witness of its own: the whole route, from the root on, that one state of the
 //!   walk took to it (of several, the one with the fewest crossings, then the shortest). It is kept
 //!   beside the parents of the first walk ([`Trace::witness_hops`]), because it can enter a callee
@@ -32,15 +33,16 @@ use super::trace_walk::{ExcludedHops, NodeState, Walk, WalkState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, Relation, TaintCrossingPolicy, Trace};
 
-/// The routes added by wrapped assignments and Go interface returns. The first walk's
+/// The routes added by wrapped assignments, Go interface returns and Python constructors. The first walk's
 /// parents stay in the trace. Added nodes have their own full witness routes.
 #[derive(Debug, Clone, Default)]
 pub struct AddedReach {
-    /// `(root, node)`: reached only by a wrapped assignment or a Go interface return. The
+    /// `(root, node)`: reached only by an additive stage. The
     /// value is the place of the route's last hop in `hops`.
     nodes: BTreeMap<(NodeIndex, NodeIndex), usize>,
     hops: Vec<AddedHop>,
     go_returns: BTreeMap<(NodeIndex, NodeIndex), (NodeIndex, NodeIndex)>,
+    constructors: BTreeSet<(NodeIndex, NodeIndex)>,
     /// Refused hops of the second stage whose target the root does not reach and the first walk
     /// has no refusal for.
     pub boundary: BTreeSet<BoundaryEdge>,
@@ -59,6 +61,9 @@ struct AddedHop {
 }
 
 impl AddedReach {
+    pub(crate) fn constructor(&self, root: NodeIndex, node: NodeIndex) -> bool {
+        self.constructors.contains(&(root, node))
+    }
     /// Whether `root` reaches `node` only in an additive stage.
     pub fn contains(&self, root: NodeIndex, node: NodeIndex) -> bool {
         self.nodes.contains_key(&(root, node))
@@ -161,9 +166,15 @@ impl Trace {
 
 /// The second stage's part of the walk loop: how many states at the head of the queue the first
 /// walk expanded already.
-#[derive(Default)]
 pub(super) struct FeedStage {
     resumed: usize,
+    pub kind: FeedKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FeedKind {
+    Wrapped,
+    Constructor,
 }
 
 impl FeedStage {
@@ -178,6 +189,33 @@ impl FeedStage {
 pub(super) type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool);
 
 impl CodePropertyGraph {
+    pub(super) fn has_additive_feeds(&self) -> bool {
+        self.value_feeds || !self.constructor_arguments.is_empty()
+    }
+
+    pub(super) fn feed_neighbors(
+        &self,
+        kind: FeedKind,
+        node: NodeIndex,
+        mode: ReturnFlowMode,
+        resumed: bool,
+    ) -> Vec<NeighborHop> {
+        if kind == FeedKind::Wrapped {
+            return self.wrapped_neighbors(node, mode, resumed);
+        }
+        let mut hops = if resumed {
+            Vec::new()
+        } else {
+            self.wrapped_neighbors(node, mode, false)
+        };
+        hops.extend(
+            self.constructor_arguments
+                .targets(node)
+                .map(|to| (to, Relation::DataFlow, Some(FlowConfidence::Exact), false)),
+        );
+        hops
+    }
+
     /// The hops of the second stage out of `node`: the cross-line ones, and the ordinary ones
     /// unless the first walk took them (`resumed`).
     pub(super) fn wrapped_neighbors(
@@ -197,9 +235,9 @@ impl CodePropertyGraph {
 
     /// The second stage for `root`, after its walk. The arguments are that walk's.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn add_wrapped_reach(
+    pub(super) fn add_feed_reach(
         &self,
-        framed: bool,
+        kind: FeedKind,
         trace: &mut Trace,
         root: NodeIndex,
         src_file: &str,
@@ -215,17 +253,28 @@ impl CodePropertyGraph {
         ledger: Option<CrossingLedger<'_>>,
         vetoes: &mut ReturnVetoes,
     ) {
-        let first = vetoes.framed.take();
+        if match kind {
+            FeedKind::Wrapped => !self.value_feeds,
+            FeedKind::Constructor => self.constructor_arguments.is_empty(),
+        } {
+            return;
+        }
         let Some(published) = trace.frontier_by_root.get(&root) else {
             return;
         };
-        if !self.value_feeds || !published.iter().any(|&node| self.feeds_across_lines(node)) {
+        let starts = |node: NodeIndex| match kind {
+            FeedKind::Wrapped => self.feeds_across_lines(node),
+            FeedKind::Constructor => self.constructor_arguments.targets(node).next().is_some(),
+        };
+        if !published.iter().copied().any(starts) {
             return;
         }
+        let first = vetoes.framed.take();
         let published = published.clone();
         let own_scope;
-        let (src_line, cfg_scope) = if self.feeds_across_lines(root) {
+        let (src_line, cfg_scope) = if kind == FeedKind::Wrapped && self.feeds_across_lines(root) {
             let Some(line) = self.fed_statement_line(root, src_file, return_flow_mode) else {
+                vetoes.framed = first;
                 return;
             };
             own_scope = self.cfg_reachable_lines_unioned(src_file, line);
@@ -238,7 +287,6 @@ impl CodePropertyGraph {
         let mut stage_vetoes = ReturnVetoes::default();
         stage_vetoes.go_variant = vetoes.go_variant.clone();
         stage_vetoes.track_go_entries = vetoes.track_go_entries;
-        let starts = |node: &NodeIndex| published.contains(node) && self.feeds_across_lines(*node);
         macro_rules! walk_on {
             ($walk:expr) => {
                 self.walk_on(
@@ -260,15 +308,31 @@ impl CodePropertyGraph {
                 )
             };
         }
-        let first = if framed {
-            let Some(mut run) = first else { return };
+        let first = if let Some(mut run) = first {
             run.buffers.clear();
+            if kind == FeedKind::Constructor && vetoes.fell_back_to_replay() {
+                let framed: BTreeSet<_> = run.visits().iter().map(|visit| visit.node).collect();
+                for &node in published.difference(&framed).filter(|&&node| starts(node)) {
+                    run.open_replay_witness(self, root, &trace.witness_hops(root, node));
+                }
+            }
             let known = run.visits().len();
-            let states = run.states();
-            let mut queue: Vec<_> = states.iter().filter(|(s, _)| starts(&s.node)).collect();
+            let mut states = run.states();
+            if kind == FeedKind::Constructor {
+                states.retain(|(state, _)| published.contains(&state.node));
+            }
+            let mut queue: Vec<_> = states
+                .iter()
+                .filter(|(s, _)| published.contains(&s.node) && starts(s.node))
+                .collect();
             queue.sort_by(|a, b| a.1.cmp(&b.1));
             let queue: VecDeque<FramedState> = queue.into_iter().map(|(state, _)| *state).collect();
-            let run = walk_on!(resume(*run, states.iter().map(|(state, _)| *state), queue));
+            let run = walk_on!(resume(
+                kind,
+                *run,
+                states.iter().map(|(state, _)| *state),
+                queue
+            ));
             // The best new visit of each new node.
             let visits = run.visits();
             let rank = |i: usize| (visits[i].crossings, visits[i].path_len, i);
@@ -290,13 +354,25 @@ impl CodePropertyGraph {
             }
             Some(run)
         } else {
+            None
+        };
+        if first.is_none() {
             // The state of a node is its first parent, here as in the first walk.
             let of_root = (root, NodeIndex::new(0))..=(root, NodeIndex::end());
             let known = trace.parents_by_root.range(of_root);
             stage.parents_by_root = known.map(|(&key, &entry)| (key, entry)).collect();
             let mut queue = Vec::new();
-            for &node in published.iter().filter(|node| starts(node)) {
+            let mut kept = BTreeMap::new();
+            for &node in published.iter().filter(|&&node| starts(node)) {
                 let hops = trace.witness_hops(root, node);
+                if let Some(&(parent, _, relation)) = hops.first() {
+                    stage
+                        .parents_by_root
+                        .insert((root, node), (parent, relation));
+                }
+                if let Some(&last) = trace.added.nodes.get(&(root, node)) {
+                    kept.insert(node, last);
+                }
                 let crossed = |hop: &&WitnessHop| {
                     matches!(hop.2, Relation::CallDescent | Relation::ReturnFlow)
                 };
@@ -308,17 +384,17 @@ impl CodePropertyGraph {
                 .map(|(depth, _, node)| NodeState::at(node, depth));
             // Only the key of a seen node is read.
             let seen = published.iter().map(|&node| NodeState::at(node, 0));
-            walk_on!(resume((), seen, queue.collect()));
+            walk_on!(resume(kind, (), seen, queue.collect()));
             let up = |node: NodeIndex| {
                 let &(parent, relation) = stage.parents_by_root.get(&(root, node))?;
                 Some(((parent, node, relation), parent))
             };
-            let mut kept = BTreeMap::new();
             for &node in stage.frontier_by_root.get(&root).into_iter().flatten() {
-                trace.added.keep((root, node), node, &mut kept, up);
+                if !trace.added.contains(root, node) {
+                    trace.added.keep((root, node), node, &mut kept, up);
+                }
             }
-            None
-        };
+        }
         let of_root = (root, NodeIndex::new(0))..=(root, NodeIndex::end());
         let new = trace.added.nodes.range(of_root).map(|(&(_, node), _)| node);
         let frontier = trace.frontier_by_root.entry(root).or_default();
@@ -327,17 +403,32 @@ impl CodePropertyGraph {
         // The refusals and warnings of the stage.
         if let Some(mut run) = first {
             run.publish_buffers(self, &mut stage, root, ledger, frontier);
+            if kind == FeedKind::Wrapped && !self.constructor_arguments.is_empty() {
+                vetoes.framed = Some(Box::new(run));
+            }
         }
-        let refused: BTreeSet<_> = (trace.boundary.iter())
-            .filter(|edge| edge.root == root)
-            .map(|edge| (edge.from, edge.to))
-            .collect();
-        let new = |edge: &BoundaryEdge| {
-            let known = refused.contains(&(edge.from, edge.to));
-            frontier.contains(&edge.from) && !frontier.contains(&edge.to) && !known
-        };
-        let boundary = std::mem::take(&mut stage.boundary).into_iter();
-        trace.added.boundary.extend(boundary.filter(new));
+        if kind == FeedKind::Constructor {
+            trace
+                .added
+                .constructors
+                .extend(frontier.difference(&published).map(|&node| (root, node)));
+            trace.cuts.extend(stage.cuts);
+        }
+        if !stage.boundary.is_empty() {
+            let refused: BTreeSet<_> = trace
+                .boundary
+                .iter()
+                .chain(&trace.added.boundary)
+                .filter(|edge| edge.root == root)
+                .map(|edge| (edge.from, edge.to))
+                .collect();
+            let new = |edge: &BoundaryEdge| {
+                let known = refused.contains(&(edge.from, edge.to));
+                frontier.contains(&edge.from) && !frontier.contains(&edge.to) && !known
+            };
+            let boundary = std::mem::take(&mut stage.boundary).into_iter();
+            trace.added.boundary.extend(boundary.filter(new));
+        }
         trace
             .added
             .ordering_warnings
@@ -364,8 +455,14 @@ impl CodePropertyGraph {
 
 /// The walk that goes on from `run`: every state in `seen` was reached, those of `queue` have
 /// cross-line hops to take.
-fn resume<S: WalkState>(run: S::Run, seen: impl Iterator<Item = S>, queue: VecDeque<S>) -> Walk<S> {
+fn resume<S: WalkState>(
+    kind: FeedKind,
+    run: S::Run,
+    seen: impl Iterator<Item = S>,
+    queue: VecDeque<S>,
+) -> Walk<S> {
     let feeds = FeedStage {
+        kind,
         resumed: queue.len(),
     };
     Walk {

@@ -316,7 +316,7 @@ impl CodePropertyGraph {
             let (node, depth) = (state.node(), state.depth());
             let neighbors = || match feeds {
                 None => self.taint_neighbors(node, return_flow_mode),
-                Some(_) => self.wrapped_neighbors(node, return_flow_mode, resumed),
+                Some(ref stage) => self.feed_neighbors(stage.kind, node, return_flow_mode, resumed),
             };
             let hops = if go_cfg.is_some() {
                 proof_cache

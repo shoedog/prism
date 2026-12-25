@@ -68,8 +68,8 @@ pub fn reachability_for_node(
 
 /// The first refused hop (of `root`'s, if given) whose target is the sink or reaches it inside the
 /// target's function. Only when there is none, what the wrapped assignments feed across lines
-/// counts too: behind the same hops, then behind the refusals of the walk's second stage
-/// ([`Trace::added`]).
+/// counts too. Refusals from additive stages ([`Trace::added`]) are checked last, including
+/// when there are no wrapped assignments.
 fn first_boundary_to<'a>(
     cpg: &CodePropertyGraph,
     trace: &'a Trace,
@@ -88,16 +88,17 @@ fn first_boundary_to<'a>(
         if line.contains(&sink) {
             return Some(edge);
         }
-        undecided.push((edge, line));
-    }
-    if !cpg.value_feeds {
-        return None;
+        if cpg.value_feeds {
+            undecided.push((edge, line));
+        }
     }
     // Warnings of the second pass are the caller's only with its answer.
     let mut warnings = Vec::new();
     let mut across = |edge: &BoundaryEdge, line: &BTreeSet<NodeIndex>| {
-        let across = cpg.forward_reachable_across_lines(edge.to, line, order, &mut warnings);
-        across.contains(&sink)
+        cpg.value_feeds
+            && cpg
+                .forward_reachable_across_lines(edge.to, line, order, &mut warnings)
+                .contains(&sink)
     };
     let mut found = undecided
         .iter()

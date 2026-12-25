@@ -412,6 +412,7 @@ mod stream;
 ///   through embedded interfaces (#1180). Call edges and their flows change.
 /// - v243: Go interface satisfaction checks method bodies in each shared build. Call and flow
 ///   edges change, and the interface return-flow limit counts declaring types.
+/// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
 /// - v245: Go local receivers take the declared type at their result position (#1180). The
 ///   function result index layout, call edges and their flows change.
 const CACHE_VERSION: u32 = 245;
@@ -468,6 +469,7 @@ struct SerializedCpg {
     /// Return-flow construction counters survive cold/cache-hit parity.
     return_flow_stats: ReturnFlowStats,
     go_return_sites: crate::cpg::go_returns::GoReturnSites,
+    constructor_arguments: crate::cpg::ConstructorArgumentBindings,
     /// DFG label counters survive cold/cache-hit parity.
     dfg_label_stats: DfgLabelStats,
 }
@@ -611,6 +613,7 @@ pub fn save_cache_with_topology(
             dfg: &cpg.dfg,
             return_flow_stats: &cpg.return_flow_stats,
             go_return_sites: &cpg.go_return_sites,
+            constructor_arguments: &cpg.constructor_arguments,
             dfg_label_stats: &cpg.dfg_label_stats,
         },
     };
@@ -896,6 +899,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     );
     cpg.return_flow_stats = ser.return_flow_stats;
     cpg.go_return_sites = ser.go_return_sites;
+    cpg.constructor_arguments = ser.constructor_arguments;
     cpg.prepare_go_return_index();
     cpg.dfg_label_stats = ser.dfg_label_stats;
     cpg
@@ -1874,6 +1878,7 @@ mod tests {
                 dfg: DataFlowGraph::empty(),
                 return_flow_stats: ReturnFlowStats::default(),
                 go_return_sites: Default::default(),
+                constructor_arguments: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };
@@ -1910,6 +1915,7 @@ mod tests {
                 dfg: DataFlowGraph::empty(),
                 return_flow_stats: ReturnFlowStats::default(),
                 go_return_sites: Default::default(),
+                constructor_arguments: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
             },
         };

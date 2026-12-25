@@ -123,7 +123,17 @@ fn go_multi_return_context_preserves_main_sink_and_source() {
         .evidence
         .go_return_notes
         .push("interface return".into());
+    additive_context_preserves_main_sink_and_source(possible);
+}
 
+#[test]
+fn constructor_context_preserves_main_sink_and_source() {
+    let mut possible = route("ctx.py");
+    possible.evidence.constructor = true;
+    additive_context_preserves_main_sink_and_source(possible);
+}
+
+fn additive_context_preserves_main_sink_and_source(possible: LicensedSource) {
     // An expanded Go witness cannot upgrade a pre-existing main finding.
     let f = fixture(OLD, "taint_sink", vec![possible.clone()]);
     let result = f.run().unwrap().result;
