@@ -244,7 +244,9 @@ fn prune_subset_and_labels_across_fixture_tree() {
             // policy off; the policy-on result must stay removal-only (edges and uses).
             let after = if twin_lane && language != Language::Java {
                 without_recall(super::alias_occurrence::without_policy(|| {
-                    super::js_roles::without_rule(|| Producer::file_refs(&file, &parsed))
+                    super::js_roles::without_rule(|| {
+                        super::python_order::without_rule(|| Producer::file_refs(&file, &parsed))
+                    })
                 }))
             } else {
                 policy_on

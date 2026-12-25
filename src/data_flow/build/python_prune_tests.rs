@@ -40,7 +40,8 @@ fn python_prune_matrix() {
                 let source = std::fs::read_to_string(&path).unwrap();
                 let parsed = ParsedFile::parse(&file, &source, Language::Python).unwrap();
                 let before = Producer::file_refs_frozen(&file, &parsed);
-                let after = Producer::file_refs(&file, &parsed);
+                let after =
+                    super::python_order::without_rule(|| Producer::file_refs(&file, &parsed));
                 let (b, a) = (pairs(&before), pairs(&after));
                 if std::env::var_os("PRISM_DUMP_PRUNE_BASELINE").is_some() {
                     for (p, d, u) in &b {

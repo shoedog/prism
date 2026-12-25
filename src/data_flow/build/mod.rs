@@ -154,6 +154,9 @@ mod pattern_values;
 #[cfg(test)]
 mod prune_cap_tests;
 mod prune_roots;
+mod python_order;
+#[cfg(test)]
+mod python_order_tests;
 mod python_prune;
 #[cfg(test)]
 mod python_prune_tests;
