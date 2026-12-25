@@ -182,15 +182,19 @@ Partial hits recompute these bindings against the current sources and implemente
 including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
-Python and Go later bare arguments (#1232) can reuse the first graph read's incoming definitions
-when the reads share a callable and binding and no overlapping statement writes that name
-or storage reached through its fields, indices, or dereferences. A Go function literal
-can reuse a representative read inside its own body for a local or captured binding.
-The write and address-taking checks cover the enclosing declaration. Python nested
-functions and methods use the same rule as other `def` bodies. Each added Use
+Python and Go later bare arguments (#1232) reuse the first graph read's incoming definitions
+when both reads share an execution scope and binding, the common syntax or intervening
+statements cannot write that binding or its projected storage, and any loop separating
+the reads is free of such writes throughout. Labels and unconditional block exits between
+the reads prevent reuse, as do delayed evaluation across scopes, overlapping write statements,
+and bindings exposed to writes by address-taking, capture, or Python `global`/`nonlocal`.
+
+Each added Use
 carries the physical call span and argument slot. Argument edges use the existing positional,
 keyword and constructor binders. Line indexes, assignment propagation, and return input assembly
 read the ordinary Use projection. The added Use remains available in the physical crossing witness.
+Published edges, including copied local edges, contribute
+to the DFG label and loop-carried counters.
 
 Python class calls with an Exact `python_constructor_call` link can feed fixed positional
 parameters of the selected initializer. The binder reserves parameter zero for the instance,

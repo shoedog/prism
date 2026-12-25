@@ -1,4 +1,7 @@
-"""Compare the physical argument's edge to its split-line control."""
+"""Run with python3.13 -B check.py SCRATCH PROBE after oracle.py.
+
+Build PROBE from probe.rs using a release build of Prism.
+"""
 
 import json
 import os
@@ -27,9 +30,6 @@ FORMALS = {
     "three_reads": {"py": "g3/c", "go": "three/c"},
     "wrapped_call": "g/p",
     "comprehension_call": "g/p",
-    "escaped_store": "g/p",
-    "implicit_address": "number/p",
-    "aliased_field_write": "showBox/p",
     "literal_bound": "g/p",
     "literal_callback": "g/p",
     "literal_iife": "g/p",
@@ -50,6 +50,11 @@ REFUSED = {
     "assignment", "sink_operands", "comprehension", "loop_analogue", "condition",
     "walrus", "write_before", "write_between", "write_after", "shadow", "default",
     "field", "address_taken", "field_write", "index_write", "pointer_write",
+}
+STORAGE_REFUSALS = {
+    "escaped_store": "g/p",
+    "implicit_address": "number/p",
+    "aliased_field_write": "showBox/p",
 }
 
 
@@ -104,7 +109,12 @@ def checks(row, output):
         incoming = [line for line in final.splitlines() if "in DataFlow" in line and "/x.id/Def:" in line]
         second_write = Path(row["path"]).read_text().splitlines().index("    x.id = 2") + 1
         yield "only the second field definition reaches the later read", len(incoming) == 1 and f"/x.id/Def:{second_write}:" in incoming[0]
-    if case == "aliased_field_write":
+    if case in STORAGE_REFUSALS:
+        if arm == "one":
+            yield "later Use remains absent", final == "read absent"
+        else:
+            yield "split control binds the argument", exact_formal(final, STORAGE_REFUSALS[case])
+    if case == "aliased_field_write" and arm == "split":
         yield "the old field label matches the split baseline", "in DataFlow(Exact) realMain/x.id/Def:" in final
     if case in {"false_feed", "false_wrapped"}:
         yield "unrelated assignment stays unreachable", "reached=false" in section(output, "sink")
@@ -120,7 +130,7 @@ def checks(row, output):
             yield "existing branch argument keeps its edge", exact_formal(final, "g/p")
     if case in {"assigned_call", "sum_identity", "sum_constant"}:
         yield "the returned value reaches the sink", "reached=true" in section(output, "sink")
-    if case == "escaped_store":
+    if case == "escaped_store" and arm == "split":
         incoming = "NameOnly(CfgIncomplete)" if language == "py" else "Exact"
         yield "split-line label reaches the argument", f"in DataFlow({incoming})" in final
     if case == "three_reads":

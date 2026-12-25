@@ -56,13 +56,10 @@ impl ReturnIndex {
                 }
             }
         }
-        if cpg.value_feeds {
-            // ValueFeed edges are appended after ordinary graph assembly.
-            for edge in cpg.graph.raw_edges().iter().rev() {
+        if cpg.value_feeds && !index.by_target.is_empty() {
+            for edge in cpg.graph.raw_edges() {
                 if matches!(edge.weight, CpgEdge::ValueFeed(_)) {
                     index.wrapped_owners.extend(cpg.node_file_fn(edge.source()));
-                } else {
-                    break;
                 }
             }
         }

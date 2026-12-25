@@ -1,3 +1,7 @@
+//! Build the Prism release library, then link this probe with rustc --edition 2021,
+//! -L dependency=target/release/deps and --extern paths to the matching prism and
+//! petgraph rlibs. Pass the resulting executable to check.py.
+
 use petgraph::visit::EdgeRef;
 use petgraph::Direction::{Incoming, Outgoing};
 use prism::ast::ParsedFile;

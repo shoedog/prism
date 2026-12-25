@@ -1,3 +1,5 @@
+"""Run with python3.13 -B oracle.py SCRATCH to generate and execute the native fixtures."""
+
 from pathlib import Path
 import json
 import os

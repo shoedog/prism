@@ -603,7 +603,31 @@ fn go_multi_return_conservative_entries_survive_an_unpublished_owner() {
         "first := i.M(user)",
         "value := string(\n        user,\n    )\n    first := i.M(value)",
     );
-    let case = go(&source);
+    let mut files = parse_files(Language::Go, &[("a", &source)], "go");
+    files.extend(parse_files(
+        Language::Python,
+        &[(
+            "supplement",
+            "def h(a): pass\ndef g(b): print(b)\ndef run(x):\n    h(x); g(x)\n",
+        )],
+        "py",
+    ));
+    let mut case = Case {
+        cpg: CodePropertyGraph::build(&files),
+        files,
+    };
+    let later = case
+        .cpg
+        .node_indices()
+        .find(|&node| case.cpg.is_later_argument_read(node))
+        .expect("an unrelated physical later read");
+    assert!(matches!(
+        case.cpg.graph.raw_edges().last().map(|edge| &edge.weight),
+        Some(CpgEdge::ValueFeed(_))
+    ));
+    // Exercise the reader after an unrelated edge is appended.
+    case.cpg.graph.add_edge(later, later, CpgEdge::Contains);
+    case.cpg.go_return_index.take();
     let root = case.def(&source, "user :=", 0);
     let actual = case.use_(&source, "M(value)", 2);
     let result = case.def(&source, "first :=", 0);

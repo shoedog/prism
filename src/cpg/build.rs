@@ -1214,7 +1214,8 @@ impl CodePropertyGraph {
         if let Some(observer) = &props_observer {
             observer.pre_binding(&graph, lookup, exact_lookup);
         }
-        let mut later = super::later_reads::Candidates::collect(&cg, files, lookup, &mut graph);
+        let mut later =
+            super::later_reads::Candidates::collect(&go_satisfiers, files, lookup, &mut graph);
         let mut later_flows = Vec::new();
         let mut argument_seeds = Vec::new();
         let mut bare_literal_edges = BTreeSet::new();
@@ -1450,11 +1451,6 @@ impl CodePropertyGraph {
             });
         }
 
-        let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
-        profile.next("cpg.direct_results");
-        let direct_results =
-            super::direct_results::collect(&cg, files, &var_index, &hidden_nodes, &mut graph);
-
         for (from, to, edge) in later_flows {
             let from = NodeIndex::new(remap[&from.index()]);
             if let CpgEdge::DataFlow(label) = edge {
@@ -1462,7 +1458,11 @@ impl CodePropertyGraph {
             }
             graph.add_edge(from, to, edge);
         }
-        let later_reads = later.publish(&mut graph);
+        let later_reads = later.publish(&mut graph, files, &mut dfg_label_stats);
+        let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
+        profile.next("cpg.direct_results");
+        let direct_results =
+            super::direct_results::collect(&cg, files, &var_index, &hidden_nodes, &mut graph);
 
         // Vec doubling leaves up to ~50% slack in node/edge storage that the
         // finished graph never uses.
