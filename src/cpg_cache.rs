@@ -415,7 +415,8 @@ mod stream;
 /// - v244: Python constructor argument edges retain the exact site and slot that supplied them.
 /// - v245: Go local receivers take the declared type at their result position (#1180). The
 ///   function result index layout, call edges and their flows change.
-const CACHE_VERSION: u32 = 245;
+/// - v247: Go method result types can supply receiver types and change call and flow edges.
+const CACHE_VERSION: u32 = 247;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -956,7 +957,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 245);
+        assert_eq!(super::CACHE_VERSION, 247);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

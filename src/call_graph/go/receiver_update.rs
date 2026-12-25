@@ -1,5 +1,6 @@
 //! What the post-merge receiver pass writes to one call site.
 
+use super::method_results::recover_method_result;
 use super::receiver_index::{
     classify_go_receiver_expanded_with_partition, screen_go_receiver_prerequisites, GoReceiverCtx,
     GoReceiverFacts, GoReceiverPrereqDrop, GoReceiverPrereqOrigin,
@@ -8,7 +9,7 @@ use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::go::receiver_base::GoReceiverBase;
-use crate::resolution::{ReceiverClassification, ReceiverClassifier};
+use crate::resolution::{ReceiverClassification, ReceiverClassifier, ResolutionConfidence};
 
 impl CallGraph {
     /// The classification of the site's receiver: the certificate of a field chain on the
@@ -43,6 +44,21 @@ impl CallGraph {
             return Some(Default::default());
         }
         let same_scope_reuse = ctx.reuses_unread_local(facts);
+        if !same_scope_reuse && classification.recovered.is_none() && !classification.proof_shadowed
+        {
+            if let Some((recovered, method_evidence)) =
+                recover_method_result(ctx, facts, classifier, var_local)
+            {
+                if !self
+                    .resolve_call_site_full(site)
+                    .resolved
+                    .iter()
+                    .any(|edge| edge.confidence == ResolutionConfidence::Exact)
+                {
+                    return Some((recovered, method_evidence, None));
+                }
+            }
+        }
         if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
             let direct = classification.recovered.as_ref().is_some_and(|recovered| {
                 matches!(

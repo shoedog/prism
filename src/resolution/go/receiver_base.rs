@@ -66,8 +66,10 @@ impl CallGraph {
     pub(crate) fn go_receiver_facts<'a>(
         &'a self,
         field_targets: &'a BTreeMap<(GoOwnerIdentity, String), GoFieldTarget>,
+        files: &'a BTreeMap<String, crate::ast::ParsedFile>,
     ) -> GoReceiverFacts<'a> {
         GoReceiverFacts {
+            files,
             return_types: &self.go_return_types,
             package_vars: &self.go_package_vars,
             field_types: &self.go_field_types,
@@ -107,14 +109,12 @@ impl CallGraph {
         }
     }
 
-    /// Lines R2 to B; the owner of the last hop, or the first line not proved.
-    fn prove_receiver_base(
+    /// The owner of the last written field hop from the enclosing method's receiver.
+    pub(crate) fn go_receiver_field_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
-        site: &CallSite,
     ) -> Result<GoOwnerIdentity, &'static str> {
-        let method = site.callee_name.as_str();
         let (base, hops) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)
             .filter(|(_, hops)| (1..=2).contains(&hops.len()))
             .ok_or("receiver_base_hops")?;
@@ -161,6 +161,17 @@ impl CallGraph {
         {
             return Err("receiver_base_local_type");
         }
+        Ok(owner)
+    }
+
+    fn prove_receiver_base(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> Result<GoOwnerIdentity, &'static str> {
+        let owner = self.go_receiver_field_owner(ctx, facts)?;
+        let method = site.callee_name.as_str();
         match self.go_concrete_receiver_route(
             &owner.name,
             Some(&owner),

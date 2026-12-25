@@ -5,6 +5,7 @@ pub(crate) mod callback;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;
 pub(crate) mod import_sites;
+mod method_results;
 pub(crate) mod module_graph;
 pub(crate) mod receiver_declaration;
 pub(crate) mod receiver_index;

@@ -130,7 +130,7 @@ pub struct GoPromotedMethodSnapshot {
     #[serde(default)]
     pub profile_variants: BTreeSet<FunctionId>,
     pub target_owner: GoOwnerIdentity,
-    pub(super) profile_paths: BTreeSet<BTreeSet<String>>,
+    pub(crate) profile_paths: BTreeSet<BTreeSet<String>>,
     pub depth: usize,
     pub field_shadowed: bool,
     pub value_method_set: bool,

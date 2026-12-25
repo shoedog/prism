@@ -14,10 +14,14 @@ fn results_table(fixture: &str, status: &str, expected_count: usize) {
     let mut count = 0;
     for line in table.lines().skip(1) {
         let row: Vec<_> = line.split('\t').collect();
-        let [case, mark, site, exact, other, drop] = row.as_slice() else {
-            panic!("malformed row: {line}");
+        let (case, mark, site, exact, other, drop) = match row.as_slice() {
+            [case, "RED", site, oracle, _, _, _] => (*case, "RED", *site, *oracle, "—", "—"),
+            [case, mark, site, _, exact, other, drop] | [case, mark, site, exact, other, drop] => {
+                (*case, *mark, *site, *exact, *other, *drop)
+            }
+            _ => panic!("malformed row: {line}"),
         };
-        if *mark != status {
+        if mark != status {
             continue;
         }
         count += 1;
@@ -69,7 +73,7 @@ fn results_table(fixture: &str, status: &str, expected_count: usize) {
                 .drop
                 .map_or("—".to_string(), |reason| format!("{reason:?}")),
         );
-        if (actual.0.as_str(), actual.1.as_str(), actual.2.as_str()) != (*exact, *other, *drop) {
+        if (actual.0.as_str(), actual.1.as_str(), actual.2.as_str()) != (exact, other, drop) {
             failures.push(format!(
                 "{case}: expected {exact} / {other} / {drop}, got {actual:?}"
             ));
@@ -86,12 +90,12 @@ fn results_table(fixture: &str, status: &str, expected_count: usize) {
 
 #[test]
 fn receiver_results_red() {
-    results_table("go_receiver_results", "RED", 21);
+    results_table("go_receiver_results", "RED", 22);
 }
 
 #[test]
 fn receiver_results_stay() {
-    results_table("go_receiver_results", "STAY", 16);
+    results_table("go_receiver_results", "STAY", 15);
 }
 
 #[test]
@@ -115,4 +119,11 @@ fn receiver_results_cgo_stay() {
 #[test]
 fn receiver_results_known_limit_cgo_only_library() {
     results_table("go_receiver_results_r2", "LIMIT", 2);
+}
+
+#[test]
+fn method_receiver_results_table() {
+    results_table("go_method_results", "RED", 41);
+    results_table("go_method_results", "STAY", 13);
+    results_table("go_method_results", "LIMIT", 1);
 }

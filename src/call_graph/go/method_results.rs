@@ -1,0 +1,564 @@
+//! Resolve the signature supplying a Go method call before materializing its result type.
+
+use super::import_index::{base_of, go_reads};
+use super::import_sites::GoSiteBinding;
+use super::receiver_declaration::typed;
+use super::receiver_index::{
+    classify_go_receiver_expanded_with_partition, decompose_go_selector_chain,
+    screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
+};
+use super::receiver_results::{
+    function_result_declarations, function_results, local_result_source, select_result_position,
+};
+use crate::ast::{go::declared_local::GoCallRhs, ParsedFile};
+use crate::call_graph::CallGraph;
+use crate::resolution::go::build_profile::{build_profile_implies, GoBuildImplication};
+use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
+use crate::resolution::go::owner_partition::{
+    exact_declaration_visibility, GoMethodDeclaration, GoPartitionEvidence,
+};
+use crate::resolution::go::owner_partition_s4::select_interface_signatures_recording_files;
+use crate::resolution::go::promoted_snapshot::{
+    consult_promoted_snapshot_method, GoEmbeddedInterfaceMethod, GoPromotedSnapshotMethodConsult,
+};
+use crate::resolution::{
+    dir_of, GoOwnerIdentity, ReceiverClassification, ReceiverClassifier, ReceiverRecovery,
+};
+use std::collections::BTreeSet;
+use tree_sitter::{Node, Point};
+
+/// One unit per initializer or call result followed. Writes are never traversed.
+const RESULT_DEPTH: usize = 8;
+
+pub(super) fn recover_method_result(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    classifier: &dyn ReceiverClassifier,
+    var_local: bool,
+) -> Option<(ReceiverClassification, GoPartitionEvidence)> {
+    if !ctx.parsed.go_boundary_agreed() {
+        return None;
+    }
+    let reader = ResultReader {
+        facts,
+        classifier,
+        var_local,
+    };
+    let (call, slot) = reader.result_source(ctx)?;
+    let (owner, evidence) = reader.method_result(ctx, call, slot, RESULT_DEPTH)?;
+    Some((
+        typed(
+            owner.name.clone(),
+            Some(owner),
+            ReceiverRecovery::ReturnTyped,
+        ),
+        evidence,
+    ))
+}
+
+struct ResultReader<'a, 'f> {
+    facts: &'a GoReceiverFacts<'f>,
+    classifier: &'a dyn ReceiverClassifier,
+    var_local: bool,
+}
+
+impl ResultReader<'_, '_> {
+    fn result_source<'p>(&self, ctx: &GoReceiverCtx<'p>) -> Option<(Node<'p>, (usize, usize))> {
+        if ctx.receiver_expr.kind() == "call_expression" {
+            return Some((ctx.receiver_expr, (0, 1)));
+        }
+        if ctx.receiver_expr.kind() != "identifier" {
+            return None;
+        }
+        let GoSiteBinding::Local(_, Some(at)) = self
+            .facts
+            .names
+            .receiver_binding(ctx.caller_file, ctx.span())?
+        else {
+            return None;
+        };
+        let (rhs, position, arity) = local_result_source(ctx.parsed, *at, self.var_local)?;
+        let call = ctx
+            .parsed
+            .tree
+            .root_node()
+            .descendant_for_byte_range(rhs.span.0, rhs.span.1)?;
+        if call.kind() != "call_expression" || call.byte_range() != (rhs.span.0..rhs.span.1) {
+            return None;
+        }
+        Some((call, (position, arity)))
+    }
+
+    fn method_result(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        call: Node<'_>,
+        slot: (usize, usize),
+        depth: usize,
+    ) -> Option<(GoOwnerIdentity, GoPartitionEvidence)> {
+        let remaining = depth.checked_sub(1)?;
+        let callee = call.child_by_field_name("function")?;
+        if callee.kind() != "selector_expression" {
+            return None;
+        }
+        let operand = callee.child_by_field_name("operand")?;
+        let method = ctx.parsed.node_text(&callee.child_by_field_name("field")?);
+        let fn_node = enclosing_function(ctx.parsed.tree.root_node(), call)?;
+        let recv_var = ctx.parsed.language.go_receiver_var(&fn_node);
+        let inner = GoReceiverCtx {
+            parsed: ctx.parsed,
+            fn_node,
+            qualifier: ctx.parsed.node_text(&operand),
+            receiver_expr: operand,
+            call_line: call.start_position().row + 1,
+            call_start_byte: call.start_byte(),
+            call_end_byte: call.end_byte(),
+            recv_var: recv_var.map(|var| ctx.parsed.node_text(&var)),
+            file_imports: ctx.file_imports,
+            caller_file: ctx.caller_file,
+        };
+        let owner = self.receiver_owner(&inner, remaining)?;
+        let graph = self.facts.satisfiers.graph();
+        let signatures =
+            graph.go_method_result_signatures(self.facts, &owner, method, ctx.caller_file)?;
+        let answer = select_result_position(
+            ctx,
+            self.facts,
+            slot,
+            signatures.iter().map(|s| {
+                (
+                    &s.owner,
+                    graph.go_owner_reference_mode(&s.owner, ctx.caller_file),
+                    s.file,
+                    s.positions.as_slice(),
+                )
+            }),
+            None,
+        )?;
+        let file = self
+            .facts
+            .declaration_kinds
+            .get(&answer.0)?
+            .declaring_file
+            .as_deref()?;
+        complete_package(self.facts, file).then_some(answer)
+    }
+
+    fn receiver_owner(&self, ctx: &GoReceiverCtx<'_>, depth: usize) -> Option<GoOwnerIdentity> {
+        let binding = self
+            .facts
+            .names
+            .receiver_binding(ctx.caller_file, ctx.span());
+        match ctx.receiver_expr.kind() {
+            "call_expression" => {
+                return self
+                    .method_result(ctx, ctx.receiver_expr, (0, 1), depth)
+                    .map(|(owner, _)| owner)
+                    .or_else(|| self.package_function_result(ctx, ctx.receiver_expr, (0, 1)));
+            }
+            "identifier" => match binding? {
+                GoSiteBinding::Local(_, Some(at)) => {
+                    if let Some((call, slot)) = self.result_source(ctx) {
+                        return self
+                            .method_result(ctx, call, slot, depth)
+                            .map(|(owner, _)| owner)
+                            .or_else(|| self.package_function_result(ctx, call, slot));
+                    }
+                    let declared = ctx.parsed.go_declared_local(*at);
+                    // A constructor spelling is useful for a written literal, but a call
+                    // requires its declaration. A method expression is never a value receiver.
+                    if declared.call.is_some() || declared.clause {
+                        return None;
+                    }
+                    let (ty, recovery) = declared.written?;
+                    if recovery == ReceiverRecovery::VarDecl && !self.var_local {
+                        return None;
+                    }
+                    return self.screen_owner(
+                        ctx,
+                        typed(ty, None, recovery),
+                        GoReceiverPrereqOrigin::CallerFile,
+                    );
+                }
+                GoSiteBinding::PackageLevel | GoSiteBinding::Unresolved => {}
+                _ => return None,
+            },
+            "selector_expression" => {
+                if matches!(binding, Some(GoSiteBinding::Local(kind, _)) if kind == "receiver") {
+                    return self
+                        .facts
+                        .satisfiers
+                        .graph()
+                        .go_receiver_field_owner(ctx, self.facts)
+                        .ok();
+                }
+                let (base, _) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)?;
+                let base_ctx = GoReceiverCtx {
+                    qualifier: ctx.parsed.node_text(&base),
+                    receiver_expr: base,
+                    ..*ctx
+                };
+                let certain = self.receiver_owner(&base_ctx, depth)?;
+                if self.existing_owner(&base_ctx).as_ref() != Some(&certain) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        self.existing_owner(ctx)
+    }
+
+    fn existing_owner(&self, ctx: &GoReceiverCtx<'_>) -> Option<GoOwnerIdentity> {
+        let (classification, _, origin) = classify_go_receiver_expanded_with_partition(
+            ctx,
+            self.classifier,
+            self.facts,
+            self.var_local,
+        );
+        self.screen_owner(ctx, classification, origin)
+    }
+
+    fn screen_owner(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        classification: ReceiverClassification,
+        origin: GoReceiverPrereqOrigin,
+    ) -> Option<GoOwnerIdentity> {
+        if classification.proof_shadowed || origin == GoReceiverPrereqOrigin::Clause {
+            return None;
+        }
+        let result = screen_go_receiver_prerequisites(ctx, classification, origin, self.facts);
+        result.0.recovered?.owner_identity
+    }
+
+    fn package_function_result(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        call: Node<'_>,
+        slot: (usize, usize),
+    ) -> Option<GoOwnerIdentity> {
+        let function = call.child_by_field_name("function")?;
+        let rhs = GoCallRhs {
+            callee: ctx.parsed.node_text(&function).to_owned(),
+            span: (call.start_byte(), call.end_byte()),
+        };
+        let (owner, mode, declarations) =
+            function_result_declarations(&rhs, ctx.caller_file, self.facts)?;
+        let method_file = declarations.first()?.defining_file.as_str();
+        if !complete_package(self.facts, method_file) {
+            return None;
+        }
+        select_result_position(
+            ctx,
+            self.facts,
+            slot,
+            declarations.iter().map(|decl| {
+                (
+                    &owner,
+                    mode,
+                    decl.defining_file.as_str(),
+                    decl.positions.as_slice(),
+                )
+            }),
+            None,
+        )
+        .map(|(owner, _)| owner)
+    }
+}
+
+fn enclosing_function<'tree>(root: Node<'tree>, call: Node<'_>) -> Option<Node<'tree>> {
+    // Each Node::parent() walks from the root. Descend to the call once and
+    // retain the innermost function, including literals nested in its AST.
+    let mut cursor = root.walk();
+    let mut function = None;
+    loop {
+        let node = cursor.node();
+        if node == call {
+            return function;
+        }
+        if matches!(
+            node.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        ) {
+            function = Some(node);
+        }
+        cursor.goto_first_child_for_byte(call.start_byte())?;
+    }
+}
+
+fn complete_package(facts: &GoReceiverFacts<'_>, file: &str) -> bool {
+    let index = &facts.names.import_facts.index;
+    go_reads(base_of(file))
+        && index.directory_is_read(dir_of(file))
+        && !index.package_incomplete_for(file)
+        && index
+            .package_files(file)
+            .all(|entry| entry.outside.is_none() && !entry.parse_error)
+}
+
+struct Signature<'a> {
+    owner: GoOwnerIdentity,
+    file: &'a str,
+    positions: Vec<Option<String>>,
+}
+
+impl CallGraph {
+    fn go_method_result_signatures<'a>(
+        &'a self,
+        facts: &GoReceiverFacts<'a>,
+        receiver: &GoOwnerIdentity,
+        method: &str,
+        caller: &str,
+    ) -> Option<Vec<Signature<'a>>> {
+        let owner_file = facts
+            .declaration_kinds
+            .get(receiver)?
+            .declaring_file
+            .as_deref()?;
+        let caller_profile = facts.names.profiles.get(caller)?;
+        if !complete_package(facts, owner_file)
+            || build_profile_implies(caller_profile, facts.names.profiles.get(owner_file)?)
+                != GoBuildImplication::Proven
+        {
+            return None;
+        }
+        let route = self.go_concrete_receiver_route(
+            &receiver.name,
+            Some(receiver),
+            false,
+            false,
+            method,
+            caller,
+        );
+        match &route {
+            GoConcreteReceiverRoute::ConcreteDirect { owner, .. } => {
+                let mode = self.go_owner_reference_mode(&owner, caller);
+                self.go_method_declarations
+                    .get(&owner)?
+                    .iter()
+                    .filter(|d| d.method_name == method)
+                    .filter(|d| {
+                        exact_declaration_visibility(
+                            &owner,
+                            caller,
+                            mode,
+                            &d.defining_file,
+                            facts.names.profiles,
+                        )
+                        .0
+                    })
+                    .map(|d| read_method(facts, &owner, d, caller))
+                    .collect()
+            }
+            GoConcreteReceiverRoute::InterfaceDispatch { owner, .. } => {
+                self.go_interface_result_signatures(facts, &owner, method, caller, None)
+            }
+            GoConcreteReceiverRoute::ConcretePromoted { owner }
+            | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner }
+            | GoConcreteReceiverRoute::EmbeddedInterfaceDispatch { owner, .. } => {
+                match consult_promoted_snapshot_method(
+                    self.go_promoted_selector_snapshot(),
+                    &self.go_method_declarations,
+                    &owner,
+                    method,
+                ) {
+                    GoPromotedSnapshotMethodConsult::Hit(hit) => {
+                        if !hit.promoted.profile_paths.iter().any(|path| {
+                            path.iter().all(|file| {
+                                complete_package(facts, file)
+                                    && facts.names.profiles.get(file).is_some_and(|profile| {
+                                        build_profile_implies(caller_profile, profile)
+                                            == GoBuildImplication::Proven
+                                    })
+                            })
+                        }) {
+                            return None;
+                        }
+                        Some(vec![read_method(
+                            facts,
+                            &hit.promoted.target_owner,
+                            hit.declaration,
+                            caller,
+                        )?])
+                    }
+                    GoPromotedSnapshotMethodConsult::Interface(promoted) => {
+                        let GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
+                            interface_name,
+                            ..
+                        } = &route
+                        else {
+                            return None;
+                        };
+                        let interface = GoOwnerIdentity {
+                            name: interface_name.clone(),
+                            ..owner.clone()
+                        };
+                        self.go_interface_result_signatures(
+                            facts,
+                            &interface,
+                            method,
+                            caller,
+                            Some(promoted),
+                        )
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn go_interface_result_signatures<'a>(
+        &'a self,
+        facts: &GoReceiverFacts<'a>,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller: &str,
+        promoted: Option<&BTreeSet<GoEmbeddedInterfaceMethod>>,
+    ) -> Option<Vec<Signature<'a>>> {
+        let mode = self.go_owner_reference_mode(owner, caller);
+        let mut origins = BTreeSet::new();
+        let selection = select_interface_signatures_recording_files(
+            owner,
+            caller,
+            mode,
+            &self.go_interface_declarations,
+            facts.names.profiles,
+            |supplier, name, file, _| {
+                if name == method {
+                    origins.insert((supplier.clone(), file));
+                }
+            },
+        );
+        let signature = selection.value?.remove(method)?;
+        // The routing lane supplies an interface name. The snapshot proves which
+        // declaration supplied the selector, including at a shallower foreign embed.
+        if let Some(promoted) = promoted {
+            let selected_files: BTreeSet<_> = origins.iter().map(|(_, file)| *file).collect();
+            let promoted_files = promoted
+                .iter()
+                .map(|entry| entry.defining_file.as_str())
+                .collect();
+            if selected_files != promoted_files
+                || promoted.iter().any(|entry| entry.signature != signature)
+            {
+                return None;
+            }
+        }
+        origins
+            .into_iter()
+            .map(|(owner, file)| {
+                if !complete_package(facts, file)
+                    || !method_accessible(&owner, method, caller, facts)
+                {
+                    return None;
+                }
+                let parsed = facts.files.get(file)?;
+                let decl = interface_method(parsed, &owner.name, method)?;
+                let (_, positions) = function_results(decl, parsed);
+                Some(Signature {
+                    owner,
+                    file,
+                    positions,
+                })
+            })
+            .collect()
+    }
+}
+
+fn method_accessible(
+    owner: &GoOwnerIdentity,
+    method: &str,
+    caller: &str,
+    facts: &GoReceiverFacts<'_>,
+) -> bool {
+    method.chars().next().is_some_and(char::is_uppercase)
+        || (owner.package_dir == dir_of(caller)
+            && facts
+                .names
+                .profiles
+                .get(caller)
+                .is_some_and(|profile| profile.package_clause == owner.package_clause))
+}
+
+fn read_method<'a>(
+    facts: &GoReceiverFacts<'a>,
+    owner: &GoOwnerIdentity,
+    method: &'a GoMethodDeclaration,
+    caller: &str,
+) -> Option<Signature<'a>> {
+    let file = method.defining_file.as_str();
+    if method.generic
+        || !complete_package(facts, file)
+        || !method_accessible(owner, &method.method_name, caller, facts)
+    {
+        return None;
+    }
+    let parsed = facts.files.get(file)?;
+    let mut cursor = parsed.tree.root_node().walk();
+    let row = method.function_id.start_line.checked_sub(1)?;
+    cursor.goto_first_child_for_point(Point::new(row, 0))?;
+    let mut selected = None;
+    loop {
+        let node = cursor.node();
+        if node.start_position().row > row {
+            break;
+        }
+        if node.start_position().row == row
+            && node.kind() == "method_declaration"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|name| parsed.node_text(&name) == method.method_name)
+            && node
+                .child_by_field_name("receiver")
+                .and_then(|r| r.named_child(0))
+                .and_then(|p| p.child_by_field_name("type"))
+                .is_some_and(|ty| {
+                    parsed.node_text(&ty).trim_start_matches('*').trim() == owner.name
+                })
+            && selected.replace(node).is_some()
+        {
+            return None;
+        }
+        if !cursor.goto_next_sibling() {
+            break;
+        }
+    }
+    let (_, positions) = function_results(selected?, parsed);
+    Some(Signature {
+        owner: owner.clone(),
+        file,
+        positions,
+    })
+}
+
+fn interface_method<'a>(parsed: &'a ParsedFile, owner: &str, method: &str) -> Option<Node<'a>> {
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    for group in root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "type_declaration")
+    {
+        let mut cursor = group.walk();
+        for spec in group.named_children(&mut cursor) {
+            if !spec
+                .child_by_field_name("name")
+                .is_some_and(|name| parsed.node_text(&name) == owner)
+            {
+                continue;
+            }
+            let ty = spec.child_by_field_name("type")?;
+            if ty.kind() != "interface_type" {
+                return None;
+            }
+            let mut cursor = ty.walk();
+            return ty.named_children(&mut cursor).find(|node| {
+                node.kind() == "method_elem"
+                    && node
+                        .child_by_field_name("name")
+                        .is_some_and(|name| parsed.node_text(&name) == method)
+            });
+        }
+    }
+    None
+}

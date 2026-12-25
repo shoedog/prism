@@ -60,7 +60,7 @@ app/rb_rows.go	127	b.v.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	typepar
 app/rb_rows.go	130	d.l1.l2.t3.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	131	d.items[0].M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	132	d.get	STAY	exact/self_receiver app/types.go:93	app/types.go:93
-app/rb_rows.go	132	d.get	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
+app/rb_rows.go	132	d.get	METHOD-RED	exact/return_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	133	M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	134	M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	135	d.byKey["k"].M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6

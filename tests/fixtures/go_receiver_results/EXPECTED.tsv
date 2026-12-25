@@ -28,7 +28,7 @@ same_profile	RED	app/use.go:36 Pick	q/q.go:3:Pick	—	—
 different_profile	STAY	app/use.go:37 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
 generic_fn	STAY	app/use.go:38 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
 generic_type	STAY	app/use.go:39 Get	—	factory/p.go:27:Get [name_only]	—
-method_result	STAY	app/use.go:40 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+method_result	RED	app/use.go:40 Pick	r/r.go:3:Pick	—	—
 variable_call	STAY	app/use.go:41 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
 several_rhs	STAY	app/use.go:42 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
 local_var_rhs	STAY	app/use.go:43 Pick	q/q.go:3:Pick	—	—
