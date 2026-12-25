@@ -673,7 +673,7 @@ func Run(i I, j J) {
 mod platform;
 
 #[test]
-fn go_embedded_return_frames_only_the_preserved_target() {
+fn go_embedded_entry_frames_each_exact_target_at_the_same_call() {
     let source = r#"package p
 type I interface { M(string) string; Tag() }
 type Direct struct{}
@@ -708,8 +708,10 @@ func run(w Wrapper, input string) string {
     };
     let original = frame(direct).expect("the original descent still pushes a frame");
     assert_eq!(original.callee.start_line, 5);
-    assert!(
-        frame(added).is_none(),
-        "an added sibling cannot borrow the frame"
-    );
+    // Wrapper{I: Added{I: Direct{}}}.M dispatches to Added.M, which returns its
+    // input to the same w.M call that entered it. Its frame names Added, not Direct.
+    let sibling = frame(added).expect("the added Exact descent gets its own frame");
+    assert_eq!(sibling.callee.start_line, 7);
+    assert_eq!(sibling.caller, original.caller);
+    assert_eq!(sibling.site, original.site);
 }

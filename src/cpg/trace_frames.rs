@@ -12,9 +12,10 @@
 //! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
 //! Values that leave in a response and come back in a later request are beyond this walk
 //! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
-//! stacks, name-only or multiple-target entry sites, recursion across a frame, and returns
-//! without a certificate to the ordinary gates. There are no dedicated counters for these cases
-//! or for stacks above two frames, which the two-crossing cap prevents.
+//! stacks, name-only entry sites, recursion across a frame, and returns without a certificate to
+//! the ordinary gates. A call whose targets are all Exact gets a frame for each target the walk
+//! enters. A write that may outlive the activation clears a newly recorded frame before a return
+//! can use it. The crossing cap limits the stack to two frames.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
 //! only when its target is not in the root's projected frontier (an arrival by another stack
@@ -24,11 +25,13 @@
 //! prunes, taken again after a descent and a return) is not projected: it is `dropped`, with the
 //! nodes reachable only through it, and `taint-walk-frames dropped=<n>` counts those nodes of
 //! the root on stderr. Such a root publishes nothing of this walk (`finish` returns `true`,
-//! stderr adds ` fallback=node-keyed`) and the caller walks it node-keyed, keeping the return
-//! vetoes every arrival of this walk agreed on (`trace_vetoes`): a certified return into a call
-//! no arrival entered is a `return_not_entered_site` cut there too, while a return some arrival
-//! matched or could not decide stays. So the arm never reaches less than main except through a
-//! unanimous veto; a root with nothing dropped keeps its framed output. A second line,
+//! stderr adds ` fallback=node-keyed`). Replay keeps the unanimous return vetoes and can expand
+//! a node again when a later arrival has fewer crossings. A certified return into a call no arrival
+//! entered is a `return_not_entered_site` cut in replay too. Replay leaves a return eligible if any
+//! arrival matched it or could not decide. If replay revises an arrival, the fallback also keeps
+//! any nodes reached by first arrivals under the same vetoes. A root with nothing dropped keeps
+//! its framed output.
+//! A second line,
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
 //! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
 //! that fell back (above) while the frame rule had cut a return in its walk, so a root that falls
@@ -55,6 +58,9 @@ use crate::call_graph::FunctionId;
 
 #[path = "trace_frames/constructor_resume.rs"]
 mod constructor_resume;
+#[path = "trace_frames/multi_target.rs"]
+mod multi_target;
+pub(super) use multi_target::EntryFrame;
 #[cfg(test)]
 #[path = "trace_frames_rule2_tests.rs"]
 pub(super) mod trace_frames_rule2_tests;
@@ -135,14 +141,14 @@ impl FramedState {
 
 /// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
 /// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
-/// its exact span) that resolves to exactly one Exact callee; the slot is not required.
+/// its exact span) whose candidates are all Exact; the slot is not required.
 #[cfg(test)]
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
-    descent_frame(cpg, view, (from, to, label), None)
+    descent_frame(cpg, view, (from, to, label), None).map(|entry| entry.frame)
 }
 
 fn descent_frame(
@@ -150,45 +156,18 @@ fn descent_frame(
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
     variant: Option<&super::go_returns::GoVariant>,
-) -> Option<Frame> {
+) -> Option<EntryFrame> {
     if label != Some(FlowConfidence::Exact) {
         return None;
     }
     if let Some(binding) = cpg.constructor_argument(from, to) {
-        return cpg.constructor_frame(binding);
+        return cpg.constructor_frame(binding).map(EntryFrame::ordinary);
     }
     let build = |selected: Option<&super::go_returns::GoVariant>| {
         let site = cpg.binding_site(from, to).ok()?;
         let caller = view?.ledger_file(cpg.node(from).file())?;
         super::go_returns::source_call(caller, site)?;
-        let mut resolved = cpg.call_graph.resolve_call_site_binding(site);
-        if let Some(variant) = selected {
-            resolved
-                .resolved
-                .retain(|entry| entry.target == &variant.kept);
-        }
-        let callee = super::go_returns::ordinary_return_target(&resolved)?;
-        if resolved.preserved_return_target == Some(callee.target)
-            && !cpg.node_owner(to).is_some_and(|owner| {
-                owner
-                    == (
-                        callee.target.file.as_str(),
-                        callee.target.name.as_str(),
-                        callee.target.start_line,
-                    )
-            })
-        {
-            return None;
-        }
-        Some(Frame {
-            caller: site.caller.clone(),
-            site: CrossingSite {
-                start_byte: site.start_byte,
-                end_byte: site.end_byte,
-                slot: None,
-            },
-            callee: callee.target.clone(),
-        })
+        multi_target::entry_frame(cpg, site, to, selected)
     };
     let Some(variant) = variant else {
         return build(None);
@@ -370,6 +349,7 @@ pub(super) struct Buffer {
 #[derive(Debug, Default)]
 pub(super) struct FramedRun {
     stacks: Stacks,
+    multi_target_stacks: BTreeSet<StackId>,
     visits: Vec<Visit>,
     best: BTreeMap<(NodeIndex, StackId, bool), usize>,
     pub(super) buffers: BTreeMap<usize, Buffer>,
@@ -472,6 +452,12 @@ impl WalkState for FramedState {
     }
     fn advance(&self, run: &mut FramedRun, hop: &Hop<'_>) -> Self {
         let stack = match (hop.crossed, hop.relation) {
+            (false, _)
+                if run.multi_target_stacks.contains(&self.stack)
+                    && multi_target::may_write_shared_storage(hop) =>
+            {
+                Stacks::UNKNOWN
+            }
             (false, _) => self.stack,
             // An admitted crossing return always carries the rule's stack: the walk loop cuts a
             // mismatch before here and only a cross-function return reaches the rule's gate.
@@ -485,7 +471,13 @@ impl WalkState for FramedState {
                 );
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
-                    Some(frame) => run.stacks.push(self.stack, frame),
+                    Some(entry) => {
+                        let stack = run.stacks.push(self.stack, entry.frame);
+                        if entry.check_storage {
+                            run.multi_target_stacks.insert(stack);
+                        }
+                        stack
+                    }
                     None => Stacks::UNKNOWN,
                 }
             }
@@ -512,6 +504,12 @@ impl WalkState for FramedState {
         Some((run.visits[visit.pred?].node, visit.relation))
     }
     fn record(&self, run: &mut FramedRun, next: &Self, hop: &Hop<'_>) {
+        if !hop.crossed
+            && next.stack == Stacks::UNKNOWN
+            && run.multi_target_stacks.contains(&self.stack)
+        {
+            multi_target::log_storage_clear(hop);
+        }
         run.visit(hop.cpg, next, Some((run.best[&self.key()], hop.relation)));
     }
     fn log(

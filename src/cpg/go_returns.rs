@@ -307,7 +307,7 @@ pub(super) struct GoVariant {
 pub(super) struct ProjectionCache {
     bindings: std::cell::RefCell<BTreeMap<(NodeIndex, NodeIndex), Option<GoCall>>>,
     pub(super) frames: std::cell::RefCell<
-        BTreeMap<(NodeIndex, NodeIndex, bool), Option<super::trace_frames::Frame>>,
+        BTreeMap<(NodeIndex, NodeIndex, bool), Option<super::trace_frames::EntryFrame>>,
     >,
 }
 

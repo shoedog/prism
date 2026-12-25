@@ -10,16 +10,17 @@
 //! publishes a refused return). A hop no arrival asked about is not vetoed. One set per root and
 //! walk, never shared between roots or between the primary and the sanitizer-bypass walk.
 //!
-//! A veto can change which arrival reaches a node first, so a replay with a vetoed hop runs
-//! [`ReplayState`]: the node-keyed walk in two lanes per node. In the positive lane a later arrival
+//! Every fallback runs [`ReplayState`]. A node can arrive with two different crossing budgets
+//! even when no return hop was vetoed. In the positive lane a later arrival
 //! with fewer (but at least one) crossings replaces the node's state and expands it again; a
 //! depth-zero arrival that comes after a positive one opens the node's depth-zero lane and expands
 //! it again under the depth-zero CFG gate, beside the positive lane. Each node publishes one
 //! witness lane (the late depth-zero one only when a published entry hangs off it), with the cuts
 //! and boundaries of that lane's last expansion; a node whose witness chain would exceed the cap
-//! or cross the depth-zero gate is not published. A replay with no vetoed hop is the node-keyed
-//! walk exactly. Its crossing-ledger lines are held until then and printed only for the witness
-//! expansions of published nodes, in walk order. With explicit
+//! or cross the depth-zero gate is not published by that projection. If arrivals were revised,
+//! the fallback also keeps first-arrival witnesses for nodes the projection loses.
+//! Replay prints crossing-ledger lines for its published witness expansions, in walk order.
+//! With explicit
 //! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` a fallback root prints
 //! `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after its replay: the
 //! vetoed hops, the hops with a mismatch and another answer, and the nodes the framed pass visited
@@ -59,6 +60,7 @@ pub(super) struct ReturnVetoes {
     asked: BTreeMap<(NodeIndex, NodeIndex), Asked>,
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
     fallback: Option<BTreeSet<NodeIndex>>,
+    pub(super) replay_reexpanded: bool,
     /// The replay's vetoed hops, published when the replay is over.
     deferred: Vec<(TraceCut, Option<FlowConfidence>)>,
     /// The completed framed pass retained for wrapped assignments or constructor continuation
@@ -69,6 +71,15 @@ pub(super) struct ReturnVetoes {
 impl ReturnVetoes {
     pub(super) fn fell_back_to_replay(&self) -> bool {
         self.fallback.is_some()
+    }
+
+    pub(super) fn for_first_arrivals(&self) -> Self {
+        Self {
+            go_variant: self.go_variant.clone(),
+            track_go_entries: self.track_go_entries,
+            asked: self.asked.clone(),
+            ..Self::default()
+        }
     }
 
     /// One arrival's answer for the return hop `hop`.
@@ -85,11 +96,6 @@ impl ReturnVetoes {
         self.asked
             .get(&hop)
             .is_some_and(|asked| asked.mismatch && !asked.other)
-    }
-
-    /// Whether some hop is vetoed (the replay then runs [`ReplayState`]).
-    pub(super) fn any(&self) -> bool {
-        self.asked.keys().any(|&hop| self.vetoes(hop))
     }
 
     /// The vetoed hops.
@@ -198,6 +204,7 @@ pub(super) struct ReplayRun {
     zero_first: BTreeSet<NodeIndex>,
     /// Nodes whose depth-zero lane opened after their positive one.
     late: BTreeSet<NodeIndex>,
+    revised_positive: bool,
     /// Crossing-ledger lines in walk order, printed at the end for the published expansions.
     logged: Vec<Logged>,
 }
@@ -228,9 +235,9 @@ impl ReplayRun {
     }
 }
 
-/// The replay of a fallback root with a vetoed hop. A vetoed hop can let an arrival with more
-/// crossings take a shared node first; keeping only it would refuse at the cap a return the walk
-/// never needed to cut. So each node has two lanes, keyed apart. The positive lane is the
+/// The replay of a fallback root. An arrival with more crossings can take a shared node first.
+/// Keeping only that arrival can refuse a crossing that a later arrival could take. Each node
+/// has two lanes, keyed apart. The positive lane is the
 /// node-keyed state, except that a later arrival with fewer crossings replaces it and expands the
 /// node again: above depth zero the only gate that reads the depth is the cap, so the later
 /// expansion admits every hop the earlier one did. The depth-zero lane opens on the first arrival
@@ -291,7 +298,7 @@ impl WalkState for ReplayState {
             gated: hop.crossed || next.1 || (hop.zero_gate)(node),
             via_late: self.1 && run.late.contains(&self.node()),
         };
-        run.depth.insert(next.key(), next.depth());
+        run.revised_positive |= run.depth.insert(next.key(), next.depth()).is_some();
         run.links.insert(next.key(), link);
     }
     fn log(
@@ -312,7 +319,7 @@ impl WalkState for ReplayState {
         });
     }
     /// Chooses each node's witness lane, publishes the nodes whose witness chain the walk could
-    /// take, with the records of their witness expansions, then the vetoed returns.
+    /// take, with the records of their witness expansions.
     fn finish(
         mut run: ReplayRun,
         cpg: &CodePropertyGraph,
@@ -321,6 +328,7 @@ impl WalkState for ReplayState {
         ledger: Option<CrossingLedger<'_>>,
         vetoes: &mut ReturnVetoes,
     ) -> bool {
+        vetoes.replay_reexpanded = run.revised_positive || !run.late.is_empty();
         let logged = std::mem::take(&mut run.logged);
         let nodes: BTreeSet<NodeIndex> = run.links.keys().map(|&(node, _)| node).collect();
         let mut committed = BTreeSet::new();
@@ -395,7 +403,6 @@ impl WalkState for ReplayState {
                 );
             }
         }
-        vetoes.publish(cpg, trace, root, ledger);
         false
     }
 }
