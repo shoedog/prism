@@ -180,6 +180,7 @@ type GoReturnCertificate = Result<(SiteCert, Option<String>), &'static str>;
 /// Verdicts of one walk entry, shared by every root it walks.
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
+    pub(super) storage: std::cell::RefCell<super::trace_frames::StorageSummaries>,
     go_returns: BTreeMap<(NodeIndex, NodeIndex), GoReturnCertificate>,
     // These projection decisions depend on the graph and view, independent of the root.
     pub(super) go_projection: Option<std::rc::Rc<super::go_returns::ProjectionCache>>,

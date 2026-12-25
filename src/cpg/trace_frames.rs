@@ -13,9 +13,8 @@
 //! Values that leave in a response and come back in a later request are beyond this walk
 //! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
 //! stacks, name-only entry sites, recursion across a frame, and returns without a certificate to
-//! the ordinary gates. A call whose targets are all Exact gets a frame for each target the walk
-//! enters. A write that may outlive the activation clears a newly recorded frame before a return
-//! can use it. The crossing cap limits the stack to two frames.
+//! the ordinary gates. An all-Exact call can frame each target the walk enters. New target
+//! frames require a qualifying callee summary. The crossing cap limits the stack to two frames.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
 //! only when its target is not in the root's projected frontier (an arrival by another stack
@@ -29,8 +28,8 @@
 //! a node again when a later arrival has fewer crossings. A certified return into a call no arrival
 //! entered is a `return_not_entered_site` cut in replay too. Replay leaves a return eligible if any
 //! arrival matched it or could not decide. If replay revises an arrival, the fallback also keeps
-//! any nodes reached by first arrivals under the same vetoes. A root with nothing dropped keeps
-//! its framed output.
+//! additional primary witnesses and their refusals from first arrivals under the same vetoes.
+//! A root with nothing dropped keeps its framed output.
 //! A second line,
 //! `taint-walk-frames-descents framed=<n> unframed=<m> frame_lost=<k>`, counts the distinct
 //! descents the walk took with and without a frame, and `frame_lost`: the dropped nodes of a root
@@ -60,7 +59,9 @@ use crate::call_graph::FunctionId;
 mod constructor_resume;
 #[path = "trace_frames/multi_target.rs"]
 mod multi_target;
-pub(super) use multi_target::EntryFrame;
+#[path = "trace_frames/storage.rs"]
+mod storage;
+pub(super) use storage::StorageSummaries;
 #[cfg(test)]
 #[path = "trace_frames_rule2_tests.rs"]
 pub(super) mod trace_frames_rule2_tests;
@@ -70,7 +71,7 @@ pub(super) type StackId = u32;
 
 /// A call frame: the call `site` in `caller` that entered `callee`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Frame {
+pub(in crate::cpg) struct Frame {
     pub caller: FunctionId,
     pub site: CrossingSite,
     pub callee: FunctionId,
@@ -148,7 +149,14 @@ pub(super) fn frame_for_descent(
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
-    descent_frame(cpg, view, (from, to, label), None).map(|entry| entry.frame)
+    descent_frame(
+        cpg,
+        view,
+        (from, to, label),
+        None,
+        &mut StorageSummaries::default(),
+    )
+    .ok()
 }
 
 fn descent_frame(
@@ -156,18 +164,22 @@ fn descent_frame(
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
     variant: Option<&super::go_returns::GoVariant>,
-) -> Option<EntryFrame> {
+    summaries: &mut StorageSummaries,
+) -> Result<Frame, &'static str> {
     if label != Some(FlowConfidence::Exact) {
-        return None;
+        return Err("edge_grade");
     }
     if let Some(binding) = cpg.constructor_argument(from, to) {
-        return cpg.constructor_frame(binding).map(EntryFrame::ordinary);
+        return cpg.constructor_frame(binding).ok_or("constructor");
     }
-    let build = |selected: Option<&super::go_returns::GoVariant>| {
-        let site = cpg.binding_site(from, to).ok()?;
-        let caller = view?.ledger_file(cpg.node(from).file())?;
-        super::go_returns::source_call(caller, site)?;
-        multi_target::entry_frame(cpg, site, to, selected)
+    let mut build = |selected: Option<&super::go_returns::GoVariant>| {
+        let site = cpg.binding_site(from, to).map_err(|_| "entry_site")?;
+        let view = view.ok_or("missing_view")?;
+        let caller = view
+            .ledger_file(cpg.node(from).file())
+            .ok_or("missing_view")?;
+        super::go_returns::source_call(caller, site).ok_or("source_call")?;
+        multi_target::entry_frame(cpg, view, site, to, selected, summaries)
     };
     let Some(variant) = variant else {
         return build(None);
@@ -349,13 +361,12 @@ pub(super) struct Buffer {
 #[derive(Debug, Default)]
 pub(super) struct FramedRun {
     stacks: Stacks,
-    multi_target_stacks: BTreeSet<StackId>,
     visits: Vec<Visit>,
     best: BTreeMap<(NodeIndex, StackId, bool), usize>,
     pub(super) buffers: BTreeMap<usize, Buffer>,
     events: Vec<Attempt>,
-    /// The descents the walk took, each hop once: whether it pushed a frame.
-    descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
+    /// The descents the walk took, each hop once: why it did not push a frame, if any.
+    descents: BTreeMap<(NodeIndex, NodeIndex), Option<&'static str>>,
     /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
     vetoes: ReturnVetoes,
 }
@@ -452,12 +463,6 @@ impl WalkState for FramedState {
     }
     fn advance(&self, run: &mut FramedRun, hop: &Hop<'_>) -> Self {
         let stack = match (hop.crossed, hop.relation) {
-            (false, _)
-                if run.multi_target_stacks.contains(&self.stack)
-                    && multi_target::may_write_shared_storage(hop) =>
-            {
-                Stacks::UNKNOWN
-            }
             (false, _) => self.stack,
             // An admitted crossing return always carries the rule's stack: the walk loop cuts a
             // mismatch before here and only a cross-function return reaches the rule's gate.
@@ -468,17 +473,13 @@ impl WalkState for FramedState {
                     hop.view,
                     (hop.from, hop.to, hop.label),
                     hop.go_variant,
+                    &mut hop.storage.borrow_mut(),
                 );
-                run.descents.insert((hop.from, hop.to), frame.is_some());
+                run.descents
+                    .insert((hop.from, hop.to), frame.as_ref().err().copied());
                 match frame {
-                    Some(entry) => {
-                        let stack = run.stacks.push(self.stack, entry.frame);
-                        if entry.check_storage {
-                            run.multi_target_stacks.insert(stack);
-                        }
-                        stack
-                    }
-                    None => Stacks::UNKNOWN,
+                    Ok(frame) => run.stacks.push(self.stack, frame),
+                    Err(_) => Stacks::UNKNOWN,
                 }
             }
         };
@@ -504,12 +505,6 @@ impl WalkState for FramedState {
         Some((run.visits[visit.pred?].node, visit.relation))
     }
     fn record(&self, run: &mut FramedRun, next: &Self, hop: &Hop<'_>) {
-        if !hop.crossed
-            && next.stack == Stacks::UNKNOWN
-            && run.multi_target_stacks.contains(&self.stack)
-        {
-            multi_target::log_storage_clear(hop);
-        }
         run.visit(hop.cpg, next, Some((run.best[&self.key()], hop.relation)));
     }
     fn log(
@@ -569,13 +564,24 @@ impl WalkState for FramedState {
                 projection.dropped,
                 if fallback { " fallback=node-keyed" } else { "" }
             );
-            let framed = run.descents.values().filter(|&&framed| framed).count();
+            let framed = run
+                .descents
+                .values()
+                .filter(|reason| reason.is_none())
+                .count();
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "taint-walk-frames-descents framed={framed} unframed={} frame_lost={}",
                 run.descents.len() - framed,
                 frame_lost
             );
+            let mut reasons = BTreeMap::new();
+            for &reason in run.descents.values().flatten() {
+                *reasons.entry(reason).or_insert(0) += 1;
+            }
+            if !reasons.is_empty() {
+                let _ = writeln!(std::io::stderr().lock(), "taint-walk-unframed {reasons:?}");
+            }
         }
         if fallback {
             // Nothing of this walk is published: the caller walks the root node-keyed, keeping

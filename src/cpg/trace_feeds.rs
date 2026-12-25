@@ -33,13 +33,14 @@ use super::trace_walk::{ExcludedHops, NodeState, Walk, WalkState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, Relation, TaintCrossingPolicy, Trace};
 
-/// The routes added by wrapped assignments, Go interface returns and Python constructors. The first walk's
-/// parents stay in the trace. Added nodes have their own full witness routes.
+/// Independent witness routes for first-arrival replay, wrapped assignments, Go interface
+/// returns and Python constructors. The published parent map stays in the trace.
 #[derive(Debug, Clone, Default)]
 pub struct AddedReach {
-    /// `(root, node)`: reached only by an additive stage. The
+    /// `(root, node)`: reached by a first-arrival replay or an additive stage. The
     /// value is the place of the route's last hop in `hops`.
     nodes: BTreeMap<(NodeIndex, NodeIndex), usize>,
+    primary: BTreeSet<(NodeIndex, NodeIndex)>,
     hops: Vec<AddedHop>,
     go_returns: BTreeMap<(NodeIndex, NodeIndex), (NodeIndex, NodeIndex)>,
     constructors: BTreeSet<(NodeIndex, NodeIndex)>,
@@ -66,12 +67,31 @@ impl AddedReach {
     }
     /// Whether `root` reaches `node` only in an additive stage.
     pub fn contains(&self, root: NodeIndex, node: NodeIndex) -> bool {
-        self.nodes.contains_key(&(root, node))
+        self.nodes.contains_key(&(root, node)) && !self.primary.contains(&(root, node))
     }
 
     /// The `(root, node)` pairs the additive stages reach.
     pub fn nodes(&self) -> impl Iterator<Item = (NodeIndex, NodeIndex)> + '_ {
-        self.nodes.keys().copied()
+        self.nodes
+            .keys()
+            .filter(|pair| !self.primary.contains(pair))
+            .copied()
+    }
+
+    pub(super) fn keep_first_arrival(
+        &mut self,
+        root: NodeIndex,
+        node: NodeIndex,
+        first: &Trace,
+        kept: &mut BTreeMap<NodeIndex, usize>,
+    ) {
+        self.keep((root, node), node, kept, |child| {
+            let &(parent, relation) = first.parents_by_root.get(&(root, child))?;
+            Some(((parent, child, relation), parent))
+        });
+        if self.nodes.contains_key(&(root, node)) {
+            self.primary.insert((root, node));
+        }
     }
 
     pub(crate) fn go_return(
@@ -139,8 +159,8 @@ impl AddedReach {
 }
 
 impl Trace {
-    /// The witness of `node` under `root`, last hop first: the parents of the first walk or, for a
-    /// node only an additive stage reaches, the route that stage took. It ends at the root, or at
+    /// The witness of `node` under `root`, last hop first: the published parents or the independent
+    /// route a first arrival or additive stage took. It ends at the root, or at
     /// the first missing or repeated parent.
     pub(crate) fn witness_hops(&self, root: NodeIndex, node: NodeIndex) -> Vec<WitnessHop> {
         let mut out = Vec::new();
@@ -390,7 +410,7 @@ impl CodePropertyGraph {
                 Some(((parent, node, relation), parent))
             };
             for &node in stage.frontier_by_root.get(&root).into_iter().flatten() {
-                if !trace.added.contains(root, node) {
+                if !trace.added.nodes.contains_key(&(root, node)) {
                     trace.added.keep((root, node), node, &mut kept, up);
                 }
             }

@@ -931,7 +931,7 @@ function other() {
 ";
 
 /// `SHARED_RETURN` with a second call `take2(join)` whose callee the walk reaches earlier through
-/// `take2(d1)` (`known_limit_retained_refusal_route`).
+/// `take2(d1)` (`replay_drops_a_boundary_to_an_already_reached_formal`).
 const LATE_LANE_ARG: &str = "function id(v) { return v; }
 function take(p) {
   const s = id(p);
@@ -1011,14 +1011,11 @@ fn reaches_in(row: &Row, trace: &Trace, node: NodeIndex) -> bool {
     trace.frontier_by_root[&row.root].contains(&node)
 }
 
-/// KNOWN LIMIT (#1113, immaterial): a retained refusal can describe a different route from the
-/// published witness. The late arrival at `join` switches it to depth zero; its argument use in
-/// `take2(join)` is CFG-valid, its depth-zero expansion only enters `take2`'s formal, which the
-/// walk already reached through `early`, so the argument keeps its positive-depth expansion. The
-/// published chain to the argument has no crossing, while the boundary still says `depth_cap` at
-/// depth two for the descent into `p2`. This test pins today's mismatch.
+/// The late arrival at `join` produces a zero-crossing witness for the argument of
+/// `take2(join)`. The earlier positive-depth expansion refused the descent into `p2`,
+/// which the union already reaches through `early`.
 #[test]
-fn known_limit_retained_refusal_route() {
+fn replay_drops_a_boundary_to_an_already_reached_formal() {
     let src = LATE_LANE_ARG;
     let row = Row::new(src);
     row.assert_falls_back();
@@ -1056,6 +1053,5 @@ fn known_limit_retained_refusal_route() {
         .filter(|e| e.root == row.root && e.from == arg && e.to == p2)
         .map(|e| (e.reason, e.depth))
         .collect();
-    // Today's behaviour: a depth-two `depth_cap` boundary beside a zero-crossing chain.
-    assert_eq!(refusal, [(LossReason::DepthCap, 2)]);
+    assert!(refusal.is_empty(), "stale refusal: {refusal:?}");
 }

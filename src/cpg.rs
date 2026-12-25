@@ -190,6 +190,8 @@ mod trace_proofs;
 mod trace_proofs_tests;
 #[cfg(test)]
 mod trace_proofs_walk_tests;
+#[cfg(test)]
+mod trace_replay_tests;
 mod trace_vetoes;
 mod trace_walk;
 mod types;

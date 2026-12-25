@@ -117,12 +117,13 @@ fn child_stderr(case: &str, framed: bool, view: bool) -> String {
 }
 
 /// The ledger of one walk: `(lines with the walk id removed, the frames diagnostic lines)`. The
-/// framed descents counter has its own test (`the_framed_run_counts_its_descents`).
+/// Descents and frame-refusal diagnostics are separate from the crossing ledger.
 fn ledger(case: &str, framed: bool, view: bool) -> (Vec<String>, Vec<String>) {
     let (mut lines, mut diagnostics) = (Vec::new(), Vec::new());
     for line in child_stderr(case, framed, view).lines() {
         if line.starts_with("taint-walk-frames-descents")
             || line.starts_with("taint-walk-frames-replay")
+            || line.starts_with("taint-walk-unframed ")
         {
             continue;
         } else if line.starts_with("taint-walk-frames") {

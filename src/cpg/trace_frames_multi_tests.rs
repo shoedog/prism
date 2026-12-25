@@ -133,3 +133,47 @@ fn issue1214_a_later_call_can_return_a_stored_value() {
         );
     }
 }
+
+#[test]
+fn a_helper_store_beside_the_walked_path_allows_a_later_return() {
+    let template = r#"package p
+type I interface { Get(string) string }
+type A struct{ saved string }
+type B struct{}
+func (B) Get(x string) string { return x }
+func (a *A) set(x string) {
+    if x != "" { a.saved = x }
+}
+func (a *A) Get(x string) string {
+    BODY
+}
+func put(i I) {
+    src := "secret"
+    println(i.Get(src))
+}
+func later(a *A) {
+    out := a.Get("")
+    println(out)
+}
+func run() {
+    a := &A{}
+    put(a)
+    later(a)
+}
+"#;
+    for (body, expected) in [
+        ("a.set(x)\n    return x + a.saved", true),
+        ("y := x\n    return y", false),
+    ] {
+        let source = template.replace("BODY", body);
+        let case = go(&source);
+        let root = case.def(&source, "src :=", 0);
+        let later = case.def(&source, "out :=", 0);
+        assert!(case.walk(false, true, &[root]).in_frontier(later));
+        assert_eq!(
+            case.walk(true, true, &[root]).in_frontier(later),
+            expected,
+            "{body}"
+        );
+    }
+}

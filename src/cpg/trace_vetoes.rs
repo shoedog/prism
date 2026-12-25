@@ -18,8 +18,9 @@
 //! witness lane (the late depth-zero one only when a published entry hangs off it), with the cuts
 //! and boundaries of that lane's last expansion; a node whose witness chain would exceed the cap
 //! or cross the depth-zero gate is not published by that projection. If arrivals were revised,
-//! the fallback also keeps first-arrival witnesses for nodes the projection loses.
-//! Replay prints crossing-ledger lines for its published witness expansions, in walk order.
+//! the fallback also keeps first-arrival witnesses and their eligible refusal evidence.
+//! Replay prints its retained expansion records in walk order, followed by any first-arrival
+//! refusals that were absent from those records.
 //! With explicit
 //! `PRISM_TAINT_WALK_PROOFS_REAL=return_flow` a fallback root prints
 //! `taint-walk-frames-replay vetoed=<n> mixed=<m> unreached_visited=<k>` after its replay: the
@@ -31,7 +32,7 @@ use std::io::Write;
 
 use petgraph::graph::NodeIndex;
 
-use super::trace::MAX_TAINT_DESCENT_DEPTH;
+use super::trace::{ReturnFlowMode, MAX_TAINT_DESCENT_DEPTH};
 use super::trace_cuts::{CrossingLedger, SiteEvidence, TraceCut};
 use super::trace_descent::LossReason;
 use super::trace_frames::FramedRun;
@@ -61,6 +62,8 @@ pub(super) struct ReturnVetoes {
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
     fallback: Option<BTreeSet<NodeIndex>>,
     pub(super) replay_reexpanded: bool,
+    first_arrivals: bool,
+    replay_log: Vec<Logged>,
     /// The replay's vetoed hops, published when the replay is over.
     deferred: Vec<(TraceCut, Option<FlowConfidence>)>,
     /// The completed framed pass retained for wrapped assignments or constructor continuation
@@ -78,6 +81,7 @@ impl ReturnVetoes {
             go_variant: self.go_variant.clone(),
             track_go_entries: self.track_go_entries,
             asked: self.asked.clone(),
+            first_arrivals: true,
             ..Self::default()
         }
     }
@@ -125,6 +129,79 @@ impl ReturnVetoes {
         self.deferred.push((cut, label));
     }
 
+    pub(super) fn keep_first_arrival_cuts(
+        &mut self,
+        first: Self,
+        keep: impl Fn(NodeIndex, NodeIndex) -> bool,
+    ) {
+        self.deferred.extend(
+            first
+                .deferred
+                .into_iter()
+                .filter(|(cut, _)| keep(cut.from, cut.to)),
+        );
+    }
+
+    /// Log the replay's refusals after the union determines which ones survived.
+    pub(super) fn log_replay(
+        &mut self,
+        cpg: &CodePropertyGraph,
+        trace: &Trace,
+        root: NodeIndex,
+        mode: ReturnFlowMode,
+        ledger: Option<CrossingLedger<'_>>,
+    ) {
+        let Some(ledger) = ledger else {
+            return;
+        };
+        let mut remaining: BTreeSet<_> = trace
+            .cuts
+            .iter()
+            .filter(|cut| cut.root == root)
+            .map(|cut| ((cut.from, cut.to, cut.relation), cut.depth, cut.reason))
+            .chain(
+                trace
+                    .boundary
+                    .iter()
+                    .filter(|edge| edge.root == root)
+                    .map(|edge| ((edge.from, edge.to, edge.relation), edge.depth, edge.reason)),
+            )
+            .collect();
+        let emit = |(from, to, relation), label, depth, reason| {
+            let site = cpg.ledger_site(from, to, relation, ledger.site_view);
+            cpg.log_trace_attempt(
+                ledger,
+                root,
+                from,
+                to,
+                relation,
+                site.as_ref(),
+                label,
+                depth,
+                reason,
+            );
+        };
+        for line in std::mem::take(&mut self.replay_log) {
+            if line
+                .reason
+                .is_none_or(|reason| remaining.remove(&(line.hop, line.depth, reason)))
+            {
+                emit(line.hop, line.label, line.depth, line.reason);
+            }
+        }
+        // First-arrival witnesses can contribute refusals without a replay ledger entry.
+        for (hop @ (from, to, relation), depth, reason) in remaining {
+            let label = cpg
+                .taint_neighbors(from, mode)
+                .into_iter()
+                .find_map(|(target, kind, label, _)| {
+                    (target == to && kind == relation).then_some(label)
+                })
+                .flatten();
+            emit(hop, label, depth, Some(reason));
+        }
+    }
+
     /// The end of the replay of `root`: each deferred cut whose receiver the root did not reach
     /// is published with its ledger line, then the diagnostic line of a fallback root. An ordinary
     /// node-keyed walk has neither and returns at once.
@@ -135,7 +212,7 @@ impl ReturnVetoes {
         root: NodeIndex,
         ledger: Option<CrossingLedger<'_>>,
     ) {
-        if self.deferred.is_empty() && self.fallback.is_none() {
+        if self.first_arrivals || (self.deferred.is_empty() && self.fallback.is_none()) {
             return;
         }
         let reached = |trace: &Trace, node| {
@@ -210,6 +287,7 @@ pub(super) struct ReplayRun {
 }
 
 /// A crossing-ledger line of a [`ReplayState`] walk, held until the witness lanes are chosen.
+#[derive(Debug)]
 struct Logged {
     hop: (NodeIndex, NodeIndex, Relation),
     label: Option<FlowConfidence>,
@@ -322,26 +400,29 @@ impl WalkState for ReplayState {
     /// take, with the records of their witness expansions.
     fn finish(
         mut run: ReplayRun,
-        cpg: &CodePropertyGraph,
+        _cpg: &CodePropertyGraph,
         trace: &mut Trace,
         root: NodeIndex,
-        ledger: Option<CrossingLedger<'_>>,
+        _ledger: Option<CrossingLedger<'_>>,
         vetoes: &mut ReturnVetoes,
     ) -> bool {
         vetoes.replay_reexpanded = run.revised_positive || !run.late.is_empty();
         let logged = std::mem::take(&mut run.logged);
         let nodes: BTreeSet<NodeIndex> = run.links.keys().map(|&(node, _)| node).collect();
         let mut committed = BTreeSet::new();
-        loop {
-            let need: BTreeSet<_> = (nodes.iter())
-                .filter_map(|&n| run.witness(&committed, n))
-                .filter(|(_, l)| l.via_late && !committed.contains(&l.parent))
-                .map(|(_, l)| l.parent)
-                .collect();
-            if need.is_empty() {
-                break;
+        let mut need: Vec<_> = nodes
+            .iter()
+            .filter_map(|&n| run.witness(&committed, n))
+            .filter_map(|(_, link)| link.via_late.then_some(link.parent))
+            .collect();
+        while let Some(node) = need.pop() {
+            if committed.insert(node) {
+                if let Some((_, link)) = run.witness(&committed, node) {
+                    if link.via_late {
+                        need.push(link.parent);
+                    }
+                }
             }
-            committed.extend(need);
         }
         let mut children: BTreeMap<NodeIndex, Vec<(NodeIndex, Link)>> = BTreeMap::new();
         for &n in &nodes {
@@ -385,24 +466,10 @@ impl WalkState for ReplayState {
         vetoes
             .deferred
             .retain(|(cut, _)| current(cut.from, cut.depth));
-        // The ledger lines of the published expansions, in walk order.
-        if let Some(ledger) = ledger {
-            for line in logged.iter().filter(|line| current(line.hop.0, line.depth)) {
-                let (from, to, relation) = line.hop;
-                let site = cpg.ledger_site(from, to, relation, ledger.site_view);
-                cpg.log_trace_attempt(
-                    ledger,
-                    root,
-                    from,
-                    to,
-                    relation,
-                    site.as_ref(),
-                    line.label,
-                    line.depth,
-                    line.reason,
-                );
-            }
-        }
+        vetoes.replay_log = logged
+            .into_iter()
+            .filter(|line| current(line.hop.0, line.depth))
+            .collect();
         false
     }
 }
