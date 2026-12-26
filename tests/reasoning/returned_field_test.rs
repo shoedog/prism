@@ -5,7 +5,7 @@
 //! so the flow was lost. Rows as in `keyed_common.rs`: seed `@S`, sink `@K`, default walk. Each
 //! doc comment states the verdict of main before #1259.
 
-use super::keyed_common::{row, Verdict::*};
+use super::keyed_common::{row, verdict_at, Verdict::*};
 
 const DECLS: &str = "type In struct{ Name string }\n\ntype T struct {\n\tName, Other string\n\tAge   int\n\tInner In\n}\n\nfunc use(v ...any) {}";
 
@@ -312,3 +312,53 @@ row!(
     "function get(p) {\n  print(p);\n  return p.name;\n}\n\nfunction c(src) {\n  const d = src; // @S\n  const a = get(d);\n  sink(a); // @K\n}\n",
     NotReached
 );
+
+/// The rule adds no flow of its own kind: where the field of a returned value is reached at the
+/// caller, the same read inside the function is reached too, and so is the field read by the
+/// caller when the function returns the whole value. The forms are those the walk does not
+/// follow anywhere: writes by a callee, through an alias or by a deferred call, and a literal
+/// that holds the value in another field. In Go no flow exists in any of them.
+#[test]
+fn a_returned_field_is_reached_as_the_same_read_in_the_function_is() {
+    let forms = [
+        ("*T", "p.reset()"),
+        ("T", "p.reset()"),
+        ("*T", "clear(p)"),
+        ("*T", "q := p\n\tq.Name = \"r\""),
+        ("string", "p := T{\"c\", s, 0, In{}}"),
+        ("string", "e := T{Other: s}\n\tp := e"),
+        ("string", "p := []T{{Other: s}}[0]"),
+    ];
+    let helpers = "func (t *T) reset() { t.Name = \"r\" }\n\nfunc clear(t *T) { t.Name = \"r\" }";
+    for (ty, body) in forms {
+        let formal = if ty == "string" { "s" } else { "p" };
+        let whole = if ty == "*T" { "*T" } else { "T" };
+        let within = format!(
+            "{helpers}\n\nfunc one(src {ty}) {{\n\t{formal} := src // @S\n\t{body}\n\tuse(p)\n\tsink(p.Name) // @K\n}}"
+        );
+        let across = |result: &str, returned: &str, read: &str| {
+            format!(
+                "{helpers}\n\nfunc get({formal} {ty}) {result} {{\n\t{body}\n\tuse(p)\n\treturn {returned}\n}}\n\nfunc c(src {ty}) {{\n\td := src // @S\n\ta := get(d)\n\tsink({read}) // @K\n}}"
+            )
+        };
+        let verdict = |code: &str| {
+            verdict_at(
+                "m.go",
+                &format!("package main\n\n{DECLS}\n\n{code}\n"),
+                "@K",
+                None,
+            )
+        };
+        assert_eq!(verdict(&within), Reached, "within: {ty} {body}");
+        assert_eq!(
+            verdict(&across(whole, "p", "a.Name")),
+            Reached,
+            "whole: {ty} {body}"
+        );
+        assert_eq!(
+            verdict(&across("string", "p.Name", "a")),
+            Reached,
+            "field: {ty} {body}"
+        );
+    }
+}
