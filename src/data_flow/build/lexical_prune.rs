@@ -25,7 +25,7 @@ impl Write<'_> {
     }
 }
 #[derive(Clone)]
-struct Window {
+pub(super) struct Window {
     write_start: usize,
     write_end: usize,
     child_end: usize,
@@ -33,7 +33,7 @@ struct Window {
     decl: usize,
 }
 impl Window {
-    fn contains(&self, start: usize, end: usize) -> bool {
+    pub(super) fn contains(&self, start: usize, end: usize) -> bool {
         // Keep every lvalue of the dominating statement, including parallel writes.
         (self.write_start <= start && end <= self.write_end)
             || (self.write_end < start && start < self.child_end)
@@ -632,6 +632,11 @@ impl<'a> LexicalFacts<'a> {
             child = region;
         }
         None
+    }
+
+    /// Python's dominance window for one physical read, shared by its incoming edges.
+    pub(super) fn python_read_window(&self, path: &AccessPath, read: Node<'a>) -> Option<Window> {
+        self.enabled.then(|| self.window(path, read)).flatten()
     }
 
     /// C: the declaration the occurrence resolves to when the write targets the same one and

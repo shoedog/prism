@@ -185,9 +185,16 @@ including for callers in retained files. The B8 rule that capture reads in defer
 Python and Go later bare arguments (#1232) reuse the first graph read's incoming definitions
 when both reads share an execution scope and binding, the common syntax or intervening
 statements cannot write that binding or its projected storage, and any loop separating
-the reads is free of such writes throughout. Labels and unconditional block exits between
-the reads prevent reuse, as do delayed evaluation across scopes, overlapping write statements,
-and bindings exposed to writes by address-taking, capture, or Python `global`/`nonlocal`.
+the reads is free of such writes throughout. Labels and syntactically terminating Go statements
+between the reads prevent reuse, including blocks and complete branches with no path to their
+successor. Conditional exits can leave a path open. Python checks direct suite exits. Delayed
+evaluation across scopes, overlapping writes, and bindings exposed to writes by address-taking,
+capture, or Python `global`/`nonlocal` also prevent reuse. Go literal formals and named results
+write at entry to their literal, and a receive assignment writes before its select case body.
+Reuse requires a representative read in the body when the signature and body share a line.
+When a source row combines reads with different scope or storage rules, the Go scope and Python
+overwrite proofs apply to the physical argument before copying an incoming edge. An edge that
+survives retains its original confidence label.
 
 Each added Use
 carries the physical call span and argument slot. Argument edges use the existing positional,

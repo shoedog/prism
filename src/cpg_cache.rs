@@ -422,6 +422,7 @@ mod stream;
 /// - v250: Go assertion initializers can supply receiver types and change call and flow edges.
 /// - v251: Single call results passed to fixed positional formals.
 /// - v252: Python and Go physical later-argument read bindings.
+/// - v253: Occurrence-scoped later-read inputs and Go entry and exit handling.
 /// - v254: Python constructor links and argument bindings through proved imports (#1087).
 const CACHE_VERSION: u32 = 254;
 

@@ -154,6 +154,56 @@ fn assert_later_read_cases(
 }
 
 #[test]
+fn later_reads_keep_only_the_argument_definitions() {
+    let mut mismatches = Vec::new();
+    for (language, path, program, stale, fresh) in [
+        (
+            Language::Go,
+            "app.go",
+            "package p\ntype T struct{ id string }\nfunc show(a string, b T) {\n println(a)\n _ = b\n}\nfunc f(c, d []T) {\n for _, x := range c {\n  println(x.id)\n }\n for _, x := range d {\n  show(x.id, |x)\n }\n}\n",
+            8,
+            11,
+        ),
+        (
+            Language::Python,
+            "app.py",
+            "def fmt(v): print(v)\ndef render(rows, v): print(v)\ndef f(rows):\n    x = input()\n    x = 'safe'\n    render([fmt(x) for _ in rows], |x)\n",
+            4,
+            5,
+        ),
+    ] {
+        let incoming = |split: bool| {
+            let separator = if split { "\n        " } else { "" };
+            let at = program.find('|').unwrap() + separator.len();
+            let source = program.replace('|', separator);
+            let parsed = ParsedFile::parse(path, &source, language).unwrap();
+            assert!(!parsed.tree.root_node().has_error(), "{source}");
+            let actual_line = parsed.line_for_byte(at);
+            let cpg = CodePropertyGraph::build(&BTreeMap::from([(path.into(), parsed)]));
+            let actual = cpg.node_indices().find(|&node| {
+                matches!(cpg.node(node), CpgNode::Variable { start_byte, path, line, access: VarAccess::Use, .. }
+                    if path.is_simple() && path.base == "x" && if split { *line == actual_line } else { *start_byte == at })
+            }).unwrap_or_else(|| panic!("{source}\n{:?}", crate::navigation::queries::dfg_edge_dump(&cpg)));
+            assert_eq!(cpg.is_later_argument_read(actual), !split);
+            cpg.graph
+                .edges_directed(actual, petgraph::Direction::Incoming)
+                .filter_map(|edge| match (cpg.node(edge.source()), edge.weight()) {
+                    (CpgNode::Variable { line, access: VarAccess::Def, .. }, CpgEdge::DataFlow(_)) => Some(*line),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let split = incoming(true);
+        let inline = incoming(false);
+        assert!(!split.contains(&stale) && split.contains(&fresh), "{path}: {split:?}");
+        if inline.contains(&stale) || !inline.contains(&fresh) {
+            mismatches.push((path, inline));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+#[test]
 fn later_reads_go_require_shared_definitions() {
     assert_later_read_cases(
         Language::Go,
@@ -206,6 +256,42 @@ fn later_reads_go_require_shared_definitions() {
             ("if false { x = 7\n h(x) } else { g(x) }", false),
             ("switch 1 { case 0: x = 7\n h(x); case 1: g(x) }", false),
             ("h(x); return; g(x)", false),
+            ("{ h(x); return }; g(x)", false),
+            ("{ h(x); return; println(0) }; g(x)", false),
+            ("{ { h(x); return } }; g(x)", false),
+            ("L: { h(x); return }; g(x)\n goto L", false),
+            ("{\n h(x); return }; g(x)", false),
+            ("for coin() { { h(x); continue }; g(x) }", false),
+            ("L: for coin() { for coin() { { h(x); continue L }; g(x) } }", false),
+            ("L: for coin() { for coin() { { h(x); break L }; g(x) } }", false),
+            ("{ h(x); goto done }; g(x)\n done: return", false),
+            ("if coin() { h(x); return } else { return }; g(x)", false),
+            ("if true { h(x); return }; g(x)", true),
+            ("for { h(x); return }; g(x)", false),
+            ("switch { default: h(x); return }; g(x)", false),
+            ("switch any(0).(type) { case int: h(x); return; default: return }; g(x)", false),
+            ("switch 1 { case 1: h(x); fallthrough; default: return }; g(x)", false),
+            ("select { default: h(x); return }; g(x)", false),
+            ("switch 1 { case 1: h(x); break; case 2: g(x) }", false),
+            ("switch 1 { case 1: h(x); fallthrough; case 2: g(x) }", true),
+            ("h(x); if coin() { return }; g(x)", true),
+            ("h(x); switch { case coin(): return }; g(x)", true),
+            ("h(x); for coin() { break }; g(x)", true),
+            ("h(x); for { break }; g(x)", true),
+            ("h(x); switch { default: break }; g(x)", true),
+            ("_ = func() func(int) { return func(x int) {\n g2(h(x), x)\n } }", true),
+            // Here the legacy Use is anchored at the literal's signature.
+            ("_ = func(x int) { g2(h(x), x) }", false),
+            ("_ = func(x int) {\n g2(h(x), x)\n }", true),
+            ("invoke(func(x int) {\n g2(h(x), x)\n })", true),
+            ("_ = func() (x int) {\n g2(h(x), x); return\n }", true),
+            ("func(x int) {\n g2(h(x), /* actual */x)\n }(x)", true),
+            ("go func(x int) {\n g2(h(x), /* actual */x)\n }(x)", true),
+            ("defer func(x int) {\n g2(h(x), /* actual */x)\n }(x)", true),
+            ("g2(h(x), /* actual */x); _ = func(x int) { g(x) }", true),
+            ("ch := make(chan int); select { case x = <-ch:\n g2(h(x), x)\n }", true),
+            ("ch := make(chan int); select { case x = <-ch: g2(h(x), x) }", true),
+            ("ch := make(chan int); h(x); select { case x = <-ch: g(x) }", false),
         ],
         |body| {
             format!(
@@ -227,6 +313,7 @@ fn later_reads_go_require_shared_definitions() {
                     "func h(a int) int {{ return a }}\n",
                     "func g(b int) {{ println(b) }}\n",
                     "func g2(a,b int) int {{ println(b); return a-1 }}\n",
+                    "func invoke(f func(int)) {{ f(7) }}\n",
                     "func main() {{\n x := 2\n {}\n}}\n",
                 ),
                 body
