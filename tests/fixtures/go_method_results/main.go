@@ -108,7 +108,7 @@ func interfaces(a Interface, b Embedded, c External, d Pair, e InterfaceResult) 
 	a.One().Mark() // RED interface-own
 	_, x, _ := b.Odd()
 	x.Mark()                     // RED interface-embedded
-	c.ForeignOne().ForeignMark() // STAY external-interface-embed
+	c.ForeignOne().ForeignMark() // RED external-interface-embed
 	d.One().Mark()               // RED struct-embeds-interface
 	e.Output().Mark()            // RED interface-result
 }
