@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from ..c_calls_clang import Clang, ClangUnavailable, call_arguments
+from ..c_calls_clang import Clang, ClangUnavailable
+from ..c_calls_parse import call_arguments, parse_unit
 from .c_calls_fixtures import Case, libclang, saved_units
 
 
@@ -46,7 +47,7 @@ class ParseTests(unittest.TestCase):
         cls.clang = libclang()
 
     def parse(self, case, units="units"):
-        return [self.clang.parse(unit, case.repo, case.root) for unit in case.units(units)]
+        return [parse_unit(self.clang, unit, case.repo, case.root) for unit in case.units(units)]
 
     def comparable(self, records):
         """Messages differ between libclang versions; everything else is what the tests rest on."""
@@ -108,11 +109,11 @@ class ParseTests(unittest.TestCase):
             (repo / "u.c").write_text('#include "config.h"\n#ifdef EXTRA\n'
                                       "int f(void) { return VALUE; }\n#endif\n", encoding="utf-8")
             unit = dict(file="u.c", defines=["EXTRA"], overlay="generated")
-            record = self.clang.parse(unit, repo, root)
+            record = parse_unit(self.clang, unit, repo, root)
             self.assertEqual(record["errors"], 0, record["diagnostics"])
             self.assertEqual([d["name"] for d in record["definitions"]], ["f"])
             self.assertEqual(record["includes"][0]["opened"], str((overlay / "config.h").resolve()))
-            plain = self.clang.parse(dict(file="u.c", overlay="generated"), repo, root)
+            plain = parse_unit(self.clang, dict(file="u.c", overlay="generated"), repo, root)
             self.assertEqual(plain["definitions"], [])
 
 

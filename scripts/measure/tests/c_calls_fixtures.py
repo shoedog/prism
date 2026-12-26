@@ -96,12 +96,13 @@ def saved_units():
 
 def regenerate():
     from ..c_calls_clang import Clang
+    from ..c_calls_parse import parse_unit
 
     clang = Clang()
     for name, units in saved_units():
         case = Case(name)
         write_jsonl(case.root / f"{units}.records.jsonl",
-                    [clang.parse(unit, case.repo, case.root) for unit in case.units(units)])
+                    [parse_unit(clang, unit, case.repo, case.root) for unit in case.units(units)])
 
 
 if __name__ == "__main__":

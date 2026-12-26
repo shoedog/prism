@@ -19,7 +19,10 @@ from .receipt import HOST_ENV, admit, gate_binding
 from .run import DEFAULT_GUARD, claim_output, guard_env, guarded, kit_dirty
 
 SCHEMA = "prism.measure.c-calls/1"
-WORKER = Path(__file__).resolve().parent / "c_calls_clang.py"
+SCRIPTS = Path(__file__).resolve().parents[1]
+# The worker is isolated (-I): it gets this kit's directory and nothing from the environment.
+WORKER = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+          "runpy.run_module('measure.c_calls_parse', run_name='__main__')")
 LIMIT_GB = 8
 UNIT_KEYS = {"file", "include_dirs", "defines", "overlay"}
 
@@ -88,7 +91,7 @@ def parse_units(job, stage):
     request.write_text(json.dumps(job), encoding="ascii")
     log = stage / "worker.stderr"
     attempt = guarded(DEFAULT_GUARD, LIMIT_GB,
-                      [sys.executable, "-I", "-B", str(WORKER), str(request)],
+                      [sys.executable, "-I", "-B", "-c", WORKER, str(SCRIPTS), str(request)],
                       guard_env(host, {}, DEFAULT_GUARD), stage / "worker.stdout", log)
     status = attempt["guard_status"]
     if status and status["kind"] == "host_quiet":
@@ -167,7 +170,7 @@ def judge(args, entries, stage, clang, gate):
     (stage / "totals.json").write_bytes(canonical(totals) + b"\n")
     receipt = dict(
         schema=SCHEMA, libclang=clang.info, python=platform.python_version(),
-        kit_commit=git(WORKER.parent, "rev-parse", "HEAD").decode("ascii").strip(),
+        kit_commit=git(SCRIPTS, "rev-parse", "HEAD").decode("ascii").strip(),
         kit_dirty=kit_dirty(), gate_sha256=gate[0], gate_step_id=gate[1],
         inputs=dict(repo=str(repo), units_sha256=sha256_file(args.units),
                     files_not_in_run=outside,
