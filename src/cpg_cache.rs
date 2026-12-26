@@ -445,6 +445,8 @@ mod stream;
 ///   (#1180); call edges and their flows change. Same layout.
 /// - v272: the cached call graph holds the proved links of `new C()` in JS/TS (#892); navigation
 ///   only, so data flow and call edges are unchanged.
+/// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
+///   out (#1180); call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 272;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
