@@ -238,10 +238,12 @@ fn note(item: &ViewItem) -> String {
         "property_write" if item.trust == "exact" => "property write, resolved accessor".into(),
         "property_write" => "property write, accessor matched by name".into(),
         "framework_entry" => "registered as a route or middleware handler here".into(),
-        "python_constructor_call" => item.constructor_class.as_ref().map_or_else(
-            || "constructor call".into(),
-            |class| format!("constructor of {class}"),
-        ),
+        "python_constructor_call" | "js_constructor_call" => {
+            item.constructor_class.as_ref().map_or_else(
+                || "constructor call".into(),
+                |class| format!("constructor of {class}"),
+            )
+        }
         "func_value_field" => "called through this function field".into(),
         "argument_follow" => "supplied by a caller as a function argument".into(),
         "build_alternative" => "defined in one build alternative".into(),

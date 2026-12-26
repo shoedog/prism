@@ -22,10 +22,14 @@ impl CallGraph {
         self.go_level3_b1_telemetry = level3_telemetry;
         let _profile = crate::profile::Phase::serial("call_graph.js_arg_follow");
         self.js_anonymous.arg_follow = crate::resolution::js_ts::arg_follow::compute(self, files);
+        // Last: the links of `new C()` read the finished exports and module routes.
+        self.js_anonymous.constructors =
+            crate::resolution::js_ts::constructors::compute(self, files);
     }
 
     pub(super) fn clear_indirect_calls(&mut self) {
         self.js_anonymous.arg_follow = Default::default();
+        self.js_anonymous.constructors = Default::default();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
         for sites in self.calls.values_mut() {
