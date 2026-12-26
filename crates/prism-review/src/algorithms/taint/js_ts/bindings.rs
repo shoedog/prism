@@ -518,6 +518,8 @@ type ModuleCandidates<'a> = (Vec<Node<'a>>, Vec<Node<'a>>);
 #[cfg(test)]
 thread_local! {
     static OLD_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test switch: the lookups treat the list of the file as unusable.
+    static LIST_UNUSABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Every candidate of the file: the `import` statements directly under the root and every
@@ -640,3 +642,7 @@ pub(super) fn js_ts_enclosing_function_id(parsed: &ParsedFile, node: &Node<'_>) 
     }
     None
 }
+
+#[cfg(test)]
+#[path = "bindings_tests.rs"]
+mod tests;
