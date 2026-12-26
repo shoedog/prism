@@ -767,6 +767,9 @@ mod js_param_defs_tests;
 mod inert_default_parameter_tests;
 
 #[cfg(test)]
+mod parameter_property_tests;
+
+#[cfg(test)]
 mod param_alias_tests;
 
 #[cfg(test)]

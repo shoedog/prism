@@ -48,6 +48,7 @@ mod taint_context_cli_test;
 mod taint_context_output_test;
 mod taint_deleted_file_test;
 mod taint_module_bindings_test;
+mod taint_parameter_property_test;
 mod taint_preexisting_git_test;
 mod taint_preexisting_view_test;
 mod taint_reaches_free_single_test;
