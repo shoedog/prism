@@ -174,6 +174,13 @@ fn control_one_build_line_without_a_namesake_stays_certain() {
 }
 
 #[test]
+fn control_declaration_outside_the_callers_build_without_a_namesake() {
+    let caller = format!("//go:build !x\n\n{PLAIN_A}");
+    let cg = build_go(&[("a/a.go", &caller), ("a/x.go", GET_X)]);
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/x.go:5 exact"]);
+}
+
+#[test]
 fn sibling_file_not_loaded() {
     let root = tempfile::tempdir().expect("temporary Go module");
     for (path, source) in [
@@ -195,6 +202,17 @@ fn sibling_file_not_loaded() {
         answer(&load_graph(root.path()), "a/a.go", "Get"),
         ["a/get.go:3 exact"]
     );
+}
+
+/// Only the method file of `b` is loaded, so no second `P` is declared: a method that is
+/// no promotion is still not this type's.
+#[test]
+fn namesake_whose_type_file_is_not_loaded() {
+    let cg = build_go(&[
+        ("a/a.go", PLAIN_A),
+        ("b/get.go", "package b\n\nfunc (p *P) Get() {}\n"),
+    ]);
+    assert_unknown_name(&cg, "a/a.go", "Get");
 }
 
 #[test]
@@ -235,6 +253,17 @@ fn control_promoted_beside_a_namesake_that_is_no_struct() {
     );
 }
 
+/// An embed that is not read stops the snapshot's proof. Without a namesake the promotion
+/// by name needs none; beside one it does, and the call is dropped.
+#[test]
+fn promotion_without_a_snapshot_proof_needs_no_namesake() {
+    let a = "package a\n\nimport \"bytes\"\n\ntype base struct{}\n\nfunc (base) Solo() {}\n\ntype P struct {\n\tbase\n\t*bytes.Buffer\n}\n\nfunc (p *P) Own() { p.Solo() }\n";
+    let cg = build_go(&[("a/a.go", a)]);
+    assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 exact"]);
+    let cg = build_go(&[("a/a.go", a), ("b/b.go", "package b\n\ntype P int\n")]);
+    assert_unknown_name(&cg, "a/a.go", "Solo");
+}
+
 /// The declaration of `a.P` is not loaded, so the only promotion by the bare name is the
 /// namesake's.
 #[test]
@@ -259,6 +288,20 @@ fn control_generic_receiver() {
         ("b/b.go", B),
     ]);
     assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/a.go:5 exact"]);
+}
+
+/// Type arguments keep the lookup by spelling, which a second generic `P[T]` shares.
+#[test]
+fn control_generic_receiver_beside_a_generic_namesake() {
+    let generic = |package: &str| {
+        format!("package {package}\n\ntype P[T any] struct{{ n T }}\n\nfunc (p *P[T]) Get() {{}}\n")
+    };
+    let a = format!("{}\nfunc (p *P[T]) Own() {{ p.Get() }}\n", generic("a"));
+    let cg = build_go(&[("a/a.go", &a), ("b/b.go", &generic("b"))]);
+    assert_eq!(
+        answer(&cg, "a/a.go", "Get"),
+        ["a/a.go:5 nameonly", "b/b.go:5 nameonly"]
+    );
 }
 
 #[test]
