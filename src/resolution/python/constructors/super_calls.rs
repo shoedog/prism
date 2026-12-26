@@ -377,7 +377,7 @@ impl CallGraph {
         (site.caller == call.method && proved == target).then_some(*skip)
     }
 
-    pub(super) fn python_super_offset_at(
+    pub(crate) fn python_super_offset_at(
         &self,
         caller: &(String, String, usize),
         span: Position,
