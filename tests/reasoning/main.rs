@@ -1,4 +1,5 @@
 mod boundary_warnings_test;
+mod closure_reads_test;
 mod keyed_common;
 mod keyed_fields_test;
 mod keyed_py_test;
