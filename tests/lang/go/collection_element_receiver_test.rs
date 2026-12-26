@@ -89,6 +89,11 @@ fn program(body: &str) -> Program {
     program_of(format!("{HEAD}{body}"), &[])
 }
 
+fn all_exact(program: &Program, function: &str, call: &str) -> bool {
+    let answer = program.ask(&format!("func {function}("), call);
+    !answer.is_empty() && answer.iter().all(|target| target.ends_with(" exact"))
+}
+
 /// Every `(function, call)` of one program has the answer `expected`.
 fn all(program: &Program, expected: &[&str], calls: &[(&str, &str)]) {
     for (function, call) in calls {
@@ -266,6 +271,24 @@ fn local_type_in_scope_at_the_collection() {
         &[T_RUN],
         &[("f", "ms[0].Run()"), ("f", "m.Run()"), ("f", "n.Run()")],
     );
+}
+
+/// A type declared in a `default` clause ends with the clause, as one in a `case` does.
+#[test]
+fn local_type_in_a_default_clause_ends_with_it() {
+    for (function, open) in [
+        ("f", "switch n {"),
+        ("g", "switch any(n).(type) {"),
+        ("h", "select {"),
+    ] {
+        let body = format!(
+            "func {function}(n int) {{\n\t{open}\n\tdefault:\n\t\ttype M struct{{}}\n\t\tvar in []M\n\
+             \t\tin[0].Run()\n\t}}\n\tvar ms []M\n\tms[0].Run()\n}}\n"
+        );
+        let p = program(&body);
+        all(&p, &[T_RUN], &[(function, "ms[0].Run()")]);
+        assert!(!all_exact(&p, function, "in[0].Run()"), "{open}");
+    }
 }
 
 /// The program prints `A B`: `xs` holds the package's `N`, `ys` the local one.

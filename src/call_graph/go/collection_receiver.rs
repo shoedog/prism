@@ -21,18 +21,8 @@ use tree_sitter::Node;
 
 pub(crate) type CollectionElements = BTreeMap<String, Option<Range<usize>>>;
 
-/// The element type of one collection, read where it is written: a later rule for another
-/// element form reads `written` in `file` at `scope`.
+/// The element type of one collection, read where it is written.
 pub(super) struct GoElementType {
-    /// The element as written (`M` or `api.M`), in `file`.
-    #[allow(dead_code)]
-    pub(super) written: String,
-    #[allow(dead_code)]
-    pub(super) file: String,
-    /// The byte of the declaration whose scope reads the name; `None` for a struct field, whose
-    /// type is read in the file block.
-    #[allow(dead_code)]
-    pub(super) scope: Option<usize>,
     pub(super) owner: GoOwnerIdentity,
     /// The collection is a map.
     pub(super) map: bool,
@@ -48,16 +38,13 @@ pub(super) fn local_element(
     at: usize,
 ) -> Option<GoElementType> {
     let written = collection_element(facts, raw)?.to_owned();
-    let element = typed(written.clone(), None, recovery);
+    let element = typed(written, None, recovery);
     let origin = GoReceiverPrereqOrigin::AssertionDeclaration(at);
     let owner = screen_go_receiver_prerequisites(ctx, element, origin, facts)
         .0
         .recovered?
         .owner_identity?;
     Some(GoElementType {
-        written,
-        file: ctx.caller_file.to_owned(),
-        scope: Some(at),
         owner,
         map: is_map(raw),
     })
@@ -102,9 +89,6 @@ fn field_element(
         .fields
         .get(name)?;
     Some(GoElementType {
-        written: collection_element(facts, raw)?.to_owned(),
-        file: file.to_owned(),
-        scope: None,
         owner,
         map: is_map(raw),
     })
