@@ -410,6 +410,11 @@ impl GoImportIndex {
         }
     }
 
+    /// Whether the package of `file` was read whole and without a parse error.
+    pub(crate) fn complete_package(&self, file: &str) -> bool {
+        self.package_loaded(file) && self.package_files(file).all(|entry| !entry.parse_error)
+    }
+
     /// Whether every file of the package of the Go file `file` was read into the graph. A
     /// syntax error in one is no reason to say no.
     pub(crate) fn package_loaded(&self, file: &str) -> bool {

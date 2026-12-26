@@ -11,14 +11,13 @@ use super::receiver_results::{
 };
 use crate::ast::{go::declared_local::GoCallRhs, ParsedFile};
 use crate::call_graph::CallGraph;
-use crate::resolution::go::build_profile::{
-    active_profile_partitions, build_profile_implies, build_profile_implies_any, GoBuildImplication,
-};
+use crate::resolution::go::build_profile::{build_profile_implies_any, GoBuildImplication};
 use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoMethodDeclaration, GoPartitionEvidence,
 };
 use crate::resolution::go::owner_partition_s4::select_interface_signatures_recording_files;
+use crate::resolution::go::promoted_route::paths_cover_caller;
 use crate::resolution::go::promoted_snapshot::{
     consult_promoted_snapshot_method, GoEmbeddedInterfaceMethod, GoPromotedSnapshotMethodConsult,
 };
@@ -352,7 +351,12 @@ impl CallGraph {
                     method,
                 ) {
                     GoPromotedSnapshotMethodConsult::Hit(hit) => {
-                        if !paths_cover_caller(facts, caller, hit.promoted.profile_paths.iter()) {
+                        if !paths_cover_caller(
+                            facts.names.profiles,
+                            &facts.names.import_facts.index,
+                            caller,
+                            hit.promoted.profile_paths.iter(),
+                        ) {
                             return None;
                         }
                         Some(MethodSignatures::Promoted([read_method(
@@ -424,7 +428,8 @@ impl CallGraph {
             if selected_files != promoted_files
                 || promoted.iter().any(|entry| entry.signature != signature)
                 || !paths_cover_caller(
-                    facts,
+                    facts.names.profiles,
+                    &facts.names.import_facts.index,
                     caller,
                     promoted.iter().map(|entry| &entry.required_profiles),
                 )
@@ -469,45 +474,6 @@ fn signatures_cover_caller(
     suppliers.is_some_and(|suppliers| {
         !suppliers.is_empty()
             && build_profile_implies_any(caller_profile, &suppliers) == GoBuildImplication::Proven
-    })
-}
-
-// A promotion path requires all its files. Alternative paths to the same
-// declaration can together cover the caller without any one path covering it.
-fn paths_cover_caller<'a>(
-    facts: &GoReceiverFacts<'_>,
-    caller: &str,
-    paths: impl Iterator<Item = &'a BTreeSet<String>>,
-) -> bool {
-    let profiles = facts.names.profiles;
-    let Some(caller_profile) = profiles.get(caller) else {
-        return false;
-    };
-    let paths: Vec<_> = paths
-        .filter(|path| !path.is_empty() && path.iter().all(|file| complete_package(facts, file)))
-        .collect();
-    if paths.iter().any(|path| {
-        path.iter().all(|file| {
-            profiles.get(file).is_some_and(|profile| {
-                build_profile_implies(caller_profile, profile) == GoBuildImplication::Proven
-            })
-        })
-    }) {
-        return true;
-    }
-    if paths.len() < 2 {
-        return false;
-    }
-    let files = paths
-        .iter()
-        .flat_map(|path| path.iter().cloned())
-        .chain(std::iter::once(caller.to_owned()))
-        .collect();
-    active_profile_partitions(profiles, &files).is_some_and(|partitions| {
-        partitions
-            .iter()
-            .filter(|active| active.contains(caller))
-            .all(|active| paths.iter().any(|path| path.is_subset(active)))
     })
 }
 

@@ -445,6 +445,9 @@ mod stream;
 ///   (#1180); call edges and their flows change. Same layout.
 /// - v272: the cached call graph holds the proved links of `new C()` in JS/TS (#892); navigation
 ///   only, so data flow and call edges are unchanged.
+/// - v273: a Go method promoted from an embedded type has one decision, by the identity of the
+///   receiver's type (#1257); the snapshot records methods beside an unread embed; call edges and
+///   their flows change.
 /// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
 ///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
 ///   data-flow, return and value-feed edges change. Same layout.
