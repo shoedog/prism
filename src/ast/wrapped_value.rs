@@ -24,7 +24,8 @@
 //!
 //! Refused with everything else: chained and multiple targets, collections and composite literals,
 //! comprehensions, function literals, named receivers and callees, star and spread arguments, subscripts,
-//! comparisons, conditional tests, the left side of `and`/`or`.
+//! comparisons (but for a Python condition passed to a call, `q.where(Row.id == src)`),
+//! conditional tests, the left side of `and`/`or`.
 
 use std::collections::BTreeSet;
 

@@ -67,6 +67,17 @@ fn python_certified_shapes_and_roles() {
         ),
         ("t = (await f(\na)).x", "t@2 <- a@3:argument"),
         ("t = 1 + f(\na).x", "t@2 <- a@3:operand"),
+        // A condition passed to a call: a query builder takes in both sides.
+        ("t = f(\na.x == b)", "t@2 <- a.x@3:argument, b@3:argument"),
+        ("t = f(\na.x == 1)", "t@2 <- a.x@3:argument"),
+        (
+            "t = f(\n1 < a.x <= b)",
+            "t@2 <- a.x@3:argument, b@3:argument",
+        ),
+        (
+            "t = q.f(\n(a.x == b) & ~(a.y != c) | d\n).g()",
+            "t@2 <- a.x@3:argument, a.y@3:argument, b@3:argument, c@3:argument, d@3:argument",
+        ),
         // A read twice on one line is one node.
         ("t = (\na + f(a))", "t@2 <- a@3:operand"),
         // A nested scope that does not repeat the name on the line refuses nothing.
@@ -111,6 +122,17 @@ fn python_refused_shapes() {
         "t = f(\nx for x in a)",
         "t = f(\nlambda: a)",
         "t = f(\n*a)",
+        "t = f(\na == 1)",
+        "t = f(\na == b)",
+        "t = f(\na is b)",
+        "t = f(\na.x is b)",
+        "t = f(\na.x in b)",
+        "t = f(\na.x == b in c)",
+        "t = f(\na not in b)",
+        "t = f(\nnot a)",
+        "t = f(\n~a.g())",
+        "t = f(\nk=a.x == b)",
+        "t = (\na.x == b)",
         "t = f(\n**a)",
         "t = f(\na[0])",
         "t = f(\nb[a])",
@@ -123,7 +145,6 @@ fn python_refused_shapes() {
         "t = (a\n.b.g())",
         "t = f(\nnot a)",
         "t = f(\n-a)",
-        "t = f(\na == 1)",
         "t = (1 if\na else 2)",
         "t = (\na\nor 1)",
         "t = f'''{b:{\na}}'''",

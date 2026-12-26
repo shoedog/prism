@@ -91,9 +91,11 @@ fn slots<'a>(file: &ParsedFile, node: Node<'a>) -> Vec<(Node<'a>, Option<ValueFe
             field("arguments")
                 .filter(|arguments| arguments.kind() == "argument_list")
                 .flat_map(operands)
-                .filter_map(|argument| match argument.kind() {
-                    "keyword_argument" => argument.child_by_field_name("value"),
-                    _ => Some(argument),
+                .flat_map(|argument| match argument.kind() {
+                    "keyword_argument" => {
+                        argument.child_by_field_name("value").into_iter().collect()
+                    }
+                    _ => condition_operands(argument),
                 })
                 .map(|argument| (argument, Some(ValueFeedRole::Argument)))
                 .chain(receiver)
@@ -102,4 +104,31 @@ fn slots<'a>(file: &ParsedFile, node: Node<'a>) -> Vec<(Node<'a>, Option<ValueFe
         "attribute" => call_below(&TABLES, "call", node).into_iter().collect(),
         _ => Vec::new(),
     }
+}
+
+/// The operands of a condition on an attribute that is passed to a call, else the argument itself. A
+/// query builder makes an object of `Row.id == wanted`, so the call takes in both sides, as it does
+/// on one line. `is`, `in`, `and`, `or` and `not` cannot be overloaded that way.
+fn condition_operands(argument: Node<'_>) -> Vec<Node<'_>> {
+    let operator = |allowed: &[&str]| {
+        let mut cursor = argument.walk();
+        let mut tokens = argument.children(&mut cursor).filter(|c| !c.is_named());
+        tokens.all(|token| allowed.contains(&token.kind()))
+    };
+    match argument.kind() {
+        "comparison_operator" if operator(&["==", "!=", "<", "<=", ">", ">="]) => {
+            let compared = operands(argument);
+            if !compared.iter().any(|side| side.kind() == "attribute") {
+                return Vec::new();
+            }
+            compared
+        }
+        "parenthesized_expression" => operands(argument),
+        "binary_operator" if operator(&["&", "|"]) => operands(argument),
+        "unary_operator" if operator(&["~"]) => operands(argument),
+        _ => return vec![argument],
+    }
+    .into_iter()
+    .flat_map(condition_operands)
+    .collect()
 }

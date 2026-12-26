@@ -44,6 +44,13 @@ macro_rules! rows {
 }
 
 rows! {
+    /// A query over several lines inside `with`. Main: NotReached; before the condition counted, the
+    /// parameter's definition would have ended the walk of a caller here.
+    python_query_condition_in_a_with, "m.py",
+        py_back("with s() as c:\n        row = list(\n            c.execute(\n                sel(1).where(T.id == p)\n            ).all()\n        )\n    return row"), Reached;
+    /// The same with a plain call. Main: NotReached.
+    python_condition_of_a_plain_call, "m.py",
+        py_back("row = 0\n    if ok:\n        row = wrap(\n            T.id == p\n        )\n    return row"), Reached;
     /// Main: NotReached.
     go_query_and_scan, "m.go", go("func get(p T) {\n\tdb.QueryRow(p).Scan(&x) // @K\n}"), Reached;
     /// Main: NotReached.
