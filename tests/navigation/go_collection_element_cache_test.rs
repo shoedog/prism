@@ -268,3 +268,34 @@ fn a_review_of_a_file_without_an_import_answers_like_a_full_load() {
         }
     }
 }
+
+/// A file of the package that the review did not load could declare more methods of `T`, so the
+/// element's target stays possible, also where the file declares nothing.
+#[test]
+fn known_limit_a_review_of_a_part_of_the_package_leaves_the_element_possible() {
+    let source = "package p\ntype M interface {\n\tRun(string)\n}\ntype T struct{}\nfunc (T) Run(v string) {}\n\
+                  func f(ms []M) { ms[0].Run(\"f\") }\nfunc g(m M) { m.Run(\"g\") }\n";
+    let repo = tempfile::tempdir().unwrap();
+    let files = BTreeMap::from([
+        ("go.mod", "module example\n\ngo 1.22\n".to_string()),
+        ("use.go", source.to_string()),
+        ("doc.go", "package p\n".to_string()),
+    ]);
+    write(repo.path(), &files);
+    for (reviewed, grade) in [
+        (&["use.go"][..], "nameonly"),
+        (&["use.go", "doc.go"], "exact"),
+    ] {
+        let changed = reviewed.iter().map(|file| {
+            serde_json::json!({"file_path": file, "modify_type": "Modified", "diff_lines": [1]})
+        });
+        let diff = serde_json::json!({ "files": changed.collect::<Vec<_>>() }).to_string();
+        let mut options = ReviewOptions::new(repo.path());
+        options.no_cache = true;
+        let inputs = load_review_inputs(&options, &diff).unwrap();
+        let built = build_context(&inputs, &options).unwrap();
+        let calls = element_calls(&built.ctx.cpg.call_graph);
+        assert_eq!(calls[&7].1, [format!("use.go:6 {grade}")], "element");
+        assert_eq!(calls[&8].1, ["use.go:6 exact"], "plain variable");
+    }
+}

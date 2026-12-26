@@ -202,6 +202,17 @@ fn control_directories_named_like_go_files_hide_nothing() {
     assert_eq!(review(temp.path()), EXACT);
 }
 
+/// Reading a named pipe would wait for ever. It counts as a file that cannot be read.
+#[test]
+#[cfg(unix)]
+fn a_named_pipe_does_not_stop_a_review() {
+    let temp = repo(&[]);
+    let pipe = temp.path().join("lib/pipe.go");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    assert_eq!(review(temp.path()), NAMEONLY);
+}
+
 #[test]
 fn a_module_below_build_with_the_import_path_makes_it_nameonly() {
     let temp = repo(&[("build/fork/go.mod", "module example.test/other\n")]);

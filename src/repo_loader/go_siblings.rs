@@ -236,6 +236,10 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
 
 fn read_text(path: &Path) -> Result<String, SkipReason> {
     let meta = std::fs::metadata(path).map_err(|_| SkipReason::Unreadable)?;
+    // Opening a named pipe would wait for a writer.
+    if !meta.is_file() {
+        return Err(SkipReason::Unreadable);
+    }
     if meta.len() > MAX_FILE_BYTES {
         return Err(SkipReason::TooLarge { bytes: meta.len() });
     }
