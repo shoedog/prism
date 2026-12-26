@@ -1785,7 +1785,8 @@ impl CodePropertyGraph {
         let Some(caller_parsed) = files.get(&caller_id.file) else {
             return output;
         };
-        let mut param_cache: BTreeMap<FunctionId, callee_params::FactCell> = BTreeMap::new();
+        let mut param_cache: BTreeMap<(FunctionId, Option<usize>), callee_params::FactCell> =
+            BTreeMap::new();
         let trace_bare = bare_param_admission::trace_enabled();
         let trace_builtin = builtin_callbacks::diagnostic::enabled();
         let jsx = jsx_props::Collector::new(cg, caller_parsed, graph, var_index, exact_var_index);
@@ -1843,9 +1844,12 @@ impl CodePropertyGraph {
                     Some(p) => p,
                     None => continue,
                 };
-                let cell = param_cache.entry(callee_id.clone()).or_insert_with(|| {
-                    shared_params.get(callee_id, callee_parsed, var_index, graph)
-                });
+                let receiver = cg.call_graph().python_class_method_offset(site, callee_id);
+                let cell = param_cache
+                    .entry((callee_id.clone(), receiver))
+                    .or_insert_with(|| {
+                        shared_params.get(callee_id, callee_parsed, var_index, graph, receiver)
+                    });
                 let param_nodes = callee_params::admit_anonymous_slots(
                     callee_id,
                     resolved.kind,

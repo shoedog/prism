@@ -96,6 +96,15 @@ pub(in crate::cpg) fn formal_matches(
     {
         return false;
     }
+    formal_slot_matches(parsed, owner, slot, receiver)
+}
+
+pub(in crate::cpg) fn formal_slot_matches(
+    parsed: &ParsedFile,
+    owner: tree_sitter::Node<'_>,
+    slot: usize,
+    receiver: &VarLocation,
+) -> bool {
     receiver.path.fields.is_empty()
         && parsed
             .function_parameter_slot_occurrences(&owner)

@@ -81,7 +81,7 @@ pub(super) fn collect(
             let Some(target_file) = files.get(&target.file) else {
                 continue;
             };
-            let facts = parameters.get(target, target_file, lookup, graph);
+            let facts = parameters.get(target, target_file, lookup, graph, None);
             let formals = admit_anonymous_slots(
                 target,
                 resolved.kind,

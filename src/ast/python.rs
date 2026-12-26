@@ -7,4 +7,5 @@ pub(crate) mod hidden_readers;
 mod imports;
 pub(crate) mod read_roles;
 pub(crate) mod scopes;
+pub(crate) mod strings;
 pub(in crate::ast) mod wrapped_value;

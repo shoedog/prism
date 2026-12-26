@@ -42,3 +42,6 @@ mod local_names_tests;
 #[cfg(test)]
 #[path = "python/constructor_tests.rs"]
 mod constructor_tests;
+
+#[cfg(test)]
+mod class_method_tests;
