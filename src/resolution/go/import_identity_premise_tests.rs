@@ -290,6 +290,51 @@ fn a_go_mod_without_a_module_line_that_another_names_is_a_loss_for_the_repositor
     }
 }
 
+/// Known limit of the Go contract: Exact does not depend on `replace` lines or the workspace.
+/// Go builds these calls against `fork`, `real` or `link`; an empty `go.mod` elsewhere (last
+/// column) neither causes nor hides that.
+#[test]
+fn limit_an_import_that_go_routes_elsewhere_is_exact_with_and_without_an_empty_go_mod() {
+    let root = |line: &str| format!("{MODULE}\nrequire example.test/lib v0.0.0\n{line}\n");
+    for (go_mod, dir, module, work) in [
+        ("replace example.test/lib => ./fork", "fork", "fork", ""),
+        ("replace example.test/lib => ./link", "real", "fork", ""),
+        ("", "testdata/real", "lib", "use .\nuse ./testdata/real\n"),
+    ] {
+        for empty in [false, true] {
+            let mut files = vec![
+                ("go.mod".to_string(), root(go_mod)),
+                ("orig/go.mod".into(), "module example.test/lib\n".into()),
+                ("orig/f.go".into(), LIB.into()),
+                (
+                    format!("{dir}/go.mod"),
+                    format!("module example.test/{module}\n"),
+                ),
+                (format!("{dir}/f.go"), LIB.into()),
+                ("app/app.go".into(), app("q \"example.test/lib\"", "q.F")),
+            ];
+            if !work.is_empty() {
+                files.push(("go.work".into(), format!("go 1.22\n\n{work}")));
+            }
+            if empty {
+                files.push(("nested/go.mod".into(), String::new()));
+            }
+            let files: Vec<_> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+            let temp = repo(&files);
+            #[cfg(unix)]
+            if go_mod.ends_with("link") {
+                std::os::unix::fs::symlink("real", temp.path().join("link")).unwrap();
+            }
+            let class = class_of(&load_graph(temp.path()), "app/app.go", "q.F");
+            assert_eq!(
+                class.outcome,
+                GoImportOutcome::Exact,
+                "{go_mod} {work} {empty}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_nested_go_mod_whose_module_path_is_not_read_covers_the_other_modules_too() {
     for go_mod in ["module\n", "module a\nmodule b\n", "module \"\n"] {

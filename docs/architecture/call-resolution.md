@@ -718,7 +718,8 @@ siblings were read, below); `module_path_unread` (every `go.mod` prism saw outsi
 gives its module path; a symlinked, unreadable or non-UTF-8 one, or one with no or two `module` lines, is a
 loss for the whole repository, but for a readable one without the word `module` below a module with a path, whose
 directory no word of another `go.mod` or `go.work` may name: it only takes its directory out of that module, as
-hugo's empty one does); `path_not_one_to_one` (no path needed a lossy normalisation, such as a
+hugo's empty one does. Names are compared as written, not through symlinks or letter case; a package that Go takes from
+a `replace`, a workspace or `vendor` instead is Exact with or without such a file, see the Go contract above); `path_not_one_to_one` (no path needed a lossy normalisation, such as a
 literal backslash); `import_path_not_plain` (every import path the site may bind, its alias spec's or every
 default spec's of its file, was read and is plain: each segment without a leading `.` or `_`, not `testdata`
 or `vendor`, and made only of ASCII letters, digits and `-._~+`); `inventory_incomplete` (no unread input may
