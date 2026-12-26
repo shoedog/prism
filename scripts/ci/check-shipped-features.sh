@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The tested build must be the shipped one. `prism-boundary` turns on two `serde_json` features that
+# change how numbers are written, and Cargo joins features over all selected packages.
+# usage: check-shipped-features.sh [CARGO SELECTION...]   (default: every shipped selection)
+set -euo pipefail
+
+check() {
+  local tree
+  tree="$(cargo tree --locked -e features "$@" -i serde_json)"
+  case "$tree" in
+    *arbitrary_precision* | *raw_value*)
+      echo "::error::cargo selection '$*' turns on a serde_json feature that does not ship"
+      return 1
+      ;;
+  esac
+  echo "ok: cargo selection '$*'"
+}
+
+if [ "$#" -gt 0 ]; then
+  check "$@"
+else
+  check
+  check -p prism-mcp
+  check --workspace --exclude prism-boundary
+fi
