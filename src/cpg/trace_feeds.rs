@@ -111,7 +111,7 @@ impl AddedReach {
 
     /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop
     /// into a place and the place before it; `kept` holds the places of this record kept so far.
-    fn keep<P: Copy + Ord>(
+    pub(super) fn keep<P: Copy + Ord>(
         &mut self,
         reached: (NodeIndex, NodeIndex),
         last: P,

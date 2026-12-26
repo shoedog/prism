@@ -186,6 +186,8 @@ mod trace_frames_cov_tests;
 #[cfg(test)]
 mod trace_frames_fallback_tests;
 #[cfg(test)]
+mod trace_frames_multi_tests;
+#[cfg(test)]
 mod trace_frames_o1_tests;
 #[cfg(test)]
 mod trace_frames_rows_tests;

@@ -158,8 +158,6 @@ fn fold5_singleton_bounds() {
         }
     });
     let known = [
-        ("entered_call", 28, "src", 32, "unentered-call"),
-        ("entered_call", 28, "src", 33, "unentered-call"),
         ("concrete_ascend", 12, "src", 23, "unentered-call"),
         ("concrete_ascend", 12, "src", 24, "unentered-call"),
     ];
