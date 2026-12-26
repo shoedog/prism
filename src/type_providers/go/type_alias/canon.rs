@@ -411,7 +411,7 @@ fn named_descendant<'a>(node: &tree_sitter::Node<'a>, kind: &str) -> Option<tree
     None
 }
 
-pub(super) fn predeclared(name: &str) -> Option<&str> {
+pub(crate) fn predeclared(name: &str) -> Option<&str> {
     match name {
         "byte" => Some("uint8"),
         "rune" => Some("int32"),

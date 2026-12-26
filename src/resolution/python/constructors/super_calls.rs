@@ -277,16 +277,17 @@ pub(super) fn index<'a>(
                     let mut dependencies = BTreeSet::new();
                     let mut target = None;
                     if name != "__class__" && at_module_level(anchor.class) {
+                        let subclasses =
+                            subclasses.get_or_insert_with(|| Subclasses::new(universe));
                         let found = found(
                             universe,
+                            subclasses,
                             path,
                             anchor.class,
                             name,
                             changes,
                             &mut dependencies,
                         );
-                        let subclasses =
-                            subclasses.get_or_insert_with(|| Subclasses::new(universe));
                         let way = match &found {
                             Some(found) => found.way.clone(),
                             None => vec![(path, anchor.class.start_byte())],

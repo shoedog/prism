@@ -1,5 +1,6 @@
 //! Go satisfier memo scoped to a borrowed call graph.
 use super::asserted_operand::{OperandMethodCache, OperandMethods};
+use super::interface_methods::same_package;
 use crate::resolution::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -15,6 +16,22 @@ mod supply;
 #[cfg(test)]
 mod tests;
 
+/// A method of an interface: its signature, and the interface that declares it, whose package
+/// is part of an unexported name and is where the names of the signature are read.
+pub(super) struct GoRequirement {
+    signature: String,
+    owner: GoOwnerIdentity,
+}
+
+type Requirements = BTreeMap<String, GoRequirement>;
+
+/// Whether an unexported method of `required` is of another package than the type `owner`.
+fn unexported_of_another_package(required: &Requirements, owner: &GoOwnerIdentity) -> bool {
+    required.iter().any(|(name, method)| {
+        !name.starts_with(char::is_uppercase) && !same_package(&method.owner, owner)
+    })
+}
+
 // None means one of the visible declarations introduced a nonliteral length
 // through an alias, so its signature cannot establish promoted supply.
 type PromotedRequirementFiles<'a> = BTreeMap<&'a str, Option<BTreeSet<&'a str>>>;
@@ -26,7 +43,7 @@ impl CallGraph {
         caller_file: &str,
         include_promoted: bool,
     ) -> (
-        go::owner_partition::GoPartitionSelection<BTreeMap<String, String>>,
+        go::owner_partition::GoPartitionSelection<Requirements>,
         PromotedRequirementFiles<'a>,
     ) {
         let mut files = PromotedRequirementFiles::new();
@@ -48,7 +65,59 @@ impl CallGraph {
                 }
             },
         );
-        (selection, files)
+        // Only an interface that this reading gives up is read by identity, so no other one
+        // can change.
+        if selection.evidence.uncertain {
+            if let Some(read) = self.go_embedding_requirements(owner, caller_file, include_promoted)
+            {
+                return read;
+            }
+        }
+        let own = |(name, signature)| {
+            let owner = owner.clone();
+            (name, GoRequirement { signature, owner })
+        };
+        let value = selection
+            .value
+            .map(|methods| methods.into_iter().map(own).collect());
+        let evidence = selection.evidence;
+        (
+            go::owner_partition::GoPartitionSelection { value, evidence },
+            files,
+        )
+    }
+
+    /// The requirements of an interface with an embed of another package.
+    fn go_embedding_requirements<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        caller_file: &str,
+        include_promoted: bool,
+    ) -> Option<(
+        go::owner_partition::GoPartitionSelection<Requirements>,
+        PromotedRequirementFiles<'a>,
+    )> {
+        let mut evidence = go::owner_partition::GoPartitionEvidence::default();
+        let methods = self.go_interface_methods(owner, caller_file, &mut evidence)?;
+        evidence.recovered |= evidence.filtered_declarations > 0;
+        let mut files = PromotedRequirementFiles::new();
+        let mut requirements = Requirements::new();
+        for (name, method) in methods {
+            if include_promoted {
+                let defining = (!method.alias_array_length).then_some(method.files);
+                files.insert(name, defining);
+            }
+            let requirement = GoRequirement {
+                signature: method.signature.to_string(),
+                owner: method.owner,
+            };
+            requirements.insert(name.to_string(), requirement);
+        }
+        let value = Some(requirements);
+        Some((
+            go::owner_partition::GoPartitionSelection { value, evidence },
+            files,
+        ))
     }
 }
 

@@ -343,6 +343,30 @@ parameters, collections of collections, collections from a call or an initialize
 variables, named results, promoted fields, fields of generic types, and concrete, pointer or
 anonymous elements.
 
+A call on a receiver of an interface type that embeds an interface of another package of the
+repository has targets, for a field and an asserted value too
+(`src/resolution/go/interface_methods.rs`, #1180). The reading by the package of the interface comes
+first, and only where it gives the interface up (uncertain) is every embed looked up by identity: a
+qualified name through the imports of the declaring file, a plain one in the package of the interface
+that embeds it. Each method keeps its declaring package, which is part of an unexported name and is
+where the names of its signature are read. For the outer interface and each embedded one, the
+declarations that the caller sees are exact and dispatchable, ask the same and cover the caller's
+builds; the package is read whole (a syntax error is allowed); and no file of its directory, of any
+build or test, declares a type with the name of a built-in one. A method reached twice is one
+requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
+of a name, and a type of the standard library or a third party are refused, and then the whole
+interface stays unread. An alias of an interface literal is read like a declaration. Not covered: a
+receiver that is the result of a method (`h := s.Open(); h.Name()`, where `Open` returns such an
+interface or belongs to one; the result of a plain function is covered), a struct that embeds the
+interface, and `error` as an embed. Known limits:
+with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
+copy that differs can make the wrong implementer certain. Declarations that give the same methods only
+where builds pair up across two names are refused. An external test of its own package that embeds an
+interface of its `export_test.go` is refused. What the matching of plain interfaces does not check
+holds here too: which version of a module Go selects when a copy lies in the repository, the value of
+a named array length, a package clause that differs from its directory in a signature, a built-in name
+that the supplier's own package declares, and a supplier in a file that Go ignores.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing
@@ -891,22 +915,72 @@ resolution outcome. A proved class method reserves the first formal for the clas
 static method binds from formal zero regardless of its name.
 
 In a method of a class at module level, `super().m(..)` without arguments never targets that method
-or another method of the same class node (file and byte span). The method of the base is the only
-target, Exact with kind `python_super_call`, when the classes from the caller's class up to it are
-at module level and each has one base, no class keyword, no type parameters and no decorator, the
-first class body that binds `m` does so by one unconditional plain, `@classmethod` or
-`@staticmethod` `def`, no visible write replaces the name or a class on the way or assigns its
-`__bases__`, and no loaded subclass with assigned `__bases__` or with several bases can put another
-class in between. That last check needs no method order: it withholds the target if a class above
-such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
-found method; an unread repository base withholds as well, a base from outside the repository does
-not. For `__new__`, the holder and its ancestors must also have plain headers and at most one base
-each, ending at a class with no explicit base or an unshadowed builtin base with metaclass `type`.
+or another method of the same class node (file and byte span). The method of one class above, the
+*holder*, is the only target, Exact with kind `python_super_call`, when the way from the caller's
+class `K` to the holder is proved (`constructors/super_targets.rs`):
+
+- **The way.** From `K` it goes up one base at a time while a class has one base. From the first
+  class with several bases (`K` included) it is that class's method order (C3,
+  `constructors/class_order.rs`). Building the order reads classes past the holder. No order is
+  built when a base has several possible classes or an unread origin, a class is rebound by a
+  visible write, or C3 cannot keep all bases. `object` written last is left out. Before another
+  base it prevents an order. `typing.Generic[..]` is left out when a later subscripted
+  repository base brings a known `Generic` or `Protocol` along.
+- **Every class on the way** is at module level, has no type parameters and no class keyword but
+  `metaclass=abc.ABCMeta`, and no visible write replaces the name or the class or assigns its
+  `__bases__`. A subscription, including one read through an alias, needs a known origin.
+  The hook check looks for `__class_getitem__` on loaded ancestors and treats computed bases or
+  aliases of unread expressions as doubtful. Unloaded named classes and visible replacements of
+  named classes are exempt from this hook check.
+- **Every class before the holder** does not bind `m`, and each of its repository bases is the one
+  that the route of a single base proves. A body that binds `__eq__` with no explicit `__hash__`
+  masks inherited hashing. The holder has one unconditional plain, `@classmethod` or
+  `@staticmethod` `def`.
+- **A class from outside the repository before the holder** may have the method. When all outside
+  entries have known effects, the lookup can pass `Generic`, `ABC` or `Protocol` for names they
+  leave alone. The name lists include `Generic`'s subscription hook and `Protocol`'s initializer,
+  subclass hook and type metadata. A direct protocol base can also populate slots at class creation.
+- **Class decorators** are identified through their import. `final`, `unique`, `trait` and
+  `mypyc_attr` count for no name. `total_ordering` may add the four order methods and `dataclass`
+  the `__x__` names but `__post_init__`: a class before the holder must not get `m` that way, and the
+  holder keeps what its body defines. `dataclass` options must be supported boolean keywords.
+  `slots=True` and `weakref_slot=True` refuse the class, and inherited constructor links through
+  `dataclass` require `init=False`. `django.utils.deconstruct.deconstructible` (from outside, or
+  from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
+  refuses the class. Constructor links keep their own, shorter list.
+
+**Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
+its base. With its method order read, lookup continues after `K` and the first class that may
+bind `m` must be the holder. The reader checks package attributes before submodules and tracks
+wildcard imports that can shadow earlier bindings or provide names through module `__getattr__`.
+Class-body lookup uses value-producing bindings before the header. A nested class name with
+another binding is unread.
+
+Unread bases matter only for subclasses the reader reaches using known base links or names in
+unread expressions. Without a complete order, only proved base links place classes surely above
+the holder. A class that may bind `m` withholds the target when it may intervene, and a descendant
+is exempt only through a chain of proved direct bases to `K`. With two paths to the holder, the
+check applies the same name-specific effects to outside classes. A listed decorator counts for
+the names it can set, and an unknown one for every `__x__` name. Base, order and cached method
+checks retain the files they read for scoped builds.
+
+`__new__` keeps the narrower rule: the holder and every class above it have a plain header (no
+decorator, class keyword or type parameter) and at most one base each, ending at a class with no
+explicit base or an unshadowed builtin base with metaclass `type`.
+
 Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
 underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
-`super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
-seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not
-seen either (`src/resolution/python/super_call_cases.json`).
+`super()` of `A` from another class; a disagreeing subclass in a file that is not loaded is not
+seen; nor are a write under a computed name (`setattr(Base, name, f)`), a class built at run time,
+or `__bases__` assigned on a class that only then comes below `K`. An unknown decorator on a sibling
+may set an ordinary name; a metaclass may have its own `mro()` or `__getitem__`; a class from
+outside may itself inherit the holder; an `__init_subclass__` may assign the method.
+Remaining limits cover parameter-driven bases, reserved decorator slots such as `__final__`,
+`__dataclass_fields__` and `__dataclass_params__`, forks at the accepted Django path, writes such as
+`abc.ABC = Shim`, package attributes installed by imports and copied by a star import, class-body
+`nonlocal`, indirectly inherited protocol hooks, `__mro_entries__`, and calls that return a base
+without naming it. The reader can withhold for two harmless conditional arms or an outside class
+written before the caller (`src/resolution/python/super_call_cases.json`).
 
 ## JavaScript and TypeScript `new C()` links (#892)
 

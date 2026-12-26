@@ -9,6 +9,7 @@ pub(crate) mod concrete_receiver;
 pub(crate) mod func_type;
 pub(crate) mod import_identity;
 pub(crate) mod import_identity_trace;
+mod interface_methods;
 mod local_name;
 mod own_receiver;
 pub mod owner_partition;
