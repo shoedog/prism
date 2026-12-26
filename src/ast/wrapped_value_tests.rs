@@ -71,10 +71,6 @@ fn python_certified_shapes_and_roles() {
         ("t = f(\na.x == b)", "t@2 <- a.x@3:argument, b@3:argument"),
         ("t = f(\na.x == 1)", "t@2 <- a.x@3:argument"),
         (
-            "t = f(\n1 < a.x <= b)",
-            "t@2 <- a.x@3:argument, b@3:argument",
-        ),
-        (
             "t = q.f(\n(a.x == b) & ~(a.y != c) | d\n).g()",
             "t@2 <- a.x@3:argument, a.y@3:argument, b@3:argument, c@3:argument, d@3:argument",
         ),
@@ -93,6 +89,8 @@ fn python_refused_shapes() {
     let rows = [
         // targets
         "t = u = f(\na)",
+        // the last side of two comparisons in one may never be looked at
+        "t = f(\n1 < a.x <= b)",
         "t, u = f(\na)",
         "(t) = f(\na)",
         "t[0] = f(\na)",

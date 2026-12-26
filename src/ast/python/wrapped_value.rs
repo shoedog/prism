@@ -118,7 +118,7 @@ fn condition_operands(argument: Node<'_>) -> Vec<Node<'_>> {
     match argument.kind() {
         "comparison_operator" if operator(&["==", "!=", "<", "<=", ">", ">="]) => {
             let compared = operands(argument);
-            // In `a <= x.b <= c` the last side may never be looked at, and the result is a bool.
+            // In `a <= x.b <= c` the last side may never be looked at.
             if compared.len() != 2 || !compared.iter().any(|side| side.kind() == "attribute") {
                 return Vec::new();
             }
