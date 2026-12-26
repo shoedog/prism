@@ -254,8 +254,8 @@ impl<'a> ParamCache<'a> {
             param_def_nodes(parsed, callee, index, graph, receiver).map(|nodes| {
                 nodes
                     .into_iter()
-                    .map(|node| {
-                        node.map(|def| {
+                    .map(|slot| {
+                        slot.map(|def| {
                             ParamTarget::from_node(&graph[def.node], def.bare, def.field_only)
                         })
                     })
