@@ -1,4 +1,4 @@
-//! S7: an execution link for a bare, module-bound Python class call.
+//! S7: an execution link for a module-bound Python class call.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId, ScopeGraphBuildInputs};
@@ -24,9 +24,16 @@ type Position = (usize, usize);
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ConstructorCalls {
-    // A present site with no target still rules out the ordinary callable ladder.
-    sites: BTreeMap<String, BTreeMap<Position, (String, Option<ExecutionLink>)>>,
+    sites: BTreeMap<String, BTreeMap<Position, ConstructorSite>>,
     incoming: BTreeMap<FunctionId, Vec<CallSite>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ConstructorSite {
+    spelling: String,
+    qualified: bool,
+    blocks_fallback: bool,
+    link: Option<ExecutionLink>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -36,26 +43,24 @@ struct ExecutionLink {
 }
 
 impl ConstructorCalls {
-    fn site(&self, site: &CallSite) -> Option<&Option<ExecutionLink>> {
-        if site.origin != CallSiteOrigin::Source
-            || site.qualifier.is_some()
-            || site.source_callee_name.is_some()
-        {
+    fn site(&self, site: &CallSite) -> Option<&ConstructorSite> {
+        if site.origin != CallSiteOrigin::Source || site.source_callee_name.is_some() {
             return None;
         }
         self.sites
             .get(&site.caller.file)?
             .get(&(site.start_byte, site.end_byte))
-            .filter(|(spelling, _)| spelling == &site.callee_name)
-            .map(|(_, target)| target)
+            .filter(|entry| {
+                entry.spelling == site.callee_name && entry.qualified == site.qualifier.is_some()
+            })
     }
 
     pub(crate) fn class_binding(&self, site: &CallSite) -> bool {
-        self.site(site).is_some()
+        site.qualifier.is_none() && self.site(site).is_some_and(|entry| entry.blocks_fallback)
     }
 
     pub(crate) fn target(&self, site: &CallSite) -> Option<&FunctionId> {
-        let link = self.site(site)?.as_ref()?;
+        let link = self.site(site)?.link.as_ref()?;
         (link.caller == site.caller).then_some(&link.target)
     }
 
@@ -157,6 +162,7 @@ struct Universe<'a> {
     paths: &'a BTreeSet<String>,
     writes: mutations::Writes,
     alternate_modules: BTreeSet<String>,
+    alternate_package_names: BTreeSet<&'a str>,
     methods: BTreeSet<&'a str>,
     listing_failed: bool,
 }
@@ -193,32 +199,7 @@ impl Universe<'_> {
             if hops.peek().is_none() {
                 break;
             }
-            let init = format!("{}/__init__.py", package.replace('.', "/"));
-            let child = format!("{package}.{submodule}");
-            if self.paths.contains(&init) {
-                let facts = self.modules.get(init.as_str())?;
-                if facts.suite.damaged(submodule)
-                    || facts.globals.contains(submodule)
-                    || self.writes.rebound(&init, submodule)
-                    || facts.suite.names.contains_key("__getattr__")
-                {
-                    return None;
-                }
-                if facts.suite.names.contains_key(submodule) {
-                    let Value::Import { module, member } = facts.unique(submodule)?.value else {
-                        return None;
-                    };
-                    let resolved = import_path(&init, module)?;
-                    if (resolved.as_str(), member) != (package.as_str(), Some(submodule))
-                        && (resolved.as_str(), member) != (child.as_str(), None)
-                    {
-                        return None;
-                    }
-                } else if !facts.suite.stars.is_empty() {
-                    return None;
-                }
-            }
-            package = child;
+            package = self.package_hop(&package, submodule)?.0;
         }
         module.imported_member(expr, at)
     }
@@ -283,8 +264,7 @@ impl Universe<'_> {
     }
 }
 
-fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a>, usize, usize)> {
-    let file = module.file;
+fn source_call<'a>(site: &CallSite, file: &'a ParsedFile) -> Option<(Node<'a>, &'a str)> {
     let call = file
         .tree
         .root_node()
@@ -293,15 +273,26 @@ fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a
         return None;
     }
     let op = call.child_by_field_name("function")?;
-    if op.kind() != "identifier" || file.node_text(&op) != site.callee_name {
-        return None;
-    }
+    let name = match op.kind() {
+        "identifier" => op,
+        "attribute" => op.child_by_field_name("attribute")?,
+        _ => return None,
+    };
+    (file.node_text(&name) == site.callee_name).then(|| (call, file.node_text(&op)))
+}
+
+fn function_at_call<'a>(
+    call: Node<'a>,
+    file: &'a ParsedFile,
+    head: &str,
+    expression: &str,
+) -> Option<(Node<'a>, usize, usize)> {
     let mut child = call;
     let mut function = None;
     let mut outer_start = 0;
     let mut class_body = None;
     let mut deferred_scope = false;
-    let mut lookup = site.start_byte;
+    let mut lookup = call.start_byte();
     for parent in ancestors(call) {
         match parent.kind() {
             "class_definition" | "function_definition" => {
@@ -316,9 +307,9 @@ fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a
                     function.get_or_insert(parent);
                     outer_start = parent.start_byte();
                 } else {
-                    if site.callee_name == "__class__"
-                        || site.callee_name.starts_with("__") && !site.callee_name.ends_with("__")
-                    {
+                    if expression.split('.').any(|name| {
+                        name == "__class__" || name.starts_with("__") && !name.ends_with("__")
+                    }) {
                         return None;
                     }
                     if function.is_none() {
@@ -361,11 +352,35 @@ fn function_at_call<'a>(site: &CallSite, module: &Module<'a>) -> Option<(Node<'a
     }
     if class_body.is_some_and(|body| {
         let suite = Suite::read(body, file);
-        !suite.stars.is_empty() || suite.names.contains_key(site.callee_name.as_str())
+        !suite.stars.is_empty() || suite.names.contains_key(head)
     }) {
         return None;
     }
     Some((function?, outer_start, lookup))
+}
+
+impl<'a> Universe<'a> {
+    fn imported_class(
+        &'a self,
+        file: &str,
+        expression: &str,
+        at: usize,
+        exports: &mut reexports::Exports<'a>,
+    ) -> Option<(&'a str, &'a str)> {
+        let origin = self.modules.get(file)?;
+        if !origin.suite.stars.is_empty() {
+            return None;
+        }
+        if expression.contains('.') {
+            let (module, member) = self.constructor_member(file, expression, at)?;
+            return exports.class(self, file, &module, &member);
+        }
+        if self.writes.import_rebound(file, expression) {
+            return None;
+        }
+        let (module, member, _) = origin.import_binding(expression, at)?;
+        exports.class(self, file, module, member?)
+    }
 }
 
 impl CallGraph {
@@ -376,7 +391,7 @@ impl CallGraph {
     ) {
         crate::build_pool::install(|| {
             self.python_local_names = super::local_names::extract(files.iter());
-            self.apply_python_constructor_calls(files, inputs);
+            self.index_python_constructor_calls(files, inputs, true);
         });
     }
 
@@ -384,6 +399,15 @@ impl CallGraph {
         &mut self,
         files: &BTreeMap<String, ParsedFile>,
         inputs: Option<&ScopeGraphBuildInputs>,
+    ) {
+        self.index_python_constructor_calls(files, inputs, false);
+    }
+
+    fn index_python_constructor_calls(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        inputs: Option<&ScopeGraphBuildInputs>,
+        for_scope: bool,
     ) {
         self.python_constructors = ConstructorCalls::default();
         if !files.values().any(|file| file.language == Language::Python) {
@@ -453,6 +477,14 @@ impl CallGraph {
             })
             .flatten()
             .collect();
+        let alternate_package_names = paths
+            .iter()
+            .filter_map(|path| {
+                path.strip_suffix("/__init__.py")?
+                    .rsplit_once('/')
+                    .map(|(_, name)| name)
+            })
+            .collect();
         mutations::follow_slot_aliases(&mut writes, &modules, paths);
         let methods = self
             .method_owners
@@ -470,12 +502,14 @@ impl CallGraph {
             paths,
             writes,
             alternate_modules,
+            alternate_package_names,
             listing_failed: inputs.is_some_and(|inputs| {
                 !inputs.repo_root.as_os_str().is_empty() && inputs.python_source_paths.is_none()
             }),
         };
         let mut memo = BTreeMap::new();
         let mut bindings = BTreeMap::new();
+        let mut exports = BTreeMap::new();
         let mut index = ConstructorCalls::default();
         for (caller, sites) in &self.calls {
             let Some(module) = universe.modules.get(caller.file.as_str()) else {
@@ -484,67 +518,121 @@ impl CallGraph {
             let scope = self.python_local_names.get(&caller.file);
             let test_changes = universe.writes.tests.get(&caller.file);
             for site in sites {
-                if site.origin != CallSiteOrigin::Source
-                    || site.qualifier.is_some()
-                    || site.source_callee_name.is_some()
-                {
+                if site.origin != CallSiteOrigin::Source || site.source_callee_name.is_some() {
                     continue;
                 }
                 let name = site.callee_name.as_str();
-                if !module.suite.names.contains_key(name) {
+                // The diff-scope skeleton retains source spans but omits most
+                // qualifiers. Read them only for this constructor index.
+                let source = for_scope.then(|| source_call(site, module.file)).flatten();
+                let qualifier = source
+                    .and_then(|(_, expr)| expr.rsplit_once('.').map(|(receiver, _)| receiver))
+                    .or(site.qualifier.as_deref());
+                let head = qualifier.map_or(name, |text| text.split('.').next().unwrap_or(text));
+                let Some(head_bindings) = module.suite.names.get(head) else {
+                    continue;
+                };
+                let legacy = if qualifier.is_none() {
+                    *bindings
+                        .entry((caller.file.as_str(), name))
+                        .or_insert_with(|| universe.class_binding(&caller.file, name))
+                } else {
+                    None
+                };
+                if legacy.is_none()
+                    && !head_bindings
+                        .iter()
+                        .any(|binding| matches!(binding.value, Value::Import { .. }))
+                {
                     continue;
                 }
-                let Some(&(file, class, absolute)) = bindings
-                    .entry((caller.file.as_str(), name))
-                    .or_insert_with(|| universe.class_binding(&caller.file, name))
-                    .as_ref()
+                let Some((call, expression)) = source.or_else(|| source_call(site, module.file))
                 else {
                     continue;
                 };
-                let Some((function, outer, lookup)) = function_at_call(site, module) else {
+                let (source_head, tail) = expression.split_once('.').unwrap_or((expression, ""));
+                if source_head != head || qualifier.is_some() == tail.is_empty() {
+                    continue;
+                }
+                let Some((function, outer, lookup)) =
+                    function_at_call(call, module.file, head, expression)
+                else {
                     continue;
                 };
                 let owner = function
                     .parent()
                     .filter(|p| p.kind() == "decorated_definition")
                     .unwrap_or(function);
-                if !scope.is_some_and(|s| s.looks_up_module(lookup, name)) {
+                if !scope.is_some_and(|s| s.looks_up_module(lookup, head)) {
                     continue;
                 }
                 // A later builtin shadow may still resolve to the builtin during module load.
-                if stdlib::builtin(name)
+                if stdlib::builtin(head)
                     && module
-                        .unique(name)
+                        .unique(head)
                         .is_some_and(|binding| binding.statement.end_byte() > outer)
                 {
                     continue;
                 }
-                if test_changes.is_some_and(|changes| changes.rebound(&caller.file, name)) {
+                if test_changes.is_some_and(|changes| changes.rebound(&caller.file, head)) {
                     continue;
                 }
-                let target = if absolute
-                    && crate::anon_owner::emitted_identity(module.file, &owner, &caller.file)
-                        .as_ref()
-                        == Some(caller)
-                {
-                    memo.entry((file, class, test_changes.map(|_| caller.file.as_str())))
-                        .or_insert_with(|| {
-                            classes::initializer(&universe, file, class, test_changes).filter(
-                                |id| self.functions.get(INIT).is_some_and(|ids| ids.contains(id)),
-                            )
-                        })
-                        .clone()
-                } else {
+                let executes =
+                    crate::anon_owner::emitted_identity(module.file, &owner, &caller.file).as_ref()
+                        == Some(caller);
+                let class = if !executes {
                     None
+                } else if let Some((file, class, true)) = legacy {
+                    Some((file, class))
+                } else {
+                    universe.imported_class(
+                        &caller.file,
+                        expression,
+                        outer,
+                        exports
+                            .entry(caller.file.as_str())
+                            .or_insert_with(|| reexports::Exports::constructors(test_changes)),
+                    )
                 };
+                let require_proven_bases = !matches!(legacy, Some((_, _, true)));
+                let target = class.and_then(|(file, class)| {
+                    memo.entry((
+                        file,
+                        class,
+                        test_changes.map(|_| caller.file.as_str()),
+                        require_proven_bases,
+                    ))
+                    .or_insert_with(|| {
+                        classes::initializer(
+                            &universe,
+                            file,
+                            class,
+                            test_changes,
+                            require_proven_bases,
+                        )
+                        .filter(|id| self.functions.get(INIT).is_some_and(|ids| ids.contains(id)))
+                    })
+                    .clone()
+                });
+                if legacy.is_none()
+                    && (target.is_none()
+                        || !for_scope && !self.resolve_call_site_binding(site).resolved.is_empty())
+                {
+                    continue;
+                }
                 let entry = index
                     .sites
                     .entry(caller.file.clone())
                     .or_default()
                     .entry((site.start_byte, site.end_byte))
-                    .or_insert_with(|| (name.to_owned(), None));
+                    .or_insert_with(|| ConstructorSite {
+                        spelling: name.to_owned(),
+                        qualified: site.qualifier.is_some(),
+                        blocks_fallback: legacy.is_some(),
+                        link: None,
+                    });
                 if let Some(id) = target {
-                    entry.1 = Some(ExecutionLink {
+                    entry.link = Some(ExecutionLink {
                         caller: caller.clone(),
                         target: id.clone(),
                     });

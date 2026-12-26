@@ -423,7 +423,8 @@ mod stream;
 /// - v251: Single call results passed to fixed positional formals.
 /// - v252: Python and Go physical later-argument read bindings.
 /// - v253: Occurrence-scoped later-read inputs and Go entry and exit handling.
-const CACHE_VERSION: u32 = 253;
+/// - v254: Python constructor links and argument bindings through proved imports (#1087).
+const CACHE_VERSION: u32 = 254;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -973,7 +974,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 253);
+        assert_eq!(super::CACHE_VERSION, 254);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

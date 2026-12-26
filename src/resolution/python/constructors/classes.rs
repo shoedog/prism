@@ -20,6 +20,7 @@ struct Lineage<'a> {
     subscription: BTreeMap<(ClassKey<'a>, Context), Subscription>,
     called: ClassKey<'a>,
     test_changes: Option<&'a Changes>,
+    require_proven_bases: bool,
     abc_meta: bool,
     abstract_names: BTreeSet<&'a str>,
 }
@@ -44,6 +45,7 @@ pub(super) fn initializer(
     path: &str,
     name: &str,
     test_changes: Option<&Changes>,
+    require_proven_bases: bool,
 ) -> Option<FunctionId> {
     let module = universe.modules.get(path)?;
     let class = module.class(name)?;
@@ -72,6 +74,7 @@ pub(super) fn initializer(
     let mut lineage = Lineage {
         called: (path, class.start_byte()),
         test_changes,
+        require_proven_bases,
         ..Lineage::default()
     };
     if !safe_class(universe, path, class, Context::Instance, &mut lineage) {
@@ -382,6 +385,11 @@ fn safe_base<'a>(
                 .then_some(Parent::Class(key))
         }
         Base::Outside(module, member) => {
+            if lineage.require_proven_bases
+                && !proven_outside_base(&module, &member, context, subscript)
+            {
+                return None;
+            }
             if matches!(
                 (module.as_str(), member.as_str()),
                 ("abc", "ABC" | "ABCMeta")
@@ -401,6 +409,41 @@ fn safe_base<'a>(
             }
             Some(Parent::Outside(module, member))
         }
+    }
+}
+
+fn proven_outside_base(module: &str, member: &str, context: Context, subscript: bool) -> bool {
+    match (context, module, member) {
+        (Context::Metaclass, "builtins", "type") | (Context::Metaclass, "abc", "ABCMeta") => {
+            !subscript
+        }
+        (Context::Instance, "typing", "Generic") => subscript,
+        (
+            Context::Instance,
+            "builtins",
+            "object"
+            | "dict"
+            | "list"
+            | "str"
+            | "tuple"
+            | "set"
+            | "int"
+            | "float"
+            | "BaseException"
+            | "Exception"
+            | "ValueError"
+            | "TypeError"
+            | "LookupError"
+            | "KeyError"
+            | "RuntimeError"
+            | "AttributeError"
+            | "ImportError"
+            | "OSError"
+            | "AssertionError"
+            | "NotImplementedError",
+        )
+        | (Context::Instance, "abc", "ABC") => !subscript,
+        _ => false,
     }
 }
 

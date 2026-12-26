@@ -54,6 +54,16 @@ impl Writes {
         self.repository.rebound(file, name)
     }
 
+    // An import route may be traversed after a different file installs a
+    // replacement in the module namespace.
+    pub(in crate::resolution::python::constructors) fn import_rebound(
+        &self,
+        file: &str,
+        name: &str,
+    ) -> bool {
+        self.rebound(file, name) || self.tests.values().any(|writes| writes.rebound(file, name))
+    }
+
     pub(in crate::resolution::python::constructors) fn mutated(
         &self,
         file: &str,
