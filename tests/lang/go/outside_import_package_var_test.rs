@@ -4,7 +4,7 @@
 //! unknown package name cannot be what the receiver denotes. A test named `control_` answers the
 //! same before and after the slice; every other one needs it.
 
-use super::test_support::build_go;
+use super::test_support::{build_go, load_graph};
 use prism::api::{build_context, load_review_inputs, ReviewOptions};
 use prism::call_graph::CallGraph;
 use prism::resolution::ResolutionConfidence;
@@ -304,6 +304,83 @@ fn control_import_that_leads_into_the_repository_refuses() {
         files.extend_from_slice(manifests);
         assert_refused(&build_go(&files), place);
     }
+}
+
+/// A field chain reaches the package variable by another binding, and an alias of its name
+/// refuses there too.
+#[test]
+fn control_alias_of_the_name_refuses_a_field_chain() {
+    let box_ = "package main\n\ntype Box struct{ r R }\n\nvar box Box\n";
+    let use_ =
+        "package main\n\nimport box \"testing\"\n\nfunc f() {\n\tc := box.r.New()\n\tc.Run()\n}\n";
+    let cg = build_go(&[
+        ("types.go", TYPES),
+        ("other.go", OTHER),
+        ("api.go", API),
+        ("box.go", box_),
+        ("use.go", use_),
+    ]);
+    assert_eq!(answer(&cg, "f", "c.Run"), NOTHING);
+}
+
+/// An input that was not read behind an import path: it may be the package of that name.
+#[cfg(unix)]
+#[test]
+fn control_lost_file_of_an_imported_package_refuses() {
+    let root = tempfile::tempdir().unwrap();
+    let source = format!("package main\n\nimport \"example/dep\"\n\n{CALLS}");
+    let vars = format!("package main\n\n{VAR}");
+    std::fs::create_dir(root.path().join("dep")).unwrap();
+    write(
+        root.path(),
+        &[
+            ("go.mod", "module example\n\ngo 1.22\n"),
+            ("types.go", TYPES),
+            ("other.go", OTHER),
+            ("api.go", API),
+            ("vars.go", &vars),
+            ("use.go", &source),
+            ("dep/dep.go", "package dep\n"),
+        ],
+    );
+    std::os::unix::fs::symlink("dep.go", root.path().join("dep/lost.go")).unwrap();
+    assert_refused(&load_graph(root.path()), "lost file");
+}
+
+/// The variable's type is read whole in its own package; the caller's package is not.
+#[test]
+fn type_of_another_package_needs_the_callers_package_read_whole() {
+    let api = "package api\n\ntype M interface{ Run(); Mine() }\ntype R interface{ New() M }\n\ntype F struct{}\n\nfunc (F) New() M { return nil }\n";
+    let source = "package main\n\nimport (\n\t\"testing\"\n\n\t\"example/api\"\n)\n\nvar runner api.R\n\nfunc f() {\n\tc := runner.New()\n\tc.Run()\n}\n";
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("api")).unwrap();
+    write(
+        root.path(),
+        &[
+            ("go.mod", "module example\n\ngo 1.22\n"),
+            ("types.go", TYPES),
+            ("other.go", OTHER),
+            ("api/api.go", api),
+            ("use.go", source),
+        ],
+    );
+    let call = ("f", "c.Run");
+    let whole = review(
+        root.path(),
+        &["types.go", "other.go", "api/api.go", "use.go"],
+        false,
+        None,
+        call,
+    );
+    assert!(whole.contains(&T_RUN.to_string()), "{whole:?}");
+    let part = review(
+        root.path(),
+        &["types.go", "api/api.go", "use.go"],
+        false,
+        None,
+        call,
+    );
+    assert!(!part.iter().any(|t| t.ends_with(" exact")), "{part:?}");
 }
 
 fn write(root: &Path, files: &[(&str, &str)]) {
