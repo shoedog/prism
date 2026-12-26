@@ -18,6 +18,7 @@ mod c_jumps;
 pub(crate) mod exits;
 mod go_branches;
 mod go_jumps;
+pub(crate) use go_jumps::construct as go_jump_construct;
 mod go_literal;
 pub(crate) use go_literal::go_literal_reachable_rows;
 pub(crate) mod js_disposition;

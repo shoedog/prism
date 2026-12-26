@@ -92,7 +92,7 @@ fn is_construct(kind: &str, is_continue: bool) -> bool {
 /// Named and unnamed jumps resolve through one ancestor walk. A named target
 /// must label an enclosing construct of the right kind; labels in another
 /// callable (or on an unrelated statement) can never be jump targets here.
-fn construct<'tree>(
+pub(crate) fn construct<'tree>(
     jump: Node<'tree>,
     owner: Node<'tree>,
     parsed: &ParsedFile,
