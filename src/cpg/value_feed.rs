@@ -134,3 +134,7 @@ mod value_feed_tests;
 #[cfg(test)]
 #[path = "value_feed_stage_tests.rs"]
 mod value_feed_stage_tests;
+
+#[cfg(test)]
+#[path = "value_feed_js_tests.rs"]
+mod value_feed_js_tests;

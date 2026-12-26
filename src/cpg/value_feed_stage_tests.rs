@@ -22,15 +22,19 @@ use crate::reasoning::types::Reachability;
 use crate::repo_loader::load_repo;
 
 /// One fixture directory, indexed without and with the edges (the same nodes and indices).
-struct Pair {
-    base: NavigationSession,
-    head: NavigationSession,
+pub(super) struct Pair {
+    pub(super) base: NavigationSession,
+    pub(super) head: NavigationSession,
 }
 
 impl Pair {
     fn of(dir: &str) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        let repo = Arc::new(load_repo(&root.join(dir)).unwrap());
+        Self::at(&root.join(dir))
+    }
+
+    pub(super) fn at(dir: &Path) -> Self {
+        let repo = Arc::new(load_repo(dir).unwrap());
         let session = |keep: bool| {
             let mut index = NavigationIndex::build(&repo);
             index
@@ -64,21 +68,21 @@ impl Pair {
 /// How the walk runs: with frames (the default), the same without a parsed view, node-keyed with
 /// return flow, node-keyed without it.
 #[derive(Clone, Copy, Debug)]
-enum Mode {
+pub(super) enum Mode {
     Framed,
     NoView,
     NodeKeyed,
     ReturnFlowOff,
 }
 
-const MODES: [Mode; 4] = [
+pub(super) const MODES: [Mode; 4] = [
     Mode::Framed,
     Mode::NoView,
     Mode::NodeKeyed,
     Mode::ReturnFlowOff,
 ];
 
-fn walk(session: &NavigationSession, root: NodeIndex, mode: Mode) -> Trace {
+pub(super) fn walk(session: &NavigationSession, root: NodeIndex, mode: Mode) -> Trace {
     let cpg = &session.index.cpg;
     let view = AstOrderView::new(cpg, &session.repo.files);
     let view = (!matches!(mode, Mode::NoView)).then_some(&view as &dyn SameLineOrderView);
@@ -159,7 +163,7 @@ fn brief<'a>(moved: impl Iterator<Item = &'a String>) -> Vec<String> {
 /// From every variable of `dir`, in every mode: the records of the walk with the edges, but for
 /// the added ones, are exactly those of the walk without them. Returns how many roots gain, per
 /// mode.
-fn assert_walk_records_kept(dir: &str) -> [usize; 4] {
+pub(super) fn assert_walk_records_kept(dir: &str) -> [usize; 4] {
     let pair = Pair::of(dir);
     let (mut gained, mut wrong) = ([0; 4], Vec::new());
     for root in pair.variables() {
@@ -203,24 +207,28 @@ fn every_record_of_the_walk_is_kept_on_the_stage_fixtures() {
 #[test]
 fn every_record_of_the_flat_walk_is_kept() {
     for dir in ["value_feed", "value_feed_stages"] {
-        let pair = Pair::of(dir);
-        let mut gained = 0;
-        for node in pair.variables() {
-            let flat = |session: &NavigationSession| -> BTreeSet<String> {
-                let cpg = &session.index.cpg;
-                let from = cpg.to_var_location(node).unwrap();
-                let (_, labels, evidence) = cpg.dfg_forward_reachable_with_evidence(&from);
-                let labels = labels.iter().map(|r| format!("label {r:?}"));
-                let evidence = evidence.iter().map(|r| format!("evidence {r:?}"));
-                labels.chain(evidence).collect()
-            };
-            let (before, after) = (flat(&pair.base), flat(&pair.head));
-            let lost = brief(before.difference(&after));
-            assert!(lost.is_empty(), "{:?}: {lost:#?}", pair.line_of(node));
-            gained += usize::from(after.len() > before.len());
-        }
-        assert!(gained > 0, "{dir}");
+        assert_flat_records_kept(dir);
     }
+}
+
+pub(super) fn assert_flat_records_kept(dir: &str) {
+    let pair = Pair::of(dir);
+    let mut gained = 0;
+    for node in pair.variables() {
+        let flat = |session: &NavigationSession| -> BTreeSet<String> {
+            let cpg = &session.index.cpg;
+            let from = cpg.to_var_location(node).unwrap();
+            let (_, labels, evidence) = cpg.dfg_forward_reachable_with_evidence(&from);
+            let labels = labels.iter().map(|r| format!("label {r:?}"));
+            let evidence = evidence.iter().map(|r| format!("evidence {r:?}"));
+            labels.chain(evidence).collect()
+        };
+        let (before, after) = (flat(&pair.base), flat(&pair.head));
+        let lost = brief(before.difference(&after));
+        assert!(lost.is_empty(), "{:?}: {lost:#?}", pair.line_of(node));
+        gained += usize::from(after.len() > before.len());
+    }
+    assert!(gained > 0, "{dir}");
 }
 
 /// The seed sets of the stage fixtures: the lines marked `seed`, by function and by file.

@@ -53,6 +53,8 @@ pub(crate) struct WrappedRead {
     pub path: AccessPath,
     pub line: usize,
     pub role: ValueFeedRole,
+    /// The bytes of the read, for a language whose tables are `exact`. Last: it orders last.
+    pub span: Option<(usize, usize)>,
 }
 
 /// One statement with at least one certified read.
@@ -62,6 +64,8 @@ pub(crate) struct WrappedValue {
     pub target_line: usize,
     /// Sorted, without duplicates.
     pub reads: Vec<WrappedRead>,
+    /// The bytes of the target, for a language whose tables are `exact`.
+    pub target_span: Option<(usize, usize)>,
 }
 
 /// An assignment or a declaration of the listed kinds with one target and one value.
@@ -153,6 +157,7 @@ impl ParsedFile {
                         path,
                         line: line(node),
                         role: role.unwrap_or(ValueFeedRole::Copy),
+                        span: None,
                     });
                 }
                 continue;
@@ -170,6 +175,7 @@ impl ParsedFile {
             target,
             target_line,
             reads: reads.into_iter().collect(),
+            target_span: None,
         })
     }
 

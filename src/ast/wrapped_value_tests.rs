@@ -225,6 +225,6 @@ fn go_file_without_boundary_agreement_gives_nothing() {
 
 #[test]
 fn other_languages_have_no_tables() {
-    let source = "function f(a) {\n  const t = g(\n    a,\n  );\n}\n";
-    assert_eq!(certified("a.js", Language::JavaScript, source), [""; 0]);
+    let source = "void f(int a) {\n  int t = g(\n    a\n  );\n}\n";
+    assert_eq!(certified("a.c", Language::C, source), [""; 0]);
 }
