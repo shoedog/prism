@@ -358,3 +358,12 @@ row!(
     ),
     NotReached
 );
+
+row!(
+    /// Truth: no flow, the second `return` is never run (`go vet` reports it). A returned operand
+    /// is modelled in dead code too, `return s` on main as well. Main: NotReached.
+    known_limit_unreachable_return,
+    "m.go",
+    &plain("func get(p T) string {\n\tuse(p)\n\treturn \"\"\n\treturn p.Name\n}"),
+    Reached
+);
