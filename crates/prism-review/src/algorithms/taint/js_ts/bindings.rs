@@ -541,13 +541,10 @@ fn old_module_candidates(parsed: &ParsedFile) -> ModuleCandidateNodes<'_> {
 /// The candidates that can bind a name of `module_name`: from the list of the file, or, when the
 /// list cannot be used, from the whole tree. The predicates of the two lookups still decide.
 fn module_candidates<'a>(parsed: &'a ParsedFile, module_name: &str) -> ModuleCandidateNodes<'a> {
+    let listed = parsed.js_ts_module_candidates(module_name);
     #[cfg(test)]
-    if LIST_UNUSABLE.with(|unusable| unusable.get()) {
-        return old_module_candidates(parsed);
-    }
-    parsed
-        .js_ts_module_candidates(module_name)
-        .unwrap_or_else(|| old_module_candidates(parsed))
+    let listed = listed.filter(|_| !LIST_UNUSABLE.with(|unusable| unusable.get()));
+    listed.unwrap_or_else(|| old_module_candidates(parsed))
 }
 
 fn js_ts_imported_member_binding_visible_at_call(

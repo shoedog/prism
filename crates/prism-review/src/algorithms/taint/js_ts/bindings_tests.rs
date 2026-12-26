@@ -156,11 +156,11 @@ fn parse(source: &str, language: Language, extension: &str) -> ParsedFile {
 
 #[test]
 fn both_lookups_answer_as_the_search_of_the_whole_tree() {
-    for program in programs::PROGRAMS {
-        for &(language, extension) in languages(program.ts_only) {
-            let label = format!("{} ({extension})", program.name);
-            let yes = compare(&parse(program.source, language, extension), &label);
-            if program.sink {
+    for &(name, source, sink) in programs::PROGRAMS {
+        for &(language, extension) in languages(programs::TS_ONLY.contains(&name)) {
+            let label = format!("{name} ({extension})");
+            let yes = compare(&parse(source, language, extension), &label);
+            if sink {
                 assert!(yes > 0, "{label}: every answer is no");
             }
         }

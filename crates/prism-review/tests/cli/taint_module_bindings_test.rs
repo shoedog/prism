@@ -55,18 +55,18 @@ fn has_sink(findings: &[Value], file: &str) -> bool {
 #[test]
 fn module_binding_programs_have_their_sink() {
     let mut wrong = Vec::new();
-    for program in programs::PROGRAMS {
-        let extensions: &[&str] = if program.ts_only {
+    for &(name, source, sink) in programs::PROGRAMS {
+        let extensions: &[&str] = if programs::TS_ONLY.contains(&name) {
             &["ts", "tsx"]
         } else {
             &["js", "ts", "tsx"]
         };
         for extension in extensions {
             let repo = TempDir::new().unwrap();
-            let name = format!("app.{extension}");
-            let found = findings(repo.path(), &[(&name, program.source)], None);
-            if has_sink(&found, &name) != program.sink {
-                wrong.push(format!("{} ({extension}): {found:?}", program.name));
+            let file = format!("app.{extension}");
+            let found = findings(repo.path(), &[(&file, source)], None);
+            if has_sink(&found, &file) != sink {
+                wrong.push(format!("{name} ({extension}): {found:?}"));
             }
         }
     }
@@ -74,8 +74,8 @@ fn module_binding_programs_have_their_sink() {
 }
 
 fn program(name: &str) -> &'static str {
-    let found = programs::PROGRAMS.iter().find(|p| p.name == name);
-    found.unwrap().source
+    let found = programs::PROGRAMS.iter().find(|program| program.0 == name);
+    found.unwrap().1
 }
 
 #[test]
