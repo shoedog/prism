@@ -240,6 +240,9 @@ fn control_declaration_misses_callers_build() {
         build_go(&files)
     };
     assert_refused(&graph(&[("vars.go", &var)]), "one build");
+    // A test build alone declares it, so a normal build can import the name here.
+    let test_only = format!("package main\n\n{VAR}");
+    assert_refused(&graph(&[("vars_test.go", &test_only)]), "test file");
 }
 
 /// Declarations of one type in opposite builds cover the caller together.
