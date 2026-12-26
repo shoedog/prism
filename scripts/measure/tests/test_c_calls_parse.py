@@ -215,6 +215,17 @@ void run(void *x) { TYPE(x)->release(x); }
         site = case.site("use.c", "TYPE(x)", target("use.c", "TYPE", 4), nth=1)
         self.assertEqual(outcome(site, records), ("WRONG", None))
 
+    def test_repeated_header_calls_to_two_definitions_on_one_line_abstain(self):
+        case, records = self.program({
+            "use.c": 'static int f(void) { return 1; } static int g(void) { return 2; }\n'
+                     '#define NAME one\n#define RUN() f()\n#include "body.h"\n#undef NAME\n'
+                     '#undef RUN\n#define NAME two\n#define RUN() g()\n#include "body.h"\n',
+            "body.h": "static int NAME(void) { return RUN(); }\n",
+        }, dict(file="use.c"))
+        self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+        site = case.site("body.h", "RUN()", target("use.c", "f", 1))
+        self.assertEqual(outcome(site, records), ("UNJUDGED", "inclusions_differ"))
+
     def test_repeated_header_calls_to_one_definition_agree(self):
         case, records = self.program({
             "use.c": '#define NAME one\n#include "body.h"\n#undef NAME\n'

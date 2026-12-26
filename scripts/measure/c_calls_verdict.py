@@ -133,23 +133,16 @@ class Run:
                        for start, end in self.skipped.get(site["file"], ()))
 
 
-def callees_differ(calls):
-    identities = set()
-    for call in calls:
-        callee = call["callee"]
-        if callee["kind"] == "function":
-            definition = callee["definition"]
-            identities.add((definition["file"], definition["line"]) if definition
-                           else (callee["name"], callee["linkage"]))
-    return len(identities) > 1
-
-
 def judge_run(site, target, run, definitions):
     """(verdict, reason) of one run that saw the site."""
     calls = run.at(site)
     macro = run.macro_at(site)
-    if site["file"] in run.repeated and callees_differ(calls):
-        return UNJUDGED, "inclusions_differ"
+    if site["file"] in run.repeated:
+        reached = {any(is_definition_of(definition, target)
+                       for definition in definitions.of(call["callee"], run.declarations))
+                   for call in calls if call["callee"]["kind"] == "function"}
+        if len(reached) > 1:
+            return UNJUDGED, "inclusions_differ"
     pointer = several = uncertain = False
     undefined = set()
     for call in calls:
