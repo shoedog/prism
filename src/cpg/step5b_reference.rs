@@ -56,8 +56,7 @@ impl CodePropertyGraph {
         // (it is no longer a frozen pre-edge-steps original; that byte-identity is
         // intentionally superseded by the field-sensitivity change).
         let mut output = props_binding::Step5bOutput::default();
-        let mut param_cache: BTreeMap<FunctionId, Option<Vec<Option<callee_params::ParamDef>>>> =
-            BTreeMap::new();
+        let mut param_cache = BTreeMap::new();
         let mut rest_cache = BTreeMap::new();
         let mut pattern_cache = BTreeMap::new();
         let trace_builtin = builtin_callbacks::diagnostic::enabled();
@@ -118,13 +117,20 @@ impl CodePropertyGraph {
                     let cross_file_free_single_exact = resolved.kind == ResolutionKind::FreeSingle
                         && resolved.confidence == ResolutionConfidence::Exact
                         && callee_id.file != caller_id.file;
+                    let receiver = cg.python_class_method_offset(site, callee_id);
                     let param_nodes = callee_params::admit_anonymous_slots(
                         callee_id,
                         resolved.kind,
                         param_cache
-                            .entry(callee_id.clone())
+                            .entry((callee_id.clone(), receiver))
                             .or_insert_with(|| {
-                                compute_param_def_nodes(callee_parsed, callee_id, var_index, graph)
+                                callee_params::param_def_nodes(
+                                    callee_parsed,
+                                    callee_id,
+                                    var_index,
+                                    graph,
+                                    receiver,
+                                )
                             })
                             .as_deref()
                             .unwrap_or_default(),

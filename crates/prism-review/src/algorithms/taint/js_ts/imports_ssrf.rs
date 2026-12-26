@@ -8,7 +8,8 @@ use crate::algorithms::taint::js_ts::sinks::collect_nodes_of_kind;
 use prism::ast::tree_helpers::{call_path_matches, unwrap_parenthesized};
 use prism::ast::ParsedFile;
 use prism::frameworks::js_ts::call_classify::{
-    collect_js_ts_assignment_like_nodes, js_ts_require_call_module,
+    collect_js_ts_assignment_like_nodes, js_ts_import_source, js_ts_require_call_module,
+    js_ts_require_member_expression,
 };
 use tree_sitter::Node;
 
@@ -19,14 +20,7 @@ pub(super) fn js_ts_import_statement_binds_member(
     module_name: &str,
     imported_member: &str,
 ) -> bool {
-    let Some(source) = node.child_by_field_name("source") else {
-        return false;
-    };
-    let source_text = parsed
-        .node_text(&source)
-        .trim_matches(|c| c == '\'' || c == '"')
-        .to_string();
-    if source_text != module_name {
+    if js_ts_import_source(parsed, node).is_none_or(|source| source != module_name) {
         return false;
     }
     let mut specs = Vec::new();
@@ -55,14 +49,7 @@ pub(super) fn js_ts_import_statement_binds_module(
     local_name: &str,
     module_name: &str,
 ) -> bool {
-    let Some(source) = node.child_by_field_name("source") else {
-        return false;
-    };
-    let source_text = parsed
-        .node_text(&source)
-        .trim_matches(|c| c == '\'' || c == '"')
-        .to_string();
-    if source_text != module_name {
+    if js_ts_import_source(parsed, node).is_none_or(|source| source != module_name) {
         return false;
     }
     let mut cursor = node.walk();
@@ -200,24 +187,6 @@ pub(super) fn js_ts_pattern_binds_member(
         }
     }
     false
-}
-
-pub(super) fn js_ts_require_member_expression(
-    parsed: &ParsedFile,
-    node: &Node<'_>,
-) -> Option<(String, String)> {
-    let node = unwrap_parenthesized(*node);
-    if node.kind() != "member_expression" {
-        return None;
-    }
-    let object = node.child_by_field_name("object")?;
-    let property = node.child_by_field_name("property")?;
-    let module = js_ts_require_call_module(parsed, &object)?;
-    let member = parsed
-        .node_text(&property)
-        .trim_matches(|c| c == '\'' || c == '"' || c == '`')
-        .to_string();
-    Some((module, member))
 }
 
 pub(in crate::algorithms::taint) fn js_ts_ssrf_sink_call_path_matches(

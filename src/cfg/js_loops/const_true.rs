@@ -63,7 +63,7 @@ fn certified(source: &str, node: Node<'_>) -> bool {
 }
 
 /// Whether a JS numeric literal is zero, or `None` when its spelling is not one this reader knows.
-fn number_is_zero(text: &str) -> Option<bool> {
+pub(in crate::cfg) fn number_is_zero(text: &str) -> Option<bool> {
     let t: String = text.chars().filter(|&c| c != '_').collect();
     let t = t.strip_suffix('n').unwrap_or(&t);
     let lower = t.to_ascii_lowercase();

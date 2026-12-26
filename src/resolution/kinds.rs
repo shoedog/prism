@@ -90,6 +90,8 @@ pub enum ResolutionKind {
     BuildAlternative,
     /// A module-bound Python class invocation executing its own initializer.
     PythonConstructorCall,
+    /// A class-qualified Python call bound to a proved built-in descriptor.
+    PythonClassMethod,
 }
 
 impl ResolutionKind {
@@ -127,6 +129,7 @@ impl ResolutionKind {
             ResolutionKind::ContextualOwner => "contextual_owner",
             ResolutionKind::BuildAlternative => "build_alternative",
             ResolutionKind::PythonConstructorCall => "python_constructor_call",
+            ResolutionKind::PythonClassMethod => "python_class_method",
         }
     }
 }

@@ -194,9 +194,10 @@ fn default_admission_requires_every_parameter_in_the_signature_to_qualify() {
                 .find(|f| language.function_name(f).is_some())
                 .unwrap();
             let occ = parsed.function_parameter_occurrences(&function);
+            let a = source.find("(a").unwrap() + 1;
             assert!(
-                !occ.iter().any(|(name, _, _)| name == "a"),
-                "{language:?}/{case}: sibling disqualification failed: {occ:?}"
+                occ.contains(&("a".to_string(), a, a + 1)),
+                "{language:?}/{case}: a property sibling must not disqualify: {occ:?}"
             );
         }
     }
