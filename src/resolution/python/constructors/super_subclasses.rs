@@ -5,8 +5,9 @@
 //! and its base. The links here over-approximate: a base that may be a class counts as that class.
 
 use super::bindings::{ancestors, children, Binding, Suite, Value};
+use super::class_decorators::effect;
 use super::routes::{import_path, Route};
-use super::super_targets::{may_bind, ClassKey};
+use super::super_targets::{may_bind, spells, ClassKey};
 use super::Universe;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -184,6 +185,34 @@ impl<'a> Subclasses<'a> {
         above
     }
 
+    /// Whether `class` or a class above it that is read may bind `__class_getitem__`, so that
+    /// `class[..]` stands for something else.
+    pub(super) fn binds_class_getitem(
+        &self,
+        class: ClassKey<'a>,
+        dependencies: &mut BTreeSet<String>,
+    ) -> bool {
+        const HOOK: &str = "__class_getitem__";
+        let mut pending = vec![class];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            read(&self.classes, key, dependencies);
+            let Some(found) = self.classes.get(&key) else {
+                return true;
+            };
+            if spells(self.universe, key.0, found.node, HOOK)
+                || effect(self.universe, key.0, found.node, HOOK, dependencies).is_none()
+            {
+                return true;
+            }
+            pending.extend(&found.bases.classes);
+        }
+        false
+    }
+
     /// Whether a loaded class with several bases below `K` can send the call elsewhere. `way` runs
     /// from `K` to the class that holds the method. `dependencies` gets the files of every loaded
     /// subclass of `K` and of every class above one with several bases.
@@ -233,7 +262,7 @@ impl<'a> Subclasses<'a> {
                     disagrees |= !above.bases.unread.is_empty()
                         || !below.contains(&key)
                             && *self.binds.entry((key, name.to_owned())).or_insert_with(|| {
-                                may_bind(self.universe, key.0, above.node, name)
+                                may_bind(self.universe, key.0, above.node, name, dependencies)
                             });
                 }
                 pending.extend(&above.bases.classes);
