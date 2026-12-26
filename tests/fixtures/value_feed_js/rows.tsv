@@ -1,0 +1,112 @@
+file	row	truth	base_walk	walk	base_flat	flat	note
+m.js	j01	R	R	R	R	R	one line
+m.js	j02	R	N	R	N	R	-
+m.js	j03	R	N	R	N	R	-
+m.js	j04	R	N	R	N	R	-
+m.js	j05	R	N	R	N	R	-
+m.js	j06	R	N	R	N	R	-
+m.js	j07	R	N	R	N	R	-
+m.js	j08	R	N	R	N	R	-
+m.js	j09	R	N	R	N	R	-
+m.js	j10	R	N	R	N	R	-
+m.js	j11	R	N	R	N	R	-
+m.js	j12	R	N	R	N	R	-
+m.js	j20	R	N	N	N	N	spread
+m.js	j21	R	N	N	N	N	new
+m.js	j22	R	N	N	N	N	template
+m.js	j23	R	N	N	N	N	conditional
+m.js	j24	R	N	N	N	N	operator
+m.js	j25	R	N	N	N	N	object literal
+m.js	j26	R	N	N	N	N	array literal
+m.js	j27	R	N	N	N	N	member read
+m.js	j28	R	N	N	N	N	destructuring
+m.js	j29	R	N	N	N	N	member target
+m.js	j30	R	N	N	N	N	optional call
+m.js	j31	R	N	N	N	N	optional member
+m.js	j32	R	N	N	N	N	augmented
+m.js	j33	R	N	N	N	N	two declarators
+m.js	j34	R	N	N	N	N	callee is a call
+m.js	j35	R	N	N	N	N	receiver
+m.js	j40	N	R	R	R	R	one line, #1027
+m.js	j41	N	N	R	N	R	known limit, #1027: as j40
+m.js	j42	N	N	N	N	N	neighbour statement
+m.js	j43	N	N	N	N	N	function expression
+m.js	j44	N	N	N	N	N	conditional test
+m.js	j45	N	N	N	N	N	typeof
+m.js	j46	N	N	N	N	N	comparison
+m.js	j47	N	N	N	N	N	nested write
+m.js	j48	R	N	N	N	N	name in a function on the line
+m.ts	j01	R	R	R	R	R	one line
+m.ts	j02	R	N	R	N	R	-
+m.ts	j03	R	N	R	N	R	-
+m.ts	j04	R	N	R	N	R	-
+m.ts	j05	R	N	R	N	R	-
+m.ts	j06	R	N	R	N	R	-
+m.ts	j07	R	N	R	N	R	-
+m.ts	j08	R	N	R	N	R	-
+m.ts	j09	R	N	R	N	R	-
+m.ts	j10	R	N	R	N	R	-
+m.ts	j11	R	N	R	N	R	-
+m.ts	j12	R	N	R	N	R	-
+m.ts	j20	R	N	N	N	N	spread
+m.ts	j21	R	N	N	N	N	new
+m.ts	j22	R	N	N	N	N	template
+m.ts	j23	R	N	N	N	N	conditional
+m.ts	j24	R	N	N	N	N	operator
+m.ts	j25	R	N	N	N	N	object literal
+m.ts	j26	R	N	N	N	N	array literal
+m.ts	j27	R	N	N	N	N	member read
+m.ts	j28	R	N	N	N	N	destructuring
+m.ts	j29	R	N	N	N	N	member target
+m.ts	j30	R	N	N	N	N	optional call
+m.ts	j31	R	N	N	N	N	optional member
+m.ts	j32	R	N	N	N	N	augmented
+m.ts	j33	R	N	N	N	N	two declarators
+m.ts	j34	R	N	N	N	N	callee is a call
+m.ts	j35	R	N	N	N	N	receiver
+m.ts	j40	N	R	R	R	R	one line, #1027
+m.ts	j41	N	N	R	N	R	known limit, #1027: as j40
+m.ts	j42	N	N	N	N	N	neighbour statement
+m.ts	j43	N	N	N	N	N	function expression
+m.ts	j44	N	N	N	N	N	conditional test
+m.ts	j45	N	N	N	N	N	typeof
+m.ts	j46	N	N	N	N	N	comparison
+m.ts	j47	N	N	N	N	N	nested write
+m.ts	j48	R	N	N	N	N	name in a function on the line
+m.tsx	j01	R	R	R	R	R	one line
+m.tsx	j02	R	N	R	N	R	-
+m.tsx	j03	R	N	R	N	R	-
+m.tsx	j04	R	N	R	N	R	-
+m.tsx	j05	R	N	R	N	R	-
+m.tsx	j06	R	N	R	N	R	-
+m.tsx	j07	R	N	R	N	R	-
+m.tsx	j08	R	N	R	N	R	-
+m.tsx	j09	R	N	R	N	R	-
+m.tsx	j10	R	N	R	N	R	-
+m.tsx	j11	R	N	R	N	R	-
+m.tsx	j12	R	N	R	N	R	-
+m.tsx	j20	R	N	N	N	N	spread
+m.tsx	j21	R	N	N	N	N	new
+m.tsx	j22	R	N	N	N	N	template
+m.tsx	j23	R	N	N	N	N	conditional
+m.tsx	j24	R	N	N	N	N	operator
+m.tsx	j25	R	N	N	N	N	object literal
+m.tsx	j26	R	N	N	N	N	array literal
+m.tsx	j27	R	N	N	N	N	member read
+m.tsx	j28	R	N	N	N	N	destructuring
+m.tsx	j29	R	N	N	N	N	member target
+m.tsx	j30	R	N	N	N	N	optional call
+m.tsx	j31	R	N	N	N	N	optional member
+m.tsx	j32	R	N	N	N	N	augmented
+m.tsx	j33	R	N	N	N	N	two declarators
+m.tsx	j34	R	N	N	N	N	callee is a call
+m.tsx	j35	R	N	N	N	N	receiver
+m.tsx	j40	N	R	R	R	R	one line, #1027
+m.tsx	j41	N	N	R	N	R	known limit, #1027: as j40
+m.tsx	j42	N	N	N	N	N	neighbour statement
+m.tsx	j43	N	N	N	N	N	function expression
+m.tsx	j44	N	N	N	N	N	conditional test
+m.tsx	j45	N	N	N	N	N	typeof
+m.tsx	j46	N	N	N	N	N	comparison
+m.tsx	j47	N	N	N	N	N	nested write
+m.tsx	j48	R	N	N	N	N	name in a function on the line

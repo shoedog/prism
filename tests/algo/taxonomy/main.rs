@@ -46,4 +46,5 @@ mod taint_sink_test;
 mod taint_switch_exit_test;
 mod taint_trace_test;
 mod taint_try_exit_test;
+mod value_feed_js_test;
 mod value_feed_test;

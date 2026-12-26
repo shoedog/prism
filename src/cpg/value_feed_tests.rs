@@ -21,6 +21,9 @@ fn parse(sources: &BTreeMap<String, String>) -> BTreeMap<String, ParsedFile> {
             "py" => Language::Python,
             "go" => Language::Go,
             "js" => Language::JavaScript,
+            "ts" => Language::TypeScript,
+            "tsx" => Language::Tsx,
+            "c" => Language::C,
             other => panic!("no language for .{other}"),
         };
         let file = ParsedFile::parse(path, source, language).unwrap();
@@ -162,8 +165,8 @@ def outer(a):
 
 #[test]
 fn other_languages_have_no_edge() {
-    let js = "function f(a) {\n  const t = g(\n    a,\n  );\n  return t;\n}\n";
-    assert_eq!(feeds(&graph(&[("a.js", js)])), [""; 0]);
+    let c = "int f(int a) {\n  int t = g(\n    a\n  );\n  return t;\n}\n";
+    assert_eq!(feeds(&graph(&[("a.c", c)])), [""; 0]);
 }
 
 type HopKey = (NodeIndex, NodeIndex);
