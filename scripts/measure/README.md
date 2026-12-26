@@ -925,7 +925,10 @@ read. `not_seen` of a store is not "never": `memcpy`, a struct copy and a store 
 through a plain pointer are not stores here. libclang records no macro expansion inside a macro
 body, so "a macro stands there" means one written at the site. An error that clang has and the
 project's compiler does not makes a unit `dirty`. A guarded header that one unit enters twice can
-report a site of the second, skipped pass as `NOT_SEEN` when no call or macro is there.
+report a site of the second, skipped pass as `NOT_SEEN` when no call or macro is there. A GNU
+range designator on an array of arrays is read as a further dimension: the field credited is the
+same, but where the list goes on after it can be off. Like clang, the judge reads nothing of an
+initializer list after its first excess element (gcc does).
 
 Parse tests skip without libclang; verdict tests use the saved records in `fixtures/c_calls/`.
 After changing a fixture or what a record holds, run `python3 -m measure.tests.c_calls_fixtures`.
