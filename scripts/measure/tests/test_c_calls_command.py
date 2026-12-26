@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import subprocess
 import sys
 import unittest
 
 from .c_calls_fixtures import Case, libclang, target, write_jsonl
-from .helpers import DEFAULT_VERSION, REPO, Workbench, executable
+from .helpers import DEFAULT_VERSION, REPO, Workbench, executable, write_tree
 
 
 class CommandTests(Workbench):
@@ -39,9 +40,16 @@ else:
         self.assert_exit(self.run_kit(*args, binary=product, out=out), 0)
         return out
 
-    def oracle(self, run, *args, out="judged", repo=None, units=None):
-        return self.kit("oracle", "c-calls", "--run", run, "--repo", repo or self.source,
-                        "--units", units or self.units, "--out", self.work / out, *args)
+    def oracle(self, run, *args, out="judged", repo=None, units=None, fixture_guard=False):
+        arguments = ("oracle", "c-calls", "--run", run, "--repo", repo or self.source,
+                     "--units", units or self.units, "--out", self.work / out, *args)
+        if fixture_guard:
+            script = ("import sys; from pathlib import Path; from measure import c_calls, cli; "
+                      "c_calls.DEFAULT_GUARD = Path(sys.argv.pop(1)); raise SystemExit(cli.main())")
+            return subprocess.run([sys.executable, "-c", script, str(self.guard), "--manifest",
+                                   str(self.manifest), *map(str, arguments)], cwd=REPO / "scripts",
+                                  env=self.env, capture_output=True, text=True, timeout=20)
+        return self.kit(*arguments)
 
     def rows(self, name, out="judged"):
         text = (self.work / out / name).read_text(encoding="utf-8")
@@ -78,6 +86,53 @@ else:
                          ["parse.jsonl.gz", "totals.json", "transitions.jsonl", "verdicts.jsonl"])
         self.assertEqual(len(receipt["inputs"]["runs"]), 2)
         self.assertIn("direct exact clean: RIGHT 1", result.stdout)
+
+    @unittest.skipUnless(platform.system() == "Darwin", "Darwin SDK headers")
+    def test_sdkroot_reaches_the_worker_and_a_unit_can_override_it(self):
+        libclang()
+        sdk, override = self.work / "SDK with spaces", self.work / "other SDK"
+        header = "usr/include/prism_sdk_test.h"
+        for root, number in ((sdk, 1), (override, 2)):
+            write_tree(root, {header: f"#define SDK_NUMBER {number}\n"})
+        check = "#include <prism_sdk_test.h>\n#if SDK_NUMBER != EXPECTED\n#error wrong SDK\n#endif\n"
+        commit = self.commit_files({"sdk.c": check})
+        self.write_manifest({self.key: dict(self.entry, commit=commit)})
+        units = [dict(file="sdk.c", defines=["EXPECTED=1"])]
+        self.units.write_text(json.dumps({"units": units}), encoding="utf-8")
+        head = self.measured("head", [], "--sites")
+        self.env["SDKROOT"] = str(sdk)
+        self.assert_exit(self.oracle(head, out="default-sdk", fixture_guard=True), 0)
+        totals = json.loads((self.work / "default-sdk/totals.json").read_text())
+        self.assertEqual(totals["units"], {"clean": 1, "with_errors": 0})
+        units.append(dict(file="sdk.c", defines=["EXPECTED=2"], sysroot=str(override)))
+        self.units.write_text(json.dumps({"units": units}), encoding="utf-8")
+        result = self.oracle(head, fixture_guard=True)
+        self.assert_exit(result, 0)
+        totals = json.loads((self.work / "judged/totals.json").read_text())
+        self.assertEqual(totals["units"], {"clean": 2, "with_errors": 0})
+        receipt = json.loads((self.work / "judged/c-calls-receipt.json").read_text())
+        self.assertEqual(receipt["sdkroot"], str(sdk))
+
+    def test_majority_of_units_with_errors_warns_once_and_keeps_exit_zero(self):
+        libclang()
+        head = self.measured("head", [], "--sites")
+        write_tree(self.source, {"bad.c": "#error example parse error\n"})
+        units = [dict(file="bad.c"), dict(file="lib.c")]
+        self.units.write_text(json.dumps({"units": units}), encoding="utf-8")
+        result = self.oracle(head, out="half", fixture_guard=True)
+        self.assert_exit(result, 0)
+        self.assertNotIn("warning:", result.stderr)
+        self.assertNotIn("warning", json.loads((self.work / "half/totals.json").read_text()))
+        self.units.write_text(json.dumps({"units": units + units[:1]}), encoding="utf-8")
+        result = self.oracle(head, fixture_guard=True)
+        self.assert_exit(result, 0)
+        warnings = [line for line in result.stderr.splitlines() if "warning:" in line]
+        self.assertEqual(len(warnings), 1, result.stderr)
+        warning, = warnings
+        self.assertIn("2 of 3", warning)
+        self.assertIn("example parse error", warning)
+        totals = json.loads((self.work / "judged/totals.json").read_text())
+        self.assertEqual(totals["warning"], warning.removeprefix("warning: "))
 
     def test_the_repository_must_hold_the_bytes_that_prism_read(self):
         libclang()
@@ -128,6 +183,7 @@ else:
                 ({"units": [{"file": "../use.c"}]}, "use.c"),
                 ({"units": [{"file": "absent.c"}]}, "absent.c"),
                 ({"units": [{"file": "use.c", "defines": "A"}]}, "defines"),
+                ({"units": [{"file": "use.c", "sysroot": "nowhere"}]}, "sysroot"),
                 ({"units": [{"file": "use.c", "overlay": "nowhere"}]}, "nowhere")):
             with self.subTest(units=units):
                 bad.write_text(json.dumps(units), encoding="utf-8")

@@ -121,7 +121,7 @@ class VerdictTests(unittest.TestCase):
         both = case.site("use.c", "both(1)", target("use.c", "g", 7))
         self.assertEqual(outcome(both, records), RIGHT)
         missing = case.site("use.c", "both(1)", target("use.c", "f", 8))
-        self.assertEqual(outcome(missing, records), unjudged("callee_without_definition"))
+        self.assertEqual(outcome(missing, records), WRONG)
         builtin = case.site("use.c", "checked(2)", target("use.c", "f", 8))
         self.assertEqual(outcome(builtin, records), WRONG)
 

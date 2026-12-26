@@ -87,18 +87,19 @@ def split(data, opening, closing, commas):
     return [(left + 1, right) for left, right in zip(bounds, bounds[1:])]
 
 
-def parse_unit(clang, unit, repo, base):
+def parse_unit(clang, unit, repo, base, *, sdkroot=None):
     """The record of one unit. `repo` holds the file; a relative overlay is under `base`."""
-    return Parse(clang, unit, Path(repo), Path(base)).record()
+    return Parse(clang, unit, Path(repo), Path(base), sdkroot).record()
 
 
 class Parse:
     """One translation unit."""
 
-    def __init__(self, clang, unit, repo, base):
+    def __init__(self, clang, unit, repo, base, sdkroot):
         self.clang, self.lib, self.unit = clang, clang.lib, unit
         self.repo = os.path.realpath(repo)
         self.base = base
+        self.sdkroot = sdkroot
         self.paths, self.sources = {}, {}
         self.calls, self.stores, self.definitions, self.declarations = [], [], {}, {}
         self.macros, self.includes = [], []
@@ -128,6 +129,10 @@ class Parse:
                  for directory in unit.get("include_dirs", [])]
         if unit.get("overlay"):
             args.append(f"-I{(self.base / unit['overlay']).resolve()}")
+        if unit.get("sysroot"):
+            args.extend(["-isysroot", str((self.base / unit["sysroot"]).resolve())])
+        elif self.sdkroot:
+            args.extend(["-isysroot", self.sdkroot])
         return args + [f"-D{define}" for define in unit.get("defines", [])]
 
     def record(self):
@@ -494,7 +499,7 @@ def work(job):
     with open(job["out"], "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw,
                                                       mtime=0) as packed:
         for unit in job["units"]:
-            record = parse_unit(clang, unit, job["repo"], job["base"])
+            record = parse_unit(clang, unit, job["repo"], job["base"], sdkroot=job.get("sdkroot"))
             packed.write(json.dumps(record, separators=(",", ":")).encode("ascii") + b"\n")
 
 

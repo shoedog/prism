@@ -69,9 +69,10 @@ class Definitions:
                     key, (definition, set()))
                 entry[1].update(declared.get(definition["name"], ()))
 
-    def read(self, target):
-        return any(is_definition_of(definition, target)
-                   for definition in self.named.get((target["file"], target["name"]), {}).values())
+    def compiled_names(self, target):
+        return {definition["name"] for definition in
+                self.named.get((target["file"], target["name"]), {}).values()
+                if is_definition_of(definition, target)}
 
     def of(self, function, declared):
         """The definitions that the called `function` can be. One run's own definition settles it;
@@ -101,9 +102,12 @@ class Run:
         for macro in record["macros"]:
             self.macros.setdefault((macro["file"], macro["offset"]), set()).add(macro["name"])
 
+    def starting_at(self, site):
+        return self.calls.get((site["file"], site["start"]), ())
+
     def at(self, site):
         """The calls at a site: its byte range, or an empty range at its start."""
-        return [call for call in self.calls.get((site["file"], site["start"]), ())
+        return [call for call in self.starting_at(site)
                 if call["end"] in (site["end"], call["start"])]
 
     def macro_at(self, site):
@@ -121,26 +125,41 @@ class Run:
 def judge_run(site, target, run, definitions):
     """(verdict, reason) of one run that saw the site."""
     calls = run.at(site)
-    if not calls and (run.errors or not run.macro_at(site)):
-        return UNJUDGED, "no_call_read"
-    unknown, several = False, False
+    macro = run.macro_at(site)
+    if not calls:
+        for call in run.starting_at(site):
+            callee = call["callee"]
+            if call["end"] > site["end"] and callee["kind"] == "function":
+                found = definitions.of(callee, run.declarations)
+                if any(is_definition_of(definition, target) for definition in found):
+                    return UNJUDGED, "longer_call_reaches_target"
+        if run.errors or not macro:
+            return UNJUDGED, "no_call_read"
+    pointer, several = False, False
+    undefined = set()
     for call in calls:
         callee = call["callee"]
         if callee["kind"] != "function":
-            unknown = True
+            pointer = True
             continue
         found = definitions.of(callee, run.declarations)
         matches = any(is_definition_of(definition, target) for definition in found)
         if matches and len(found) == 1:
             return RIGHT, None
         several |= matches
-        # A builtin beside another call is no function of any repository.
-        unknown |= not found and not (callee["name"].startswith("__builtin_") and len(calls) > 1)
-    if unknown:
+        if not found:
+            undefined.add(callee["name"])
+    compiled = definitions.compiled_names(target)
+    for name in undefined:
+        could_be_target = name == target["name"] or name in compiled
+        incidental = (macro and compiled) or (len(calls) > 1 and name.startswith("__builtin_"))
+        if could_be_target or not incidental:
+            return UNJUDGED, "callee_without_definition"
+    if pointer:
         return UNJUDGED, "callee_without_definition"
     if several:
         return UNJUDGED, "several_definitions"
-    if not definitions.read(target):
+    if not compiled:
         return UNJUDGED, "target_not_read"
     return WRONG, None
 
@@ -150,7 +169,8 @@ def combine(results):
     if not results:
         return dict(verdict=NOT_SEEN, reason=None, cause=None, state=None)
     clean = [result for result in results if not result[2]]
-    deciding = clean or results
+    deciding = clean or [result for result in results
+                         if result[:2] != (UNJUDGED, "no_call_read")] or results
     answers = {result[:2] for result in deciding}
     verdict, reason = answers.pop() if len(answers) == 1 else (UNJUDGED, "runs_differ")
     cause = None

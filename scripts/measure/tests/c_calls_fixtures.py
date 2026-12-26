@@ -25,8 +25,8 @@ def libclang():
 
 
 class Case:
-    def __init__(self, name):
-        self.root = FIXTURES / name
+    def __init__(self, name, *, fixtures=FIXTURES):
+        self.root = fixtures / name
         self.repo = self.root / "repo"
 
     def units(self, units="units"):

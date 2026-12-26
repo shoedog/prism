@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 WORKER = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
           "runpy.run_module('measure.c_calls_parse', run_name='__main__')")
 LIMIT_GB = 8
-UNIT_KEYS = {"file", "include_dirs", "defines", "overlay"}
+UNIT_KEYS = {"file", "include_dirs", "defines", "overlay", "sysroot"}
 
 
 class Refusal(ValueError):
@@ -44,8 +45,8 @@ def register(actions):
 
 
 def load_units(path, repo):
-    """{"units": [{"file", "include_dirs"?, "defines"?, "overlay"?}]}: one compile run each.
-    `file` and `include_dirs` are relative to the repository, `overlay` to the units file."""
+    """One compile run per unit. `file` and `include_dirs` are relative to the repository;
+    `overlay` and `sysroot` are relative to the units file."""
     data = json_object(path.read_bytes())
     if not isinstance(data, dict) or set(data) != {"units"} or not isinstance(data["units"], list) \
             or not data["units"]:
@@ -67,10 +68,11 @@ def load_units(path, repo):
         for member in ("include_dirs", "defines"):
             if not strings(unit.get(member, [])):
                 raise ValueError(f"units: {member} of {unit['file']} is not a list of strings")
-        overlay = unit.get("overlay")
-        if overlay is not None and not (isinstance(overlay, str) and overlay
-                                        and (path.parent / overlay).is_dir()):
-            raise ValueError(f"units: overlay of {unit['file']} is not a directory: {overlay}")
+        for member in ("overlay", "sysroot"):
+            directory = unit.get(member)
+            if directory is not None and not (isinstance(directory, str) and directory
+                                              and (path.parent / directory).is_dir()):
+                raise ValueError(f"units: {member} of {unit['file']} is not a directory: {directory}")
     return data["units"]
 
 
@@ -81,6 +83,18 @@ def admit_run(directory, entries):
         raise ValueError(f"{directory}: the run has no call-site dump; use `measure run --sites`")
     records = jsonl_objects(directory / "sites.jsonl.gz", record["artifacts"]["sites.jsonl.gz"])
     return record, digest, verdicts.load_sites(records)
+
+
+def discover_sdkroot():
+    if platform.system() != "Darwin":
+        return None
+    if sdkroot := os.environ.get("SDKROOT"):
+        return sdkroot
+    try:
+        result = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
 
 
 def parse_units(job, stage):
@@ -140,8 +154,9 @@ def judge(args, entries, stage, clang, gate):
             if runs["base"][0]["corpus"][key] != runs["head"][0]["corpus"][key]:
                 raise ValueError(f"--base and --run differ in their corpus {key}")
     parsed = stage / "parse.jsonl.gz"
+    sdkroot = discover_sdkroot()
     parse_units(dict(libclang=clang.info["path"], repo=str(repo), units=units,
-                     base=str(args.units.resolve().parent), out=str(parsed)), stage)
+                     base=str(args.units.resolve().parent), out=str(parsed), sdkroot=sdkroot), stage)
 
     def records():
         return jsonl_objects(parsed)
@@ -149,8 +164,14 @@ def judge(args, entries, stage, clang, gate):
     outside = check_sources(runs["head"][0], records)
     judges = {arm: verdicts.Judge(run[2]) for arm, run in runs.items()}
     health = dict(clean=0, with_errors=0)
+    example = None
     for record in records():
         health["with_errors" if record["errors"] else "clean"] += 1
+        if example is None and record["errors"]:
+            diagnostic = record["diagnostics"][0]
+            location = diagnostic["file"] or record["unit"]["file"]
+            message = " ".join(diagnostic["message"].splitlines())
+            example = f"{location}:{diagnostic['line']}: {message}"
         for item in judges.values():
             item.define(record)
     for record in records():
@@ -160,6 +181,11 @@ def judge(args, entries, stage, clang, gate):
     totals = dict(verdicts.totals(rows["head"]), units=health,
                   sites=dict(total=len(runs["head"][2]),
                              without_target=sum(not s["targets"] for s in runs["head"][2])))
+    if health["with_errors"] > health["clean"]:
+        count = f"{health['with_errors']} of {sum(health.values())} parsed units had errors"
+        warning = f"{count}. {example}"
+        totals["warning"] = warning
+        print(f"warning: {warning}", file=sys.stderr)
     files = ["parse.jsonl.gz", "verdicts.jsonl", "totals.json"]
     write_jsonl(stage / "verdicts.jsonl", rows["head"])
     if args.base:
@@ -177,6 +203,8 @@ def judge(args, entries, stage, clang, gate):
                     runs=[dict(arm=arm, receipt_sha256=run[1], binary=run[0]["binary"]["sha256"])
                           for arm, run in runs.items()]),
         artifacts={name: sha256_file(stage / name) for name in files})
+    if sdkroot is not None:
+        receipt["sdkroot"] = sdkroot
     (stage / "c-calls-receipt.json").write_bytes(canonical(receipt) + b"\n")
     for name in (*files, "c-calls-receipt.json"):
         (stage / name).replace(args.out / name)

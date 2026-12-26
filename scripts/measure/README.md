@@ -876,7 +876,9 @@ python3 -m measure oracle c-calls --run RUN --repo DIR --units FILE --out DIR
 file that the run saw must have the run's bytes, because sites are joined by byte range. It needs
 the distribution's libclang package, 17 or newer: `--libclang`, else `PRISM_LIBCLANG`, else the
 usual system names. The version and SHA-256 of the library are in the output. The parse runs in
-the memory guard with an 8 GiB limit.
+the memory guard with an 8 GiB limit. On macOS, the default clang `-isysroot` comes from
+`SDKROOT` or, if unset, `xcrun --show-sdk-path`. The receipt records the chosen default as
+`sdkroot` when one is found. Other platforms have no automatic sysroot.
 
 `--units` is JSON, one entry for each compile run (a file may be listed twice with other defines):
 
@@ -887,7 +889,8 @@ the memory guard with an 8 GiB limit.
 
 `file` and `include_dirs` are relative to `--repo`; the order of `include_dirs` is the search
 order. `overlay` is a directory for missing generated headers, relative to the units file and
-searched last.
+searched last. An optional unit `sysroot` directory, absolute or relative to the units file,
+sets that unit's `-isysroot` in place of the default.
 
 **Verdicts**, one row per site and target. In one compile run the first line that applies decides:
 
@@ -895,18 +898,24 @@ searched last.
 |---|---|---|
 | `NOT_SEEN` | | the run did not read the site (another file, or a skipped `#if` block) |
 | `RIGHT` | | a call at the site reaches the target's definition (file, name and lines) |
+| `UNJUDGED` | `longer_call_reaches_target` | no call matches the site's span, but a longer call at the same start reaches the target |
 | `UNJUDGED` | `no_call_read` | no call was read there, and the run has errors or no macro stands there |
 | `UNJUDGED` | `callee_without_definition` | a called function has no definition in the read files, or the call goes through a pointer |
 | `UNJUDGED` | `several_definitions` | the target is one of several external definitions the call can mean |
 | `UNJUDGED` | `target_not_read` | no run read the target's definition |
-| `WRONG` | `cause`: `macro`, `other` | another definition that was read, or a macro without a call |
+| `WRONG` | `cause`: `macro`, `other` | the target was read and the calls resolve elsewhere, or the macro has no remaining candidate call |
 
-Runs without errors decide alone if there is one; deciding runs that differ give `UNJUDGED`
-`runs_differ`. A row is `clean` if a run without errors saw its site, else `dirty`.
+Runs without errors decide alone if there is one, including a clean `no_call_read` result.
+A `no_call_read` result from a run with errors is dropped when any other result exists.
+Deciding runs that differ give `UNJUDGED` `runs_differ`. A row is `clean` if a run without
+errors saw its site, else `dirty`.
 
 An external function is matched to its definition by the run's own definition first, else by the
 only external definition of the name, else by the definition whose run saw a declaration that the
-calling run saw too. A `__builtin_` call beside another call at the site is ignored.
+calling run saw too. An undefined `__builtin_` call beside another call is ignored if its name
+cannot name the target. At a macro site, once any run reads the target's definition, any undefined
+function callee can be ignored if its name differs from the target name and every compiled name
+seen for that definition. Indirect calls through pointers still cause abstention.
 
 A synthetic record that resolves a call through a pointer (`origin` `indirect`) also gets `store`:
 the record and field the compiler read, and whether the target is the `only` function seen stored
@@ -918,7 +927,9 @@ and verdict where the targets or grades differ; `--base` and `--run` need one co
 `totals.json` (by origin, confidence, clean or dirty); `parse.jsonl.gz` (one record per compile
 run: diagnostics, files read, includes, macros, calls with argument origins, definitions, stores);
 `c-calls-receipt.json`. Exit 0: done. 1: the parse worker failed. 2: refused input. 3: no usable
-libclang. 75: host-quiet, not launched.
+libclang. 75: host-quiet, not launched. When more than half the parsed units have errors, the
+command prints one warning with the counts and an example error and includes it in `totals.json`.
+This warning leaves the exit code unchanged.
 
 **Known limits.** One units file is one configuration: code under another `#if` branch is not
 read. `not_seen` of a store is not "never": `memcpy`, a struct copy and a store into a field

@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from .. import c_calls
 from ..c_calls_clang import Clang, ClangUnavailable
 from ..c_calls_parse import call_arguments, parse_unit
-from .c_calls_fixtures import Case, libclang, saved_units
+from .c_calls_fixtures import Case, libclang, outcome, saved_units, target
+from .helpers import write_tree
 
 
 class PureTests(unittest.TestCase):
@@ -19,6 +21,27 @@ class PureTests(unittest.TestCase):
         data = text.encode()
         spans = call_arguments(data, 0, len(data) if end is None else end)
         return [data[start:stop].decode().strip() for start, stop in spans]
+
+    def test_sdk_discovery_is_darwin_only_and_prefers_sdkroot(self):
+        with patch.object(c_calls.platform, "system", return_value="Darwin") as system, \
+                patch("subprocess.run") as xcrun, patch.dict("os.environ", clear=True) as env:
+            env["SDKROOT"] = "/explicit sdk"
+            self.assertEqual(c_calls.discover_sdkroot(), "/explicit sdk")
+            xcrun.assert_not_called()
+            del env["SDKROOT"]
+            xcrun.return_value.stdout = "/detected sdk\n"
+            xcrun.return_value.returncode = 0
+            self.assertEqual(c_calls.discover_sdkroot(), "/detected sdk")
+            self.assertEqual(xcrun.call_args.args[0], ["xcrun", "--show-sdk-path"])
+            xcrun.return_value.returncode = 1
+            self.assertIsNone(c_calls.discover_sdkroot())
+            xcrun.side_effect = FileNotFoundError
+            self.assertIsNone(c_calls.discover_sdkroot())
+            system.return_value = "Linux"
+            env["SDKROOT"] = "/explicit sdk"
+            xcrun.reset_mock()
+            self.assertIsNone(c_calls.discover_sdkroot())
+            xcrun.assert_not_called()
 
     def test_a_parse_worker_that_fails_is_a_refusal_with_its_message(self):
         with TemporaryDirectory() as stage:
@@ -62,6 +85,72 @@ class ParseTests(unittest.TestCase):
 
     def parse(self, case, units="units"):
         return [parse_unit(self.clang, unit, case.repo, case.root) for unit in case.units(units)]
+
+    def program(self, files, *units):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        case = Case("program", fixtures=Path(directory.name))
+        write_tree(case.repo, files)
+        return case, [parse_unit(self.clang, unit, case.repo, case.root) for unit in units]
+
+    def test_dirty_run_without_a_call_does_not_veto_a_dirty_run_with_one(self):
+        case, records = self.program({
+            "main.c": "int bad = undefined_thing;\nstatic int v = 1;\n"
+                      "static int h(int x) { return x; }\n#include \"frag.c\"\n",
+            "frag.c": "int k(void) { return h(v); }\n",
+        }, dict(file="main.c"), dict(file="frag.c"))
+        self.assertTrue(all(record["errors"] for record in records))
+        site = case.site("frag.c", "h(v)", target("main.c", "h", 3))
+        self.assertEqual(outcome(site, records[1:]), ("UNJUDGED", "no_call_read"))
+        self.assertEqual(outcome(site, records), ("RIGHT", None))
+        clean_without_call = dict(records[1], errors=0, diagnostics=[])
+        self.assertEqual(outcome(site, [records[0], clean_without_call]),
+                         ("UNJUDGED", "no_call_read"))
+
+    def test_an_undefined_macro_callee_can_be_the_renamed_target(self):
+        case, records = self.program({"use.c": """\
+#define alias impl
+static int alias(int);
+#ifdef DEFINITION
+static int alias(int x) { return x; }
+#else
+#define WRAP(x) alias(x)
+int run(void) { return WRAP(1); }
+#endif
+"""}, dict(file="use.c"), dict(file="use.c", defines=["DEFINITION"]))
+        self.assertEqual(records[0]["calls"][0]["callee"]["name"], "impl")
+        self.assertEqual(records[1]["definitions"][0]["source_name"], "alias")
+        site = case.site("use.c", "WRAP(1)", target("use.c", "alias", 4))
+        self.assertEqual(outcome(site, records), ("UNJUDGED", "callee_without_definition"))
+
+    def test_a_longer_call_abstains_only_for_the_reached_target(self):
+        case, records = self.program({"use.c": """\
+#define FUNC(n) real_##n
+int FUNC(add)(int x) { return x + 1; }
+int other(int x) { return x; }
+int run(void) { return FUNC(add)(1); }
+"""}, dict(file="use.c"))
+        short = case.site("use.c", "FUNC(add)", target("use.c", "real_add", 2), nth=1)
+        full = case.site("use.c", "FUNC(add)(1)", target("use.c", "real_add", 2))
+        other = case.site("use.c", "FUNC(add)", target("use.c", "other", 3), nth=1)
+        self.assertEqual(outcome(full, records), ("RIGHT", None))
+        self.assertEqual(outcome(other, records), ("WRONG", None))
+        self.assertEqual(outcome(short, records), ("UNJUDGED", "longer_call_reaches_target"))
+
+    def test_fortified_strcpy_with_two_builtins_does_not_call_strcpy(self):
+        case, records = self.program({"use.c": """\
+char *strcpy(char *d, const char *s) { char *p = d; while ((*d++ = *s++)) {} return p; }
+#define strcpy(d, s) __builtin___strcpy_chk(d, s, __builtin_object_size(d, 0))
+char *run(char *d, const char *s) { return strcpy(d, s); }
+"""}, dict(file="use.c"))
+        site = case.site("use.c", "strcpy(d, s)", target("use.c", "strcpy", 1), nth=1)
+        start = site["source_span"]["start_byte"]
+        end = site["source_span"]["end_byte"]
+        self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+        self.assertCountEqual([c["callee"]["name"] for c in records[0]["calls"]
+                               if c["start"] == start and c["end"] in (start, end)],
+                              ["__builtin___strcpy_chk", "__builtin_object_size"])
+        self.assertEqual(outcome(site, records), ("WRONG", None))
 
     def comparable(self, records):
         """Messages differ between libclang versions; everything else is what the tests rest on."""
