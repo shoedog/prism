@@ -325,7 +325,7 @@ impl DeclarationResolver<'_> {
     }
 }
 
-fn is_definitely_concrete_type(target: &str) -> bool {
+pub(super) fn is_definitely_concrete_type(target: &str) -> bool {
     let target = target.trim();
     target.starts_with("struct {")
         || target.starts_with("struct{")
