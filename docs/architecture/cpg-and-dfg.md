@@ -175,7 +175,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v265) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v276) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -333,6 +333,12 @@ refused: another default (`private a = make()`), a modifier or decorator in any 
 method parameters too), duplicate or escaped names, a list with parse errors, and, for constant defaults
 only, a list with a destructured or rest parameter. No write to `this.a` is modelled, and the argument
 positions and the review crate's sink-strength proof (`js_proof*`) are unchanged.
+
+Parameter Defs (every language with formals in the graph; `has_bare_references`,
+`src/ast/js_ts/params.rs`): a formal gets a Def if its body reads it bare. The base of a field access is
+searched too (#1285): `id` in `db.QueryRow(id).Scan(&x)`, `q.filter(id).first()` or `wrap(id).x` is a bare
+read. `p.x`, `p.m()` and, outside JS/TS, `(p).x`, `(*p).x` and `((T *)p)->x` are field reads; a formal
+with nothing else has no Def outside JS/TS.
 
 JS/TS/TSX parameter Defs: a formal that is read bare gets a Def at its identifier. A *member-only*
 formal (no bare read, including a bare read inside a member object such as `wrap(p).x`; at least one

@@ -93,7 +93,7 @@ impl ParsedFile {
             }
         }
         if Self::is_field_access_node(node.kind()) {
-            return false;
+            return self.field_base_holds_bare_ref(node, var_name);
         }
         if self.language.is_identifier_node(node.kind()) && self.node_text(&node) == var_name {
             if let Some(parent) = node.parent() {
@@ -112,15 +112,40 @@ impl ParsedFile {
         false
     }
 
+    /// `dev` in `dev.name` or `dev->name` is no bare reference, but the base of a field access can
+    /// hold one: `db.query(dev).first()`, `wrap(dev).x`. Outside JS/TS `(dev).x`, `(*dev).x` and
+    /// `((T *)dev)->x` are field reads like `dev.x`.
+    fn field_base_holds_bare_ref(&self, access: Node<'_>, var_name: &str) -> bool {
+        let Some(mut base) = ["object", "operand", "argument", "value", "table"]
+            .iter()
+            .find_map(|field| access.child_by_field_name(field))
+        else {
+            return false;
+        };
+        if access.kind() != "member_expression" {
+            while matches!(
+                base.kind(),
+                "parenthesized_expression"
+                    | "unary_expression"
+                    | "pointer_expression"
+                    | "cast_expression"
+            ) {
+                let mut cursor = base.walk();
+                let Some(inner) = base.named_children(&mut cursor).last() else {
+                    return false;
+                };
+                base = inner;
+            }
+            if self.language.is_identifier_node(base.kind()) {
+                return false;
+            }
+        }
+        self.find_bare_ref(base, var_name)
+    }
+
     fn find_bare_ref(&self, node: Node<'_>, var_name: &str) -> bool {
-        // If this is a field access (dev.name, dev->name), skip it — the `dev`
-        // identifier inside is not a bare reference. `member_expression` exists only in
-        // JS/TS/TSX, where the object can itself hold a bare read (`wrap(p).x`, `[p][0].x`).
         if Self::is_field_access_node(node.kind()) {
-            return node.kind() == "member_expression"
-                && node
-                    .child_by_field_name("object")
-                    .is_some_and(|object| self.find_bare_ref(object, var_name));
+            return self.field_base_holds_bare_ref(node, var_name);
         }
 
         if self.language.is_identifier_node(node.kind()) && self.node_text(&node) == var_name {

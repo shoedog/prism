@@ -455,17 +455,20 @@ fn a_closure_in_a_leading_with_statement_stays_silent() {
 }
 
 #[test]
-fn known_limit_a_formal_without_a_definition_stays_silent() {
-    // Java formals have no definition in the graph, nor does a formal that is read only inside
-    // a chained call. No seed exists, whatever the entry rule says.
+fn known_limit_a_java_formal_stays_silent() {
+    // Java formals have no definition in the graph. No seed exists, whatever the entry rule says.
     let java = "class A {\n  void run(String cmd) {\n    int x = 1;\n    Runtime.getRuntime().exec(cmd);\n    x = 2;\n  }\n}\n";
     signature("A.java", Language::Java, java, "void run");
+}
+
+#[test]
+fn red_formal_inside_a_chained_call() {
     python(
-        "def run(cmd):\n    x = 1\n    return os.popen(cmd).read()\n",
+        "def run(cmd):\n    x = 1\n    return os.popen(cmd).read()  # SINK\n",
         "def run",
     );
     go(
-        "func run(cmd string) {\n\tx := 1\n\t_ = x\n\texec.Command(cmd).Run()\n}\n",
+        "func run(cmd string) {\n\tx := 1\n\t_ = x\n\texec.Command(cmd).Run() // SINK\n}\n",
         "func run",
     );
 }

@@ -494,9 +494,8 @@ fn projection_only_def_predicate_separates_member_only_bare_and_local_defs() {
 }
 
 #[test]
-fn non_js_member_object_reads_are_not_descended() {
-    // Only JS/TS descend into a member object for bare reads; other languages keep the old
-    // classification (no Def for a formal that is only reached through a member).
+fn a_call_below_a_member_reads_the_formal_bare_in_every_language() {
+    // #1285: the base of a field access is searched for bare reads, as in JS/TS.
     for (language, file, source) in [
         (
             Language::Python,
@@ -513,7 +512,7 @@ fn non_js_member_object_reads_are_not_descended() {
         let f = parsed.all_functions()[0];
         assert_eq!(
             parsed.classify_parameter_use(&f, "p"),
-            ParameterUse::Unused,
+            ParameterUse::Bare,
             "{language:?}"
         );
     }
