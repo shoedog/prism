@@ -557,6 +557,25 @@ impl<'a> Bases<'a> {
                 }
                 self.starred = false;
             }
+            // Either arm may be the base, so the class is found below both.
+            "conditional_expression" => {
+                self.unread.insert("");
+                let arms: Vec<_> = children(node).collect();
+                let [yes, _, no] = arms[..] else { return };
+                for arm in [yes, no] {
+                    // Both may spell one name: each arm is read as if it stood alone.
+                    let mut read = Bases {
+                        seen: self.seen.clone(),
+                        ..Bases::default()
+                    };
+                    read.expression(universe, path, class, arm);
+                    self.subscripted |= read.subscripted;
+                    self.classes.extend(read.classes);
+                    self.outside.extend(read.outside);
+                    self.unread.extend(read.unread);
+                    self.files.extend(read.files);
+                }
+            }
             "list" | "tuple" if self.starred => {
                 self.starred = false;
                 for element in children(node) {
