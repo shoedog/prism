@@ -557,6 +557,21 @@ fn result_of_a_method_of_the_embed_keeps_its_answer() {
     program(&[api, page, types]).dropped(page.0, "x.Get().Run()", "MultiOwnerCollision");
 }
 
+/// A receiver from the result of a plain function has targets. One from the result of a method is
+/// read by another reader (`go_method_result_signatures`), which gives such an interface up.
+#[test]
+fn result_of_a_function_has_targets_and_of_a_method_not_yet() {
+    let user = (
+        "page/use.go",
+        "package page\n\ntype Store interface{ Open() Page }\n\nfunc Make() Page { return Good{} }\n\n\
+         func function() {\n\ty := Make()\n\ty.Name()\n}\n\n\
+         func method(s Store) {\n\tz := s.Open()\n\tz.Name()\n}\n",
+    );
+    let program = program(&[API, TYPES, PAGE, user]);
+    program.certain(user.0, "y.Name()", &[GOOD]);
+    program.dropped(user.0, "z.Name()", "ExternalReceiver");
+}
+
 // A package of the walk that declares a type with a predeclared name.
 
 const CHECKS: (&str, &str) = (

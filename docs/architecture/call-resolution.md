@@ -355,8 +355,10 @@ builds; the package is read whole (a syntax error is allowed); and no file of it
 build or test, declares a type with the name of a built-in one. A method reached twice is one
 requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
 of a name, and a type of the standard library or a third party are refused, and then the whole
-interface stays unread. An alias of an interface literal is read like a declaration. Not covered: the
-result of a method of such an interface, a struct that embeds it, and `error` as an embed. Known limits:
+interface stays unread. An alias of an interface literal is read like a declaration. Not covered: a
+receiver that is the result of a method (`h := s.Open(); h.Name()`, where `Open` returns such an
+interface or belongs to one; the result of a plain function is covered), a struct that embeds the
+interface, and `error` as an embed. Known limits:
 with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
 copy that differs can make the wrong implementer certain. Declarations that give the same methods only
 where builds pair up across two names are refused. An external test of its own package that embeds an
