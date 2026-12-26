@@ -105,6 +105,8 @@ mod param_binding_builtin_tests;
 #[cfg(test)]
 mod param_binding_matrix_tests;
 #[cfg(test)]
+mod parameter_property_tests;
+#[cfg(test)]
 mod parameter_slots_parity_tests;
 #[cfg(test)]
 pub(crate) mod props_alias_tests;
@@ -262,6 +264,8 @@ mod walk_proofs_slot_unit_tests;
 mod walk_proofs_tests;
 #[cfg(test)]
 mod walk_proofs_version_tests;
+#[cfg(test)]
+mod wrapped_argument_tests;
 
 // Items the test module reaches via `use super::*;`. On the original
 // single-file module these were ordinary top-of-file imports; re-export them
@@ -278,6 +282,7 @@ pub use flow_confidence::{FlowConfidence, FlowDoubt};
 pub(crate) use reaching::element_recall::without_publication as without_element_recall;
 pub use reaching::element_recall::ElementLedger;
 pub(crate) use reaching::element_recall::{FileTrace as ElementTrace, Final as ElementFinal};
+pub(crate) use reaching::js_trace::FileTrace as JsCfgTrace;
 pub use reaching::RdFileStats;
 pub(crate) use reaching::{ReceiverEdge, ReceiverKey};
 mod recall_telemetry;

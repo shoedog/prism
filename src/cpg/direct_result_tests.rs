@@ -437,6 +437,30 @@ run(Clean())
 }
 
 #[test]
+fn direct_python_results_follow_proved_class_descriptors() {
+    for (decorator, signature, answer) in [
+        ("classmethod", "receiver, payload", "payload"),
+        ("staticmethod", "self", "self"),
+    ] {
+        let target = format!(
+            "class C:\n    @{decorator}\n    def m({signature}):\n        print({answer})\n"
+        );
+        let caller = "from model import C\ndef read():\n    v = 'tracked'\n    return v\ndef run():\n    C.m(read())\n";
+        assert_flow_between(
+            decorator,
+            &[
+                ("app.py", Language::Python, caller),
+                ("model.py", Language::Python, &target),
+            ],
+            "app.py",
+            "model.py",
+            "print(",
+            true,
+        );
+    }
+}
+
+#[test]
 fn direct_python_results_refuse_generator_expression_arguments() {
     let read = "def read(ignored=None):\n    token = 'tracked'\n    return token\n";
     for (call, sink) in [

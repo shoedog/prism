@@ -15,7 +15,7 @@ use tree_sitter::Node;
 /// are omitted here, whereas `slots` retains its independent prefix contract.
 ///
 /// Additive default-occurrence class: when every parameter in the list is a
-/// supported ordinary simple identifier — required/optional without a
+/// supported simple identifier — required/optional without a
 /// default, or required with an INERT default — the INERT-default
 /// parameters' identifier tokens are added in declaration order, preserving
 /// the relative order of existing required/optional occurrences.
@@ -53,7 +53,7 @@ pub(crate) fn typescript_parameter_bindings(
     // `params`, including type annotations; a successful empty validator
     // result must not erase that old conservative false refusal.
     let optional_signature_clear = !params_list_has_initializer(params);
-    let inert_defaults = typescript_inert_default_occurrences(parsed, params);
+    let inert_defaults = typescript_inert_default_occurrences(parsed, function, params);
     let optional_inert_signature = inert_defaults
         .as_ref()
         .is_some_and(|defaults| !defaults.is_empty());
@@ -87,13 +87,14 @@ pub(crate) fn typescript_parameter_bindings(
             let mut cursor = parameter.walk();
             // Exact allowlist includes unnamed tokens: readonly is unnamed in
             // the pinned grammar, and so is optional_parameter's own `?`.
-            // Defaults, decorators and parameter properties must not acquire
-            // a Def just because they contain an identifier.
+            // A default (other than the inert class below), or a modifier or
+            // decorator outside a constructor, gets no Def here.
             if parameter.children(&mut cursor).any(|child| {
                 child != pattern
                     && Some(child) != annotation
                     && child.kind() != "comment"
                     && !(is_optional && !child.is_named() && child.kind() == "?")
+                    && !constructor_parameter_prefix(parsed, function, child)
             }) {
                 return None;
             }
@@ -131,15 +132,16 @@ fn params_list_has_initializer(node: Node<'_>) -> bool {
 
 /// Whole-signature guard for the newly-admitted default-occurrence class.
 /// Every parameter must be `required_parameter`/`optional_parameter` with an
-/// `identifier` pattern and no decorator/accessibility/`this`/rest/
-/// destructuring form; a bare `optional_parameter` may carry no default at
-/// all (optional-with-default is refused as neither "optional-without-
+/// `identifier` pattern and no `this`/rest/destructuring form, and no
+/// decorator or modifier unless `constructor_parameter_prefix` admits it; a
+/// bare `optional_parameter` may carry no default at all (optional-with-default is refused as neither "optional-without-
 /// default" nor "required with an inert default"); a `required_parameter`
 /// may carry no default, or an INERT one. A single disqualifying parameter
 /// returns `None`, refusing default occurrences for the entire list without
 /// touching the required/optional occurrences computed independently above.
 fn typescript_inert_default_occurrences(
     parsed: &ParsedFile,
+    function: &Node<'_>,
     params: Node<'_>,
 ) -> Option<Vec<ParameterOccurrence>> {
     let mut defaults = Vec::new();
@@ -160,6 +162,7 @@ fn typescript_inert_default_occurrences(
                         && Some(child) != value
                         && child.kind() != "comment"
                         && !(value.is_some() && !child.is_named() && child.kind() == "=")
+                        && !constructor_parameter_prefix(parsed, function, child)
                 }) {
                     return None;
                 }
@@ -189,6 +192,7 @@ fn typescript_inert_default_occurrences(
                         && Some(child) != annotation
                         && child.kind() != "comment"
                         && (child.is_named() || child.kind() != "?")
+                        && !constructor_parameter_prefix(parsed, function, child)
                 }) {
                     return None;
                 }
@@ -197,6 +201,29 @@ fn typescript_inert_default_occurrences(
         }
     }
     Some(defaults)
+}
+
+/// Whether `child` of a parameter is a decorator or a property modifier of a
+/// non-static `constructor` with a body (a `method_definition` in a class
+/// body). Such a parameter is bound when the body runs, like any other one.
+fn constructor_parameter_prefix(parsed: &ParsedFile, function: &Node<'_>, child: Node<'_>) -> bool {
+    matches!(
+        child.kind(),
+        "decorator" | "accessibility_modifier" | "override_modifier" | "readonly"
+    ) && function.kind() == "method_definition"
+        && function
+            .parent()
+            .is_some_and(|parent| parent.kind() == "class_body")
+        && function
+            .child_by_field_name("name")
+            .is_some_and(|name| parsed.node_text(&name) == "constructor")
+        && {
+            let mut cursor = function.walk();
+            let is_static = function
+                .children(&mut cursor)
+                .any(|part| part.kind() == "static");
+            !is_static
+        }
 }
 
 /// Whole-signature guard + collection for JavaScript's newly-admitted

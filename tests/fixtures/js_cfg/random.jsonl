@@ -1,0 +1,300 @@
+{"file": "random/q00001.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  if ((x = vx(3))) y = vy(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00002.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  x = vx(3);\n  ry(4, y);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00005.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  switch (E((y = vy(3)))) {\n    case M(rx(4, x)):\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00006.js", "source": "function f(y) {\n  let x = vx(1);\n  x ||= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00008.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x &&= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00010.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00011.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00012.js", "source": "function f(y) {\n  let x = vx(1);\n  if (c()) x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00013.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (x = vx(2));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00014.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  if ((!(ry(3, y)), c() && c())) {\n    x = vx(4);\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00015.js", "source": "function f(y) {\n  let x = vx(1);\n  if ((rx(2, x), c())) x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00016.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  ry(3, y);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00018.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00019.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00021.js", "source": "function f(y) {\n  let x = vx(1);\n  switch (E(((c()) ? rx(2, x) : (y = vy(3))))) {\n    case M(ry(4, y)):\n      x = vx(5);\n      if (O()?.m(1).n(c())) x = vx(6);\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00022.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00024.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00025.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  return foo(c());\n  switch (E(c())) {\n    case M((c()) || (c())):\n      const z2 = c();\n    case M((((x = vx(3))) ? (x = vx(4)) : c())):\n      if (rx(5, x)) x = vx(6);\n      ry(7, y);\n    default:\n      x = vx(8);\n  }\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00026.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (((x = vx(2))) && ((x ||= vx(3)))) {\n    const { [K(x = vx(4))]: z5 } = Q();\n    rx(6, x);\n  } else if (((rx(7, x)) ? rx(8, x) : c())) {\n    (((y = vy(9)) && rx(10, x)) ? (x = vx(11)) && rx(12, x) : c() && c());\n    x = vx(13);\n  }\n  ((N() ?? (rx(14, x)))) || (rx(15, x));\n  rx(16, x);\n  ry(17, y);\n}\n"}
+{"file": "random/q00027.js", "source": "function f(y) {\n  let x = vx(1);\n  return foo((x = vx(2)));\n  switch (E((rx(3, x), rx(4, x)))) {\n    case M((x = vx(5))):\n      ((x = vx(6))) || (c() && c());\n      if (c()) {\n        if ((c(), (ry(7, y)) || (rx(8, x)))) {\n          y &&= vy(9);\n        } else if ((N() ?? ((y = vy(10))))) {\n          ry(11, y);\n        }\n      } else if ((((y = vy(12))) ? ry(13, y) : c())) {\n        if ((y = vy(14))) {\n          return foo(O()?.m(1).n(rx(15, x)));\n        } else {\n          return foo(c());\n          (O()?.m(1)).n(rx(16, x));\n          x &&= vx(17);\n        }\n      }\n  }\n  rx(18, x); ry(19, y);\n  rx(20, x);\n  ry(21, y);\n}\n"}
+{"file": "random/q00028.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00029.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const { a: z2 = (x = vx(3)) } = Q();\n  O()?.m(1).n((x = vx(4))) && (x = vx(5))?.[(x = vx(6))];\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00030.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  ry(3, y);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00031.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const [z2 = (y = vy(3))] = W();\n  rx(4, x);\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00032.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x ||= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00033.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00034.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  return foo((y = vy(2)) && c());\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00036.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00037.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  switch (E((x = vx(3)))) {\n    case M(((x = vx(4))) || (ry(5, y))):\n    default:\n      (x = vx(6));\n  }\n  x = vx(7);\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00038.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00039.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  if ((((x = vx(3))) ? c() : c())) y = vy(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00040.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00041.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00042.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00043.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((x = vx(2)))) {\n    default:\n      rx(3, x);\n    case M(c()):\n      rx(4, x);\n      y = vy(5);\n      break;\n  }\n  rx(6, x);\n  x = vx(7);\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00044.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00045.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00046.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  const [z3 = (x = vx(4))] = W();\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00048.js", "source": "function f(y) {\n  let x = vx(1);\n  if (foo(((c()) ? (x = vx(2)) : c()), ((x = vx(3)), rx(4, x)))) {\n    rx(5, x);\n    y ||= vy(6);\n  }\n  rx(7, x);\n  y = vy(8);\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00050.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  return foo(((rx(2, x)) ? c() : rx(3, x)));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00051.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  switch (E(((c()) ? (x = vx(3)) : rx(4, x)))) {\n    case M(((y = vy(5))) || ((x = vx(6)))):\n    case M((x = vx(7))):\n  }\n  (x ||= vx(8));\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00052.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00054.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00056.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  ((O()?.m(1).n(c())) ? (x = vx(4)) : ((ry(5, y)) ? (x = vx(6)) : (y = vy(7))));\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00057.js", "source": "function f(y) {\n  let x = vx(1);\n  x ??= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00059.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00060.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x); rx(3, x);\n  ry(4, y);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00062.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  (((N() ?? (c()))) ? foo(c(), rx(3, x)) : !(rx(4, x)));\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00063.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  const z3 = (y = vy(4)) && c();\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00064.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (N() ?? (rx(2, x)));\n  ((c()) ? c() : c()) && rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00065.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (O()?.m(1).n(c()) && rx(2, x)) {\n    switch (E(!(c()))) {\n      case M((y = vy(3))):\n      default:\n        ry(4, y); rx(5, x);\n        rx(6, x);\n    }\n    y = vy(7);\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00066.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00067.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00068.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x); rx(3, x);\n  if (O()?.m(1).n((((x = vx(4))) ? (y = vy(5)) : rx(6, x)))) {\n    (y = vy(7))?.k;\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00069.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00070.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x ??= vx(2);\n  switch (E(c())) {\n    case M(c() && (x = vx(3))):\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00071.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((y = vy(2)) && (x = vx(3))) y = vy(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00072.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x); x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00073.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  ((N() ?? (c()))) || ((x = vx(3)));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00075.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  const z3 = (x = vx(4))?.k;\n  if (rx(5, x)) {\n    if (((c()) || ((x = vx(6)))) && (((c()) ? c() : (x = vx(7))))) {\n      ry(8, y);\n    } else {\n      x &&= vx(9);\n    }\n  }\n  rx(10, x);\n  ry(11, y);\n}\n"}
+{"file": "random/q00076.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (O()?.m((x = vx(2)))) x = vx(3);\n  rx(4, x);\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00077.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00078.js", "source": "function f(y) {\n  let x = vx(1);\n  (foo(c(), (x = vx(2)))) || ((x ||= vx(3)));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00079.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  ((c() && rx(3, x)) ? ((rx(4, x)) ? rx(5, x) : (x = vx(6))) : (x = vx(7))?.k);\n  y = vy(8);\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00082.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (y = vy(2)) && (x = vx(3)) && (x = vx(4));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00083.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  if (c()) return;\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00085.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00086.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (y = vy(2));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00088.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x); y = vy(3);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00089.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = ((ry(3, y)) ? rx(4, x) : c());\n  rx(5, x);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00090.js", "source": "function f(y) {\n  let x = vx(1);\n  ry(2, y);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00091.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (y = vy(2));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00092.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2); x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00093.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x); x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00094.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  x = vx(3);\n  rx(4, x); rx(5, x);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00096.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  const { [K(y = vy(3))]: z4 } = Q();\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00097.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y ||= vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00098.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  c();\n  c() && rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00099.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00103.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  c();\n  if (c()) {\n    if ((x = vx(2))) {\n      x = vx(3);\n      if (((c()) ? (x = vx(4))?.[rx(5, x)] : ry(6, y))) {\n        const { a: z7 = (y = vy(8)) } = Q();\n      }\n      x = vx(9);\n    }\n  }\n  c();\n  rx(10, x);\n  ry(11, y);\n}\n"}
+{"file": "random/q00104.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00105.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00106.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  ry(3, y);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00107.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00108.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00109.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((x ||= vx(2)))) {\n    case M(c() && rx(3, x)):\n      break;\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00110.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((y = vy(2))) x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00111.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00112.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00113.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (x = vx(2));\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00114.js", "source": "function f(y) {\n  let x = vx(1);\n  x ||= vx(2);\n  !(ry(3, y) && (x = vx(4)));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00115.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00117.js", "source": "function f(y) {\n  let x = vx(1);\n  return foo((rx(2, x)) || ((y = vy(3))));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00118.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (y ??= vy(2));\n  y = vy(3); x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00119.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00120.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00122.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00123.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00124.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00125.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00126.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00127.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00128.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ((y = vy(2))?.k) || (!(c()));\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00129.js", "source": "function f(y) {\n  let x = vx(1);\n  switch (E(ry(2, y))) {\n    case M(((x = vx(3))) || (c())):\n      break;\n    default:\n      rx(4, x);\n      return foo((y = vy(5)) && (y = vy(6)));\n      rx(7, x);\n  }\n  ry(8, y); rx(9, x);\n  rx(10, x);\n  ry(11, y);\n}\n"}
+{"file": "random/q00130.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00131.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const [z2 = (x = vx(3))] = W();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00133.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ((((x = vx(2))) ? (y = vy(3)) : rx(4, x))) && (((y = vy(5))) || (rx(6, x)));\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00135.js", "source": "function f(y) {\n  let x = vx(1);\n  const z2 = (y = vy(3)) && rx(4, x);\n  rx(5, x);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00138.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00140.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00141.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00142.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (((O()?.m(1)).n(c())) && ((c()) || (c()))) {\n    x &&= vx(2);\n  }\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00143.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  !(((c()) ? c() : ry(2, y)));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00144.js", "source": "function f(y) {\n  let x = vx(1);\n  return foo(rx(2, x));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00145.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  if (c()) {\n    if (!(c())) return;\n    rx(3, x);\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00146.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((((y = vy(2))) ? ((y = vy(3))) || (c()) : (x = vx(4)))) {\n    y = vy(5);\n    (((x = vx(6))) ? c() : rx(7, x));\n  }\n  if ((x = vx(8))) {\n    !(O()?.m(1).n((x = vx(9))));\n  } else {\n    x = vx(10);\n  }\n  rx(11, x);\n  ry(12, y);\n}\n"}
+{"file": "random/q00148.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (y = vy(2)) && (x = vx(3))?.k;\n  const { [K(x = vx(4))]: z5 } = Q();\n  x = vx(6);\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00150.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  if (O()?.m(1).n(c())) x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00151.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00153.js", "source": "function f(y) {\n  let x = vx(1);\n  if (!(rx(2, x))) {\n    return foo((x = vx(3))?.[c()]);\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00154.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((x = vx(2)) && (x = vx(3))) return;\n  if (((O()?.m(1)).n((x = vx(4)))) || (!(c()))) {\n    y = vy(5);\n  }\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00155.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  switch (E(((x = vx(3)), (x = vx(4))))) {\n    case M((c()) || (rx(5, x))):\n      x = vx(6);\n    case M(rx(7, x) && c()):\n      rx(8, x);\n      rx(9, x);\n  }\n  rx(10, x);\n  ry(11, y);\n}\n"}
+{"file": "random/q00156.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  y = vy(3);\n  y = vy(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00157.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((x = vx(2))?.[(x = vx(3))?.k]) {\n    ry(4, y);\n    const z5 = !(c());\n    x = vx(6);\n  } else {\n    return foo(rx(7, x));\n  }\n  (x = vx(8));\n  x ??= vx(9);\n  rx(10, x);\n  ry(11, y);\n}\n"}
+{"file": "random/q00161.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00162.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2));\n  ry(3, y);\n  (c()) || ((x = vx(4))?.k);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00163.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  y = vy(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00165.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00166.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (rx(2, x)) {\n    x = vx(3);\n    const [z4 = (x = vx(5))] = W();\n    if (((y = vy(6)) && ry(7, y)) || (((y = vy(8))) || ((x = vx(9))))) {\n      x = vx(10);\n    } else if ((x &&= vx(11))) {\n      ry(12, y);\n    }\n  }\n  rx(13, x);\n  ry(14, y);\n}\n"}
+{"file": "random/q00167.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = (O()?.m(1)).n((x = vx(3)));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00168.js", "source": "function f(y) {\n  let x = vx(1);\n  if ((x = vx(2))?.k) {\n    rx(3, x);\n  }\n  switch (E((y = vy(4))?.[(x = vx(5))])) {\n    case M(c()):\n  }\n  if ((rx(6, x)) || ((y = vy(7)))) x = vx(8);\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00169.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  if ((N() ?? ((x = vx(3))))) x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00170.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (O()?.m(c())) return;\n  if ((((x = vx(2)), (x = vx(3))), c())) {\n    x = vx(4);\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00171.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  if ((((x = vx(3))) ? (y = vy(4)) : rx(5, x) && ry(6, y))) {\n    x = vx(7);\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00172.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00173.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E(rx(2, x))) {\n    case M(((x = vx(3)), (y = vy(4)))):\n      break;\n  }\n  const [z5 = (x = vx(6))] = W();\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00175.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00176.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((c()) || (c()))) {\n    default:\n      (rx(2, x)) || ((ry(3, y)) || ((x = vx(4))));\n    case M((x = vx(5))):\n  }\n  y = vy(6);\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00177.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00178.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  switch (E(c())) {\n    default:\n      rx(3, x);\n    case M((O()?.m(1)).n(rx(4, x))):\n    case M(c()):\n    case M((x = vx(5))?.k):\n      break;\n  }\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00179.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  c();\n  if ((N() ?? (c()))) return;\n  return foo(c());\n  rx(2, x);\n  ry(3, y);\n}\n"}
+{"file": "random/q00181.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00182.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00183.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  x &&= vx(3);\n  ry(4, y);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00186.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00188.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E(ry(2, y) && c())) {\n    case M(c()):\n      switch (E(c())) {\n        case M(rx(3, x)):\n      }\n      break;\n    default:\n      if (((c()) ? rx(4, x) : c())) break;\n    case M(O()?.m(1).n(c())):\n      rx(5, x);\n      const z6 = (c(), (y = vy(7)));\n      break;\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00189.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00190.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((N() ?? (c()))) y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00191.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00192.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00195.js", "source": "function f(y) {\n  let x = vx(1);\n  if (foo(c(), c())) x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00198.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2))?.[(c()) || ((x = vx(3)))];\n  rx(4, x);\n  x &&= vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00200.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (((c()) ? (x = vx(2)) : (N() ?? ((x = vx(3)))))) {\n    if (!((x = vx(4)))) x = vx(5);\n  }\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00203.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (x = vx(2))?.[(x = vx(3))];\n  !((((x = vx(4))) ? (x = vx(5)) : c()));\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00204.js", "source": "function f(y) {\n  let x = vx(1);\n  const [z2 = (x = vx(3))] = W();\n  switch (E(c())) {\n    case M(c()):\n      break;\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00205.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00206.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E(O()?.m(ry(2, y)))) {\n    case M((x = vx(3))):\n      ry(4, y);\n      break;\n  }\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00207.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2));\n  rx(3, x);\n  y &&= vy(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00208.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  switch (E(c())) {\n    case M((x = vx(3))):\n      break;\n    case M(rx(4, x)):\n      x = vx(5);\n      return foo((x = vx(6)));\n      break;\n    case M((O()?.m(1)).n(c())):\n      break;\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00209.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00210.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00211.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00212.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (c()) {\n    x = vx(2);\n  }\n  (N() ?? ((x = vx(3))));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00213.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00215.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (c()) {\n    const z2 = (y &&= vy(3));\n  } else {\n    if (O()?.m(O()?.m(c()))) {\n      if (foo(c(), c())) {\n        x ||= vx(4);\n      }\n    } else {\n      if ((N() ?? (((c()) ? rx(5, x) : (x = vx(6)))))) {\n        rx(7, x);\n      }\n      rx(8, x);\n    }\n  }\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00216.js", "source": "function f(y) {\n  let x = vx(1);\n  if (c()) y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00217.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((x = vx(2))?.k)) {\n    case M(rx(3, x)):\n      break;\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00218.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00219.js", "source": "function f(y) {\n  let x = vx(1);\n  x ||= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00220.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00221.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x ||= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00222.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00223.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00224.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((N() ?? (((x = vx(2))) || (c())))) {\n    rx(3, x);\n    const z4 = ((c()) ? (x = vx(5)) : rx(6, x));\n  } else {\n    return foo(((c()) ? (x = vx(7)) : c()));\n    x = vx(8);\n  }\n  x = vx(9);\n  ry(10, y);\n  rx(11, x);\n  ry(12, y);\n}\n"}
+{"file": "random/q00226.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E(((c()) ? c() : ry(2, y)))) {\n    case M(c()):\n      break;\n  }\n  x = vx(3);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00228.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  c();\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00229.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E(!((x = vx(2))))) {\n    default:\n      rx(3, x);\n      if (((x ||= vx(4))) && (rx(5, x) && c())) {\n        if ((x = vx(6))) {\n          rx(7, x);\n          rx(8, x);\n        }\n      }\n    case M((c()) || (c())):\n      break;\n  }\n  rx(9, x);\n  y = vy(10);\n  rx(11, x);\n  ry(12, y);\n}\n"}
+{"file": "random/q00231.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2); y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00232.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  if (foo(rx(4, x), (x = vx(5)))) return;\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00234.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00235.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  switch (E((x = vx(3)) && (x = vx(4)))) {\n    case M(ry(5, y) && c()):\n      break;\n  }\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00236.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (N() ?? (!(c())));\n  rx(2, x);\n  ry(3, y);\n}\n"}
+{"file": "random/q00237.js", "source": "function f(y) {\n  let x = vx(1);\n  if (((c()) ? (y = vy(2)) : (x = vx(3)))) x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00238.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00240.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00242.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00243.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  switch (E(!(c()))) {\n    case M(c() && c()):\n  }\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00244.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = (((x = vx(3))) ? c() : c());\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00245.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  x = vx(3); x = vx(4);\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00246.js", "source": "function f(y) {\n  let x = vx(1);\n  const z2 = c() && rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00247.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ((c() && c()) ? !(rx(2, x)) : ((x = vx(3)), c()));\n  if (c() && rx(4, x)) return;\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00248.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  ry(3, y);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00249.js", "source": "function f(y) {\n  let x = vx(1);\n  ry(2, y);\n  (x = vx(3))?.k;\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00250.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (O()?.m((N() ?? (c())))) {\n    const z2 = (x = vx(3))?.[c()];\n    ry(4, y);\n  }\n  if (!(((c()) ? (x = vx(5)) : (x = vx(6))))) {\n    if (O()?.m(c())) x = vx(7);\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00251.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00252.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00254.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  if ((c()) || ((x = vx(3)))) x = vx(4);\n  (c()) || ((N() ?? (ry(5, y))));\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00255.js", "source": "function f(y) {\n  let x = vx(1);\n  O()?.m(1).n((y = vy(2)));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00256.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00257.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ((foo(rx(2, x), (y = vy(3)))) ? ((rx(4, x)) ? c() : c()) : (c()) || (c()));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00258.js", "source": "function f(y) {\n  let x = vx(1);\n  const { a: z2 = (x = vx(3)) } = Q();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00259.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00260.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((N() ?? (c())))) {\n    default:\n      if ((x = vx(2))) return;\n    case M(c() && c()):\n      ry(3, y);\n      x = vx(4);\n      break;\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00262.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  !((y = vy(2)) && rx(3, x));\n  ry(4, y);\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00263.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00264.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00265.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00267.js", "source": "function f(y) {\n  let x = vx(1);\n  x ||= vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00270.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2))?.[((rx(3, x)) ? (y = vy(4)) : (x = vx(5)))];\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00271.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  const z3 = (N() ?? ((x = vx(4))));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00272.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((((x = vx(2))) ? c() : c())) return;\n  y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00273.js", "source": "function f(y) {\n  let x = vx(1);\n  ry(2, y);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00274.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((N() ?? ((x = vx(2)) && c()))) {\n    const z3 = c();\n    rx(4, x);\n  }\n  const { a: z5 = (x = vx(6)) } = Q();\n  rx(7, x); rx(8, x);\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00275.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00277.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00278.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00279.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00280.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2); x = vx(3);\n  if (O()?.m(1).n(c())) return;\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00281.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y ??= vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00283.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x ||= vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00284.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00287.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const { [K(x = vx(2))]: z3 } = Q();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00288.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00289.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  switch (E((ry(3, y)) || (c()))) {\n    case M((x = vx(4))):\n    case M((N() ?? (rx(5, x)))):\n      break;\n    case M(c() && (x = vx(6))):\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00291.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00295.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00296.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const { [K(x = vx(2))]: z3 } = Q();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00297.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00298.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (x = vx(2));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00299.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x) && c() && c();\n  y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00301.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00302.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = c() && (x = vx(3));\n  switch (E((x = vx(4)))) {\n    case M((y = vy(5)) && ry(6, y)):\n      x = vx(7);\n      x = vx(8);\n  }\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00303.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2));\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00304.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  O()?.m(c());\n  rx(2, x);\n  ry(3, y);\n}\n"}
+{"file": "random/q00305.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const [z2 = (x = vx(3))] = W();\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00306.js", "source": "function f(y) {\n  let x = vx(1);\n  if (rx(2, x)) y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00307.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (rx(2, x)) return;\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00311.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x); x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00313.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00315.js", "source": "function f(y) {\n  let x = vx(1);\n  const z2 = ry(3, y) && (x = vx(4));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00318.js", "source": "function f(y) {\n  let x = vx(1);\n  ry(2, y);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00319.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (c()) {\n    rx(2, x); x = vx(3);\n  } else if ((x = vx(4))?.k) {\n    (!(rx(5, x))) || (O()?.m((x = vx(6))));\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00321.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  (O()?.m(1)).n((x = vx(3))?.k);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00322.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  foo(c(), (N() ?? ((y = vy(2)))));\n  x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00323.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (ry(2, y)) {\n    x ??= vx(3);\n  } else if (!((y = vy(4)))) {\n    ((((c()) ? c() : c())) ? (x = vx(5)) : c() && (x = vx(6)));\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00324.js", "source": "function f(y) {\n  let x = vx(1);\n  if (rx(2, x)) return;\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00325.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((O()?.m(1)).n(c()))) {\n    case M((O()?.m(1)).n(c())):\n  }\n  y = vy(2); y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00327.js", "source": "function f(y) {\n  let x = vx(1);\n  const { a: z2 = (x = vx(3)) } = Q();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00328.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const [z2 = (x = vx(3))] = W();\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00329.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ((((c()) ? c() : (x = vx(2)))) ? ((x = vx(3))) || (c()) : (N() ?? (c())));\n  rx(4, x);\n  if ((N() ?? (c()))) x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00330.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00331.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00332.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  (x = vx(3));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00333.js", "source": "function f(y) {\n  let x = vx(1);\n  (x = vx(2));\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00334.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00335.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = c() && (x = vx(3));\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00336.js", "source": "function f(y) {\n  let x = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00339.js", "source": "function f(y) {\n  let x = vx(1);\n  switch (E((x = vx(2)))) {\n    case M(((y = vy(3)), (y = vy(4)))):\n      break;\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00340.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  x ??= vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00341.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (((x = vx(2))) || (c())) {\n    x = vx(3);\n    if ((N() ?? ((x = vx(4))))) x = vx(5);\n    y = vy(6);\n  } else if (((x = vx(7))) || (ry(8, y))) {\n    x = vx(9);\n    rx(10, x);\n  }\n  x = vx(11);\n  rx(12, x);\n  ry(13, y);\n}\n"}
+{"file": "random/q00343.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((((x = vx(2))) ? (y = vy(3)) : (x = vx(4)))) return;\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00346.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2); rx(3, x);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00347.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((c()) || ((x = vx(2)))) return;\n  if (!(c())) x = vx(3);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00348.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00349.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  ry(3, y);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00350.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  c();\n  rx(2, x);\n  ry(3, y);\n}\n"}
+{"file": "random/q00351.js", "source": "function f(y) {\n  let x = vx(1);\n  if (!(rx(2, x)) && c()) {\n    if (c()) {\n      rx(3, x);\n    }\n    y = vy(4);\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00352.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00353.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00354.js", "source": "function f(y) {\n  let x = vx(1);\n  y &&= vy(2);\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00355.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (O()?.m(c())) {\n    x ??= vx(2);\n    if ((((x = vx(3))) ? c() : (x = vx(4))) && !(c())) {\n      x = vx(5);\n      x = vx(6);\n    }\n  } else {\n    if (((x = vx(7)), c())) {\n      (x = vx(8));\n      if ((c()) || (rx(9, x))) y = vy(10);\n      if ((rx(11, x)) || (c())) return;\n    } else {\n      x = vx(12); rx(13, x);\n      y = vy(14);\n    }\n  }\n  rx(15, x);\n  ry(16, y);\n}\n"}
+{"file": "random/q00356.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((x = vx(2))) {\n    rx(3, x);\n  } else {\n    if (c()) {\n      rx(4, x);\n      rx(5, x); rx(6, x);\n      (x = vx(7));\n    }\n    const { [K(x = vx(8))]: z9 } = Q();\n  }\n  rx(10, x);\n  rx(11, x);\n  ry(12, y);\n}\n"}
+{"file": "random/q00357.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00358.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  c();\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00359.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00361.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (x ||= vx(2));\n  x = vx(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00362.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00363.js", "source": "function f(y) {\n  let x = vx(1);\n  c();\n  rx(2, x);\n  ry(3, y);\n}\n"}
+{"file": "random/q00364.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00365.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = (N() ?? (c()));\n  if (c() && ((c()) ? (x = vx(3)) : (x = vx(4)))) {\n    switch (E((((y = vy(5))) ? (y = vy(6)) : c()))) {\n      case M((x &&= vx(7))):\n      case M((x ??= vx(8))):\n    }\n  }\n  rx(9, x);\n  ry(10, y);\n}\n"}
+{"file": "random/q00366.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  x = vx(3);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00367.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((y = vy(2))) {\n    x = vx(3);\n    y = vy(4);\n  }\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00368.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  if (c()) {\n    return foo(c());\n  }\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00369.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00370.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00371.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const { a: z2 = (x = vx(3)) } = Q();\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00372.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  x = vx(3);\n  O()?.m(1).n(rx(4, x));\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00374.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if ((x = vx(2))) x = vx(3);\n  x = vx(4);\n  if (O()?.m(1).n((x ??= vx(5)))) {\n    x = vx(6);\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00375.js", "source": "function f(y) {\n  let x = vx(1);\n  x = vx(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00378.js", "source": "function f(y) {\n  let x = vx(1);\n  switch (E(rx(2, x) && (y = vy(3)))) {\n    case M(rx(4, x)):\n      break;\n  }\n  ry(5, y);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00379.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  rx(2, x);\n  y = vy(3);\n  rx(4, x);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00382.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  if (rx(2, x)) {\n    ry(3, y);\n    x = vx(4);\n  } else if (c()) {\n    x = vx(5);\n    switch (E((x = vx(6)))) {\n      case M((x ??= vx(7))):\n    }\n  }\n  rx(8, x);\n  ry(9, y);\n}\n"}
+{"file": "random/q00383.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  x = vx(2);\n  const { a: z3 = (x = vx(4)) } = Q();\n  x = vx(5);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00384.js", "source": "function f(y) {\n  let x = vx(1);\n  rx(2, x);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00386.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  ry(2, y);\n  y = vy(3);\n  rx(4, x);\n  ry(5, y);\n}\n"}
+{"file": "random/q00388.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  switch (E((((x = vx(2))) ? (x = vx(3)) : (x = vx(4))))) {\n    case M((x = vx(5))):\n  }\n  ry(6, y);\n  rx(7, x);\n  ry(8, y);\n}\n"}
+{"file": "random/q00389.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  y = vy(2);\n  rx(3, x);\n  ry(4, y);\n}\n"}
+{"file": "random/q00390.js", "source": "function f(y) {\n  let x = vx(1);\n  (y = vy(2));\n  rx(3, x);\n  x = vx(4);\n  rx(5, x);\n  ry(6, y);\n}\n"}
+{"file": "random/q00391.ts", "source": "function f(y: any) {\n  let x: any = vx(1);\n  const z2 = (((x = vx(3))) ? c() : (x = vx(4)));\n  ry(5, y);\n  rx(6, x);\n  ry(7, y);\n}\n"}
+{"file": "random/q00392.tsx", "source": "function f(y: any) {\n  let x: any = vx(1);\n  (O()?.m(1)).n((x = vx(2))) && (y = vy(3))?.k;\n  switch (E(c())) {\n    case M(rx(4, x)):\n    case M((y = vy(5))):\n      break;\n    case M((c(), c())):\n      rx(6, x);\n      break;\n  }\n  rx(7, x);\n  ry(8, y);\n}\n"}

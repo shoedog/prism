@@ -49,7 +49,7 @@ pub(super) fn owner_enabled(parsed: &ParsedFile, owner: Node<'_>) -> bool {
 }
 
 /// Scope hazards shared by the JS lexical rules, including synthetic owners for O.
-pub(super) fn owner_has_dynamic_scope(parsed: &ParsedFile, owner: Node<'_>) -> bool {
+pub(crate) fn owner_has_dynamic_scope(parsed: &ParsedFile, owner: Node<'_>) -> bool {
     let tables = crate::js_write_census::tables::Tables::shared();
     if parsed.js_ts_direct_eval_anywhere(&owner)
         || parsed.js_ts_mapped_arguments_possible(&owner)

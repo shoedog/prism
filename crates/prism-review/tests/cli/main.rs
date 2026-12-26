@@ -21,6 +21,7 @@ mod element_recall_notes_test;
 mod element_recall_stats_test;
 mod empty_review_note_test;
 mod free_single_grade_test;
+mod js_cfg_trace_test;
 mod js_constant_loop_confidence_test;
 mod js_order_test;
 mod location_seed_test;
@@ -48,6 +49,8 @@ mod taint_constructor_arguments_test;
 mod taint_context_cli_test;
 mod taint_context_output_test;
 mod taint_deleted_file_test;
+mod taint_module_bindings_test;
+mod taint_parameter_property_test;
 mod taint_preexisting_git_test;
 mod taint_preexisting_view_test;
 mod taint_reaches_free_single_test;
@@ -69,6 +72,7 @@ mod targets_inventory_stdlib_receivers_test;
 mod targets_inventory_stdlib_roots_test;
 mod targets_inventory_test;
 mod targets_test;
+mod ts_wrapped_arguments_test;
 
 mod targets_inventory_matrix_test;
 

@@ -216,7 +216,7 @@ fn shared_parameter_demand_replay() {
             );
             let id = ids.first().unwrap();
             for _ in 0..repetitions.as_u64().unwrap() {
-                let _ = cache.get(id, &files[&id.file], &index, &graph);
+                let _ = cache.get(id, &files[&id.file], &index, &graph, None);
             }
         }
         let counts = super::callee_cost_tests::take_counts();

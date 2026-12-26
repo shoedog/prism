@@ -23,6 +23,8 @@ struct Lineage<'a> {
     require_proven_bases: bool,
     abc_meta: bool,
     abstract_names: BTreeSet<&'a str>,
+    method: Option<&'a str>,
+    dependencies: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -125,6 +127,35 @@ pub(super) fn initializer(
     crate::anon_owner::emitted_identity(module.file, &function, path)
 }
 
+pub(super) fn method_lineage<'a>(
+    universe: &'a Universe<'a>,
+    path: &'a str,
+    name: &str,
+    method: &'a str,
+    test_changes: Option<&'a Changes>,
+) -> Option<(Vec<(&'a str, Node<'a>)>, BTreeSet<String>)> {
+    let class = universe.modules.get(path)?.class(name)?;
+    let mut lineage = Lineage {
+        called: (path, class.start_byte()),
+        test_changes,
+        method: Some(method),
+        ..Lineage::default()
+    };
+    if !safe_class(universe, path, class, Context::Instance, &mut lineage) {
+        return None;
+    }
+    let mut chain = vec![(path, class)];
+    let mut key = lineage.called;
+    while let [Parent::Class(base)] = lineage.classes[&key].1.as_slice() {
+        key = *base;
+        chain.push((key.0, lineage.classes[&key].0));
+    }
+    lineage
+        .dependencies
+        .extend(chain.iter().map(|(path, _)| (*path).to_owned()));
+    Some((chain, lineage.dependencies))
+}
+
 fn safe_class<'a>(
     universe: &'a Universe<'a>,
     path: &'a str,
@@ -159,6 +190,26 @@ fn check_class<'a>(
     };
     // Any visible class/slot replacement also invalidates lineage premises.
     let name = file.node_text(&name);
+    if let Some(method) = lineage.method {
+        if class.has_error()
+            || class
+                .parent()
+                .is_some_and(|p| p.kind() == "decorated_definition")
+            || children(class).any(|n| n.kind() == "type_parameter")
+            || universe.writes.method_slot(path, name, method)
+            || class
+                .child_by_field_name("superclasses")
+                .is_some_and(|bases| {
+                    let mut entries = children(bases);
+                    entries.next().is_some_and(|base| {
+                        !matches!(base.kind(), "identifier" | "attribute")
+                            || entries.next().is_some()
+                    })
+                })
+        {
+            return false;
+        }
+    }
     if universe.mutated(path, name)
         || lineage
             .test_changes
@@ -173,9 +224,10 @@ fn check_class<'a>(
     }
     let slots = Suite::read(body, file);
     let key = (path, class.start_byte());
-    let blocked: &[&str] = match context {
-        Context::Instance => &["__new__"],
-        Context::Metaclass => &["__call__", "__new__", "__prepare__", "mro"],
+    let blocked: &[&str] = match (context, lineage.method) {
+        (_, Some(_)) => &[],
+        (Context::Instance, None) => &["__new__"],
+        (Context::Metaclass, None) => &["__call__", "__new__", "__prepare__", "mro"],
     };
     if !slots.stars.is_empty()
         || blocked
@@ -190,16 +242,14 @@ fn check_class<'a>(
             .any(|hook| {
                 slots.damaged(hook)
                     || slots.names.get(hook).is_some_and(|bindings| {
-                        bindings
-                            .iter()
-                            .any(|binding| !super::hooks::harmless(universe, path, hook, *binding))
+                        bindings.iter().any(|binding| {
+                            !super::hooks::harmless(universe, path, hook, *binding, lineage.method)
+                        })
                     })
             })
-        || slots
-            .names
-            .values()
-            .flatten()
-            .any(|binding| super::descriptors::unsafe_binding(universe, path, *binding))
+        || slots.names.values().flatten().any(|binding| {
+            super::descriptors::unsafe_binding(universe, path, *binding, lineage.method)
+        })
     {
         return false;
     }
@@ -352,7 +402,22 @@ fn safe_base<'a>(
         return None;
     }
     let text = module.file.node_text(&node);
-    let base = if let Some((import, member)) = universe.qualified_member(path, text, at) {
+    let base = if lineage.method.is_some()
+        && !matches!(module.unique(text).map(|b| b.value), Some(Value::Class(_)))
+    {
+        if text == "object"
+            && !module.suite.names.contains_key(text)
+            && module.suite.stars.is_empty()
+            && !module.globals.contains(text)
+            && !universe.writes.import_rebound(path, text)
+        {
+            return Some(Parent::Outside("builtins".into(), text.to_owned()));
+        }
+        let mut exports = super::reexports::Exports::constructors(lineage.test_changes);
+        let (file, name) = universe.imported_class(path, text, at, &mut exports)?;
+        lineage.dependencies.extend(exports.dependencies());
+        Base::Class(file, universe.modules[file].class(name)?)
+    } else if let Some((import, member)) = universe.qualified_member(path, text, at) {
         universe.imported_base(path, &import, &member)?
     } else if node.kind() != "identifier" {
         return None;
