@@ -503,7 +503,10 @@ Defs, including object rest, and checks the selected plain-formal Use.
 S3 (#596, cache v196) binds ordered JSX named data expressions from existing,
 connected same-owner Uses with proved binding and version. Targets require one
 Exact callable with proved direct, alias, value import/export or program-scope
-React `memo`/`forwardRef` operand-zero identity. Early reads require a listed
+React `memo`/`forwardRef` operand-zero identity. An import that only the tsconfig
+`paths` certificate answers proves less (#1256): no `memo`/`forwardRef`, and only
+an export the imported file declares or names by one relative re-export (see
+`call-resolution.md`). Early reads require a listed
 function-literal delivery (identifier initializer, return or concise body, or
 named JSX attribute). Slot zero accepts object-pattern Defs with residual rest
 or selected bare and complete dot reads subject to write suppression. Spreads

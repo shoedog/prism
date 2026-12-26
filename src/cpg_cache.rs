@@ -433,6 +433,7 @@ mod stream;
 /// - v261: A TS/TSX identifier below erased type wrappers binds the parameter it is passed to (#1223).
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
+/// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable
 ///   as the start of a method result chain (#1180); call edges and their flows change.
 /// - v269: a Go field returned directly keeps the result of the call (#1259): a second return pair
