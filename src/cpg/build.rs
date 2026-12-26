@@ -42,6 +42,9 @@ pub(in crate::cpg) mod rest_params;
 #[path = "spread_args.rs"]
 pub(crate) mod spread_args;
 
+#[path = "wrapped_arguments.rs"]
+mod wrapped_arguments;
+
 #[cfg(test)]
 #[path = "mem_s1_tests.rs"]
 mod mem_s1_tests;
@@ -1268,6 +1271,8 @@ impl CodePropertyGraph {
             &later,
         )
         .finish();
+        let wrapped_arguments =
+            wrapped_arguments::collect(&cg, files, lookup, exact_lookup, &graph).finish();
         let bound = later_flows
             .iter()
             .map(|(from, _, _)| from.index())
@@ -1297,6 +1302,13 @@ impl CodePropertyGraph {
         super::python_keyword_arguments::insert_edges(
             keyword_arguments,
             &remap,
+            &mut graph,
+            &mut dfg_label_stats,
+        );
+        // Like the keyword edges, these go in after Step 5c, which must not see them.
+        super::python_keyword_arguments::insert_edges(
+            wrapped_arguments,
+            &BTreeMap::new(),
             &mut graph,
             &mut dfg_label_stats,
         );

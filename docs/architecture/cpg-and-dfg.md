@@ -175,7 +175,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v264) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v261) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -265,6 +265,21 @@ The keyword edges arrive after the assignment return pass. If `g` returns a cons
 The positional spelling `y = g(x)` can suppress that shortcut using return-flow evidence.
 A keyword binding can support a walk into an async or generator body even when the call
 only creates the deferred object.
+
+TypeScript type wrappers (#1223) are erased, so `show(x as T)`, `show(x!)`,
+`show(x satisfies T)` and `show(<T>x)` hand the value of `x` to the parameter. In `.ts`
+and `.tsx` files an ordinary call argument that is one identifier below at least one of
+these (parentheses may be mixed in) gets an Exact `DataFlow` edge from that read
+(`src/cpg/wrapped_arguments.rs`). The call needs one target whose reported grade is Exact
+(a cross-file name match reports NameOnly, #891, and gets no edge here), a fixed slot and
+a parameter the positional binder accepts. A member (`x.y as T`), a call, comparison,
+conditional or container under the wrapper, and `new C(x as T)`, get no edge from this
+rule. No record is stored: the walk and the crossing ledger read the slot from the source.
+The edges go in after the assignment return pass, so `y = f(x as T)` keeps its direct
+step from `x` to `y`, also when `f` returns a constant.
+The exact-read rule for a second read of a name on one line (`src/ast/js_ts/exact_reads.rs`)
+looks below the same wrappers. It admits a function as a whole, so a wrapped initializer or
+assignment source (`let y = x as T`) no longer keeps the other reads of that function from it.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 

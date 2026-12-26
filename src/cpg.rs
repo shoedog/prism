@@ -262,6 +262,8 @@ mod walk_proofs_slot_unit_tests;
 mod walk_proofs_tests;
 #[cfg(test)]
 mod walk_proofs_version_tests;
+#[cfg(test)]
+mod wrapped_argument_tests;
 
 // Items the test module reaches via `use super::*;`. On the original
 // single-file module these were ordinary top-of-file imports; re-export them

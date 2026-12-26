@@ -336,8 +336,8 @@ fn exact_caller_reads_preserve_refused_domains() {
     let typed_cases = [
         ("using", "function outer(value: number){using resource=source();sink(value);return item(value);}"),
         ("definite-assignment", "function outer(value: number){let resource!: number;sink(value);return item(value);}"),
-        ("as-expression", "function outer(value: number){sink(value as number);sink(value);return item(value);}"),
-        ("satisfies-expression", "function outer(value: number){sink(value satisfies number);sink(value);return item(value);}"),
+        ("as-expression-non-identifier", "function outer(value: number){sink((value + 1) as number);sink(value);return item(value);}"),
+        ("satisfies-expression-non-identifier", "function outer(value: number){sink((value + 1) satisfies number);sink(value);return item(value);}"),
         ("non-null-eval", "function outer(value: number,code: string){eval!(code);sink(value);return item(value);}"),
     ];
     for (language, ext) in [(Language::TypeScript, "ts"), (Language::Tsx, "tsx")] {
@@ -357,7 +357,7 @@ fn exact_caller_reads_preserve_refused_domains() {
         }
     }
     let assertion =
-        "function outer(value: number){sink(<number>value);sink(value);return item(value);}";
+        "function outer(value: number){sink(<number>(value + 1));sink(value);return item(value);}";
     let later = *value_spans(assertion).last().unwrap();
     let rows = producer_rows(
         &CodePropertyGraph::build(&fixture(Language::TypeScript, "ts", assertion)),
@@ -367,7 +367,7 @@ fn exact_caller_reads_preserve_refused_domains() {
     );
     if rows.iter().any(|row| (row.use_start, row.use_end) == later) {
         failures.push(format!(
-            "ts/type-assertion: refused later edge appeared {rows:?}"
+            "ts/type-assertion-non-identifier: refused later edge appeared {rows:?}"
         ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
