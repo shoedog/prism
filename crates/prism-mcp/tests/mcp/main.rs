@@ -1,3 +1,4 @@
+mod closure_reads_test;
 mod codex_config_test;
 mod daemon_control_process_test;
 mod daemon_process_test;
