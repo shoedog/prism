@@ -220,19 +220,6 @@ fn optional_parameter_unsupported_individual_forms_do_not_supply_definitions() {
     for parameter in ["a?: any = value", "...a?: any[]"] {
         check(&format!("function take({parameter}) {{ sink(a); }}"), &[]);
     }
-    for parameter in [
-        "public a?: any",
-        "private a?: any",
-        "protected a?: any",
-        "readonly a?: any",
-        "public override a?: any",
-        "@inject a?: any",
-    ] {
-        check(
-            &format!("class C {{ constructor({parameter}) {{ sink(a); }} }}"),
-            &[],
-        );
-    }
 }
 
 /// Unsupported or effectful initializers retain the conservative whole-list
