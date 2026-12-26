@@ -188,7 +188,8 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 - **tsconfig `paths` aliases** (#352). The merged lane follows the options of the one config that owns the importer (`moduleResolution` `node`). Slice 1a adds Exact edges wherever every config above the importer, every module mode and every bundler table agree on one `.ts`/`.tsx` file. Still without an edge:
   - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), which includes every installed base (`@vue/tsconfig`, `expo/tsconfig.base`, `@tsconfig/*`, `@react-native/typescript-config`), so a stock create-vue, Expo or React Native project gets no alias edge; one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
   - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
-  - `import * as ns`, `require` and imported props through an alias the merged lane does not follow;
+  - `import * as ns` and `require` through an alias the merged lane does not follow;
+  - the props of an object literal through such an alias, and those of a JSX element unless the imported file declares the component or names it by one relative re-export (#1256): a member element, a wrapped component, `export *`, a longer chain and an import exported again get no props edge (the element's call may still be `Exact`);
   - an import in a file with a parse error (no ESM named import is recorded; the vendored TSX grammar does not parse `` styled.div<{ a?: T }>`..` ``); relative imports still bind there;
   - **a checkout with built packages gets fewer edges** (`alias_package_conflict`): a manifest entry that names an existing output competes with the source. On the measured corpora up to 9,956 of 18,582 sites would go;
   - a checkout below a directory that has a `node_modules` gets none (`ambient_unread`).

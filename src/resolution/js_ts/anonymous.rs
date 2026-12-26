@@ -551,10 +551,14 @@ impl CallGraph {
                             && binding.kind == crate::call_graph::ImportBindingKind::MemberImport
                     })
                 })
-                // Imported props through a certified alias are not bound (#352, slice 1a).
-                .filter(|binding| !self.js_ts_certified_module(&binding.module_path, file))
-                .and_then(|binding| self.anonymous_import_export(site, binding, target))
-                .is_some_and(|(_, export)| {
+                .and_then(|binding| {
+                    let (_, export) = self.anonymous_import_export(site, binding, target)?;
+                    // A certified alias needs a further proof (#1256).
+                    let certified = self.js_ts_certified_module(&binding.module_path, file);
+                    (!certified || self.js_ts_certified_props_admitted(site, binding, &export))
+                        .then_some(export)
+                })
+                .is_some_and(|export| {
                     !export.via_unresolved_star && (!export.wrapped || site.jsx_element)
                 })
     }
