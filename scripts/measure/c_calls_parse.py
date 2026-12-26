@@ -17,11 +17,13 @@ import sys
 from .c_calls_clang import (
     ASSIGN, BINARY, CALL, COMPOUND_LITERAL, CONDITIONAL, CONSTANT_ARRAY, CSTYLE_CAST, DECL_REF,
     FUNCTION_DECL, FUNCTION_NOPROTO, FUNCTION_PROTO, INCLUSION, INCLUSIONS, INCOMPLETE_ARRAY,
-    INIT_LIST, INTEGER, INTERNAL_LINKAGE, MACRO_DEFINITION, MACRO_EXPANSION, MEMBER_REF_EXPR,
+    INIT_LIST, INTEGER, INTERNAL_LINKAGE, MACRO_DEFINITION, MACRO_EXPANSION, MEMBER_REF,
+    MEMBER_REF_EXPR,
     PAREN, PARSE_OPTIONS, POINTER, RECORD, STRING, SUBSCRIPT, TYPE_REF, UNARY, UNEXPOSED_EXPR,
     UNION_DECL, VOID, Clang, ClangUnavailable)
 
 IDENTIFIER = re.compile(rb"[A-Za-z_$][A-Za-z0-9_$]*")
+ARRAYS = (CONSTANT_ARRAY, INCOMPLETE_ARRAY)
 _P = ct.c_void_p
 
 
@@ -346,7 +348,7 @@ class Parse:
                      if left <= start <= end <= right and start < right), None)
 
     def function_pointer(self, kind):
-        if kind.kind in (CONSTANT_ARRAY, INCOMPLETE_ARRAY):
+        if kind.kind in ARRAYS:
             kind = self.lib.clang_getCanonicalType(self.lib.clang_getArrayElementType(kind))
         if kind.kind != POINTER:
             return False
@@ -396,7 +398,7 @@ class Parse:
             union = self.lib.clang_getTypeDeclaration(kind).kind == UNION_DECL
             count = min(1, len(fields)) if union else len(fields)
             return count, fields, lambda i: (fields[i], self.clang.type_of(fields[i]))
-        if kind.kind in (CONSTANT_ARRAY, INCOMPLETE_ARRAY):
+        if kind.kind in ARRAYS:
             element = self.lib.clang_getCanonicalType(self.lib.clang_getArrayElementType(kind))
             count = None if kind.kind == INCOMPLETE_ARRAY else self.lib.clang_getArraySize(kind)
             return count, [], lambda i: (None, element)
@@ -413,6 +415,13 @@ class Parse:
                 item, path = parts[-1], []
                 for designator in parts[:-1]:
                     inner = path[-1][3] if path else kind
+                    if inner is None:  # a designator that names nothing here
+                        return
+                    if path and designator.kind != MEMBER_REF and inner.kind not in ARRAYS:
+                        # The end of a GNU range [first ... last]: the list goes on after it.
+                        last = self.designated(path[-1][0], designator)
+                        path[-1] = self.level(path[-1][0], last)
+                        continue
                     members = self.members(inner)
                     if members[2] is None:
                         return
@@ -428,7 +437,7 @@ class Parse:
                     return
                 path.append(self.level(members, 0))
             if not path or path[-1][3] is None:
-                return
+                return  # an excess element: clang reads no more of the list
             while item.kind != INIT_LIST and self.elided(path[-1][3], item):
                 members = self.members(path[-1][3])
                 if not members[0] and members[0] is not None:

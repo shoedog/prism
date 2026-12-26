@@ -168,6 +168,31 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(args(b"t(1, 2)"), [0, 1])
         self.assertEqual(args(b"r(other)"), [None, 0])
 
+    def test_initializer_lists_put_each_value_in_the_field_c_puts_it_in(self):
+        """The expected fields are what the program holds when clang builds and runs it."""
+        stored = sorted((store["line"], store["record"]["name"], store["field"],
+                         store["value"]["name"]) for store in
+                        Case("initializers").records()[0]["stores"])
+        source = (Case("initializers").repo / "init.c").read_text(encoding="utf-8").splitlines()
+        by_variable = {}
+        for line, record, field, value in stored:
+            variable = source[line - 1].split(" = ")[0].split()[-1]
+            by_variable.setdefault(variable, []).append(f"{value}>{record}.{field}")
+        self.assertEqual({key: sorted(values) for key, values in by_variable.items()}, {
+            "unions": ["a>either.left", "b>wrap.after"],
+            "excess": ["c>one.only"],  # d is an excess element
+            "popped": ["e>in2.y", "f>outer.z"],
+            "literal": ["g>in2.x", "h>outer.z"],
+            "pointed": ["a>one.only", "b>holder.beside"],
+            "empty": ["c>outer.z"],
+            "braced": ["d>in2.x", "e>in2.y", "f>outer.z"],
+            "copied": ["g>outer.z"],  # the struct value before it is no store
+            "ranged": ["a>table.slot", "b>table.tail", "h>table.slot"],
+            "spread": ["c>in2.y", "d>in2.x"],
+            "gapped": ["e>gap.cb"],  # an unnamed bit-field takes no value
+            "past": ["f>table.tail"],  # clang reads no more after the excess element (gcc does)
+        })
+
     def test_stores(self):
         stored = {}
         for store in Case("stores").records()[0]["stores"]:
