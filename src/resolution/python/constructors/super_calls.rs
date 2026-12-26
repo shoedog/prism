@@ -351,9 +351,8 @@ impl CallGraph {
                 kind: ResolutionKind::PythonSuperCall,
             }]);
         }
-        // __class__ refers to the super object's own type, and an unproved __new__ may have
-        // been replaced during class creation.
-        if matches!(site.callee_name.as_str(), "__class__" | "__new__") {
+        // `super().__class__` is the type of the super object.
+        if site.callee_name == "__class__" {
             return ResolutionOutcome::dropped_with_telemetry(
                 DropReason::UnknownName,
                 outcome.telemetry,
