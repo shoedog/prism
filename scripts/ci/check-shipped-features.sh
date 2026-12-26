@@ -2,6 +2,7 @@
 # The tested build must be the shipped one. `prism-boundary` turns on two `serde_json` features that
 # change how numbers are written, and Cargo joins features over all selected packages.
 # usage: check-shipped-features.sh [CARGO SELECTION...]   (default: every shipped selection)
+# exit 3: such a feature is on; any other failure: cargo could not answer
 set -euo pipefail
 
 check() {
@@ -10,7 +11,7 @@ check() {
   case "$tree" in
     *arbitrary_precision* | *raw_value*)
       echo "::error::cargo selection '$*' turns on a serde_json feature that does not ship"
-      return 1
+      exit 3
       ;;
   esac
   echo "ok: cargo selection '$*'"
