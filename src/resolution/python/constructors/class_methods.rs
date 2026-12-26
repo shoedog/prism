@@ -92,13 +92,17 @@ impl CallGraph {
         }])
     }
 
+    /// The leading formals a proved call binds itself: a call through a class, or `super()`.
     pub(crate) fn python_class_method_offset(
         &self,
         site: &CallSite,
         target: &FunctionId,
     ) -> Option<usize> {
-        let proof = self.python_constructors.class_methods.get(site)?;
-        (&proof.target == target).then_some(proof.skip)
+        self.python_constructors
+            .class_methods
+            .get(site)
+            .and_then(|proof| (&proof.target == target).then_some(proof.skip))
+            .or_else(|| self.python_super_offset(site, target))
     }
 
     pub(crate) fn python_class_method_offset_at(
@@ -107,16 +111,16 @@ impl CallGraph {
         span: Position,
         target: &(String, String, usize),
     ) -> Option<usize> {
-        let proof = self
-            .python_constructors
+        self.python_constructors
             .class_methods
             .sites
-            .get(&caller.0)?
-            .get(&span)?;
-        let identity = |function: &FunctionId, owner: &(String, String, usize)| {
-            (&function.file, &function.name, function.start_line) == (&owner.0, &owner.1, owner.2)
-        };
-        (identity(&proof.caller, caller) && identity(&proof.target, target)).then_some(proof.skip)
+            .get(&caller.0)
+            .and_then(|sites| sites.get(&span))
+            .and_then(|proof| {
+                (identity(&proof.caller, caller) && identity(&proof.target, target))
+                    .then_some(proof.skip)
+            })
+            .or_else(|| self.python_super_offset_at(caller, span, target))
     }
 
     pub(crate) fn extend_python_class_scope(
@@ -135,6 +139,11 @@ impl CallGraph {
             }
         }
     }
+}
+
+/// Whether `function` is the one that `owner`, `(file, name, start line)`, names.
+pub(super) fn identity(function: &FunctionId, owner: &(String, String, usize)) -> bool {
+    (&function.file, &function.name, function.start_line) == (&owner.0, &owner.1, owner.2)
 }
 
 #[derive(Clone)]
@@ -249,15 +258,7 @@ fn method(
             ("identifier", "classmethod") => 1,
             _ => return None,
         };
-        if suite.names.contains_key(descriptor)
-            || suite.damaged(descriptor)
-            || module.suite.names.contains_key(descriptor)
-            || module.suite.damaged(descriptor)
-            || module.globals.contains(descriptor)
-            || !module.suite.stars.is_empty()
-            || universe.writes.import_rebound(path, descriptor)
-            || universe.writes.builtin_descriptor_rebound(descriptor)
-        {
+        if !builtin_descriptor(universe, path, &suite, descriptor) {
             return None;
         }
         let target = super::super::accessors::function_id(path, module.file, &binding.statement)?;
@@ -268,4 +269,22 @@ fn method(
         });
     }
     None
+}
+
+/// Nothing the class body or the module of `path` says replaces the builtin `descriptor`.
+pub(super) fn builtin_descriptor(
+    universe: &Universe<'_>,
+    path: &str,
+    suite: &Suite<'_>,
+    descriptor: &str,
+) -> bool {
+    let module = &universe.modules[path];
+    !(suite.names.contains_key(descriptor)
+        || suite.damaged(descriptor)
+        || module.suite.names.contains_key(descriptor)
+        || module.suite.damaged(descriptor)
+        || module.globals.contains(descriptor)
+        || !module.suite.stars.is_empty()
+        || universe.writes.import_rebound(path, descriptor)
+        || universe.writes.builtin_descriptor_rebound(descriptor))
 }

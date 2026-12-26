@@ -748,6 +748,8 @@ fn call_stats_emits_one_return_flow_subobject_with_all_custody_counters() {
             "return_flow_suppression_certified": 1,
             "return_flow_suppression_void_incomplete_returns": 0,
             "return_flow_suppression_void_unbound_uses": 0,
+            "return_flow_field_base_inputs": 0,
+            "return_flow_field_base_site_refused": 0,
         })
     );
 }
