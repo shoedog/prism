@@ -47,7 +47,7 @@ pub fn taint_reaches(
     }
 
     let order = AstOrderView::new(&session.index.cpg, &session.repo.files);
-    let trace = session.index.cpg.taint_trace_nodes_with_mode(
+    let mut trace = session.index.cpg.taint_trace_nodes_with_mode(
         &source_roots
             .iter()
             .map(|seed| seed.node)
@@ -55,6 +55,11 @@ pub fn taint_reaches(
         Some(&order),
         ReturnFlowMode::On,
     );
+    // A value that a closure reads is found at that read; the walk does not go on from there.
+    session
+        .index
+        .cpg
+        .add_closure_reads(&mut trace, Some(&order), &|_, _, _| false);
 
     match sinks {
         Some(sinks) => {
@@ -234,12 +239,17 @@ fn witness_mode(
                     let mut rewalk_trace: Option<Trace> = None;
                     let mut skip_graph = false;
                     if !hits.is_empty() {
-                        let rewalk = session.index.cpg.taint_trace_nodes_excluding_where(
+                        let cut = |from, to, relation| sanitizers.cuts(from, to, relation);
+                        let mut rewalk = session.index.cpg.taint_trace_nodes_excluding_where(
                             &[source.node],
                             order,
-                            &|from, to, relation| sanitizers.cuts(from, to, relation),
+                            &cut,
                             ReturnFlowMode::On,
                         );
+                        session
+                            .index
+                            .cpg
+                            .add_closure_reads(&mut rewalk, order, &cut);
                         let mut bypass_ordering_warnings = Vec::new();
                         let (bypass_reachability, bypass_boundary) = reachability_and_boundary(
                             &session.index.cpg,

@@ -1,0 +1,209 @@
+use super::{CaptureRead, ClosureSyntax};
+use crate::ast::ParsedFile;
+use crate::languages::Language;
+
+/// The facts of the read of `q` on the line marked `@`, for the first `q` of the program.
+fn facts_of(language: Language, marked: &str) -> Option<CaptureRead> {
+    let line = marked
+        .lines()
+        .position(|line| line.contains('@'))
+        .expect("marked line")
+        + 1;
+    let source = marked.replace('@', "");
+    let parsed = ParsedFile::parse("a.ts", &source, language).unwrap();
+    let start = source.find('q').unwrap();
+    let mut syntax = ClosureSyntax::default();
+    let facts = parsed.js_ts_capture_read(start..start + 1, "q", line, &mut syntax);
+    facts
+}
+
+fn facts(marked: &str) -> Option<CaptureRead> {
+    facts_of(Language::JavaScript, marked)
+}
+
+fn admitted(
+    definition: usize,
+    creation: Option<usize>,
+    from_entry: &[(usize, usize)],
+) -> Option<CaptureRead> {
+    Some(CaptureRead {
+        definition,
+        creation,
+        from_entry: from_entry.to_vec(),
+    })
+}
+
+/// A program whose line 2 defines `q`; `body` starts at line 3.
+fn page(body: &str) -> String {
+    format!("function page(input) {{\n  const q = input;\n{body}}}\n")
+}
+
+#[test]
+fn names_the_statements_on_the_way_to_the_read() {
+    assert_eq!(
+        facts(&page("  const run = () => {\n    @eval(q);\n  };\n")),
+        admitted(2, Some(3), &[(4, 4)])
+    );
+    assert_eq!(
+        facts(&page(
+            "  const outer = () => {\n    start();\n    const inner = () => {\n      @eval(q);\n    };\n  };\n"
+        )),
+        admitted(2, Some(3), &[(4, 5), (6, 6)])
+    );
+    // An expression body runs as a whole, and the creation may be in the definition's statement.
+    assert_eq!(
+        facts("function page(input) {\n  const q = input, run = () => () =>\n    @eval(q);\n}\n"),
+        admitted(2, None, &[])
+    );
+    // A statement of a `case` stands directly in it.
+    assert_eq!(
+        facts(&page(
+            "  switch (input) {\n    case 1:\n      run(() => {\n        @eval(q);\n      });\n  }\n"
+        )),
+        admitted(2, Some(5), &[(6, 6)])
+    );
+}
+
+#[test]
+fn takes_only_a_const_with_a_value_read_in_a_nested_function() {
+    let body = "  const run = () => {\n    @eval(q);\n  };\n";
+    for keyword in ["let", "var"] {
+        let source = format!("function page(input) {{\n  {keyword} q = input;\n{body}}}\n");
+        assert_eq!(facts(&source), None, "{keyword}");
+    }
+    assert_eq!(
+        facts("function page(input) {\n  for (const q of input) {\n    run(() => @q);\n  }\n}\n"),
+        None
+    );
+    assert_eq!(
+        facts("function page(q) {\n  run(() => {\n    @eval(q);\n  });\n}\n"),
+        None
+    );
+    // The read is in the definition's own function, or in two functions.
+    assert_eq!(facts(&page("  @eval(q);\n")), None);
+    assert_eq!(facts(&page("  @run(() => q, () => q);\n")), None);
+    // No read of the name on the line, or one of another declaration.
+    assert_eq!(facts(&page("  run(() => {\n    @noop();\n  });\n")), None);
+    assert_eq!(facts(&page("  run((q) => {\n    @eval(q);\n  });\n")), None);
+    assert_eq!(
+        facts(&page(
+            "  run(() => {\n    const q = 1;\n    @eval(q);\n  });\n"
+        )),
+        None
+    );
+}
+
+#[test]
+fn counts_only_value_reads_of_the_name() {
+    for read in [
+        "eval(q)",
+        "use({ q })",
+        "use({ a: q })",
+        "use({ [q]: 1 })",
+        "use(<q.Item />)",
+        "use(<a title={q} />)",
+    ] {
+        let source = page(&format!("  run(() => {{\n    @{read};\n  }});\n"));
+        assert!(facts(&source).is_some(), "{read}");
+    }
+    for other in [
+        "use(<q />)",
+        "use(input.q)",
+        "q = 1",
+        "[q] = input",
+        "({ a: q } = input)",
+        "for (q in input) {}",
+    ] {
+        let source = page(&format!("  run(() => {{\n    @{other};\n  }});\n"));
+        assert_eq!(facts(&source), None, "{other}");
+    }
+    // A type position is no read, so it does not count against the line either way.
+    let typed = "function page(input) {\n  const q = input;\n  run(() => {\n    @const a: typeof q = 1;\n  });\n}\n";
+    assert_eq!(facts_of(Language::TypeScript, typed), None);
+}
+
+#[test]
+fn refuses_a_binding_with_a_member_write() {
+    let read = "  run(() => {\n    @eval(q.text);\n  });\n";
+    assert!(facts(&page(read)).is_some());
+    for write in [
+        "q.v = 1;",
+        "q.current.x = 1;",
+        "q[0]++;",
+        "delete q.v;",
+        "q.v += 1;",
+        "[q.v] = input;",
+        "({ a: q.v } = input);",
+        "for (q.v in input) {}",
+        "(q!).v = 1;",
+    ] {
+        let source = format!("function page(input) {{\n  const q = input;\n  {write}\n{read}}}\n");
+        assert_eq!(facts_of(Language::TypeScript, &source), None, "{write}");
+    }
+    // A write through another binding of the spelling, or a write of another object, is none.
+    for other in [
+        "function f(q) {\n    q.v = 1;\n  }",
+        "other.q.v = 1;",
+        "get(q).v = 1;",
+        "use(q.v);",
+    ] {
+        let source = format!("function page(input) {{\n  const q = input;\n  {other}\n{read}}}\n");
+        assert!(facts(&source).is_some(), "{other}");
+    }
+    // The occurrence itself receives the write.
+    assert_eq!(facts(&page("  run(() => {\n    @q.x = 1;\n  });\n")), None);
+}
+
+#[test]
+fn refuses_declarations_class_bodies_and_statements_sharing_a_line() {
+    for body in [
+        "  function run() {\n    @eval(q);\n  }\n",
+        "  function* run() {\n    @eval(q);\n  }\n",
+        "  class A {\n    run() {\n      @eval(q);\n    }\n  }\n",
+        "  const A = class {\n    run = () => @eval(q);\n  };\n",
+        "  start(); run(() => {\n    @eval(q);\n  });\n",
+        "  run(() => {\n    start(); @eval(q);\n  });\n",
+        "  run((a = q) => {\n    @a;\n  }, (b = @q) => b);\n",
+    ] {
+        assert_eq!(facts(&page(body)), None, "{body}");
+    }
+    assert_eq!(
+        facts("function page(input) {\n  start(); const q = input;\n  run(() => @q);\n}\n"),
+        None
+    );
+    // A method of an object literal is created with the object.
+    assert!(facts(&page(
+        "  const api = {\n    run() {\n      @eval(q);\n    }\n  };\n"
+    ))
+    .is_some());
+}
+
+#[test]
+fn refuses_an_arm_on_the_line_of_its_condition() {
+    for creation in [
+        "if (c) run(() => @q);",
+        "if (c) start(); else run(() => @q);",
+        "use(c ? () => @q : null);",
+        "use(c ? null : () => @q);",
+        "c && run(() => @q);",
+        "use(c || (() => @q));",
+        "use(c ?? (() => @q));",
+        "run ||= () => @q;",
+        "run &&= () => @q;",
+        "run ??= () => @q;",
+    ] {
+        let source = page(&format!("  {creation}\n"));
+        assert_eq!(facts(&source), None, "{creation}");
+    }
+    for creation in [
+        "if (c)\n    start(() => @q);",
+        "if (use(() => @q)) {}",
+        "use(c\n    ? () => @q\n    : null);",
+        "c &&\n    run(() => @q);",
+        "f?.(() => @q);",
+        "use(c + (() => @q));",
+    ] {
+        let source = page(&format!("  {creation}\n"));
+        assert!(facts(&source).is_some(), "{creation}");
+    }
+}

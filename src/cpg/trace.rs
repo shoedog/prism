@@ -200,7 +200,7 @@ impl Trace {
 }
 
 impl CodePropertyGraph {
-    fn attach_data_flow_hops(&self, trace: &mut Trace) {
+    pub(super) fn attach_data_flow_hops(&self, trace: &mut Trace) {
         let parents = trace.parents_by_root.iter();
         let pairs: BTreeSet<_> = parents
             .map(|(&(_, child), &(parent, relation))| (parent, child, relation))
