@@ -14,6 +14,7 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod repeated_reads;
 mod walks;
 
 const H: &str = "function show(p: string) {\n  sink(p);\n}\n";

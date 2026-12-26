@@ -1,7 +1,7 @@
 //! Shared tree-sitter readings of a call site, so the crossing ledger and the walk proofs
 //! use one reading of an argument slot, a function node, a formal and a returned operand.
 
-use crate::ast::ParsedFile;
+use crate::ast::{js_ts::props_keys::strip_transparent_wrappers, ParsedFile};
 use crate::call_graph::FunctionId;
 use crate::data_flow::{VarAccessKind, VarLocation};
 use crate::languages::Language;
@@ -278,7 +278,8 @@ pub(in crate::cpg) fn unwrap_wrappers(mut node: Option<Node<'_>>) -> Option<Node
 /// (`as`, `satisfies`, `!`, `<T>`; parentheses may be mixed in). `None` for a bare or only
 /// parenthesized argument and for any other operand.
 pub(in crate::cpg) fn erased_identifier(argument: Node<'_>) -> Option<Node<'_>> {
-    let operand = unwrap_wrappers(Some(argument)).filter(|node| node.kind() == "identifier")?;
+    let operand =
+        strip_transparent_wrappers(argument).filter(|node| node.kind() == "identifier")?;
     // Every node from the operand's parent up to the argument is a wrapper.
     ancestors(operand.parent())
         .take_while(|node| covers(argument, span(*node)))

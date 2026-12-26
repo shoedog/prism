@@ -3,7 +3,7 @@
 //! a read at the identifier's bytes and the wrapper itself; a wrapper around anything else
 //! proves no transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use petgraph::graph::DiGraph;
 
@@ -100,12 +100,13 @@ pub(super) fn collect(
                 false, // a cross-file free single match reports NameOnly in JS/TS
             );
             let (arguments, offsets) = spread_args::for_call(caller, site);
+            let slots: HashMap<_, _> = arguments
+                .into_iter()
+                .zip(offsets.slot)
+                .filter_map(|((_, span), slot)| Some((span, slot?)))
+                .collect();
             for (argument, identifier) in wrapped {
-                let Some(slot) = arguments
-                    .iter()
-                    .position(|(_, span)| *span == argument.byte_range())
-                    .and_then(|index| offsets.slot[index])
-                else {
+                let Some(&slot) = slots.get(&argument.byte_range()) else {
                     continue;
                 };
                 let Some(to) = formals
