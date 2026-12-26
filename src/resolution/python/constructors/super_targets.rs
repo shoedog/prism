@@ -1,0 +1,217 @@
+//! The one method a proved `super().m(..)` of the class `K` reaches (#1087, #1185).
+//!
+//! The way goes from `K` up, one base at a time, to the first class body that binds the name.
+//! What stands above that method cannot change the answer and is not read.
+
+use super::super::class_slots::{Object, SlotReader};
+use super::bindings::{children, Suite, Value};
+use super::class_methods::builtin_descriptor;
+use super::mutations::Changes;
+use super::reexports::Exports;
+use super::{FunctionId, Universe};
+use std::collections::BTreeSet;
+use tree_sitter::Node;
+
+/// A class definition: its file and start byte.
+pub(super) type ClassKey<'a> = (&'a str, usize);
+
+/// What the found `def` binds its first formal to.
+#[derive(Clone, Copy)]
+pub(super) enum Shape {
+    /// What the calling method passes on: an instance, or the class.
+    Plain,
+    Class,
+    Static,
+}
+
+#[derive(Clone)]
+pub(super) struct Found<'a> {
+    pub(super) target: FunctionId,
+    pub(super) shape: Shape,
+    /// `K` and every base up to the class that holds the method.
+    pub(super) way: Vec<ClassKey<'a>>,
+}
+
+/// What a class body says about a name.
+enum Slot<'a> {
+    Absent,
+    Unknown,
+    Def(Node<'a>),
+}
+
+/// No decorator, type parameter, class keyword or parse error.
+fn plain_header(class: Node<'_>) -> bool {
+    !class.has_error()
+        && !class
+            .parent()
+            .is_some_and(|parent| parent.kind() == "decorated_definition")
+        && !children(class).any(|node| node.kind() == "type_parameter")
+        && !class
+            .child_by_field_name("superclasses")
+            .is_some_and(|bases| children(bases).any(|base| base.kind() == "keyword_argument"))
+}
+
+fn only_base(class: Node<'_>) -> Option<Node<'_>> {
+    let mut bases = children(class.child_by_field_name("superclasses")?);
+    let base = bases.next()?;
+    (bases.next().is_none() && matches!(base.kind(), "identifier" | "attribute")).then_some(base)
+}
+
+/// The base class that `class` names, by the class routes of #1087.
+fn base_class<'a>(
+    universe: &'a Universe<'a>,
+    path: &'a str,
+    class: Node<'a>,
+    changes: Option<&'a Changes>,
+    dependencies: &mut BTreeSet<String>,
+) -> Option<(&'a str, Node<'a>)> {
+    let base = only_base(class)?;
+    let module = universe.modules.get(path)?;
+    let text = module.file.node_text(&base);
+    let at = class.start_byte();
+    if let Some(binding) = module.unique(text) {
+        if let Value::Class(node) = binding.value {
+            return (binding.statement.end_byte() <= at).then_some((path, node));
+        }
+    }
+    let mut exports = Exports::constructors(changes);
+    let found = universe.imported_class(path, text, at, &mut exports);
+    dependencies.extend(exports.dependencies());
+    let (file, name) = found?;
+    Some((file, universe.modules.get(file)?.class(name)?))
+}
+
+fn read_slot<'a>(universe: &Universe<'a>, path: &str, class: Node<'a>, name: &str) -> Slot<'a> {
+    let module = &universe.modules[path];
+    let Some(body) = class.child_by_field_name("body") else {
+        return Slot::Unknown;
+    };
+    let slot = SlotReader {
+        path,
+        parsed: module.file,
+        name,
+        inherited: &|_| None,
+        accessors: Default::default(),
+    }
+    .read(class);
+    let suite = Suite::read(body, module.file);
+    if slot.listed || slot.unread_slots || suite.damaged(name) {
+        return Slot::Unknown;
+    }
+    if slot.objects.is_empty() && slot.maybe_unbound {
+        return Slot::Absent;
+    }
+    if slot.maybe_unbound || slot.objects.len() != 1 || !slot.objects.contains(&Object::Plain) {
+        return Slot::Unknown;
+    }
+    match suite.single(name) {
+        Some(binding) if matches!(binding.value, Value::Function(_)) => {
+            Slot::Def(binding.statement)
+        }
+        _ => Slot::Unknown,
+    }
+}
+
+/// A class body that may bind `name`, in its source or by a visible write.
+pub(super) fn may_bind(universe: &Universe<'_>, path: &str, class: Node<'_>, name: &str) -> bool {
+    let module = &universe.modules[path];
+    let written = class.child_by_field_name("name").is_some_and(|class| {
+        universe
+            .writes
+            .method_slot(path, module.file.node_text(&class), name)
+    });
+    let Some(body) = class.child_by_field_name("body") else {
+        return true;
+    };
+    let slot = SlotReader {
+        path,
+        parsed: module.file,
+        name,
+        inherited: &|_| None,
+        accessors: Default::default(),
+    }
+    .read(class);
+    written
+        || class.has_error()
+        || slot.listed
+        || slot.unread_slots
+        || !(slot.objects.is_empty() && slot.maybe_unbound)
+        || Suite::read(body, module.file).damaged(name)
+}
+
+fn shape(
+    universe: &Universe<'_>,
+    path: &str,
+    class: Node<'_>,
+    statement: Node<'_>,
+    name: &str,
+) -> Option<Shape> {
+    let module = &universe.modules[path];
+    let mut decorators = children(statement).filter(|node| node.kind() == "decorator");
+    let Some(decorator) = decorators.next() else {
+        return Some(match name {
+            "__init_subclass__" | "__class_getitem__" => Shape::Class,
+            "__new__" => Shape::Static,
+            _ => Shape::Plain,
+        });
+    };
+    if decorators.next().is_some() {
+        return None;
+    }
+    let token = children(decorator).next()?;
+    let descriptor = module.file.node_text(&token);
+    let shape = match (token.kind(), descriptor) {
+        ("identifier", "staticmethod") => Shape::Static,
+        ("identifier", "classmethod") => Shape::Class,
+        _ => return None,
+    };
+    let suite = Suite::read(class.child_by_field_name("body")?, module.file);
+    builtin_descriptor(universe, path, &suite, descriptor).then_some(shape)
+}
+
+/// The method `name` of the first base of `class` that binds it. `dependencies` gets every file
+/// the way has read, with or without a method at its end.
+pub(super) fn found<'a>(
+    universe: &'a Universe<'a>,
+    path: &'a str,
+    class: Node<'a>,
+    name: &str,
+    changes: Option<&'a Changes>,
+    dependencies: &mut BTreeSet<String>,
+) -> Option<Found<'a>> {
+    dependencies.insert(path.to_owned());
+    // A private name is mangled with the name of the class that spells it.
+    if name.starts_with("__") && !name.ends_with("__") || !plain_header(class) {
+        return None;
+    }
+    let mut way = vec![(path, class.start_byte())];
+    let (mut path, mut class) = (path, class);
+    loop {
+        let (file, base) = base_class(universe, path, class, changes, dependencies)?;
+        dependencies.insert(file.to_owned());
+        let key = (file, base.start_byte());
+        if way.contains(&key) || !plain_header(base) {
+            return None;
+        }
+        way.push(key);
+        let module = &universe.modules[file];
+        let owner = module.file.node_text(&base.child_by_field_name("name")?);
+        if universe.mutated(file, owner)
+            || changes.is_some_and(|changes| changes.slot(file, owner))
+            || universe.writes.method_slot(file, owner, name)
+        {
+            return None;
+        }
+        match read_slot(universe, file, base, name) {
+            Slot::Absent => (path, class) = (file, base),
+            Slot::Unknown => return None,
+            Slot::Def(statement) => {
+                return Some(Found {
+                    shape: shape(universe, file, base, statement, name)?,
+                    target: super::super::accessors::function_id(file, module.file, &statement)?,
+                    way,
+                });
+            }
+        }
+    }
+}

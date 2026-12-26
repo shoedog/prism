@@ -19,6 +19,8 @@ mod reexports;
 mod routes;
 mod stdlib;
 mod super_calls;
+mod super_subclasses;
+mod super_targets;
 
 use bindings::{ancestors, children, Binding, Suite, Value};
 use routes::{import_path, route, Route};
@@ -723,7 +725,8 @@ impl CallGraph {
                 }
             }
         }
-        index.super_calls = super_calls::index(&universe, self);
+        index.super_calls =
+            super_calls::index(&universe, self, for_scope, &mut index.class_methods);
         self.python_constructors = index;
     }
 
