@@ -131,34 +131,14 @@ pub(super) fn parse_expr(
             ))
         }
         "channel_type" => {
-            let inner = node
-                .child_by_field_name("value")
-                .ok_or(CanonTypeError::UnknownCanonType)?;
-            let prefix = parsed
-                .source
-                .get(node.start_byte()..inner.start_byte())
-                .ok_or(CanonTypeError::UnknownCanonType)?
-                .replace(char::is_whitespace, "");
-            let direction = if prefix.starts_with("<-chan") {
-                "<-chan"
-            } else if prefix.starts_with("chan<-") {
-                "chan<-"
-            } else if prefix.starts_with("chan") {
-                "chan"
-            } else {
-                return Err(CanonTypeError::UnknownCanonType);
-            };
-            Ok(AliasExpr::Channel(
-                direction.to_string(),
-                Box::new(parse_expr(
-                    &inner,
-                    parsed,
-                    imports,
-                    file,
-                    profile,
-                    type_params,
-                )?),
-            ))
+            let (element, directions) = channel_prefix(*node)?;
+            let element = parse_expr(&element, parsed, imports, file, profile, type_params)?;
+            Ok(directions
+                .into_iter()
+                .rev()
+                .fold(element, |inner, direction| {
+                    AliasExpr::Channel(direction.to_string(), Box::new(inner))
+                }))
         }
         "function_type" => Ok(AliasExpr::Function(
             parse_params(
@@ -186,12 +166,13 @@ pub(super) fn parse_expr(
         }
         "struct_type" => {
             // Empty means no field. A comment may stand before the braces, so find the list.
-            let empty = node.named_children(&mut node.walk()).any(|list| {
-                list.kind() == "field_declaration_list"
-                    && list
-                        .named_children(&mut list.walk())
-                        .all(|child| child.kind() == "comment")
-            });
+            let empty = !node.has_error()
+                && node.named_children(&mut node.walk()).any(|list| {
+                    list.kind() == "field_declaration_list"
+                        && list
+                            .named_children(&mut list.walk())
+                            .all(|child| child.kind() == "comment")
+                });
             empty
                 .then(|| AliasExpr::Atom("struct{}".to_string()))
                 .ok_or(CanonTypeError::UnknownCanonType)
@@ -229,6 +210,41 @@ pub(super) fn parse_expr(
             *inner
         }),
         _ => Err(CanonTypeError::UnknownCanonType),
+    }
+}
+
+fn channel_prefix(
+    mut element: tree_sitter::Node<'_>,
+) -> Result<(tree_sitter::Node<'_>, Vec<&'static str>), CanonTypeError> {
+    let mut tokens = Vec::new();
+    // Tree-sitter can put a send arrow on the next node as a receive arrow.
+    // Parentheses and aliases end the run of channel tokens.
+    while element.kind() == "channel_type" {
+        let value = element
+            .child_by_field_name("value")
+            .ok_or(CanonTypeError::UnknownCanonType)?;
+        for child in element
+            .children(&mut element.walk())
+            .take_while(|child| *child != value)
+            .filter(|child| child.kind() != "comment")
+        {
+            tokens.push((!child.is_missing()).then_some(child.kind()));
+        }
+        element = value;
+    }
+
+    let mut directions = Vec::new();
+    let mut remaining = tokens.as_slice();
+    loop {
+        let (direction, rest) = match remaining {
+            [Some("chan"), Some("<-"), rest @ ..] => ("chan<-", rest),
+            [Some("<-"), Some("chan"), rest @ ..] => ("<-chan", rest),
+            [Some("chan"), rest @ ..] => ("chan", rest),
+            [] => return Ok((element, directions)),
+            _ => return Err(CanonTypeError::UnknownCanonType),
+        };
+        directions.push(direction);
+        remaining = rest;
     }
 }
 

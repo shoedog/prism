@@ -33,11 +33,13 @@ fn files(names: &[&str]) -> BTreeSet<String> {
 /// and `u.go` declares `U.M` with `u`.
 fn parameter_targets(required: &str, t: &str, u: &str) -> BTreeSet<String> {
     let interface = format!("package p\ntype I interface{{ M(x {required}) }}\n");
+    let value = required.strip_prefix("...").unwrap_or(required);
+    let caller = format!("package p\nfunc use(i I, value {value}) {{ i.M(value) }}\n");
     let first = format!("package p\ntype T struct{{ n int }}\nfunc (T) M(x {t}) {{}}\n");
     let second = format!("package p\ntype U struct{{ n int }}\nfunc (U) M(x {u}) {{}}\n");
     let graph = build_go(&[
         ("i.go", &interface),
-        ("use.go", "package p\nfunc use(i I) { i.M(nil) }\n"),
+        ("use.go", &caller),
         ("t.go", &first),
         ("u.go", &second),
     ]);
@@ -266,6 +268,161 @@ fn channel_directions_of_the_empty_struct_are_three_types() {
     }
 }
 
+// Written form, grouped equivalent, canonical text.
+const NESTED_CHANNELS: [(&str, &str, &str); 6] = [
+    ("chan<- chan $", "chan<- (chan $)", "chan<- chan $"),
+    ("chan<- <-chan $", "chan<- (<-chan $)", "chan<- <-chan $"),
+    ("<-chan <-chan $", "<-chan (<-chan $)", "<-chan <-chan $"),
+    (
+        "chan<- chan<- chan $",
+        "chan<- (chan<- (chan $))",
+        "chan<- chan<- chan $",
+    ),
+    ("chan (<-chan $)", "chan ((<-chan $))", "chan <-chan $"),
+    (
+        "<-chan chan<- chan $",
+        "<-chan (chan<- (chan $))",
+        "<-chan chan<- chan $",
+    ),
+];
+
+#[test]
+fn nested_channel_directions_match_in_both_signature_positions() {
+    let mut differences = Vec::new();
+    for element in ["struct{}", "int"] {
+        for (index, (written, grouped, _)) in NESTED_CHANNELS.into_iter().enumerate() {
+            let distinct = NESTED_CHANNELS[(index + 1) % NESTED_CHANNELS.len()].1;
+            for (required, matching) in [(written, grouped), (grouped, written)] {
+                let required = required.replace('$', element);
+                let matching = matching.replace('$', element);
+                let distinct = distinct.replace('$', element);
+                let targets = parameter_targets(&required, &matching, &distinct);
+                if targets != files(&["t.go"]) {
+                    differences.push(format!(
+                        "{required} vs {matching} and {distinct}: {targets:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn nested_channel_signature_text_preserves_direction_after_alias_expansion() {
+    let mut differences = Vec::new();
+    for element in ["struct{}", "int"] {
+        let mut source =
+            format!("package p\ntype Bidi = chan {element}\ntype Recv = <-chan {element}\n");
+        for (index, (written, grouped, _)) in NESTED_CHANNELS.into_iter().enumerate() {
+            let written = written.replace('$', element);
+            let grouped = grouped.replace('$', element);
+            source.push_str(&format!(
+                "type I{index} interface {{ A({written}); B({grouped}) }}\n"
+            ));
+        }
+        source.push_str("type Aliases interface { A(chan<- Bidi); B(chan Recv) }\n");
+        let graph = build_go(&[("i.go", &source)]);
+        for (owner, declarations) in &graph.go_interface_declarations {
+            let declaration = declarations.first().unwrap();
+            let expected = if owner.name == "Aliases" {
+                [NESTED_CHANNELS[0].2, NESTED_CHANNELS[4].2]
+            } else {
+                let index: usize = owner.name[1..].parse().unwrap();
+                [NESTED_CHANNELS[index].2; 2]
+            };
+            for (method, expected) in ["A", "B"].into_iter().zip(expected) {
+                let expected = format!("({})()", expected.replace('$', element));
+                let actual = declaration.method_signatures.get(method);
+                if actual != Some(&expected) {
+                    differences.push(format!(
+                        "{element} {}.{method}: {actual:?}, expected {expected}",
+                        owner.name
+                    ));
+                }
+            }
+        }
+        assert_eq!(
+            graph.go_interface_declarations.len(),
+            NESTED_CHANNELS.len() + 1
+        );
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn nested_distinct_does_not_get_an_exact_target() {
+    for required in ["chan (<-chan struct{})", "chan Recv"] {
+        let source = format!(
+            "package p\ntype Recv = <-chan struct{{}}\n\
+             type I interface {{ M({required}); Stop() }}\n\
+             type T struct{{}}\nfunc (T) M(chan<- chan struct{{}}) {{}}\nfunc (T) Stop() {{}}\n\
+             func use(x I) {{ x.Stop() }}\n"
+        );
+        let graph = build_go(&[("main.go", &source)]);
+        assert_eq!(
+            certain_files(&graph, "use", "Stop"),
+            files(&[]),
+            "{required}"
+        );
+    }
+}
+
+#[test]
+fn nested_assertion_loss_keeps_the_exact_target() {
+    let graph = build_go(&[(
+        "main.go",
+        "package p\ntype Bidi = chan struct{}\n\
+         type Src interface { M(chan<- Bidi); Stop() }\ntype I interface { Stop() }\n\
+         type T struct{}\nfunc (T) M(chan<- chan struct{}) {}\nfunc (T) Stop() {}\n\
+         var _ Src = T{}\nfunc use(x Src) { x.(I).Stop() }\n",
+    )]);
+    assert_eq!(certain_files(&graph, "use", "Stop"), files(&["main.go"]));
+}
+
+#[test]
+fn channel_direction_ignores_comments() {
+    assert_eq!(
+        parameter_targets("chan /* c */ <- int", "chan<- int", "chan int"),
+        files(&["t.go"])
+    );
+}
+
+#[test]
+fn unexpected_channel_arrow_stays_unread() {
+    assert_eq!(
+        parameter_targets("<-chan int", "<-chan <- int", "int"),
+        files(&[])
+    );
+}
+
+#[test]
+fn a_struct_type_with_error_or_missing_brace_stays_unread() {
+    let mut differences = Vec::new();
+    for invalid in ["struct ? {}", "struct{"] {
+        let source = format!(
+            "package p\ntype I interface {{ M(struct{{}}); Stop() }}\n\
+             type T struct{{}}\nfunc (T) M(x {invalid}) {{}}\nfunc (T) Stop() {{}}\n\
+             func use(x I) {{ x.Stop() }}\n"
+        );
+        let graph = build_go(&[("main.go", &source)]);
+        let signature = &graph
+            .go_method_declarations
+            .values()
+            .flatten()
+            .find(|declaration| declaration.method_name == "M")
+            .unwrap()
+            .signature;
+        let targets = certain_files(&graph, "use", "Stop");
+        if signature.is_some() || !targets.is_empty() {
+            differences.push(format!(
+                "{invalid}: signature {signature:?}, targets {targets:?}"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
 #[test]
 fn a_struct_type_with_fields_stays_unread() {
     for written in [
@@ -305,7 +462,10 @@ fn the_empty_struct_is_not_the_empty_interface_or_a_defined_type() {
         let method = format!("package p\ntype T struct{{ n int }}\nfunc (T) M(x {written}) {{}}\n");
         let graph = build_go(&[
             ("i.go", &interface),
-            ("use.go", "package p\nfunc use(i I) { i.M(nil) }\n"),
+            (
+                "use.go",
+                &format!("package p\nfunc use(i I, value {required}) {{ i.M(value) }}\n"),
+            ),
             ("t.go", &method),
         ]);
         assert_eq!(
@@ -321,7 +481,7 @@ fn a_type_parameter_is_not_the_empty_struct() {
     let graph = build_go(&[
         (
             "i.go",
-            "package p\ntype I interface{ M(x struct{}) }\nfunc use(i I) { i.M(nil) }\n",
+            "package p\ntype I interface{ M(x struct{}) }\nfunc use(i I) { i.M(struct{}{}) }\n",
         ),
         (
             "g.go",
