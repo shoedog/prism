@@ -75,6 +75,22 @@ fn the_caller_is_the_nearest_callable_or_the_module() {
 }
 
 #[test]
+fn a_callback_climbs_past_other_callbacks_and_class_bodies() {
+    let nested = "class K {\n  m() {\n    run(() => [1].map(() => new A()));\n  }\n}\n";
+    assert_eq!(callers(nested), [Ok(2)]);
+    // The named function lies outside the class of the nameless arrow.
+    let field = "function f() {\n  class K {\n    x = run(() => new A());\n  }\n}\n";
+    assert_eq!(callers(field), [Ok(1)]);
+    // With no named callable around the class, the arrow itself is the caller.
+    assert_eq!(
+        callers("run(class {\n  x = run(() => new A());\n});\n"),
+        [Ok(2)]
+    );
+    // An arrow that is the value of a field takes its name.
+    assert_eq!(callers("class K {\n  x = () => new A();\n}\n"), [Ok(2)]);
+}
+
+#[test]
 fn a_site_that_runs_outside_the_callable_around_it_has_no_caller() {
     let refused = [
         "class K { field = new A(); }",

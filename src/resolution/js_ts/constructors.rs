@@ -229,7 +229,7 @@ fn imported_class(cg: &CallGraph, file: &str, name: &str) -> Result<(ClassKey, b
     let span = cg
         .clean_class_spans
         .get(&(target.clone(), class.clone()))
-        .ok_or(NewRefusal::ExportUnproved)?;
+        .ok_or(NewRefusal::ClassUnproved)?;
     Ok(((target, class, *span), true))
 }
 
