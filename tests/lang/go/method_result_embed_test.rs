@@ -224,6 +224,20 @@ fn two_paths_whose_declarations_are_in_different_files() {
     run_is_the_target(&built, &["x.Get().Run()"]);
 }
 
+/// `Odd` has a signature that prism does not read; `Get` is declared all the same.
+#[test]
+fn method_beside_one_whose_signature_is_not_read() {
+    let api = (
+        "api/api.go",
+        "package api\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n\
+         type Getter interface {\n\tGet() T\n\tOdd(struct{ X int })\n}\n",
+    );
+    let interface = page("import \"example/api\"\n\n", "\tapi.Getter\n\tKind()\n");
+    let user = caller("func chained(x Page) {\n\tx.Get().Run()\n}\n");
+    let built = program(&[api, ("page/page.go", &interface), ("page/use.go", &user)]);
+    run_is_the_target(&built, &["x.Get().Run()"]);
+}
+
 // An embed that is not read stands beside the method and has nothing to do with it.
 
 #[test]
@@ -308,6 +322,18 @@ fn private_method_beside_one_of_another_package() {
     }
 }
 
+/// Go does not compile a cycle: it is passed over like any embed that cannot be read.
+#[test]
+fn method_beside_a_cycle() {
+    let interface = page(
+        "import \"example/api\"\n\n",
+        "\tapi.Getter\n\tBack\n}\n\ntype Back interface {\n\tPage\n",
+    );
+    let user = caller("func chained(x Page) {\n\tx.Get().Run()\n}\n");
+    let built = program(&[API, ("page/page.go", &interface), ("page/use.go", &user)]);
+    run_is_the_target(&built, &["x.Get().Run()"]);
+}
+
 // The last selector on an interface needs the whole of it, also where today's reading of the
 // selector succeeds: `Hidden` is an empty literal in one build and an alias of `More` in the
 // other, and today's reading sees the literal only. `Decoy` lacks `Extra`.
@@ -358,7 +384,36 @@ fn last_selector_on_an_interface_that_is_not_whole_has_no_new_recovery() {
     built.certain("page/use.go", "j.Meta()", &written);
 }
 
+/// The first run finds `Info` here, so its two certain targets stay, though `Info` is not
+/// whole.
+#[test]
+fn receiver_that_is_found_today_keeps_its_answer() {
+    let user = "package page\n\nimport \"example/api\"\n\n\
+                type Store interface{ Open() api.Info }\n\n\
+                func use(s Store) {\n\ts.Open().Meta()\n}\n";
+    let built = program(&[INFO, INFO_SPECIAL, INFO_OTHER, ("page/use.go", user)]);
+    let kept = ["Decoy api/other.go", "Good api/api.go"];
+    built.certain("page/use.go", "s.Open().Meta()", &kept);
+}
+
 // Controls: the same answers before and after.
+
+/// The result is a struct, and its selector reaches an interface through an embed: nothing is
+/// recovered anew there, whether the interface is whole or not.
+#[test]
+fn selector_through_an_embed_of_a_struct_is_not_recovered_anew() {
+    let api = (
+        "api/api.go",
+        "package api\n\ntype Namer interface{ Name() string }\n\ntype Box struct{ Namer }\n\n\
+         type Getter interface{ Box() Box }\n",
+    );
+    let interface =
+        "package page\n\nimport \"example/api\"\n\ntype Page interface{ api.Getter }\n\n\
+                     type Good struct{}\n\nfunc (Good) Name() string { return \"\" }\n";
+    let user = caller("func use(x Page) {\n\tx.Box().Name()\n}\n");
+    let built = program(&[api, ("page/page.go", interface), ("page/use.go", &user)]);
+    built.possible("page/use.go", "x.Box().Name()", &["Good page/page.go"]);
+}
 
 /// `Info` is a method of `fs.DirEntry` alone.
 #[test]
@@ -418,6 +473,46 @@ fn generic_embed_keeps_its_answer() {
     );
     let interface = page("import \"example/api\"\n\n", "\tapi.G[api.T]\n\tKind()\n");
     keeps_possible(&[api, ("page/page.go", &interface)], &BOTH);
+}
+
+/// Go compiles a type set only as a constraint, so `go vet` rejects this program.
+#[test]
+fn type_set_embed_keeps_its_answer() {
+    let api = (
+        "api/api.go",
+        "package api\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n\
+         type Getter interface {\n\t~int\n\tGet() T\n}\n",
+    );
+    keeps_possible(&[api, PAGE], &BOTH);
+}
+
+/// The interface has another method set on each platform: a conflict, which the second run
+/// reads no other way.
+#[test]
+fn interface_with_two_method_sets_per_platform_keeps_its_answer() {
+    let types = (
+        "api/api.go",
+        "package api\n\ntype T struct{}\n\nfunc (T) Run() {}\n",
+    );
+    let store = |own: &str| {
+        format!("package page\n\nimport \"example/api\"\n\ntype Store interface {{\n\tGet() api.T\n\t{own}()\n}}\n")
+    };
+    let linux = format!("{LINUX}{}", store("A"));
+    let other = format!("{OTHER}{}", store("B"));
+    let decoy = (
+        "page/types.go",
+        "package page\n\ntype T struct{}\n\nfunc (T) Run() {}\n",
+    );
+    let user = caller("func use(s Store) {\n\ts.Get().Run()\n}\n");
+    let built = program(&[
+        types,
+        ("page/a_linux.go", &linux),
+        ("page/a_other.go", &other),
+        decoy,
+        ("page/use.go", &user),
+    ]);
+    let both = ["T api/api.go", "T page/types.go"];
+    built.possible("page/use.go", "s.Get().Run()", &both);
 }
 
 #[test]

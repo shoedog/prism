@@ -468,9 +468,10 @@ fn result_of_a_method_of_the_embed_is_typed() {
         "page/types.go",
         "package page\n\nimport \"example/api\"\n\ntype Good struct{}\n\n\
          func (Good) Get() api.Runner { return T{} }\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n\
-         type Decoy struct{}\n\nfunc (Decoy) Walk() {}\n",
+         type Decoy struct{}\n\nfunc (Decoy) Run() {}\n",
     );
-    program(&[api, page, types]).certain(page.0, "x.Get().Run()", &["T page/types.go"]);
+    let implementers = ["Decoy page/types.go", "T page/types.go"];
+    program(&[api, page, types]).certain(page.0, "x.Get().Run()", &implementers);
 }
 
 /// A receiver from the result of a plain function has targets, and one from the result of a

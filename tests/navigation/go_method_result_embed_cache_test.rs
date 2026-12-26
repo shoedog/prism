@@ -36,7 +36,8 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("page/use.go", USE.to_string()),
         (
             "page/good.go",
-            "package page\n\ntype Good struct{}\n\nfunc (Good) Kind() {}\n\n\
+            "package page\n\nimport \"example/api\"\n\ntype Good struct{}\n\n\
+             func (Good) Kind()      {}\nfunc (Good) Get() api.T { return api.T{} }\n\n\
              type T struct{}\n\nfunc (T) Take(taken string) {}\n"
                 .to_string(),
         ),
@@ -53,7 +54,9 @@ fn sources() -> BTreeMap<&'static str, String> {
 type Calls = (Vec<String>, Vec<String>);
 
 const BY_GETTER: [&str; 1] = ["T api/api.go"];
-const BY_STORE: [&str; 2] = ["Decoy page/decoy.go", "Good page/good.go"];
+/// `Good` has `Get` and `Kind`; `Decoy` lacks `Get`.
+const BY_STORE: [&str; 1] = ["Good page/good.go"];
+const WITHOUT_GET: [&str; 2] = ["Decoy page/decoy.go", "Good page/good.go"];
 
 fn both(get: &[&str], kind: &[&str]) -> Calls {
     let own = |targets: &[&str]| targets.iter().map(|t| t.to_string()).collect();
@@ -71,7 +74,7 @@ fn steps() -> Vec<(&'static str, String, Calls)> {
         (
             "api/api.go",
             API.replace("Get() T", "Get() U"),
-            both(&["U api/api.go"], &BY_STORE),
+            both(&["U api/api.go"], &["drop ExternalReceiver"]),
         ),
         (
             "api/api.go",
@@ -84,7 +87,7 @@ fn steps() -> Vec<(&'static str, String, Calls)> {
         (
             "api/api.go",
             API.replace("interface{ Get() T }", "interface{}"),
-            both(&["drop MultiOwnerCollision"], &BY_STORE),
+            both(&["drop MultiOwnerCollision"], &WITHOUT_GET),
         ),
         (
             "page/page.go",
@@ -99,7 +102,7 @@ fn steps() -> Vec<(&'static str, String, Calls)> {
             "page/page.go",
             PAGE.replace("import \"example/api\"\n\n", "")
                 .replace("interface{ api.Getter }", "interface{}"),
-            both(&["drop MultiOwnerCollision"], &BY_STORE),
+            both(&["drop MultiOwnerCollision"], &WITHOUT_GET),
         ),
         (
             "api/shadow.go",
@@ -111,7 +114,13 @@ fn steps() -> Vec<(&'static str, String, Calls)> {
             "module example/moved\n\ngo 1.22\n".to_string(),
             both(&["drop MultiOwnerCollision"], &["drop ExternalReceiver"]),
         ),
-        ("go.work", "go 1.22\n\nuse .\n".to_string(), base()),
+        // Go cannot build this one. The first call keeps its receiver, as for a plain
+        // `api.Getter`; the signature of `Good.Get` no longer matches that of `api`.
+        (
+            "go.work",
+            "go 1.22\n\nuse .\n".to_string(),
+            both(&BY_GETTER, &["drop ExternalReceiver"]),
+        ),
     ];
     let files = sources();
     let mut steps = Vec::new();
