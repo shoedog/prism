@@ -428,7 +428,7 @@ def call_population(args, entries):
         nonexact_sites = set()
         for ordinal, row in enumerate(read(run, "sites")):
             record_kind = row.get("record_kind")
-            if record_kind == "go_level3_b1_candidate":
+            if record_kind in ("go_level3_b1_candidate", "js_constructor_site"):
                 other += 1
                 continue
             require(record_kind == "call_site", "sites-wire: unknown record_kind")

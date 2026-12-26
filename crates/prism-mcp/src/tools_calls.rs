@@ -148,4 +148,76 @@ mod constructor_tests {
             );
         }
     }
+
+    #[test]
+    fn js_constructor_callers_and_callees_name_the_class_at_each_depth() {
+        let s = test_support::session(&[
+            (
+                "model.mjs",
+                "export class Model {\n  constructor() {}\n}\n",
+            ),
+            (
+                "app.mjs",
+                "import { Model as Alias } from './model.mjs';\nclass Caller {\n  constructor() { new Alias(); }\n}\nfunction start() { return new Caller(); }\n",
+            ),
+        ]);
+        let registry = ToolRegistry::nav_v1();
+        for (tool, seed) in [
+            ("nav_callers", ("constructor", "model.mjs")),
+            ("nav_callees", ("start", "app.mjs")),
+        ] {
+            let handler = &registry.get(tool).unwrap().handler;
+            for depth in [1, 2] {
+                let output = |format| {
+                    handler(
+                        &ToolContext::for_test(&s),
+                        &json!({
+                            "seed":{"kind":"symbol","name":seed.0,"file":seed.1},
+                            "format":format,
+                            "depth":depth,
+                            "group_by":"none"
+                        }),
+                    )
+                    .content_text
+                };
+                // The declared name, not the import alias.
+                let near = if tool == "nav_callers" {
+                    "Model"
+                } else {
+                    "Caller"
+                };
+                let far = if tool == "nav_callers" {
+                    "Caller"
+                } else {
+                    "Model"
+                };
+                let markdown = output("agent_markdown");
+                assert!(
+                    markdown.contains(&format!("constructor of {near}")),
+                    "{markdown}"
+                );
+                assert_eq!(
+                    markdown.contains(&format!("constructor of {far}")),
+                    depth == 2,
+                    "{markdown}"
+                );
+                let view: serde_json::Value = serde_json::from_str(&output("agent_json")).unwrap();
+                let classes: Vec<_> = view["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|item| item["constructor_class"].as_str())
+                    .collect();
+                assert_eq!(
+                    classes,
+                    if depth == 1 {
+                        vec![near]
+                    } else {
+                        vec![near, far]
+                    },
+                    "{tool} depth {depth}"
+                );
+            }
+        }
+    }
 }

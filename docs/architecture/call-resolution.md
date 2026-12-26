@@ -541,15 +541,49 @@ with type arguments, the lookup by bare name stays. Declarations in files that G
 ignores by name count only for a caller in such a file, those in a `_test.go` file only for a test
 caller. One declaration of `M` on the identity is `Exact`; if the lookup by name also finds another
 target, the caller's build constraint must imply the declaration's, else it is `NameOnly`.
-Several declarations, one per build, are all `NameOnly` targets. With no declaration, existing Go
-`EmbeddedPromotion` targets stay as they are when no other Go type has the bare name. Otherwise the
-identity's promoted-selector snapshot can give one `Exact` `EmbeddedPromotion` target, provided the
-lookup by name also found it. An embedded type that is not read hides it only from the same depth or
-above, since the shallowest method wins. For an unexported name, only functions from the caller's
-directory and package clause are eligible. Without an eligible snapshot hit, same-package
-`EmbeddedPromotion` candidates stay as `NameOnly`. They can include a method that a shallower embedded
-type of another package hides (known limit; the next pull request of #1257 decides promotions in one
-place). A call with no remaining candidates drops `UnknownName`.
+Several declarations, one per build, are all `NameOnly` targets. With no declaration, the method
+is promoted or unknown. Beside a namesake, if the view names no visible method, candidates of the
+caller's package stay `NameOnly`. A shallower embedded type the view cannot use, in either package,
+can hide such a candidate, or the candidate can be promoted only by a namesake. A visible method
+named by the view rules out a different candidate in this case. A call with no target drops
+`UnknownName`.
+
+A Go method promoted from an embedded type has one decision, for a receiver with a written type, an
+embedded field read as a receiver (`s.Base.M()`) and a method's own receiver
+(`src/resolution/go/promoted_route.rs`, #1257). The promotion snapshot's method view names the
+method by the identity of the receiver's type; the older lookup by bare name only says what the
+answer was before. A unique function the view names is `Exact` `EmbeddedPromotion`. For a
+compiling selector, uncertainty about an embed's method set can hide a winner only from a
+smaller depth. At the same depth a second supplier would make the call ambiguous. Recursive
+paths stop when they revisit an owner. The call view compares build variants by selector, so
+unrelated build-tagged methods do not weaken a stable target. Alternative bodies for the
+requested method remain `NameOnly`.
+
+A function that was not the certain answer before also needs files on the way (the type,
+each struct passed and the method) that cover the caller's build, with a `_test.go` file among
+them only for a `_test.go` caller. Their packages and the packages of types embedded above
+the method must be read whole. For a caller in a `_test.go` file, a test-file declaration
+of that selector on the way preserves the earlier candidates and their grades. An existing
+`Exact` edge to the uniquely identified declaration can stand when its signature cannot be
+canonicalized. An embedded interface winner or an unproved selector keeps older candidates
+as `NameOnly`. An unexported name is decided only for a method of the caller's own package.
+The interface manifest shares the field-proof decision and the typed promotion decision.
+
+Known limits:
+
+- Prism answers for the build of the caller's file. A call in ordinary source keeps that
+  answer when reached in the package's test build, even if a test file installs a nearer method.
+- The result-receiver rules still apply to `makeS().M()` in a test file. The method-result
+  route can miss a nearer method declared in that test build.
+- An embedded interface deeper than a concrete method can still divert a written receiver
+  through interface dispatch (#1280).
+- A missing file can hide a shallower declaration on an otherwise known type. Prism can
+  preserve the older certain answer in this case.
+- An embedded type that is a struct or an interface in one build and a type of another kind in another
+  (`syscall.WaitStatus`) can hide a method behind it. The methods of that other kind are known when it
+  is written out (`type Hook func()`); an alias or a type defined by a named one is a doubt for every
+  method behind it, which then gets no certain target.
+- A correct target can stay `NameOnly` when the receiver or method exists in only one build and the caller is in that build, or when a declaration of the same name is in another package's `_test.go` file or a build that excludes the caller.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
@@ -854,19 +888,118 @@ resolution outcome. A proved class method reserves the first formal for the clas
 static method binds from formal zero regardless of its name.
 
 In a method of a class at module level, `super().m(..)` without arguments never targets that method
-or another method of the same class node (file and byte span). The method of the base is the only
-target, Exact with kind `python_super_call`, when the classes from the caller's class up to it are
-at module level and each has one base, no class keyword, no type parameters and no decorator, the
-first class body that binds `m` does so by one unconditional plain, `@classmethod` or
-`@staticmethod` `def`, no visible write replaces the name or a class on the way or assigns its
-`__bases__`, and no loaded subclass with assigned `__bases__` or with several bases can put another
-class in between. That last check needs no method order: it withholds the target if a class above
-such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
-found method; an unread repository base withholds as well, a base from outside the repository does
-not. For `__new__`, the holder and its ancestors must also have plain headers and at most one base
-each, ending at a class with no explicit base or an unshadowed builtin base with metaclass `type`.
+or another method of the same class node (file and byte span). The method of one class above, the
+*holder*, is the only target, Exact with kind `python_super_call`, when the way from the caller's
+class `K` to the holder is proved (`constructors/super_targets.rs`):
+
+- **The way.** From `K` it goes up one base at a time while a class has one base. From the first
+  class with several bases (`K` included) it is that class's method order (C3,
+  `constructors/class_order.rs`). Building the order reads classes past the holder. No order is
+  built when a base has several possible classes or an unread origin, a class is rebound by a
+  visible write, or C3 cannot keep all bases. `object` written last is left out. Before another
+  base it prevents an order. `typing.Generic[..]` is left out when a later subscripted
+  repository base brings a known `Generic` or `Protocol` along.
+- **Every class on the way** is at module level, has no type parameters and no class keyword but
+  `metaclass=abc.ABCMeta`, and no visible write replaces the name or the class or assigns its
+  `__bases__`. A subscription, including one read through an alias, needs a known origin.
+  The hook check looks for `__class_getitem__` on loaded ancestors and treats computed bases or
+  aliases of unread expressions as doubtful. Unloaded named classes and visible replacements of
+  named classes are exempt from this hook check.
+- **Every class before the holder** does not bind `m`, and each of its repository bases is the one
+  that the route of a single base proves. A body that binds `__eq__` with no explicit `__hash__`
+  masks inherited hashing. The holder has one unconditional plain, `@classmethod` or
+  `@staticmethod` `def`.
+- **A class from outside the repository before the holder** may have the method. When all outside
+  entries have known effects, the lookup can pass `Generic`, `ABC` or `Protocol` for names they
+  leave alone. The name lists include `Generic`'s subscription hook and `Protocol`'s initializer,
+  subclass hook and type metadata. A direct protocol base can also populate slots at class creation.
+- **Class decorators** are identified through their import. `final`, `unique`, `trait` and
+  `mypyc_attr` count for no name. `total_ordering` may add the four order methods and `dataclass`
+  the `__x__` names but `__post_init__`: a class before the holder must not get `m` that way, and the
+  holder keeps what its body defines. `dataclass` options must be supported boolean keywords.
+  `slots=True` and `weakref_slot=True` refuse the class, and inherited constructor links through
+  `dataclass` require `init=False`. `django.utils.deconstruct.deconstructible` (from outside, or
+  from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
+  refuses the class. Constructor links keep their own, shorter list.
+
+**Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
+its base. With its method order read, lookup continues after `K` and the first class that may
+bind `m` must be the holder. The reader checks package attributes before submodules and tracks
+wildcard imports that can shadow earlier bindings or provide names through module `__getattr__`.
+Class-body lookup uses value-producing bindings before the header. A nested class name with
+another binding is unread.
+
+Unread bases matter only for subclasses the reader reaches using known base links or names in
+unread expressions. Without a complete order, only proved base links place classes surely above
+the holder. A class that may bind `m` withholds the target when it may intervene, and a descendant
+is exempt only through a chain of proved direct bases to `K`. With two paths to the holder, the
+check applies the same name-specific effects to outside classes. A listed decorator counts for
+the names it can set, and an unknown one for every `__x__` name. Base, order and cached method
+checks retain the files they read for scoped builds.
+
+`__new__` keeps the narrower rule: the holder and every class above it have a plain header (no
+decorator, class keyword or type parameter) and at most one base each, ending at a class with no
+explicit base or an unshadowed builtin base with metaclass `type`.
+
 Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
 underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
-`super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
-seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not
-seen either (`src/resolution/python/super_call_cases.json`).
+`super()` of `A` from another class; a disagreeing subclass in a file that is not loaded is not
+seen; nor are a write under a computed name (`setattr(Base, name, f)`), a class built at run time,
+or `__bases__` assigned on a class that only then comes below `K`. An unknown decorator on a sibling
+may set an ordinary name; a metaclass may have its own `mro()` or `__getitem__`; a class from
+outside may itself inherit the holder; an `__init_subclass__` may assign the method.
+Remaining limits cover parameter-driven bases, reserved decorator slots such as `__final__`,
+`__dataclass_fields__` and `__dataclass_params__`, forks at the accepted Django path, writes such as
+`abc.ABC = Shim`, package attributes installed by imports and copied by a star import, class-body
+`nonlocal`, indirectly inherited protocol hooks, `__mro_entries__`, and calls that return a base
+without naming it. The reader can withhold for two harmless conditional arms or an outside class
+written before the caller (`src/resolution/python/super_call_cases.json`).
+
+## JavaScript and TypeScript `new C()` links (#892)
+
+`new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the
+class's own `constructor`, read by navigation (callers, callees, MCP, `module-deps`, `repo-map`,
+`onboard`, `call-stats`). The links are in `ProofIndex::constructors`
+(`src/resolution/js_ts/constructors.rs`, syntax in `src/ast/js_ts/new_sites.rs`), beside and not in
+`CallGraph::calls` and `callers`: seeds, data flow, graph edges, `ego` and review findings do not
+see them. Exact names the constructor that runs if the binding lookup succeeds, using the same
+module route as ordinary JS/TS calls. A lookup before the class is initialized throws a
+`ReferenceError`.
+
+The binding proof models source declarations and writes in their own file. Classic scripts can
+rewrite the class from another script or through indirect `eval` at runtime. For imports, the
+proof uses the provider's source ESM export, so a CommonJS property overwrite such as
+`exports["C"] = D` after lowering, or a write through a separate consumer's `require`, is outside
+the proof.
+
+A site in a type, in a signature without a body or in a `declare` leaves no code and has no caller.
+Known limits: a `new C()` in the heritage of a class in a declaration file (`.d.ts`) still gets a
+link, and code after a variable that is named `declare`, when only a comment with a line break
+separates them, is read as a `declare` and gets none.
+
+A link exists only if all of these hold; a refused site gets the first failing reason and no link,
+also no uncertain one.
+
+1. The `constructor` field is a bare identifier (`not_a_plain_name`).
+2. The name is bound to a `class_declaration` at module level (directly in the program or an
+   `export` statement there) that is never written, or to an `import` (`outside_name`,
+   `not_module_level`, `not_a_class`, `unclear_binding`). A type-only import declares no value
+   (`outside_name`); an abstract class is `not_a_class`.
+3. An import is a default or named value import with a relative path (`not_relative`); its route
+   row is a file with `RouteProof::Relative` (`module_unproved`; `a.js` beside `a.ts` is ambiguous),
+   and the class that module exports lies in that file (`export_unproved`).
+4. The class is a clean class span, undecorated, without a parse error (for an import, its file
+   neither), never written by decoded spelling, and its file has no direct `eval`
+   (`class_unproved`). Proved once per class.
+5. Exactly one non-static `constructor` method with a body, alone on its line among the callables
+   of that name. An instance getter, setter, async method or generator named `constructor`
+   invalidates the proof (`no_own_constructor`).
+6. The caller is the nearest callable, or the module. Sites directly in a class field initializer,
+   static block, computed member key or member decorator have no caller (`no_caller`). An object
+   literal's computed key belongs to its enclosing callable or, outside every callable, to the module. A callback without
+   a name inside a class belongs to the nearest named callable around it, as ordinary calls do.
+
+`call-stats` adds `js_new: {sites, linked, refused}` when there is a `new`, and `--dump-sites` has
+one `js_constructor_site` row per `new_expression`: a target or a reason. Not covered: values into
+constructors, `super(..)`, inherited constructors, re-exports, `export { A }`, configured paths,
+packages and namespaces.
