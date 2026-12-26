@@ -2,8 +2,9 @@ use super::{
     GoEmbeddedInterfaceMethod, GoPromotedEmbeddedField, GoPromotedMethodSnapshot,
     GoPromotedProfileSnapshot, RawProfile, RawProfileKind,
 };
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::FunctionId;
-use crate::resolution::go::build_profile::GoBuildProfile;
+use crate::resolution::go::build_profile::{active_profile_partitions, GoBuildProfile};
 use crate::resolution::go::owner_partition::{
     exact_declaration_visibility, GoMethodDeclarations, GoOwnerReferenceMode,
 };
@@ -115,6 +116,27 @@ struct WalkEvidence {
     for_interfaces: bool,
     for_calls: bool,
     uncertain_methods: BTreeMap<String, usize>,
+    omitted: Vec<(usize, Option<BTreeSet<String>>)>,
+}
+
+impl WalkEvidence {
+    fn record_omitted(
+        &mut self,
+        profile: &RawProfile,
+        depth: usize,
+        required: &BTreeSet<String>,
+        profiles: &BTreeMap<String, GoBuildProfile>,
+    ) {
+        let mut files = required.clone();
+        files.insert(profile.snapshot.defining_file.clone());
+        if active_profile_partitions(profiles, &files).is_none_or(|worlds| worlds.contains(&files))
+        {
+            self.omitted.push((
+                depth,
+                (!profile.unresolved).then(|| profile.snapshot.own_methods.clone()),
+            ));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -151,6 +173,7 @@ pub(super) fn promoted_for_profile(
         for_interfaces,
         for_calls,
         uncertain_methods: BTreeMap::new(),
+        omitted: Vec::new(),
     };
     let mut path = BTreeSet::from([outer.clone()]);
     for embedded in &outer_profile.snapshot.embedded_fields {
@@ -272,9 +295,7 @@ fn select(
                 .cloned(),
         )
         .collect::<BTreeSet<_>>();
-    let Some(partitions) =
-        crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
-    else {
+    let Some(partitions) = active_profile_partitions(profiles, &relevant_files) else {
         return PromotedSelectors {
             conflict: true,
             ..Default::default()
@@ -328,6 +349,14 @@ fn select(
             }
             Some(OutcomeKind::Selected(_)) | Some(OutcomeKind::Shadowed) => {
                 for (shape, suppliers) in variants {
+                    // An omitted shape is only evidence against a deeper answer for a name
+                    // it might supply. It never contributes a candidate of its own.
+                    if evidence.omitted.iter().any(|(depth, names)| {
+                        *depth < shape.depth
+                            && names.as_ref().is_none_or(|names| names.contains(&method))
+                    }) {
+                        continue;
+                    }
                     let mut targets = BTreeSet::new();
                     let mut profile_paths = BTreeSet::new();
                     let mut declared = BTreeSet::new();
@@ -482,6 +511,12 @@ fn walk_target(
             target_file,
             profiles,
         );
+        if target_profile.kind == RawProfileKind::Omitted {
+            if visible && (go_reads(base_of(target_file)) || !go_reads(base_of(consumer_file))) {
+                evidence.record_omitted(target_profile, depth, required_profiles, profiles);
+            }
+            continue;
+        }
         if visible && !exact {
             evidence.uncertain = true;
             if evidence.for_calls {
@@ -626,6 +661,12 @@ fn interface_methods(
             let target_file = &declared.snapshot.defining_file;
             let (visible, exact) =
                 exact_declaration_visibility(&child.target, file, mode, target_file, profiles);
+            if declared.kind == RawProfileKind::Omitted {
+                if visible && (go_reads(base_of(target_file)) || !go_reads(base_of(file))) {
+                    evidence.record_omitted(declared, depth, required_profiles, profiles);
+                }
+                continue;
+            }
             if visible && !exact {
                 evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
             }
@@ -666,7 +707,7 @@ fn interface_methods(
     }
 }
 
-fn reference_mode(
+pub(super) fn reference_mode(
     profile_file: &str,
     target: &GoOwnerIdentity,
     profiles: &BTreeMap<String, GoBuildProfile>,

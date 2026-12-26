@@ -23,6 +23,7 @@ mod import_memo_tests;
 #[cfg(test)]
 mod import_reference;
 mod interface_profiles;
+mod omitted_profiles;
 mod selector_resolution;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,7 +351,7 @@ fn consult_method<'a>(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct ComparisonKey {
     embedded_fields: BTreeSet<GoPromotedEmbeddedField>,
     ordinary_fields: BTreeSet<String>,
@@ -374,6 +375,7 @@ enum RawProfileKind {
     Struct,
     Interface,
     Defined { fieldless: bool },
+    Omitted,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -558,6 +560,15 @@ pub(crate) fn build(
         }
     }
 
+    omitted_profiles::extend(
+        &mut raw,
+        files,
+        type_declarations,
+        methods,
+        profiles,
+        &imports,
+        &aliases,
+    );
     let mut snapshot = publish(&mut raw, structs, methods, profiles);
     snapshot.assertion_carrier_embeds = assertion_carriers::embeds(
         files,
@@ -613,7 +624,10 @@ fn snapshot_owners(
         let owner_conflict = conflicts.get(owner).copied().unwrap_or(true);
         let mut conflict = owner_conflict;
         let mut declarations = Vec::new();
-        for raw_profile in profiles_for_owner {
+        for raw_profile in profiles_for_owner
+            .iter()
+            .filter(|profile| profile.kind != RawProfileKind::Omitted)
+        {
             let mut declaration = raw_profile.snapshot.clone();
             let selectors = selector_resolution::promoted_for_profile(
                 owner,
@@ -765,8 +779,11 @@ fn owner_conflicts(
         memo.insert(owner.clone(), true);
         return true;
     };
-    let keys = profiles
+    let profiles = profiles
         .iter()
+        .filter(|profile| profile.kind != RawProfileKind::Omitted);
+    let keys = profiles
+        .clone()
         .map(|profile| {
             (
                 &profile.comparison,
@@ -774,12 +791,11 @@ fn owner_conflicts(
             )
         })
         .collect::<BTreeSet<_>>();
-    let direct = profiles.iter().any(|profile| {
+    let direct = profiles.clone().any(|profile| {
         profile.unresolved
             || !for_interfaces && !profile.snapshot.unresolved_embedded_fields.is_empty()
     }) || keys.len() != 1;
     let downstream = profiles
-        .iter()
         .flat_map(|profile| &profile.snapshot.embedded_fields)
         .any(|embedded| owner_conflicts(&embedded.target, raw, memo, visiting, for_interfaces));
     visiting.remove(owner);

@@ -1044,3 +1044,82 @@ fn promotion_past_equal_or_deeper_unknown_embeds() {
         assert_receiver_routes(&cg, "M", &format!("a/a.go:{line}"));
     }
 }
+
+fn mixed_embed_kind(without_x: &str, with_x: &str, embeds: &str) -> CallGraph {
+    let a = format!(
+        "package a\nimport (\"example/q\"; \"example/r\")\n\
+         type Deep struct{{ r.Leaf }}\ntype Mid struct{{ Deep }}\ntype Lower struct{{ q.Hook }}\n\
+         type S struct{{ {embeds} }}\ntype W struct{{ S }}\n\
+         func written(s S) int {{ return s.M() }}\n\
+         func field(w W) int {{ return w.S.M() }}\n\
+         func (s S) Own() int {{ return s.M() }}\n"
+    );
+    let without_x = format!("//go:build !x\n\npackage q\n{without_x}\n");
+    let with_x = format!("//go:build x\n\npackage q\n{with_x}\n");
+    tagged_program(
+        &[
+            ("a/a.go", &a),
+            ("q/off.go", &without_x),
+            ("q/on.go", &with_x),
+            (
+                "r/r.go",
+                "package r\ntype Leaf struct{}\nfunc (Leaf) M() int { return 1 }\n",
+            ),
+            Z,
+        ],
+        &["", "x"],
+    )
+}
+
+#[test]
+fn mixed_embed_kind_does_not_back_a_new_exact() {
+    let mut wrong = Vec::new();
+    for (name, without_x, with_x) in [
+        ("function", "type Hook struct{}", "type Hook func()\nfunc (Hook) M() int { return 2 }"),
+        ("literal interface", "type Hook interface{}", "type Hook func()\nfunc (Hook) M() int { return 2 }"),
+        ("defined interface", "type Hook struct{}", "type I interface { M() int }\ntype Hook I"),
+        ("defined struct with a function field", "type Hook struct{}", "type Base struct { M func() int }\ntype Hook Base"),
+        ("defined struct with a promoted method", "type Hook struct{}", "type Base struct { Near }\ntype Hook Base\ntype Near struct{}\nfunc (Near) M() int { return 2 }"),
+        ("two structs", "type Hook struct{}", "type Hook struct{}\nfunc (Hook) M() int { return 2 }"),
+        ("two non-structs", "type Hook int", "type Hook func()\nfunc (Hook) M() int { return 2 }"),
+    ] {
+        let cg = mixed_embed_kind(without_x, with_x, "Mid; q.Hook");
+        for caller in ["written", "field", "Own"] {
+            let answer = answer(&cg, "a/a.go", caller, "M");
+            if answer.contains(" exact") {
+                wrong.push(format!("{name}, {caller}: {answer}"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "unexpected Exact targets:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn mixed_embed_kind_keeps_exact_for_other_selectors_and_deeper_embeds() {
+    for (with_x, embeds, target) in [
+        (
+            "type Hook func()\nfunc (Hook) N() {}",
+            "Mid; q.Hook",
+            "r/r.go:3",
+        ),
+        (
+            "type Base struct { N func() int }\ntype Hook Base",
+            "Mid; q.Hook",
+            "r/r.go:3",
+        ),
+        (
+            "type Hook func()\nfunc (Hook) M() int { return 2 }",
+            "r.Leaf; Lower",
+            "r/r.go:3",
+        ),
+    ] {
+        let cg = mixed_embed_kind("type Hook struct{}", with_x, embeds);
+        for caller in ["written", "field", "Own"] {
+            assert_promoted(&cg, "a/a.go", caller, "M", target);
+        }
+    }
+}
