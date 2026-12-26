@@ -313,18 +313,18 @@ row!(
     NotReached
 );
 
-/// The rule adds no flow of its own kind: where the field of a returned value is reached at the
-/// caller, the same read inside the function is reached too, and so is the field read by the
-/// caller when the function returns the whole value. The forms are those the walk does not
-/// follow anywhere: writes by a callee, through an alias or by a deferred call, and a literal
-/// that holds the value in another field. In Go no flow exists in any of them.
+/// The result `a := get(d)` with `return p.Name` is reached only where the variable `x` is after
+/// `x := p.Name` in the function itself. Both hold one scalar, so the operand is compared, not the
+/// line. The forms are those the walk follows into `x` although Go has no flow: writes by a
+/// callee, through an alias or by a deferred call, and a value that stands in another field.
 #[test]
-fn a_returned_field_is_reached_as_the_same_read_in_the_function_is() {
+fn a_returned_field_is_reached_as_a_copy_of_it_in_the_function_is() {
     let forms = [
         ("*T", "p.reset()"),
         ("T", "p.reset()"),
         ("*T", "clear(p)"),
         ("*T", "q := p\n\tq.Name = \"r\""),
+        ("*T", "defer func() { out = \"r\" }()"),
         ("string", "p := T{\"c\", s, 0, In{}}"),
         ("string", "e := T{Other: s}\n\tp := e"),
         ("string", "p := []T{{Other: s}}[0]"),
@@ -332,33 +332,29 @@ fn a_returned_field_is_reached_as_the_same_read_in_the_function_is() {
     let helpers = "func (t *T) reset() { t.Name = \"r\" }\n\nfunc clear(t *T) { t.Name = \"r\" }";
     for (ty, body) in forms {
         let formal = if ty == "string" { "s" } else { "p" };
-        let whole = if ty == "*T" { "*T" } else { "T" };
+        let verdict = |code: &str, operand: &str| {
+            let source = format!("package main\n\n{DECLS}\n\n{helpers}\n\n{code}\n");
+            verdict_at("m.go", &source, "@K", Some(operand))
+        };
         let within = format!(
-            "{helpers}\n\nfunc one(src {ty}) {{\n\t{formal} := src // @S\n\t{body}\n\tuse(p)\n\tsink(p.Name) // @K\n}}"
+            "func one(src {ty}) (out string) {{\n\t{formal} := src // @S\n\t{body}\n\tuse(p)\n\tx := p.Name\n\tsink(x) // @K\n\treturn \"\"\n}}"
         );
-        let across = |result: &str, returned: &str, read: &str| {
-            format!(
-                "{helpers}\n\nfunc get({formal} {ty}) {result} {{\n\t{body}\n\tuse(p)\n\treturn {returned}\n}}\n\nfunc c(src {ty}) {{\n\td := src // @S\n\ta := get(d)\n\tsink({read}) // @K\n}}"
-            )
-        };
-        let verdict = |code: &str| {
-            verdict_at(
-                "m.go",
-                &format!("package main\n\n{DECLS}\n\n{code}\n"),
-                "@K",
-                None,
-            )
-        };
-        assert_eq!(verdict(&within), Reached, "within: {ty} {body}");
-        assert_eq!(
-            verdict(&across(whole, "p", "a.Name")),
-            Reached,
-            "whole: {ty} {body}"
+        assert_eq!(verdict(&within, "x"), Reached, "within: {ty} {body}");
+        let across = format!(
+            "func get({formal} {ty}) (out string) {{\n\t{body}\n\tuse(p)\n\treturn p.Name\n}}\n\nfunc c(src {ty}) {{\n\td := src // @S\n\ta := get(d)\n\tsink(a) // @K\n}}"
         );
-        assert_eq!(
-            verdict(&across("string", "p.Name", "a")),
-            Reached,
-            "field: {ty} {body}"
-        );
+        assert_eq!(verdict(&across, "a"), Reached, "across: {ty} {body}");
     }
 }
+
+row!(
+    /// Truth: a flow. The line has one Use of `p.Name`, the first operand; the second operand is
+    /// not one path of its own. On two lines it is reached. Main: NotReached.
+    known_limit_same_field_twice_on_a_line,
+    "m.go",
+    &go(
+        "func c(src T) {\n\td := src // @S\n\t_, a := get(d)\n\tsink(a)  // @K\n}",
+        "func get(p T) (string, string) {\n\tuse(p)\n\treturn p.Name, p.Name\n}"
+    ),
+    NotReached
+);
