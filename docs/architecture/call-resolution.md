@@ -813,3 +813,38 @@ A call through `C.m(..)` or `mod.C.m(..)` can resolve exactly to one uncondition
 single bases. Visible slot writes, competing definitions and unproved dispatch retain the ordinary
 resolution outcome. A proved class method reserves the first formal for the class, while a proved
 static method binds from formal zero regardless of its name.
+
+## JavaScript and TypeScript `new C()` links (#892)
+
+`new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the
+class's own `constructor`, read by navigation (callers, callees, MCP, `module-deps`, `repo-map`,
+`onboard`, `call-stats`). The links are in `ProofIndex::constructors`
+(`src/resolution/js_ts/constructors.rs`, syntax in `src/ast/js_ts/new_sites.rs`), beside and not in
+`CallGraph::calls` and `callers`: seeds, data flow, graph edges, `ego` and review findings do not
+see them. Exact means: if the line runs, this is the constructor of the proved binding, over the
+module route that every other JS/TS call takes. It does not say that the line is reached.
+
+A link exists only if all of these hold; a refused site gets the first failing reason and no link,
+also no uncertain one.
+
+1. The `constructor` field is a bare identifier (`not_a_plain_name`).
+2. The name is bound to a `class_declaration` at module level (directly in the program or an
+   `export` statement there) that is never written, or to an `import` (`outside_name`,
+   `not_module_level`, `not_a_class`, `unclear_binding`). A type-only import declares no value
+   (`outside_name`); an abstract class is `not_a_class`.
+3. An import is a default or named value import with a relative path (`not_relative`); its route
+   row is a file with `RouteProof::Relative` (`module_unproved`; `a.js` beside `a.ts` is ambiguous),
+   and the class that module exports lies in that file (`export_unproved`).
+4. The class is a clean class span, undecorated, without a parse error (for an import, its file
+   neither), never written by decoded spelling, and its file has no direct `eval`
+   (`class_unproved`). Proved once per class.
+5. Exactly one non-static `constructor` method with a body, alone on its line among the callables
+   of that name (`no_own_constructor`).
+6. The caller is the nearest callable, or the module. A field initialiser, static block, computed
+   key or member decorator has none (`no_caller`). A callback without a name inside a class belongs
+   to the nearest named callable around it, as ordinary calls do.
+
+`call-stats` adds `js_new: {sites, linked, refused}` when there is a `new`, and `--dump-sites` has
+one `js_constructor_site` row per `new_expression`: a target or a reason. Not covered: values into
+constructors, `super(..)`, inherited constructors, re-exports, `export { A }`, configured paths,
+packages and namespaces.
