@@ -68,6 +68,7 @@ mod targets_inventory_stdlib_receivers_test;
 mod targets_inventory_stdlib_roots_test;
 mod targets_inventory_test;
 mod targets_test;
+mod ts_wrapped_arguments_test;
 
 mod targets_inventory_matrix_test;
 
