@@ -276,7 +276,7 @@ pub(super) fn index<'a>(
                 .or_insert_with(|| {
                     let mut dependencies = BTreeSet::new();
                     let mut target = None;
-                    if at_module_level(anchor.class) {
+                    if name != "__class__" && at_module_level(anchor.class) {
                         let found = found(
                             universe,
                             path,
@@ -350,6 +350,14 @@ impl CallGraph {
                 confidence: ResolutionConfidence::Exact,
                 kind: ResolutionKind::PythonSuperCall,
             }]);
+        }
+        // __class__ refers to the super object's own type, and an unproved __new__ may have
+        // been replaced during class creation.
+        if matches!(site.callee_name.as_str(), "__class__" | "__new__") {
+            return ResolutionOutcome::dropped_with_telemetry(
+                DropReason::UnknownName,
+                outcome.telemetry,
+            );
         }
         if outcome.resolved.is_empty() {
             return outcome;

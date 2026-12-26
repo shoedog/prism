@@ -134,6 +134,13 @@ impl<'a> Subclasses<'a> {
         Some(self.universe.modules[key.0].file.node_text(&name))
     }
 
+    fn bases_written(&self, key: ClassKey<'a>, class: &Class<'_>) -> bool {
+        *class.bases_written.get_or_init(|| {
+            self.name(key)
+                .is_some_and(|name| self.universe.writes.method_slot(key.0, name, "__bases__"))
+        })
+    }
+
     /// `class` and every class that may be below it. A class with an unread base counts when the
     /// last name of that base is the name of `class` or of a known subclass.
     fn below(&self, class: ClassKey<'a>) -> BTreeSet<ClassKey<'a>> {
@@ -204,13 +211,7 @@ impl<'a> Subclasses<'a> {
                 continue;
             };
             // Bases assigned at run time can be any.
-            disagrees |= *class.bases_written.get_or_init(|| {
-                self.name(subclass).is_some_and(|name| {
-                    self.universe
-                        .writes
-                        .method_slot(subclass.0, name, "__bases__")
-                })
-            });
+            disagrees |= self.bases_written(subclass, class);
             if !class.several {
                 continue;
             }
@@ -227,6 +228,7 @@ impl<'a> Subclasses<'a> {
                 let Some(above) = self.classes.get(&key) else {
                     continue;
                 };
+                disagrees |= self.bases_written(key, above);
                 if !way.contains(&key) {
                     disagrees |= !above.bases.unread.is_empty()
                         || !below.contains(&key)
@@ -276,10 +278,11 @@ impl<'a> Bases<'a> {
         mut node: Node<'a>,
     ) {
         let file = universe.modules[path].file;
-        while node.kind() == "subscript" {
-            let Some(value) = node.child_by_field_name("value") else {
-                break;
-            };
+        while let Some(value) = match node.kind() {
+            "subscript" => node.child_by_field_name("value"),
+            "parenthesized_expression" => children(node).next(),
+            _ => None,
+        } {
             node = value;
         }
         match node.kind() {

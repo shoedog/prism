@@ -803,7 +803,9 @@ first class body that binds `m` does so by one unconditional plain, `@classmetho
 class in between. That last check needs no method order: it withholds the target if a class above
 such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
 found method; an unread repository base withholds as well, a base from outside the repository does
-not. Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
+not. For `__new__`, the holder and its ancestors must also have plain headers and at most one base
+each, ending at a class with no explicit base or an unshadowed builtin base with metaclass `type`.
+Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
 underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
 `super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
 seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not

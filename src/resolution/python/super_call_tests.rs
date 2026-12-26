@@ -199,3 +199,39 @@ fn python_super_subclass_base_writes_are_kept_per_class() {
         }
     }
 }
+
+#[test]
+fn python_super_new_reads_files_above_the_holder() {
+    let mut sources = BTreeMap::from([
+        (
+            "app.py".to_owned(),
+            "from media import Media\nclass Fields(Media):\n    def __new__(cls, n, b, ns):\n        return super().__new__(cls, n, b, ns)\n".to_owned(),
+        ),
+        (
+            "media.py".to_owned(),
+            "from top import Top\nclass Media(Top):\n    def __new__(cls, n, b, ns):\n        return type.__new__(cls, n, b, ns)\n".to_owned(),
+        ),
+        ("top.py".to_owned(), "class Top(type): pass\n".to_owned()),
+    ]);
+    let files = parse(&sources);
+    let mut skeleton = CallGraph::build_skeleton(&files);
+    skeleton.prepare_python_constructor_scope(&files, None);
+    let changed = BTreeSet::from(["top.py".to_owned()]);
+    let mut scope = changed.clone();
+    skeleton.extend_python_class_scope(&mut scope, &changed);
+
+    sources.remove("top.py");
+    let files = parse(&sources);
+    let mut inputs = ScopeGraphBuildInputs::from_files_convention(&files);
+    inputs.repo_root = "/listed-fixture".into();
+    inputs.python_source_paths =
+        Some(BTreeSet::from(["app.py", "media.py", "top.py"].map(str::to_owned)).into());
+    let graph = CallGraph::build_with_scope_graph_inputs(&files, Some(&inputs));
+    let sites = super_sites(&graph, &files, "app.py", "__new__");
+    assert_eq!(sites.len(), 1);
+    let targets = graph.resolve_call_site_binding(sites[0]).resolved;
+    assert!(
+        scope.contains("app.py") && scope.contains("media.py") && targets.is_empty(),
+        "scope for top.py: {scope:?}, targets with top.py unread: {targets:?}"
+    );
+}
