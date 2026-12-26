@@ -3,7 +3,7 @@
 use crate::algorithms::taint::js_ts::imports_ssrf::{
     js_ts_import_statement_binds_member, js_ts_import_statement_binds_module,
     js_ts_pattern_binds_member, js_ts_require_declarator_binds_member,
-    js_ts_require_declarator_binds_module, js_ts_require_member_expression,
+    js_ts_require_declarator_binds_module,
 };
 use crate::algorithms::taint::js_ts::request_aliases::{
     collect_js_ts_lhs_alias_identifiers, js_ts_intersect_byte_scopes, js_ts_intersect_line_scopes,
@@ -15,7 +15,9 @@ use prism::ast::ParsedFile;
 use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target,
     js_ts_assignment_target_and_value, js_ts_assignment_value, js_ts_require_call_module,
+    js_ts_require_member_expression,
 };
+use prism::frameworks::js_ts::module_candidates::ModuleCandidateNodes;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -512,9 +514,6 @@ fn js_ts_assignment_imports_allowed_binding(
     }
 }
 
-/// `import` statements and `variable_declarator` nodes that may bind a name of a module.
-type ModuleCandidates<'a> = (Vec<Node<'a>>, Vec<Node<'a>>);
-
 #[cfg(test)]
 thread_local! {
     static OLD_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -524,7 +523,7 @@ thread_local! {
 
 /// Every candidate of the file: the `import` statements directly under the root and every
 /// `variable_declarator`. It walks the whole tree.
-fn old_module_candidates(parsed: &ParsedFile) -> ModuleCandidates<'_> {
+fn old_module_candidates(parsed: &ParsedFile) -> ModuleCandidateNodes<'_> {
     #[cfg(test)]
     OLD_SEARCHES.with(|searches| searches.set(searches.get() + 1));
     let root = parsed.tree.root_node();
@@ -539,6 +538,18 @@ fn old_module_candidates(parsed: &ParsedFile) -> ModuleCandidates<'_> {
     (imports, declarators)
 }
 
+/// The candidates that can bind a name of `module_name`: from the list of the file, or, when the
+/// list cannot be used, from the whole tree. The predicates of the two lookups still decide.
+fn module_candidates<'a>(parsed: &'a ParsedFile, module_name: &str) -> ModuleCandidateNodes<'a> {
+    #[cfg(test)]
+    if LIST_UNUSABLE.with(|unusable| unusable.get()) {
+        return old_module_candidates(parsed);
+    }
+    parsed
+        .js_ts_module_candidates(module_name)
+        .unwrap_or_else(|| old_module_candidates(parsed))
+}
+
 fn js_ts_imported_member_binding_visible_at_call(
     parsed: &ParsedFile,
     call: &Node<'_>,
@@ -546,7 +557,7 @@ fn js_ts_imported_member_binding_visible_at_call(
     module_name: &str,
     imported_member: &str,
 ) -> bool {
-    let (imports, declarators) = old_module_candidates(parsed);
+    let (imports, declarators) = module_candidates(parsed, module_name);
     imports.iter().any(|import| {
         js_ts_import_statement_binds_member(
             parsed,
@@ -580,7 +591,7 @@ fn js_ts_module_binding_visible_at_call(
     local_name: &str,
     module_name: &str,
 ) -> bool {
-    let (imports, declarators) = old_module_candidates(parsed);
+    let (imports, declarators) = module_candidates(parsed, module_name);
     imports
         .iter()
         .any(|import| js_ts_import_statement_binds_module(parsed, import, local_name, module_name))

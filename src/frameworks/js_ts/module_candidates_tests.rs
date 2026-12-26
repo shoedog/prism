@@ -1,6 +1,6 @@
 //! The list of module candidates: what it holds, in which order, and when it cannot be used.
 
-use super::*;
+use super::module_candidates::{NodeRef, BUILDS};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 
