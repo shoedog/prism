@@ -66,7 +66,7 @@ fn table(mark: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     let (expected, actual) = table("RED");
-    assert_eq!(expected.len(), 20);
+    assert_eq!(expected.len(), 27);
     assert_eq!(actual, expected);
 }
 

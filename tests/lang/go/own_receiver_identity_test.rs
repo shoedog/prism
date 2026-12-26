@@ -94,8 +94,8 @@ fn one_of_two_packages_with_a_value_receiver() {
 #[test]
 fn promoted_namesake_is_never_bound() {
     let cg = build_go(&[("a/a.go", PROMOTED), ("b/b.go", B)]);
-    // The direct method of b.P takes the bare-name slot that a.base.Solo would need.
-    assert_unknown_name(&cg, "a/a.go", "Solo");
+    // The direct method of b.P takes the bare-name slot of a.base.Solo, which the view names.
+    assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:5 exact"]);
 }
 
 const EMBEDDED_GENERATOR: &str =
@@ -156,13 +156,14 @@ fn embedded_type_that_embeds_an_outside_type() {
 
 #[test]
 fn control_outside_type_beside_or_above_the_method() {
-    // An outside type at the depth of the method may declare it too.
-    let beside = generator("*b.Generator; *c.Outside", "").replace(
+    // An outside type at the depth of the method cannot declare it too: the call would not
+    // compile.
+    let beside = generator("*b.Generator; *bytes.Buffer", "").replace(
         "import \"example/b\"",
-        "import (\n\"example/b\"\n\"outside/c\"\n)",
+        "import (\n\"bytes\"\n\"example/b\"\n)",
     );
     let cg = build_go(&[("a/a.go", &beside), ("b/b.go", EMBEDDED_GENERATOR)]);
-    assert_unknown_name(&cg, "a/a.go", "P");
+    assert_one_exact_promotion(&cg);
     // Two levels down, the outside type in between may declare it one level higher.
     let a = generator("*b.Generator", "");
     let two = "package b\n\nimport \"outside/c\"\n\ntype Generator struct { Low; c.Outside }\n\ntype Low struct{}\n\nfunc (Low) P() {}\n";
@@ -291,8 +292,8 @@ fn tagged_method_over_a_function_field() {
 #[test]
 fn ignored_method_over_a_promoted_method() {
     let cg = build_go(&[("a/a.go", PROMOTED_M), ("a/_old.go", DIRECT_M)]);
-    // Known limit: the ignored method fills the lookup by name, so `Base.M` is not found.
-    assert_eq!(answer(&cg, "a/a.go", "M"), [""; 0]);
+    // The ignored method fills the lookup by name; the view still names `Base.M`.
+    assert_eq!(answer(&cg, "a/a.go", "M"), ["a/a.go:5 exact"]);
 }
 
 #[test]
@@ -315,8 +316,8 @@ fn ignored_caller_can_resolve_an_ignored_method() {
 #[test]
 fn test_method_over_a_promoted_method() {
     let cg = build_go(&[("a/a.go", PROMOTED_M), ("a/override_test.go", DIRECT_M)]);
-    // Known limit: the test method fills the lookup by name, so `Base.M` is not found.
-    assert_eq!(answer(&cg, "a/a.go", "M"), [""; 0]);
+    // The test method fills the lookup by name; the view still names `Base.M`.
+    assert_eq!(answer(&cg, "a/a.go", "M"), ["a/a.go:5 exact"]);
 }
 
 #[test]
@@ -462,8 +463,7 @@ fn promotion_without_a_snapshot_proof_needs_no_namesake() {
     let cg = build_go(&[("a/a.go", a)]);
     assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 exact"]);
     let cg = build_go(&[("a/a.go", a), ("b/b.go", "package b\n\ntype P int\n")]);
-    // Beside a namesake the unread `bytes.Buffer` prevents a proof; the target stays possible.
-    assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 nameonly"]);
+    assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 exact"]);
 }
 
 /// Go calls the method of the shallower embedded type, which lies in another package or is not
