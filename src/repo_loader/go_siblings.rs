@@ -12,9 +12,8 @@
 //! - every directory whose import path a loaded Go file imports is read, also one without a
 //!   loaded file: its package clause may be the qualifier of another default import, and what
 //!   it declares tells a function outside the graph from one that does not exist. So is the
-//!   directory of a loaded Go file with an import that spells no name: a package-level name of
-//!   a sibling is no such import. Each
-//!   is read once per capture. A `_test.go` file is read only for a loaded `_test.go` file of
+//!   directory of every loaded Go file: a package-level name of a sibling is no import, and a
+//!   type of the package may be declared there once more. Each is read once per capture. A `_test.go` file is read only for a loaded `_test.go` file of
 //!   that directory which imports the package or is of it (no other caller sees it);
 //! - what the review's own walk did not enter or read (`manifest_walk`), and each file of
 //!   those directories the loader would refuse, is kept as the loss the full load records
@@ -23,7 +22,6 @@
 use super::go_inventory::{classify, GoTree};
 use super::manifest_walk::Walked;
 use super::{GoHides, GoLoss, SkipReason, SkippedFile, MAX_FILE_BYTES};
-use crate::ast::go::import_specs::GoImportName;
 use crate::ast::ParsedFile;
 use crate::call_graph::go::import_index::{dir_of, plain_import_path, GoModules};
 use crate::languages::Language;
@@ -91,11 +89,9 @@ impl GoSiblings {
         // Directory -> whether its `_test.go` files are read.
         let mut needed: BTreeMap<String, bool> = BTreeMap::new();
         for (path, parsed) in go_files(files) {
+            let own = needed.entry(dir_of(path).to_string()).or_default();
+            *own |= path.ends_with("_test.go");
             for spec in parsed.go_import_specs() {
-                if matches!(spec.name, GoImportName::Default | GoImportName::Dot) {
-                    let own = needed.entry(dir_of(path).to_string()).or_default();
-                    *own |= path.ends_with("_test.go");
-                }
                 if let Some(import) = spec.path.filter(|p| plain_import_path(p)) {
                     let testers = wanted.entry(import).or_default();
                     if path.ends_with("_test.go") {
@@ -240,6 +236,10 @@ fn read_directory(root: &Path, dir: &str, with_tests: bool) -> Directory {
 
 fn read_text(path: &Path) -> Result<String, SkipReason> {
     let meta = std::fs::metadata(path).map_err(|_| SkipReason::Unreadable)?;
+    // Opening a named pipe would wait for a writer.
+    if !meta.is_file() {
+        return Err(SkipReason::Unreadable);
+    }
     if meta.len() > MAX_FILE_BYTES {
         return Err(SkipReason::TooLarge { bytes: meta.len() });
     }

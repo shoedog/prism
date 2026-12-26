@@ -25,7 +25,11 @@ impl Facts {
                     while let Some(scope) = parent {
                         if matches!(
                             scope.kind(),
-                            "block" | "expression_case" | "type_case" | "communication_case"
+                            "block"
+                                | "expression_case"
+                                | "type_case"
+                                | "communication_case"
+                                | "default_case"
                         ) {
                             types
                                 .entry(p.node_text(&name).trim().to_owned())

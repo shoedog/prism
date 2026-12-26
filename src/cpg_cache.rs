@@ -435,8 +435,14 @@ mod stream;
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
 /// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
+/// - v267: a Go call on the method's own receiver looks its type up by identity (#1257); call
+///   edges and their flows change.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable
 ///   as the start of a method result chain (#1180); call edges and their flows change.
+/// - v269: a Go field returned directly keeps the result of the call (#1259): a second return pair
+///   from the read of its base, and two return-flow counters.
+/// - v270: Go calls on an element of a written slice, array or map get its interface type
+///   (#1180); call edges and their flows change. Same layout.
 /// - v271: Zero-argument `super()` calls reach the method through listed decorators, `ABCMeta`,
 ///   subscripted bases and several bases in Python's method order (#1087, #1185).
 const CACHE_VERSION: u32 = 271;

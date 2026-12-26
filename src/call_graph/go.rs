@@ -2,8 +2,9 @@
 
 pub(crate) mod asserted_operand;
 mod assertion_locals;
-pub(crate) mod assertion_range;
+mod assertion_range;
 pub(crate) mod callback;
+mod collection_receiver;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;
 pub(crate) mod import_sites;

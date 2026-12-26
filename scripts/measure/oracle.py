@@ -1,4 +1,5 @@
-"""The guarded TypeScript oracle's public measurement and self-check entry points."""
+"""The guarded TypeScript oracle's public measurement and self-check entry points, and the
+registration of the C call oracle (`c_calls`)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import platform
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+from . import c_calls
 from .edges import KINDS, canonical
 from .inputs import json_object, sha256_file
 from .oracle_inputs import OracleError, cache_path, cached, name, prepare_inputs, source
@@ -41,6 +43,7 @@ def register(commands):
     call.add_argument("--target-confidence", choices=("exact", "name_only"), action="append")
     call.add_argument("--target-kind", action="append", default=[])
     call.add_argument("--aggregate-only", action="store_true")
+    c_calls.register(actions)
 
 
 def report(error, code):
@@ -130,6 +133,8 @@ def selfcheck(argv):
 
 
 def run_oracle(args, entries, *, gate_sha256=None, gate_step_id=None):
+    if args.operation == "c-calls":
+        return c_calls.run(args, entries, gate_sha256=gate_sha256, gate_step_id=gate_step_id)
     try:
         gate_binding(gate_sha256, gate_step_id)
         if args.question and args.out.resolve().is_relative_to(args.question.parent.resolve()):

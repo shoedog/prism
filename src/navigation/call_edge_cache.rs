@@ -155,7 +155,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v116: Go grouped package variables have their written types (#1180, CPG v259).
 // v117: Python constructor links to a proved inherited initializer (CPG v260).
 // v118: Python zero-argument super() calls (CPG v263).
+// v120: a Go call on the method's own receiver finds its type by identity (#1257, CPG v267).
 // v121: Go method results start at package variables beside outside imports (#1180, CPG v268).
+// v122: Go calls on an element of a written slice, array or map are typed (#1180, CPG v270).
 // v123: Python super() calls through decorators and several bases (#1087, #1185, CPG v271).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 123;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
