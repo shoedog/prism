@@ -31,6 +31,7 @@ pub(crate) struct ConstructorCalls {
     sites: BTreeMap<String, BTreeMap<Position, ConstructorSite>>,
     incoming: BTreeMap<FunctionId, Vec<CallSite>>,
     class_methods: class_methods::ClassMethods,
+    super_calls: super_calls::SuperCalls,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -722,6 +723,7 @@ impl CallGraph {
                 }
             }
         }
+        index.super_calls = super_calls::index(&universe, self);
         self.python_constructors = index;
     }
 
