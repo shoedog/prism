@@ -245,6 +245,37 @@ fn control_declaration_misses_callers_build() {
     assert_refused(&graph(&[("vars_test.go", &test_only)]), "test file");
 }
 
+fn assert_bom_build_constraint(header: &str) {
+    let caller = "package main\nimport \"log\"\nfunc main() { log.SetFlags(0); log.Default().Print(\"stdlib method\") }\n";
+    let model = format!(
+        "{header}\n\npackage main\ntype Factory struct{{}}\ntype Result struct{{}}\n\
+         var log Factory\nfunc (Factory) Default() Result {{ return Result{{}} }}\n\
+         func (Result) Print(string) {{ println(\"local method\") }}\n"
+    );
+    for prefix in ["", "\u{feff}"] {
+        let cg = build_go(&[
+            ("go.mod", "module example.org/demo\n\ngo 1.26\n"),
+            ("tool.go", caller),
+            ("model.go", &format!("{prefix}{model}")),
+        ]);
+        let targets = answer(&cg, "main", "log.Default().Print");
+        assert!(
+            !targets.iter().any(|t| t.ends_with(" exact")),
+            "header={header:?}, prefix={prefix:?}: {targets:?}"
+        );
+    }
+}
+
+#[test]
+fn bom_preserves_go_build_constraint() {
+    assert_bom_build_constraint("//go:build other");
+}
+
+#[test]
+fn bom_preserves_plus_build_constraint() {
+    assert_bom_build_constraint("// +build other");
+}
+
 /// Declarations of one type in opposite builds cover the caller together.
 #[test]
 fn opposite_builds_cover_the_caller_together() {
@@ -450,6 +481,37 @@ fn control_package_not_fully_read() {
 /// answers the same: nothing.
 #[test]
 fn import_added_to_the_caller_is_the_same_cold_cached_and_partial() {
+    const CHILD: &str = "PRISM_OUTSIDE_IMPORT_CACHE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "outside_import_package_var_test::import_added_to_the_caller_is_the_same_cold_cached_and_partial",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let hits: Vec<_> = stderr
+            .lines()
+            .filter(|line| {
+                line.starts_with("CPG cache partial hit:")
+                    || line.starts_with("CPG loaded from cache")
+            })
+            .collect();
+        assert_eq!(
+            hits,
+            [
+                "CPG cache partial hit: 1 of 5 files changed, rebuilding incrementally",
+                "CPG loaded from cache (5 files)",
+            ]
+            .repeat(3),
+            "{stderr}"
+        );
+        return;
+    }
     let root = repository(&format!("package main\n\n{VAR}"), "");
     let cache = tempfile::tempdir().unwrap();
     let call = ("f", "c.Run");

@@ -367,11 +367,12 @@ A chain that starts at a package variable stops if an import of the file may bin
 alias of that name, `import "C"` for the name `C`, a repository package whose clause is that name,
 any dot import, or import facts that were not read (an unread or unusual path, a spec that did not
 parse, a lost input or a damaged file of an imported package, an imported directory that was not
-read, a directory named only by trailing path segments, or a `replace` into the repository). A plain
-import with no directory in the repository, such as `testing`, does not stop it (#1180): Go rejects a
-package that declares a name and imports under it, and the recovery needs the package read
-completely, a receiver that is no local, and declarations that cover every build of the caller. The
-variable can be declared in a sibling of a file with such imports. A review build reads a package
+read, or a directory named only by trailing path segments). For replacements, only a proven active
+unversioned `replace` into the repository stops recovery. An outside import with an unknown package
+name, such as `testing`, is safe to pass over because Go rejects a package that declares a name and
+imports under it (#1180). Recovery requires a complete package read, a nonlocal receiver, and
+declarations that cover every build of the caller. The variable can be declared in a sibling of a
+file with such imports. A review build reads a package
 whole only if a loaded file of it has an unnamed or dot import, or a loaded file imports it, so it
 can give such a chain no type where a full load does. The call on the variable itself does not use
 this test, and gets no target where the variable is named like the last segment of an import path

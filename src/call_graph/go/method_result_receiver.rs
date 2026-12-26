@@ -102,12 +102,10 @@ pub(super) fn package_var_owner(
 
 /// Whether an import of `file` may be what `name` denotes in a package that declares `name`.
 ///
-/// Go rejects a package that both declares a name and imports under it. So a plain import from
-/// outside the repository, whose package name is not known, cannot be the receiver, when the
-/// package is read completely, `name` is no local and its declarations cover every build of
-/// the caller: `package_var_owner` answers only then. An import whose name is known, a dot
-/// import, `import "C"` for `C` and import facts that were not read still refuse, as does an
-/// import that may lead into the repository.
+/// Go rejects a package that both declares a name and imports under it, so a plain import with
+/// an unknown package name cannot bind `name` in a valid build where the package declares it.
+/// A known binding, a dot import, `import "C"` for `C` or unread import facts still block recovery.
+/// Only a proven active unversioned `replace` into the repository blocks recovery on that basis.
 fn import_may_bind(facts: &GoReceiverFacts<'_>, file: &str, name: &str) -> bool {
     let index = &facts.names.import_facts.index;
     let Some(imports) = facts.names.import_facts.files.get(file) else {
@@ -129,7 +127,7 @@ fn import_may_bind(facts: &GoReceiverFacts<'_>, file: &str, name: &str) -> bool 
                     GoLookupKind::Identity => {
                         lookup.dirs.iter().any(|dir| !index.directory_is_read(dir))
                     }
-                    // From outside the repository, but for a `replace` into it.
+                    // The module graph proves an active unversioned `replace` into the repository.
                     GoLookupKind::None => facts.names.replaced(path),
                     // A directory without an import path may be the one.
                     GoLookupKind::Named => true,
