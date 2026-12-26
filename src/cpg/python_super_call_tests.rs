@@ -57,6 +57,7 @@ fn reached(
     cpg: &CodePropertyGraph,
     function: &str,
     base: &str,
+    rules: &str,
 ) -> Vec<VarLocation> {
     let root = cpg
         .all_defs_of("app.py", base)
@@ -65,7 +66,7 @@ fn reached(
         .unwrap();
     let root = cpg.var_node_for_location(&root).unwrap();
     let view = AstOrderView::new(cpg, files);
-    let proofs = WalkProofs::from_parts_real(None, None, Some("return_flow"), false).unwrap();
+    let proofs = WalkProofs::from_parts_real(None, None, Some(rules), false).unwrap();
     let trace = with_walk_proofs(proofs, || {
         cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On)
     });
@@ -94,7 +95,7 @@ fn super_keyword_reaches_the_base_parameter() {
     ]);
     let cpg = CodePropertyGraph::build(&parsed);
     assert_eq!(argument_edges(&cpg), BTreeSet::from([edge("cmd", "cmd")]));
-    assert!(reached(&parsed, &cpg, "run", "cmd")
+    assert!(reached(&parsed, &cpg, "run", "cmd", "return_flow")
         .iter()
         .any(|loc| loc.file == "base.py" && loc.line == 3 && loc.path.base == "cmd"));
 }
@@ -160,18 +161,22 @@ fn super_no_edge_into_the_calling_method() {
 
 #[test]
 fn super_walk_reaches_the_sink_of_the_base() {
-    let parsed = files(&[
-        ("base.py", SINK),
-        ("app.py", &job("        super().run(cmd)\n")),
-    ]);
-    let cpg = CodePropertyGraph::build(&parsed);
-    let reached = reached(&parsed, &cpg, "run", "cmd");
-    assert!(
-        reached
-            .iter()
-            .any(|loc| loc.file == "base.py" && loc.line == 4 && loc.path.base == "cmd"),
-        "{reached:?}"
-    );
+    // By position and by name: the walk asks the two offsets separately. The default rules, and
+    // rule `iv`, which proves the slot of every argument hop.
+    for rules in ["return_flow", "iv"] {
+        for call in ["super().run(cmd)", "super().run(cmd=cmd)"] {
+            let app = job(&format!("        {call}\n"));
+            let parsed = files(&[("base.py", SINK), ("app.py", &app)]);
+            let cpg = CodePropertyGraph::build(&parsed);
+            let reached = reached(&parsed, &cpg, "run", "cmd", rules);
+            assert!(
+                reached
+                    .iter()
+                    .any(|loc| loc.file == "base.py" && loc.line == 4 && loc.path.base == "cmd"),
+                "{rules} {call}: {reached:?}"
+            );
+        }
+    }
 }
 
 /// The skip table: what the found method is, who calls it, and the formal slots it skips.
