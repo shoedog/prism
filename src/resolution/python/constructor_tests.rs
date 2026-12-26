@@ -955,3 +955,6 @@ fn constructor_fold_unloaded_route_components_refuse_only_the_dependent_call() {
 
 #[path = "constructor_tests/round2_tests.rs"]
 mod round2_tests;
+
+#[path = "constructor_tests/import_tests.rs"]
+mod import_tests;

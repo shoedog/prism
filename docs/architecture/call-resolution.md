@@ -695,22 +695,28 @@ site has no edge.
 
 ## Python constructor execution links (#1087, S7)
 
-A source call of a bare Python identifier can have an Exact `python_constructor_call` edge
+A source call of a Python class can have an Exact `python_constructor_call` edge
 to the class's own `__init__`. The edge belongs to the function that executes the
 call, including calls in ordinary class suites executed by that function. The
 lexical lookup must reach the calling module. Calls in decorators, parameter
 defaults and annotations are excluded. The module binds the name through a
-class declaration or an absolute from-import. An imported class needs a unique
+class declaration or a proved import. An imported class needs a unique
 repository-root source (`a/b.py` or `a/b/__init__.py`) and unshadowed prefixes.
 A same-path sibling of a standalone caller makes the route unproved. A non-root
 namesake leaves absolute standard-library imports alone.
 
-A proved class binding preempts same-name function lookup, including on copies of
+A proved bare class binding under the original rule preempts same-name function lookup, including on copies of
 a nested call and when the initializer itself is unproved. The calling and
 defining modules both need an unambiguous binding, with no later star import,
 relevant global declaration, visible rebinding, relevant parse error, or
 unproved identifier normalization. Otherwise the ordinary ladder applies. A
 builtin spelling must be bound before the outer declaration containing the call.
+
+Relative from-imports, explicit package-initializer re-exports and attributes of imported
+modules can add an execution link when an unshadowed import precedes the owning declaration
+and loaded regular-package sources prove the route to the class's own initializer.
+Competing module bindings, visible writes, unproved hops and unknown external bases
+leave the ordinary resolution answer in place.
 
 The proof needs loaded source for the caller, class, repository bases, and package
 initializers and re-export modules along the routes it reads. An unread repository file
@@ -732,10 +738,10 @@ explicit imports, re-exports, aliases and literal namespace lookups. A visible
 write in product code applies repository-wide. A visible write in a test file
 applies throughout that file, including its helpers and fixture consumers.
 Changes to class slots cover the affected class, its subclasses and classes
-using the affected metaclass. Replacing a module binding affects calls that
-read that binding. A test write leaves constructor links in other files intact
-for impact analysis. Those links cannot identify which initializer ran during
-a patched test. Writes through parameters or computed names are outside the census.
+using the affected metaclass. The added import routes also check module-name
+replacements in other test files. The original bare-name rule confines test
+writes to the test file for impact analysis. Writes through parameters or computed
+names are outside the census.
 The proof checks repository metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
 `mro`, and refuses subscripted bases with repository-defined `__class_getitem__`
 or metaclass-defined `__getitem__`, and subscripted repository metaclasses with

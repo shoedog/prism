@@ -1,0 +1,555 @@
+[
+  {
+    "name": "sibling relative",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/backends/p.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "parent relative alias",
+    "caller": "p/inner/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/inner/__init__.py": "",
+      "p/inner/app.py": "from ..model import C as Alias\ndef run():\n    return Alias(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "one package re-export",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "from p import C\ndef run():\n    return C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "relative package re-export",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from . import C\ndef run():\n    return C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "multiple explicit re-export aliases",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .sub import Middle as End\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/sub/__init__.py": "from ..model import C as Middle\n",
+      "app.py": "from p import End as C\ndef run():\n    return C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "module alias",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.model as mod\ndef run():\n    return mod.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "package object",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p\ndef run():\n    return p.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "long qualifier",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.model\ndef run():\n    return p.model.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "relative module import",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from . import model as mod\ndef run():\n    return mod.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "absolute module member import",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "from p import model as mod\ndef run():\n    return mod.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "existing absolute direct alias",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "from p.model import C as Alias\ndef run():\n    return Alias(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "importer rebound",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from .model import C\ndef replacement(*args, **kwargs): return \"replacement\"\nC = replacement\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "late importer rebound",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\ndef replacement(*args, **kwargs): return \"replacement\"\nC = replacement\n",
+      "p/app.py": "from .model import C\ndef replacement(*args, **kwargs): return \"replacement\"\ndef run():\n    pass\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "initializer rebound",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\ndef replacement(*args, **kwargs): return \"replacement\"\nC = replacement\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "from p import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "submodule overwrites package member",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/C.py": "",
+      "app.py": "import p.C\nimport p\ndef run():\n    return p.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "TypeError"
+  },
+  {
+    "name": "conditional import",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/other.py": "def replacement(*args, **kwargs): return \"replacement\"\n",
+      "p/app.py": "if False:\n    from .model import C\nelse:\n    from .other import replacement as C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "try import",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/other.py": "def replacement(*args, **kwargs): return \"replacement\"\n",
+      "p/app.py": "try:\n    from .missing import C\nexcept ImportError:\n    from .other import replacement as C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "module getattr supplies member",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/dynamic.py": "def replacement(*args, **kwargs): return \"replacement\"\ndef __getattr__(name): return replacement\n",
+      "p/dynamic/C.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.dynamic as mod\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "module attribute overridden in second file",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/patcher.py": "from . import model\ndef replacement(*args, **kwargs): return \"replacement\"\nmodel.C = replacement\n",
+      "p/app.py": "from . import patcher\nfrom . import model as mod\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "module rebound",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.model as mod\ndef replacement(*args, **kwargs): return \"replacement\"\nfrom types import SimpleNamespace\nmod = SimpleNamespace(C=replacement)\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "module shadowed by parameter",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.model as mod\ndef replacement(*args, **kwargs): return \"replacement\"\nfrom types import SimpleNamespace\ndef run(mod=SimpleNamespace(C=replacement)):\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "module shadowed by local",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p.model as mod\ndef replacement(*args, **kwargs): return \"replacement\"\nfrom types import SimpleNamespace\ndef run():\n    mod = SimpleNamespace(C=replacement)\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "cyclic re-export",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "try:\n    from .other import C\nexcept ImportError:\n    from .model import replacement as C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\ndef replacement(*args, **kwargs): return \"replacement\"\n",
+      "p/other.py": "from p import C\n",
+      "app.py": "from p import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "competing package root",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .model import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "alt/p/__init__.py": "from .model import replacement as C\n",
+      "alt/p/model.py": "def replacement(*args, **kwargs): return \"replacement\"\n",
+      "app.py": "from p import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["alt", "."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "namespace package displaced by regular package",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "n/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "alt/n/__init__.py": "",
+      "alt/n/model.py": "def replacement(*args, **kwargs): return \"replacement\"\nC = replacement\n",
+      "app.py": "from n import model as mod\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": [".", "alt"],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "custom metaclass",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class Meta(type):\n    def __call__(cls, *a, **kw): return \"replacement\"\nclass C(metaclass=Meta):\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "class decorator replaces class",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "def replacement(*args, **kwargs): return \"replacement\"\ndef decorate(cls): return replacement\n@decorate\nclass C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "new skips initializer",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __new__(cls): return \"replacement\"\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "package attribute wins over physical submodule",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "from types import SimpleNamespace\ndef replacement(*args, **kwargs): return \"replacement\"\nmodel = SimpleNamespace(C=replacement)\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/app.py": "from . import model as mod\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "unloaded child is supplied by getattr",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from types import SimpleNamespace\ndef replacement(*args, **kwargs): return \"replacement\"\ndef __getattr__(name): return SimpleNamespace(C=replacement)\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p\ndef run():\n    return p.model.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "inherited initializer",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class Base:\n    def __init__(self, x=None, *, key=None): self.result = x\nclass C(Base): pass\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C(\"replacement\").result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "method call",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\ndef method(): return \"replacement\"\n",
+      "app.py": "import p.model as mod\ndef run():\n    return mod.method()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "delayed import runs too late for an early caller",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/other.py": "def replacement(*args, **kwargs): return \"replacement\"\n",
+      "p/app.py": "from .other import replacement as C\ndef run():\n    return C()  # SITE\nfirst = run()\nfrom .model import C\ndef observed(): return first\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement",
+    "entry": "observed"
+  },
+  {
+    "name": "flat module object",
+    "caller": "app.py",
+    "sources": {
+      "model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import model\ndef run():\n    return model.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "package initializer loads a submodule",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from . import model\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "app.py": "import p\ndef run():\n    return p.model.C(4, key=5).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": [4, 5]
+  },
+  {
+    "name": "a test helper overwrites the imported module attribute",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "tests/__init__.py": "",
+      "tests/patcher.py": "from p import model\ndef replacement(*args, **kwargs): return \"replacement\"\nmodel.C = replacement\n",
+      "p/app.py": "import tests.patcher\nfrom . import model as mod\ndef run():\n    return mod.C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "direct cycle errors during import",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "from .q import C\n",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "p/q/__init__.py": "from p import C\n",
+      "driver.py": "def run():\n    try:\n        import app\n    except ImportError:\n        return \"ImportError\"\n",
+      "app.py": "from p import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "ImportError",
+    "runtime_module": "driver"
+  },
+  {
+    "name": "namespace import executes but its source route stays open",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = (x, key)\n",
+      "n/model.py": "class C:\n    def __init__(self, x=None, *, key=None): self.result = x\n",
+      "app.py": "from n import model\ndef run():\n    return model.C(\"namespace\").result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "namespace"
+  },
+  {
+    "name": "external base can bypass an own initializer",
+    "caller": "p/app.py",
+    "sources": {
+      "legacy.py": "from p.model import C\ndef run(): return C()\n",
+      "p/__init__.py": "",
+      "p/model.py": "from unseen import Base\nclass C(Base):\n    def __init__(self): self.value = \"initializer ran\"\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C()  # SITE\n"
+    },
+    "runtime_sources": {
+      "unseen.py": "class Base:\n    def __new__(cls): return \"replacement\"\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": "replacement"
+  },
+  {
+    "name": "builtin exception base preserves the own initializer",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C(ValueError):\n    def __init__(self, x): self.result = x\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C(4).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": 4
+  },
+  {
+    "name": "builtin metaclass preserves the own initializer",
+    "caller": "p/app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C(metaclass=type):\n    def __init__(self, x): self.result = x\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C(4).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": "p/model.py",
+    "result": 4
+  },
+  {
+    "name": "bare relative import in a namespace package stays unproved",
+    "caller": "p/app.py",
+    "sources": {
+      "p/model.py": "class C:\n    def __init__(self, x): self.result = x\n",
+      "p/app.py": "from .model import C\ndef run():\n    return C(4).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": 4
+  },
+  {
+    "name": "qualified relative import in a namespace package stays unproved",
+    "caller": "p/app.py",
+    "sources": {
+      "p/model.py": "class C:\n    def __init__(self, x): self.result = x\n",
+      "p/app.py": "from . import model\ndef run():\n    return model.C(4).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": 4
+  },
+  {
+    "name": "another imported module can load a child without a proved hop",
+    "caller": "app.py",
+    "sources": {
+      "p/__init__.py": "",
+      "p/model.py": "class C:\n    def __init__(self, x): self.result = x\n",
+      "preload.py": "import p.model\n",
+      "app.py": "import p\nimport preload\ndef run():\n    return p.model.C(4).result  # SITE\n"
+    },
+    "roots": ["."],
+    "initializer": null,
+    "result": 4
+  }
+]
