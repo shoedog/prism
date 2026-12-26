@@ -5,7 +5,7 @@
 //! holds.
 
 use super::tests::{class_of, load_graph, write_files, write_oversize_go_file};
-use super::GoImportOutcome;
+use super::{GoImportDrop, GoImportOutcome};
 use crate::call_graph::CallGraph;
 use std::path::Path;
 
@@ -226,16 +226,152 @@ fn a_go_mod_that_yields_no_module_path_is_a_loss_for_the_repository() {
     }
 }
 
-#[test]
-fn an_unread_nested_go_mod_covers_the_other_modules_too() {
-    let caller = app("q \"example.test/m/lib\"", "q.F");
-    let temp = repo(&[
+/// `nested/go.mod` says `go_mod`; `app` calls `lib`, and `nested` by the path it would have
+/// below the outer module. `more` holds further files.
+fn nested_go_mod(go_mod: &str, more: &[(&str, &str)]) -> [GoImportOutcome; 2] {
+    let caller = "package app\n\nimport (\n\tq \"example.test/m/lib\"\n\tn \"example.test/m/nested\"\n)\n\nfunc A() {\n\tq.F()\n\tn.F()\n}\n";
+    let mut files = vec![
         ("go.mod", MODULE),
         ("lib/lib.go", LIB),
-        ("nested/go.mod", "go 1.22\n"),
-        ("app/app.go", &caller),
-    ]);
-    assert_eq!(outcome(temp.path(), "q.F"), NO_MODULE_PATH);
+        ("nested/go.mod", go_mod),
+        ("nested/nested.go", "package nested\n\nfunc F() {}\n"),
+        ("app/app.go", caller),
+    ];
+    files.retain(|(path, _)| more.iter().all(|(other, _)| other != path));
+    files.extend(more);
+    let temp = repo(&files);
+    [outcome(temp.path(), "q.F"), outcome(temp.path(), "n.F")]
+}
+
+/// Go reports `missing module declaration` for the inner directory; the outer module does not
+/// contain it, and all other packages keep their paths (hugo has an empty one).
+#[test]
+fn a_nested_go_mod_without_a_module_line_cuts_out_its_own_directory_only() {
+    for go_mod in ["", "\n", "// nothing\n", "go 1.22\n"] {
+        let [lib, nested] = nested_go_mod(go_mod, &[]);
+        assert_eq!(lib, GoImportOutcome::Exact, "{go_mod:?}");
+        assert_eq!(
+            nested,
+            GoImportOutcome::Drop(GoImportDrop::External),
+            "{go_mod:?}"
+        );
+    }
+}
+
+/// Go reads the inner directory all the same when a `replace` or a workspace names it.
+#[test]
+fn a_go_mod_without_a_module_line_that_another_names_is_a_loss_for_the_repository() {
+    let root = |line: &str| format!("{MODULE}\n{line}\n");
+    for (path, text) in [
+        ("go.mod", root("replace example.test/x => ./nested")),
+        ("go.mod", root("replace example.test/x => ./nested/")),
+        (
+            "go.mod",
+            root("replace example.test/x => \"./lib/../nested\""),
+        ),
+        (
+            "go.mod",
+            root("replace (\n\texample.test/x => ./nested // why\n)"),
+        ),
+        ("go.mod", root("replace example.test/x => /home/u/m/nested")),
+        (
+            "nested/tool/go.mod",
+            "module example.test/t\n\nreplace example.test/x => ../\n".into(),
+        ),
+        ("go.work", "go 1.22\n\nuse .\nuse ./nested\n".into()),
+        ("go.work", "go 1.22\n\nuse .\nuse nested\n".into()),
+        (
+            "testdata/go.mod",
+            "module example.test/d\n\nreplace example.test/x => ../nested\n".into(),
+        ),
+    ] {
+        let outcomes = nested_go_mod("", &[(path, &text)]);
+        assert_eq!(outcomes, [NO_MODULE_PATH; 2], "{path}: {text}");
+    }
+}
+
+/// Known limit of the Go contract: Exact does not depend on `replace` lines or the workspace.
+/// Go builds these calls against `fork`, `real` or `link`; an empty `go.mod` elsewhere (last
+/// column) neither causes nor hides that.
+#[test]
+fn limit_an_import_that_go_routes_elsewhere_is_exact_with_and_without_an_empty_go_mod() {
+    let root = |line: &str| format!("{MODULE}\nrequire example.test/lib v0.0.0\n{line}\n");
+    for (go_mod, dir, module, work) in [
+        ("replace example.test/lib => ./fork", "fork", "fork", ""),
+        ("replace example.test/lib => ./link", "real", "fork", ""),
+        ("", "testdata/real", "lib", "use .\nuse ./testdata/real\n"),
+    ] {
+        for empty in [false, true] {
+            let mut files = vec![
+                ("go.mod".to_string(), root(go_mod)),
+                ("orig/go.mod".into(), "module example.test/lib\n".into()),
+                ("orig/f.go".into(), LIB.into()),
+                (
+                    format!("{dir}/go.mod"),
+                    format!("module example.test/{module}\n"),
+                ),
+                (format!("{dir}/f.go"), LIB.into()),
+                ("app/app.go".into(), app("q \"example.test/lib\"", "q.F")),
+            ];
+            if !work.is_empty() {
+                files.push(("go.work".into(), format!("go 1.22\n\n{work}")));
+            }
+            if empty {
+                files.push(("nested/go.mod".into(), String::new()));
+            }
+            let files: Vec<_> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+            let temp = repo(&files);
+            #[cfg(unix)]
+            if go_mod.ends_with("link") {
+                std::os::unix::fs::symlink("real", temp.path().join("link")).unwrap();
+            }
+            let class = class_of(&load_graph(temp.path()), "app/app.go", "q.F");
+            assert_eq!(
+                class.outcome,
+                GoImportOutcome::Exact,
+                "{go_mod} {work} {empty}"
+            );
+        }
+    }
+}
+
+/// Known limit, the same contract: with `v2/go.mod` empty, `checkout` is the one directory of the
+/// repository that has the path, so the call is Exact although `app` uses the published module.
+#[test]
+fn limit_the_one_directory_left_with_a_path_is_exact_beside_a_published_module() {
+    let app = app("q \"example.test/lib/v2\"", "q.F");
+    for (empty, want) in [(false, false), (true, true)] {
+        let mut files = vec![
+            ("go.mod", "module example.test/lib\n"),
+            ("v2/f.go", LIB),
+            ("checkout/go.mod", "module example.test/lib/v2\n"),
+            ("checkout/f.go", LIB),
+            (
+                "app/go.mod",
+                "module example.test/app\n\nrequire example.test/lib/v2 v2.0.0\n",
+            ),
+            ("app/app.go", &app),
+        ];
+        if empty {
+            files.push(("v2/go.mod", ""));
+        }
+        let exact = outcome(repo(&files).path(), "q.F") == GoImportOutcome::Exact;
+        assert_eq!(exact, want, "empty: {empty}");
+    }
+}
+
+#[test]
+fn a_nested_go_mod_whose_module_path_is_not_read_covers_the_other_modules_too() {
+    for go_mod in ["module\n", "module a\nmodule b\n", "module \"\n"] {
+        assert_eq!(
+            nested_go_mod(go_mod, &[]),
+            [NO_MODULE_PATH; 2],
+            "{go_mod:?}"
+        );
+    }
+    // No module above it: another build mode may give it a path.
+    let outcomes = nested_go_mod("", &[("go.mod", "go 1.22\n")]);
+    assert_eq!(outcomes, [NO_MODULE_PATH; 2]);
 }
 
 #[test]

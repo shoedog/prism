@@ -191,8 +191,8 @@ impl CallGraph {
     /// - A shadowed qualifier, a package-level name and a name nothing in the file block binds
     ///   rest on the caller file alone: the other premises are not asked of them.
     /// - `module_path_unread`: every `go.mod` the loader saw outside `testdata`
-    ///   and `vendor` gives its module path. One that
-    ///   does not is a loss for the whole repository.
+    ///   and `vendor` gives its module path, or only cuts its directory out
+    ///   (`GoModules::cuts_out_only`). Any other is a loss for the whole repository.
     /// - `path_not_one_to_one`: no path the loader saw needed a lossy normalisation. One that
     ///   did is a loss for the whole repository.
     /// - `import_path_not_plain`: every import path the site may bind was read and is plain
