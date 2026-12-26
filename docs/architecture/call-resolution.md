@@ -736,15 +736,21 @@ consistent with the route.
 Only literal string entries establish a closed `__all__`. A global declaration
 or a star import leaves the export set open.
 
-The proof checks visible writes to the class and its protected slots through
-explicit imports, re-exports, aliases and literal namespace lookups. A visible
-write in product code applies repository-wide. A visible write in a test file
+The census sees assignments to `C.m` through a name or import and calls to
+`setattr`, `patch`, `patch.object` and `patch.multiple` whose target it can read,
+including a known class passed to `setattr` or `patch.object` with an unknown slot name.
+The reader of patch targets follows literals, f-strings without a conversion or format
+specification, `+`, and names bound to such values. It takes every value bound to a name in its
+scope, without order (a value that was overwritten counts too), and does not read `%`,
+`.format` or `+=`. A receiver is known by its spelling as an imported module and class.
+Other writes are outside the census.
+Writes in product code apply repository-wide. A visible write in a test file
 applies throughout that file, including its helpers and fixture consumers.
 Changes to class slots cover the affected class, its subclasses and classes
 using the affected metaclass. The added import routes also check module-name
-replacements in other test files. The original bare-name rule confines test
-writes to the test file for impact analysis. Writes through parameters or computed
-names are outside the census.
+writes in other test files. Class-method proofs check writes to the method
+slot in any loaded test file. The original bare-name rule confines test
+writes to the test file for impact analysis.
 The proof checks repository metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
 `mro`, and refuses subscripted bases with repository-defined `__class_getitem__`
 or metaclass-defined `__getitem__`, and subscripted repository metaclasses with
@@ -777,3 +783,9 @@ dependence follows ordinary caller paths. Suppressing an incorrect ordinary targ
 can remove a finding that depended on that target. To query an initializer when several share the
 same name, use its definition location. MCP caller and callee rows show the
 target's declaring class at each hop and keep the call spelling in the evidence.
+
+A call through `C.m(..)` or `mod.C.m(..)` can resolve exactly to one unconditional built-in
+`@classmethod` or `@staticmethod` using the constructor class routes and a fully read chain of
+single bases. Visible slot writes, competing definitions and unproved dispatch retain the ordinary
+resolution outcome. A proved class method reserves the first formal for the class, while a proved
+static method binds from formal zero regardless of its name.
