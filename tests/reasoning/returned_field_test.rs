@@ -201,6 +201,27 @@ row!(
     Reached
 );
 row!(
+    /// Truth: no flow. The literal is filled in the caller, and its whole value is passed on.
+    /// Main: NotReached.
+    known_limit_literal_at_the_caller,
+    "m.go",
+    &go(
+        "func c(src string) {\n\tv := src // @S\n\td := T{Other: v}\n\ta := get(d)\n\tsink(a) // @K\n}",
+        BARE_THEN_FIELD
+    ),
+    Reached
+);
+row!(
+    /// Truth: no flow. The same with the literal as the argument. Main: Reached.
+    known_limit_literal_argument,
+    "m.go",
+    &go(
+        "func c(src string) {\n\tv := src // @S\n\ta := get(T{Other: v})\n\tsink(a) // @K\n}",
+        BARE_THEN_FIELD
+    ),
+    Reached
+);
+row!(
     /// Main: NotReached.
     address_taken,
     "m.go",
