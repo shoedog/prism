@@ -379,6 +379,30 @@ fn test_file_on_the_way_needs_a_test_caller() {
     assert_promoted(&cg, "a/a_test.go", "internal", "M", "q/q.go:5");
 }
 
+// A field of a parameter: the lookup by the field type's bare name asks the view too.
+
+#[test]
+fn promoted_method_on_an_embedded_field_of_a_parameter() {
+    let a = "package a\n\nimport \"example/q\"\n\ntype B struct{ *q.D }\n\ntype S struct{ *B }\n\nfunc use(s *S) { s.B.M() }\n";
+    let cg = program(&[("a/a.go", a), Q, Z]);
+    assert_promoted(&cg, "a/a.go", "use", "M", "q/q.go:5");
+}
+
+#[test]
+fn nearer_method_on_an_embedded_field_of_a_parameter() {
+    let a = "package a\n\nimport \"example/q\"\n\ntype Leaf struct{}\n\nfunc (Leaf) M() {}\n\ntype Mid struct{ Leaf }\n\ntype B struct {\n\tMid\n\tq.Shallow\n}\n\ntype S struct{ *B }\n\nfunc use(s *S) { s.B.M() }\n";
+    let cg = program(&[("a/a.go", a), ("q/q.go", SHALLOW), Z]);
+    assert_promoted(&cg, "a/a.go", "use", "M", "q/q.go:5");
+}
+
+/// Control: the field's type declares the method itself.
+#[test]
+fn own_method_on_an_embedded_field_of_a_parameter() {
+    let a = "package a\n\nimport \"example/q\"\n\ntype B struct{ *q.D }\n\nfunc (B) M() {}\n\ntype S struct{ *B }\n\nfunc use(s *S) { s.B.M() }\n";
+    let cg = program(&[("a/a.go", a), Q, Z]);
+    assert_eq!(answer(&cg, "a/a.go", "use", "M"), "a/a.go:7 exact");
+}
+
 // Builds: the files on the way must cover the caller's build.
 
 const Q_X: (&str, &str) = (
