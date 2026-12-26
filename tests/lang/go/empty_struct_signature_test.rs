@@ -37,7 +37,7 @@ fn parameter_targets(required: &str, t: &str, u: &str) -> BTreeSet<String> {
     let second = format!("package p\ntype U struct{{ n int }}\nfunc (U) M(x {u}) {{}}\n");
     let graph = build_go(&[
         ("i.go", &interface),
-        ("use.go", "package p\nfunc use(i I) { i.M() }\n"),
+        ("use.go", "package p\nfunc use(i I) { i.M(nil) }\n"),
         ("t.go", &first),
         ("u.go", &second),
     ]);
@@ -272,6 +272,7 @@ fn a_struct_type_with_fields_stays_unread() {
         "struct{ A int }",
         "struct{ T }",
         "struct {\n\t// one\n\tA int\n}",
+        "struct /* between */ { A int }",
         "[]struct{ A int }",
         "map[string]struct{ A int }",
         "func(struct{ A int })",
@@ -304,7 +305,7 @@ fn the_empty_struct_is_not_the_empty_interface_or_a_defined_type() {
         let method = format!("package p\ntype T struct{{ n int }}\nfunc (T) M(x {written}) {{}}\n");
         let graph = build_go(&[
             ("i.go", &interface),
-            ("use.go", "package p\nfunc use(i I) { i.M() }\n"),
+            ("use.go", "package p\nfunc use(i I) { i.M(nil) }\n"),
             ("t.go", &method),
         ]);
         assert_eq!(
@@ -320,7 +321,7 @@ fn a_type_parameter_is_not_the_empty_struct() {
     let graph = build_go(&[
         (
             "i.go",
-            "package p\ntype I interface{ M(x struct{}) }\nfunc use(i I) { i.M() }\n",
+            "package p\ntype I interface{ M(x struct{}) }\nfunc use(i I) { i.M(nil) }\n",
         ),
         (
             "g.go",

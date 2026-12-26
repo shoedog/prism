@@ -184,6 +184,18 @@ pub(super) fn parse_expr(
                 .then(|| AliasExpr::Atom("any".to_string()))
                 .ok_or(CanonTypeError::AnonymousInterface)
         }
+        "struct_type" => {
+            // Empty means no field. A comment may stand before the braces, so find the list.
+            let empty = node.named_children(&mut node.walk()).any(|list| {
+                list.kind() == "field_declaration_list"
+                    && list
+                        .named_children(&mut list.walk())
+                        .all(|child| child.kind() == "comment")
+            });
+            empty
+                .then(|| AliasExpr::Atom("struct{}".to_string()))
+                .ok_or(CanonTypeError::UnknownCanonType)
+        }
         "generic_type" => {
             let base = node
                 .child_by_field_name("type")
