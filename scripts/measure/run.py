@@ -115,6 +115,12 @@ def guarded(guard, limit, argv, env, stdout, stderr):
     return {"argv": argv, "exit": code, "guard_status": status, "start": start, "end": now()}
 
 
+def blob_oid(blob, width):
+    """The object name git gives these bytes; one git process per kit file took most of a run."""
+    hasher = hashlib.sha1 if width == 40 else hashlib.sha256
+    return hasher(b"blob %d\0" % len(blob) + blob).hexdigest().encode()
+
+
 def kit_dirty(repo=REPO):
     """True when kit files differ from HEAD, are untracked, or cannot be shown to match.
 
@@ -133,13 +139,11 @@ def kit_dirty(repo=REPO):
         path = repo / os.fsdecode(name)
         try:
             if mode == b"120000":
-                text = os.fsencode(os.readlink(path)) if path.is_symlink() else None
-                matches = (text is not None and len(oid) == 40 and hashlib.sha1(
-                    b"blob %d\0" % len(text) + text).hexdigest().encode() == oid)
+                blob = os.fsencode(os.readlink(path)) if path.is_symlink() else None
             else:
-                matches = (path.is_file() and not path.is_symlink()
-                           and git(repo, "hash-object", "--no-filters", "--", str(path)).strip() == oid)
-        except (OSError, PinError):
+                blob = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+            matches = blob is not None and blob_oid(blob, len(oid)) == oid
+        except OSError:
             return True
         if not matches:
             return True
