@@ -383,7 +383,7 @@
       "p/app.py": "from .model import C\ndef run():\n    return C(\"replacement\").result  # SITE\n"
     },
     "roots": ["."],
-    "initializer": null,
+    "initializer": "p/model.py",
     "result": "replacement"
   },
   {

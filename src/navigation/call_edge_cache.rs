@@ -153,7 +153,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v114: Python class-qualified calls through proved class and static descriptors (CPG v257).
 // v115: Go method signatures with the empty struct type are read (CPG v258).
 // v116: Go grouped package variables have their written types (#1180, CPG v259).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 114;
+// v117: Python constructor links to a proved inherited initializer (CPG v260).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 117;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -791,7 +792,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 114);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 117);
     }
 
     #[test]

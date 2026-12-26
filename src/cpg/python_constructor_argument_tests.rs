@@ -7,6 +7,10 @@ use crate::reasoning::order::AstOrderView;
 use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "python_constructor_argument_tests/inherited.rs"]
+mod inherited;
+#[path = "python_constructor_argument_tests/inherited_imports.rs"]
+mod inherited_imports;
 #[path = "python_constructor_argument_tests/lifecycle.rs"]
 mod lifecycle;
 #[path = "python_constructor_argument_tests/review_fold.rs"]
