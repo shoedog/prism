@@ -426,7 +426,8 @@ mod stream;
 /// - v254: Python constructor links and argument bindings through proved imports (#1087).
 /// - v256: Physical later-read order proofs and Go arm and exit handling.
 /// - v257: Proved Python class-qualified descriptor calls and receiver slots (#1087).
-const CACHE_VERSION: u32 = 257;
+/// - v260: Python constructor links to a proved inherited initializer (#1087).
+const CACHE_VERSION: u32 = 260;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -976,7 +977,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 257);
+        assert_eq!(super::CACHE_VERSION, 260);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
