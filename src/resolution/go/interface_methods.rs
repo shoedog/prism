@@ -10,6 +10,7 @@ use super::build_profile::{build_profile_implies_any, GoBuildImplication};
 use super::owner_partition::{
     exact_declaration_visibility, GoInterfaceDeclaration, GoOwnerReferenceMode, GoPartitionEvidence,
 };
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::CallGraph;
 use crate::resolution::{dir_of, GoOwnerIdentity};
 use std::collections::btree_map::Entry;
@@ -103,7 +104,8 @@ impl<'graph> Walk<'graph, '_> {
                 file,
                 &graph.go_file_profiles,
             );
-            if !visible {
+            // Go ignores a file that begins with `_` or `.`.
+            if !visible || go_reads(base_of(self.caller)) && !go_reads(base_of(file)) {
                 self.evidence.filtered_declarations += 1;
                 continue;
             }

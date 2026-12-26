@@ -362,7 +362,10 @@ interface, and `error` as an embed. Known limits:
 with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
 copy that differs can make the wrong implementer certain. Declarations that give the same methods only
 where builds pair up across two names are refused. An external test of its own package that embeds an
-interface of its `export_test.go` is refused.
+interface of its `export_test.go` is refused. What the matching of plain interfaces does not check
+holds here too: which version of a module Go selects when a copy lies in the repository, the value of
+a named array length, a package clause that differs from its directory in a signature, a built-in name
+that the supplier's own package declares, and a supplier in a file that Go ignores.
 
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).

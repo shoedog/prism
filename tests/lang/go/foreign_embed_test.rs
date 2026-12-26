@@ -465,6 +465,15 @@ fn alias_of_an_interface_literal_is_read() {
     good_is_the_target(&program(&[api, TYPES, PAGE]), PAGE.0);
 }
 
+/// Go does not read `_draft.go`: `Local` is an alias, and `Page` asks for `Seal` too.
+#[test]
+fn declaration_in_a_file_that_go_ignores_does_not_count() {
+    let page = page_embedding("import \"example/api\"\n\n", "api.Namer\n\tLocal")
+        + "\ntype Local = Sealed\n\ntype Sealed interface{ Seal() }\n";
+    let draft = ("page/_draft.go", "package page\n\ntype Local interface{}\n");
+    stays_unread(&program(&[API, TYPES, (PAGE.0, &page), draft]));
+}
+
 #[test]
 fn error_embed_stays_unread() {
     let page = PAGE.1.replace("\tapi.Namer\n", "\terror\n\tapi.Namer\n");
