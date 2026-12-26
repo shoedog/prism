@@ -28,11 +28,12 @@ fn callees(root: &Path, cache: Option<&Path>) -> (Vec<String>, Option<bool>, Opt
         index: Arc::new(index),
     };
     let found = queries::callees(&session, Some("Own"), Some("a/use.go"), None, 1).unwrap();
+    // A dropped call is an item without a symbol.
     let mut edges: Vec<String> = found
         .items
         .iter()
-        .map(|item| match item.symbol.as_ref() {
-            Some(SymbolRef::Function { file, .. }) => format!("{file} {:.1}", item.score),
+        .filter_map(|item| match item.symbol.as_ref()? {
+            SymbolRef::Function { file, .. } => Some(format!("{file} {:.1}", item.score)),
             other => panic!("{other:?}"),
         })
         .collect();

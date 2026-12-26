@@ -151,9 +151,19 @@ fn control_per_build() {
     assert_eq!(answer(&cg, "a/a.go", "Get"), BOTH_BUILDS);
 }
 
+/// Visibility asks for one build that compiles both files, as everywhere in the Go ladder.
 #[test]
-fn one_build_line_beside_a_namesake_stays_possible() {
+fn one_build_line_beside_a_namesake_is_certain() {
     let cg = build_go(&[("a/a.go", PLAIN_A), ("a/x.go", GET_X), ("b/b.go", B)]);
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/x.go:5 exact"]);
+}
+
+/// No build compiles the caller and the only loaded declaration: beside a namesake it is
+/// a guess.
+#[test]
+fn declaration_outside_the_callers_build_stays_possible() {
+    let caller = format!("//go:build !x\n\n{PLAIN_A}");
+    let cg = build_go(&[("a/a.go", &caller), ("a/x.go", GET_X), ("b/b.go", B)]);
     assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/x.go:5 nameonly"]);
 }
 

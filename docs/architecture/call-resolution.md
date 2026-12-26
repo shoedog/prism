@@ -493,6 +493,18 @@ the field follow the earlier resolution rules. A review marks a directory as rea
 file has a plain or dot import or another package imports it, so it can withhold a chain a full load
 proves.
 
+A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
+clause and name (`src/resolution/go/own_receiver.rs`, #1257). A type of the same bare name in another
+package, in an external test package or in another language gives no target. The site facts must prove
+that `p` is the receiver and the identity must list the enclosing method; otherwise, and for a receiver
+with type arguments, the lookup by bare name stays. One declaration of `M` on the identity is `Exact`;
+if the lookup by name also finds another target, that declaration must be visible to the caller under a
+readable build constraint, else it is `NameOnly` (visible means that some build compiles both files).
+Several declarations, one per build, are all `NameOnly` targets. With no declaration, a promoted target
+of the lookup by name stays only if no other Go type has the bare name, or the promoted-selector snapshot
+of the identity gives the same function. Every other answer drops `UnknownName`: a function-typed field,
+or a method whose file was not loaded.
+
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
 ## Go Import Specs & Site-Local Binding
