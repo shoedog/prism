@@ -37,16 +37,25 @@ impl ClassMethods {
         (proof.caller == site.caller && proof.target.name == site.callee_name).then_some(proof)
     }
 
+    pub(super) fn insert_scope<'a>(
+        &mut self,
+        caller: &'a String,
+        target: &'a String,
+        dependencies: impl Iterator<Item = &'a String>,
+    ) {
+        for dependency in dependencies.chain([caller, target]) {
+            self.scoped_routes
+                .entry(dependency.clone())
+                .or_default()
+                .extend([caller.clone(), target.clone()]);
+        }
+    }
+
     pub(super) fn insert(&mut self, site: &CallSite, for_scope: bool, proof: Proof) {
         let caller = &site.caller.file;
         let target = &proof.target;
         if for_scope {
-            for dependency in proof.dependencies.iter().chain([caller, &target.file]) {
-                self.scoped_routes
-                    .entry(dependency.to_owned())
-                    .or_default()
-                    .extend([caller.clone(), target.file.clone()]);
-            }
+            self.insert_scope(caller, &target.file, proof.dependencies.iter());
         } else {
             self.sites.entry(caller.clone()).or_default().insert(
                 (site.start_byte, site.end_byte),
@@ -110,7 +119,7 @@ impl CallGraph {
         (identity(&proof.caller, caller) && identity(&proof.target, target)).then_some(proof.skip)
     }
 
-    pub(crate) fn extend_python_class_method_scope(
+    pub(crate) fn extend_python_class_scope(
         &self,
         scope: &mut BTreeSet<String>,
         changed_files: &BTreeSet<String>,
@@ -202,7 +211,7 @@ fn method(
     changes: Option<&Changes>,
 ) -> Option<Proof> {
     let (chain, dependencies) =
-        super::classes::method_lineage(universe, path, class, name, changes)?;
+        super::classes::method_lineage(universe, path, class, Some(name), changes)?;
     for (path, class) in chain {
         let module = &universe.modules[path];
         let body = class.child_by_field_name("body")?;
