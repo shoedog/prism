@@ -170,6 +170,8 @@ pub struct ReturnFlowStats {
     pub return_flow_suppression_certified: usize,
     pub return_flow_suppression_void_incomplete_returns: usize,
     pub return_flow_suppression_void_unbound_uses: usize,
+    pub return_flow_field_base_inputs: usize,
+    pub return_flow_field_base_site_refused: usize,
 }
 
 // The `Serialize`/`Deserialize` impls are in `reaching/element_recall/stats.rs` (flat JSON keys).
