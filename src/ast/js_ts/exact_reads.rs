@@ -1,5 +1,6 @@
 //! JS/TS exact-read admission: straight-line callables, plain required parameters, local declarations.
 
+use super::props_keys::strip_transparent_wrappers;
 use crate::ast::{ParsedFile, PathSpan};
 use crate::languages::Language;
 use tree_sitter::Node;
@@ -57,6 +58,14 @@ impl ParsedFile {
                 && parsed.node_text(&node) != "eval"
         }
         fn expression(parsed: &ParsedFile, node: Node<'_>) -> bool {
+            if matches!(
+                node.kind(),
+                "as_expression" | "satisfies_expression" | "type_assertion"
+            ) {
+                return matches!(parsed.language, Language::TypeScript | Language::Tsx)
+                    && strip_transparent_wrappers(node)
+                        .is_some_and(|operand| atom(parsed, operand, "identifier"));
+            }
             if node.is_error()
                 || node.is_missing()
                 || !tokens(node)

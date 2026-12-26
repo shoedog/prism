@@ -6,7 +6,7 @@ use crate::call_graph::c::macro_census::CMacroCensus;
 use crate::call_graph::rust::macro_args::RustMacroCensus;
 use crate::cpg::{
     reaching_definitions_with_exact, ElementFinal, ElementTrace, FileCfgEdgeIndex, FlowConfidence,
-    FlowDoubt, RdFileStats, RdOutcome,
+    FlowDoubt, JsCfgTrace, RdFileStats, RdOutcome,
 };
 use crate::data_flow::s1_evidence::{CapKind, FileEvidence, Refusal};
 use crate::data_flow::{ExactFlowEdge, FlowEdge, VarAccessKind, VarLocation};
@@ -79,6 +79,7 @@ impl Producer {
         let mut labels = BTreeMap::new();
         let mut exact_labels = BTreeMap::new();
         let mut rd_function_stats = RdFileStats::default();
+        let mut js_cfg_trace = JsCfgTrace::new(parsed);
         if parsed.language.is_js_family() && !crate::cfg::js_loops::main_loop_cfg() {
             rd_function_stats.loop_plan = parsed.js_loop_plan().counters();
         }
@@ -964,7 +965,7 @@ impl Producer {
             crate::profile::Owner::reaching(&mut profile_owner, rd_defs.len(), lvalue_spans.len());
             let pattern_body_labels = if preserve_legacy {
                 super::pattern_labels::body_labels(
-                    parsed, &func_node, rd_defs, cfg_index, &pattern_endpoints, &emitted_patterns,
+                    parsed, &func_node, rd_defs, cfg_index, &pattern_endpoints, &emitted_patterns, js_cfg_trace.as_mut(),
                 )
             } else {
                 BTreeMap::new()
@@ -977,6 +978,9 @@ impl Producer {
             let outcome = reaching_definitions_with_exact(
                 parsed, &func_node, label_defs, function_edges, &exact_candidates, cfg_index,
             );
+            if let Some(trace) = &mut js_cfg_trace {
+                trace.capture(parsed, func_node, function_edges, &exact_candidates, &outcome);
+            }
             match outcome {
                 RdOutcome::Available(result) => {
                     if let Some(t) = element_trace.as_mut() { t.rd(parsed, &func_node, &rd_defs, function_edges, None); }
@@ -1056,6 +1060,9 @@ impl Producer {
 
         if let Some(trace) = element_trace {
             trace.finish(file_path, parsed, ElementFinal { defs: &defs, uses: &uses, edges: &mut edges, labels: &mut labels, exact: &exact_labels, stats: &mut rd_function_stats });
+        }
+        if let Some(trace) = js_cfg_trace {
+            trace.finish(parsed, &edges, &labels, &exact_labels);
         }
         FileRefs {
             file_path: file_path.clone(),

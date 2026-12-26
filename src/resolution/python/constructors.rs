@@ -8,9 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 mod bindings;
+mod class_decorators;
+mod class_methods;
 mod classes;
 mod descriptors;
 mod hooks;
+mod initializers;
 mod mutations;
 mod reexports;
 mod routes;
@@ -26,6 +29,7 @@ type Position = (usize, usize);
 pub(crate) struct ConstructorCalls {
     sites: BTreeMap<String, BTreeMap<Position, ConstructorSite>>,
     incoming: BTreeMap<FunctionId, Vec<CallSite>>,
+    class_methods: class_methods::ClassMethods,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -37,9 +41,18 @@ struct ConstructorSite {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct ExecutionLink {
+pub(crate) struct ExecutionLink {
     caller: FunctionId,
-    target: FunctionId,
+    pub(crate) target: FunctionId,
+    // The import route reaches this class even when it inherits the target initializer.
+    called_file: String,
+    called_name: String,
+}
+
+impl ExecutionLink {
+    pub(crate) fn called_class(&self) -> (&str, &str) {
+        (&self.called_file, &self.called_name)
+    }
 }
 
 impl ConstructorCalls {
@@ -60,8 +73,12 @@ impl ConstructorCalls {
     }
 
     pub(crate) fn target(&self, site: &CallSite) -> Option<&FunctionId> {
+        Some(&self.link(site)?.target)
+    }
+
+    pub(crate) fn link(&self, site: &CallSite) -> Option<&ExecutionLink> {
         let link = self.site(site)?.link.as_ref()?;
-        (link.caller == site.caller).then_some(&link.target)
+        (link.caller == site.caller).then_some(link)
     }
 
     pub(crate) fn incoming(&self) -> impl Iterator<Item = (&FunctionId, &CallSite)> {
@@ -446,8 +463,15 @@ impl CallGraph {
             .map(|(path, file)| {
                 let root = file.tree.root_node();
                 let suite = Suite::read(root, file);
-                let (globals, path_changed) =
-                    mutations::collect(path, file, paths, &roots, &module_suffixes, &mut writes);
+                let (globals, path_changed) = mutations::collect(
+                    path,
+                    file,
+                    &suite,
+                    paths,
+                    &roots,
+                    &module_suffixes,
+                    &mut writes,
+                );
                 (
                     path.as_str(),
                     Module {
@@ -485,7 +509,6 @@ impl CallGraph {
                     .map(|(_, name)| name)
             })
             .collect();
-        mutations::follow_slot_aliases(&mut writes, &modules, paths);
         let methods = self
             .method_owners
             .keys()
@@ -496,6 +519,7 @@ impl CallGraph {
             })
             .map(|id| id.name.as_str())
             .collect();
+        mutations::follow_slot_aliases(&mut writes, &modules, paths);
         let universe = Universe {
             modules,
             methods,
@@ -511,6 +535,7 @@ impl CallGraph {
         let mut bindings = BTreeMap::new();
         let mut exports = BTreeMap::new();
         let mut index = ConstructorCalls::default();
+        let mut class_methods = class_methods::Proofs::new(&universe);
         for (caller, sites) in &self.calls {
             let Some(module) = universe.modules.get(caller.file.as_str()) else {
                 continue;
@@ -523,7 +548,7 @@ impl CallGraph {
                 }
                 let name = site.callee_name.as_str();
                 // The diff-scope skeleton retains source spans but omits most
-                // qualifiers. Read them only for this constructor index.
+                // qualifiers. Read them only for these Python class proofs.
                 let source = for_scope.then(|| source_call(site, module.file)).flatten();
                 let qualifier = source
                     .and_then(|(_, expr)| expr.rsplit_once('.').map(|(receiver, _)| receiver))
@@ -532,6 +557,12 @@ impl CallGraph {
                 let Some(head_bindings) = module.suite.names.get(head) else {
                     continue;
                 };
+                let method = qualifier.is_some()
+                    && !matches!(head, "self" | "cls" | "super")
+                    && universe.methods.contains(name);
+                let imports_class = head_bindings
+                    .iter()
+                    .any(|binding| matches!(binding.value, Value::Import { .. }));
                 let legacy = if qualifier.is_none() {
                     *bindings
                         .entry((caller.file.as_str(), name))
@@ -540,9 +571,11 @@ impl CallGraph {
                     None
                 };
                 if legacy.is_none()
-                    && !head_bindings
-                        .iter()
-                        .any(|binding| matches!(binding.value, Value::Import { .. }))
+                    && !imports_class
+                    && !(method
+                        && head_bindings
+                            .iter()
+                            .any(|binding| matches!(binding.value, Value::Class(_))))
                 {
                     continue;
                 }
@@ -580,6 +613,28 @@ impl CallGraph {
                 let executes =
                     crate::anon_owner::emitted_identity(module.file, &owner, &caller.file).as_ref()
                         == Some(caller);
+                if executes && method {
+                    if let Some((receiver, _)) = expression.rsplit_once('.') {
+                        if let Some(proof) =
+                            class_methods.at_call(&caller.file, receiver, name, outer, test_changes)
+                        {
+                            if self
+                                .functions
+                                .get(name)
+                                .is_some_and(|ids| ids.contains(&proof.target))
+                            {
+                                index.class_methods.insert(site, for_scope, proof);
+                            }
+                        }
+                    }
+                }
+                if legacy.is_none() && !imports_class {
+                    continue;
+                }
+                let export_key = (
+                    caller.file.as_str(),
+                    if for_scope { expression } else { "" },
+                );
                 let class = if !executes {
                     None
                 } else if let Some((file, class, true)) = legacy {
@@ -590,12 +645,12 @@ impl CallGraph {
                         expression,
                         outer,
                         exports
-                            .entry(caller.file.as_str())
+                            .entry(export_key)
                             .or_insert_with(|| reexports::Exports::constructors(test_changes)),
                     )
                 };
                 let require_proven_bases = !matches!(legacy, Some((_, _, true)));
-                let target = class.and_then(|(file, class)| {
+                let proof = if let Some((file, class)) = class {
                     memo.entry((
                         file,
                         class,
@@ -610,12 +665,19 @@ impl CallGraph {
                             test_changes,
                             require_proven_bases,
                         )
-                        .filter(|id| self.functions.get(INIT).is_some_and(|ids| ids.contains(id)))
+                        .filter(|proof| {
+                            self.functions
+                                .get(INIT)
+                                .is_some_and(|ids| ids.contains(&proof.target))
+                        })
                     })
-                    .clone()
-                });
+                    .as_ref()
+                    .map(|proof| (proof, file, class))
+                } else {
+                    None
+                };
                 if legacy.is_none()
-                    && (target.is_none()
+                    && (proof.is_none()
                         || !for_scope && !self.resolve_call_site_binding(site).resolved.is_empty())
                 {
                     continue;
@@ -631,12 +693,31 @@ impl CallGraph {
                         blocks_fallback: legacy.is_some(),
                         link: None,
                     });
-                if let Some(id) = target {
+                if let Some((proof, called_file, called_name)) = proof {
+                    let id = &proof.target;
+                    if for_scope && !proof.dependencies.is_empty() {
+                        let routes = exports
+                            .get(&export_key)
+                            .into_iter()
+                            .flat_map(reexports::Exports::dependencies)
+                            .collect::<BTreeSet<_>>();
+                        index.class_methods.insert_scope(
+                            &caller.file,
+                            &id.file,
+                            proof.dependencies.iter().chain(&routes),
+                        );
+                    }
                     entry.link = Some(ExecutionLink {
                         caller: caller.clone(),
                         target: id.clone(),
+                        called_file: called_file.to_owned(),
+                        called_name: called_name.to_owned(),
                     });
-                    index.incoming.entry(id).or_default().push(site.clone());
+                    index
+                        .incoming
+                        .entry(id.clone())
+                        .or_default()
+                        .push(site.clone());
                 }
             }
         }

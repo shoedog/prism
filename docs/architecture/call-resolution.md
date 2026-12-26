@@ -313,10 +313,12 @@ alike in a single declaration and in a `var ( .. )` group (#1180). The base `b` 
 is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
 function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
 but a name that both packages declare as a type of their own, no alias, is two types
-(`src/resolution/go/satisfiers/supply.rs`): `http.Dir.Open` is no `fs.FS.Open`. Known limits: an alias of a
-type under a version path is not followed; `x := &T[A]{}` has no type and keeps the lookup by the method's
-name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
-version path the older scan can type a receiver there by a wrong declaration.
+(`src/resolution/go/satisfiers/supply.rs`): `http.Dir.Open` is no `fs.FS.Open`. In a signature the empty
+struct type, one with no field between its braces, is read; a struct type with fields leaves the signature
+unread (#1180). Known limits: an alias of a type under a version path is not followed; `x := &T[A]{}` has no
+type and keeps the lookup by the method's name; a syntax error in the caller's own file drops the type of
+`x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
+declaration.
 
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
@@ -359,9 +361,23 @@ promoted method, or a declaration from the receiver's interface or its same-pack
 The interface declaration supplies its result types. The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
-and each field hop need a complete package and coverage of the caller's builds. A chain
-starting at a package variable stops if an import may bind that name, or if any plain
-import's package clause was unread, including standard library imports such as `fmt`.
+and each field hop need a complete package and coverage of the caller's builds.
+
+A chain that starts at a package variable stops if an import of the file may bind that name: an
+alias of that name, `import "C"` for the name `C`, a repository package whose clause is that name,
+any dot import, or import facts that were not read (an unread or unusual path, a spec that did not
+parse, a lost input or a damaged file of an imported package, an imported directory that was not
+read, or a directory named only by trailing path segments). For replacements, only a proven active
+unversioned `replace` into the repository stops recovery. An outside import with an unknown package
+name, such as `testing`, is safe to pass over because Go rejects a package that declares a name and
+imports under it (#1180). Recovery requires a complete package read, a nonlocal receiver, and
+declarations that cover every build of the caller. The variable can be declared in a sibling of a
+file with such imports. A review build reads a package
+whole only if a loaded file of it has an unnamed or dot import, or a loaded file imports it, so it
+can give such a chain no type where a full load does. The call on the variable itself does not use
+this test, and gets no target where the variable is named like the last segment of an import path
+of the file.
+
 Existing recovery takes priority. The final selector also needs a proved owner and supplier
 files that together cover the caller's builds. Promotion uses the canonical owner through
 aliases. Disjoint own methods can supply an intermediate result when their result types
@@ -697,7 +713,10 @@ site has no edge.
 ## Python constructor execution links (#1087, S7)
 
 A source call of a Python class can have an Exact `python_constructor_call` edge
-to the class's own `__init__`. The edge belongs to the function that executes the
+to the class's own `__init__` or the first initializer on a fully read chain of single
+repository bases. Inherited links require proved empty intermediate initializer slots and
+construction guards throughout the chain, and permit implicit or explicit builtin `object`
+as the terminus. The edge belongs to the function that executes the
 call, including calls in ordinary class suites executed by that function. The
 lexical lookup must reach the calling module. Calls in decorators, parameter
 defaults and annotations are excluded. The module binds the name through a
@@ -715,7 +734,7 @@ builtin spelling must be bound before the outer declaration containing the call.
 
 Relative from-imports, explicit package-initializer re-exports and attributes of imported
 modules can add an execution link when an unshadowed import precedes the owning declaration
-and loaded regular-package sources prove the route to the class's own initializer.
+and loaded regular-package sources prove the route to the class.
 Competing module bindings, visible writes, unproved hops and unknown external bases
 leave the ordinary resolution answer in place.
 
@@ -734,15 +753,21 @@ consistent with the route.
 Only literal string entries establish a closed `__all__`. A global declaration
 or a star import leaves the export set open.
 
-The proof checks visible writes to the class and its protected slots through
-explicit imports, re-exports, aliases and literal namespace lookups. A visible
-write in product code applies repository-wide. A visible write in a test file
+The census sees assignments to `C.m` through a name or import and calls to
+`setattr`, `patch`, `patch.object` and `patch.multiple` whose target it can read,
+including a known class passed to `setattr` or `patch.object` with an unknown slot name.
+The reader of patch targets follows literals, f-strings without a conversion or format
+specification, `+`, and names bound to such values. It takes every value bound to a name in its
+scope, without order (a value that was overwritten counts too), and does not read `%`,
+`.format` or `+=`. A receiver is known by its spelling as an imported module and class.
+Other writes are outside the census.
+Writes in product code apply repository-wide. A visible write in a test file
 applies throughout that file, including its helpers and fixture consumers.
 Changes to class slots cover the affected class, its subclasses and classes
 using the affected metaclass. The added import routes also check module-name
-replacements in other test files. The original bare-name rule confines test
-writes to the test file for impact analysis. Writes through parameters or computed
-names are outside the census.
+writes in other test files. Class-method proofs check writes to the method
+slot in any loaded test file. The original bare-name rule confines test
+writes to the test file for impact analysis.
 The proof checks repository metaclasses for decorators and custom `__call__`, `__new__`, `__prepare__` or
 `mro`, and refuses subscripted bases with repository-defined `__class_getitem__`
 or metaclass-defined `__getitem__`, and subscripted repository metaclasses with
@@ -759,12 +784,12 @@ known ABC lineage, each abstract name needs a concrete binding in Python's metho
 resolution order. Decorated overrides and class-body assignments can supply that binding.
 The link describes the initializer selected by construction dispatch. An exception
 before initialization can still prevent that initializer from executing.
-The class needs one plain, unconditional, synchronous, non-generator initializer. Each
+The initializer must be one plain, unconditional, synchronous, non-generator initializer. Each
 decorator on the called class or a repository base must be identified through its
 import from outside the repository and be one of a short list (`dataclass`,
 `final`, `total_ordering`, ...).
-A base from outside the repository, other than an enum, is taken not to replace `__init__`
-or the way an instance is made.
+For the original own-initializer rule, a base from outside the repository, other than an
+enum, is taken not to replace `__init__` or the way an instance is made.
 
 The target-keyed incoming index is the inverse of the forward execution links
 and serves navigation, the scoped CPG planner, and constructor argument binding. Call and
@@ -775,3 +800,9 @@ dependence follows ordinary caller paths. Suppressing an incorrect ordinary targ
 can remove a finding that depended on that target. To query an initializer when several share the
 same name, use its definition location. MCP caller and callee rows show the
 target's declaring class at each hop and keep the call spelling in the evidence.
+
+A call through `C.m(..)` or `mod.C.m(..)` can resolve exactly to one unconditional built-in
+`@classmethod` or `@staticmethod` using the constructor class routes and a fully read chain of
+single bases. Visible slot writes, competing definitions and unproved dispatch retain the ordinary
+resolution outcome. A proved class method reserves the first formal for the class, while a proved
+static method binds from formal zero regardless of its name.

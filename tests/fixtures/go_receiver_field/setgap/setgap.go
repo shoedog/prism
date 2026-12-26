@@ -16,13 +16,13 @@ type native struct{}
 func (*native) GetGap() string { return "" }
 
 type waiter interface {
-	WaitGap() <-chan struct{}
+	WaitGap() <-chan struct{ n int }
 	StopGap()
 }
 
 type clock struct{}
 
-func (clock) WaitGap() <-chan struct{} { return nil }
+func (clock) WaitGap() <-chan struct{ n int } { return nil }
 func (clock) StopGap()                 {}
 
 type Svc struct {

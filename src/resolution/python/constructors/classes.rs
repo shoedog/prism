@@ -1,9 +1,8 @@
-use super::bindings::{ancestors, children, descendants, Suite, Value};
+use super::bindings::{children, Suite, Value};
+use super::initializers::Initializer;
 use super::mutations::Changes;
 use super::reexports::Base;
-use super::routes::Route;
 use super::{Universe, INIT};
-use crate::call_graph::FunctionId;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -23,6 +22,9 @@ struct Lineage<'a> {
     require_proven_bases: bool,
     abc_meta: bool,
     abstract_names: BTreeSet<&'a str>,
+    method: Option<&'a str>,
+    inherited_init: bool,
+    dependencies: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -46,31 +48,15 @@ pub(super) fn initializer(
     name: &str,
     test_changes: Option<&Changes>,
     require_proven_bases: bool,
-) -> Option<FunctionId> {
+) -> Option<Initializer> {
     let module = universe.modules.get(path)?;
     let class = module.class(name)?;
     let body = class.child_by_field_name("body")?;
     let slots = Suite::read(body, module.file);
-    let init = slots.single(INIT)?;
-    let Value::Function(function) = init.value else {
-        return None;
-    };
-    if descendants(body).any(|node| {
-        node.kind() == "global_statement"
-            && ancestors(node)
-                .find(|owner| matches!(owner.kind(), "function_definition" | "class_definition"))
-                == Some(class)
-            && children(node).any(|name| module.file.node_text(&name) == INIT)
-    }) || init.statement != function
-        || function.child(0).is_some_and(|n| n.kind() == "async")
-        || descendants(function).any(|n| {
-            n.kind() == "yield"
-                && ancestors(n).find(|a| matches!(a.kind(), "function_definition" | "lambda"))
-                    == Some(function)
-        })
-    {
-        return None;
+    if !slots.names.contains_key(INIT) {
+        return super::initializers::inherited(universe, path, name, test_changes);
     }
+    let function = super::initializers::plain(module, class, body, &slots)?;
     let mut lineage = Lineage {
         called: (path, class.start_byte()),
         test_changes,
@@ -122,7 +108,40 @@ pub(super) fn initializer(
             return None;
         }
     }
-    crate::anon_owner::emitted_identity(module.file, &function, path)
+    Some(Initializer {
+        target: crate::anon_owner::emitted_identity(module.file, &function, path)?,
+        dependencies: BTreeSet::new(),
+    })
+}
+
+pub(super) fn method_lineage<'a>(
+    universe: &'a Universe<'a>,
+    path: &'a str,
+    name: &str,
+    method: Option<&'a str>,
+    test_changes: Option<&'a Changes>,
+) -> Option<(Vec<(&'a str, Node<'a>)>, BTreeSet<String>)> {
+    let class = universe.modules.get(path)?.class(name)?;
+    let mut lineage = Lineage {
+        called: (path, class.start_byte()),
+        test_changes,
+        method,
+        inherited_init: method.is_none(),
+        ..Lineage::default()
+    };
+    if !safe_class(universe, path, class, Context::Instance, &mut lineage) {
+        return None;
+    }
+    let mut chain = vec![(path, class)];
+    let mut key = lineage.called;
+    while let [Parent::Class(base)] = lineage.classes[&key].1.as_slice() {
+        key = *base;
+        chain.push((key.0, lineage.classes[&key].0));
+    }
+    lineage
+        .dependencies
+        .extend(chain.iter().map(|(path, _)| (*path).to_owned()));
+    Some((chain, lineage.dependencies))
 }
 
 fn safe_class<'a>(
@@ -159,6 +178,34 @@ fn check_class<'a>(
     };
     // Any visible class/slot replacement also invalidates lineage premises.
     let name = file.node_text(&name);
+    if let Some(method) = lineage.method {
+        if class.has_error()
+            || class
+                .parent()
+                .is_some_and(|p| p.kind() == "decorated_definition")
+            || children(class).any(|n| n.kind() == "type_parameter")
+            || universe.writes.method_slot(path, name, method)
+            || class
+                .child_by_field_name("superclasses")
+                .is_some_and(|bases| {
+                    let mut entries = children(bases);
+                    entries.next().is_some_and(|base| {
+                        !matches!(base.kind(), "identifier" | "attribute")
+                            || entries.next().is_some()
+                    })
+                })
+        {
+            return false;
+        }
+    }
+    if lineage.inherited_init {
+        if !super::initializers::closed_header(module, class, context == Context::Metaclass)
+            || universe.writes.import_rebound(path, name)
+        {
+            return false;
+        }
+        lineage.dependencies.insert(path.to_owned());
+    }
     if universe.mutated(path, name)
         || lineage
             .test_changes
@@ -167,15 +214,16 @@ fn check_class<'a>(
             && class
                 .parent()
                 .is_some_and(|parent| parent.kind() == "decorated_definition"))
-        || !decorators(universe, path, class)
+        || !super::class_decorators::safe(universe, path, class, lineage.inherited_init)
     {
         return false;
     }
     let slots = Suite::read(body, file);
     let key = (path, class.start_byte());
-    let blocked: &[&str] = match context {
-        Context::Instance => &["__new__"],
-        Context::Metaclass => &["__call__", "__new__", "__prepare__", "mro"],
+    let blocked: &[&str] = match (context, lineage.method) {
+        (_, Some(_)) => &[],
+        (Context::Instance, None) => &["__new__"],
+        (Context::Metaclass, None) => &["__call__", "__new__", "__prepare__", "mro"],
     };
     if !slots.stars.is_empty()
         || blocked
@@ -190,16 +238,14 @@ fn check_class<'a>(
             .any(|hook| {
                 slots.damaged(hook)
                     || slots.names.get(hook).is_some_and(|bindings| {
-                        bindings
-                            .iter()
-                            .any(|binding| !super::hooks::harmless(universe, path, hook, *binding))
+                        bindings.iter().any(|binding| {
+                            !super::hooks::harmless(universe, path, hook, *binding, lineage.method)
+                        })
                     })
             })
-        || slots
-            .names
-            .values()
-            .flatten()
-            .any(|binding| super::descriptors::unsafe_binding(universe, path, *binding))
+        || slots.names.values().flatten().any(|binding| {
+            super::descriptors::unsafe_binding(universe, path, *binding, lineage.method)
+        })
     {
         return false;
     }
@@ -352,7 +398,23 @@ fn safe_base<'a>(
         return None;
     }
     let text = module.file.node_text(&node);
-    let base = if let Some((import, member)) = universe.qualified_member(path, text, at) {
+    let base = if (lineage.method.is_some() || lineage.inherited_init)
+        && !matches!(module.unique(text).map(|b| b.value), Some(Value::Class(_)))
+    {
+        if (text == "object" && (!lineage.inherited_init || context == Context::Instance)
+            || lineage.inherited_init && context == Context::Metaclass && text == "type")
+            && !module.suite.names.contains_key(text)
+            && module.suite.stars.is_empty()
+            && !module.globals.contains(text)
+            && !universe.writes.import_rebound(path, text)
+        {
+            return Some(Parent::Outside("builtins".into(), text.to_owned()));
+        }
+        let mut exports = super::reexports::Exports::constructors(lineage.test_changes);
+        let (file, name) = universe.imported_class(path, text, at, &mut exports)?;
+        lineage.dependencies.extend(exports.dependencies());
+        Base::Class(file, universe.modules[file].class(name)?)
+    } else if let Some((import, member)) = universe.qualified_member(path, text, at) {
         universe.imported_base(path, &import, &member)?
     } else if node.kind() != "identifier" {
         return None;
@@ -445,88 +507,4 @@ fn proven_outside_base(module: &str, member: &str, context: Context, subscript: 
         | (Context::Instance, "abc", "ABC") => !subscript,
         _ => false,
     }
-}
-
-fn decorators(universe: &Universe<'_>, path: &str, class: Node<'_>) -> bool {
-    let Some(wrapper) = class
-        .parent()
-        .filter(|p| p.kind() == "decorated_definition")
-    else {
-        return true;
-    };
-    let module = &universe.modules[path];
-    children(wrapper)
-        .filter(|n| n.kind() == "decorator")
-        .all(|decorator| {
-            let Some(expr) = children(decorator).next() else {
-                return false;
-            };
-            let (op, args) = if expr.kind() == "call" {
-                (
-                    expr.child_by_field_name("function"),
-                    expr.child_by_field_name("arguments"),
-                )
-            } else {
-                (Some(expr), None)
-            };
-            let Some(op) = op else { return false };
-            let Some((import, member)) =
-                universe.qualified_member(path, module.file.node_text(&op), decorator.start_byte())
-            else {
-                return false;
-            };
-            if universe.import_route(&import) != Route::Outside
-                || universe.has_alternate_module(&import)
-            {
-                return false;
-            }
-            match (import.as_str(), member.as_str()) {
-                ("typing", "final")
-                | ("functools", "total_ordering")
-                | ("mypy_extensions", "trait")
-                | ("enum", "unique") => args.is_none(),
-                ("mypy_extensions", "mypyc_attr") => args
-                    .is_some_and(|args| children(args).all(|arg| literal_option(arg, module.file))),
-                ("dataclasses", "dataclass") => args.is_none_or(|args| {
-                    children(args).all(|arg| {
-                        let name = arg
-                            .child_by_field_name("name")
-                            .map(|n| module.file.node_text(&n));
-                        let value = arg.child_by_field_name("value").map(|n| n.kind());
-                        arg.kind() == "keyword_argument"
-                            && matches!(
-                                name,
-                                Some(
-                                    "init"
-                                        | "repr"
-                                        | "eq"
-                                        | "order"
-                                        | "unsafe_hash"
-                                        | "frozen"
-                                        | "match_args"
-                                        | "kw_only"
-                                        | "slots"
-                                        | "weakref_slot"
-                                )
-                            )
-                            && matches!(value, Some("true" | "false"))
-                            && !(matches!(name, Some("slots" | "weakref_slot"))
-                                && value == Some("true"))
-                    })
-                }),
-                _ => false,
-            }
-        })
-}
-
-fn literal_option(arg: Node<'_>, file: &crate::ast::ParsedFile) -> bool {
-    let value = if arg.kind() == "keyword_argument" {
-        arg.child_by_field_name("value")
-    } else {
-        Some(arg)
-    };
-    value.is_some_and(|v| {
-        matches!(v.kind(), "true" | "false" | "integer" | "none")
-            || v.kind() == "string" && file.node_text(&v).starts_with(['"', '\''])
-    })
 }

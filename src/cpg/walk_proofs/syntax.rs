@@ -1,7 +1,7 @@
 //! Shared tree-sitter readings of a call site, so the crossing ledger and the walk proofs
 //! use one reading of an argument slot, a function node, a formal and a returned operand.
 
-use crate::ast::ParsedFile;
+use crate::ast::{js_ts::props_keys::strip_transparent_wrappers, ParsedFile};
 use crate::call_graph::FunctionId;
 use crate::data_flow::{VarAccessKind, VarLocation};
 use crate::languages::Language;
@@ -46,7 +46,14 @@ pub(in crate::cpg) fn argument_slot(
         }
         if arg.start_byte() <= actual.start_byte && actual.end_byte <= arg.end_byte() {
             let span = actual.start_byte..actual.end_byte;
-            return (!positional || arg.byte_range() == span).then_some(slot);
+            // A JS/TS argument hands its operand on through parentheses and erased wrappers.
+            let is_operand = || {
+                arg.byte_range() == span
+                    || (parsed.language.is_js_family()
+                        && unwrap_wrappers(Some(arg))
+                            .is_some_and(|operand| operand.byte_range() == span))
+            };
+            return (!positional || is_operand()).then_some(slot);
         }
     }
     None
@@ -89,6 +96,15 @@ pub(in crate::cpg) fn formal_matches(
     {
         return false;
     }
+    formal_slot_matches(parsed, owner, slot, receiver)
+}
+
+pub(in crate::cpg) fn formal_slot_matches(
+    parsed: &ParsedFile,
+    owner: tree_sitter::Node<'_>,
+    slot: usize,
+    receiver: &VarLocation,
+) -> bool {
     receiver.path.fields.is_empty()
         && parsed
             .function_parameter_slot_occurrences(&owner)
@@ -256,6 +272,19 @@ pub(in crate::cpg) fn unwrap_wrappers(mut node: Option<Node<'_>>) -> Option<Node
         };
     }
     node
+}
+
+/// The identifier that an argument hands on through at least one erased TypeScript wrapper
+/// (`as`, `satisfies`, `!`, `<T>`; parentheses may be mixed in). `None` for a bare or only
+/// parenthesized argument and for any other operand.
+pub(in crate::cpg) fn erased_identifier(argument: Node<'_>) -> Option<Node<'_>> {
+    let operand =
+        strip_transparent_wrappers(argument).filter(|node| node.kind() == "identifier")?;
+    // Every node from the operand's parent up to the argument is a wrapper.
+    ancestors(operand.parent())
+        .take_while(|node| covers(argument, span(*node)))
+        .any(|node| node.kind() != "parenthesized_expression")
+        .then_some(operand)
 }
 
 /// The smallest named node over non-empty `bounds`; `None` for a zero-width range or one the

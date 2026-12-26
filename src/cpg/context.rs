@@ -566,6 +566,7 @@ fn compute_scope(
     files: &BTreeMap<String, ParsedFile>,
 ) -> BTreeSet<String> {
     let mut scope: BTreeSet<String> = changed_files.clone();
+    skeleton_cg.extend_python_class_scope(&mut scope, changed_files);
 
     // Identify changed functions: functions whose line range overlaps diff lines.
     // We iterate all functions and check if they're in a changed file.

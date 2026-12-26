@@ -10,7 +10,9 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use petgraph::Direction;
 
-use super::walk_proofs::syntax::{argument_slot, formal_matches, function_at, returned_operand};
+use super::walk_proofs::syntax::{
+    argument_slot, formal_matches, formal_slot_matches, function_at, returned_operand,
+};
 use super::{
     BoundaryKind, CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, LossReason, Relation,
     ReturnFlowMode, SameLineOrderView, VarAccess,
@@ -314,6 +316,8 @@ impl CodePropertyGraph {
                         (&target.file, &target.name, target.start_line) == (file, name, *start)
                             && function_at(callee, target).is_some_and(|owner| {
                                 if relation == Relation::CallDescent {
+                                    let offset =
+                                        self.call_graph.python_class_method_offset(site, target);
                                     if named {
                                         entry.confidence == ResolutionConfidence::Exact
                                             && super::python_keyword_arguments::proves_slot(
@@ -323,7 +327,10 @@ impl CodePropertyGraph {
                                                 owner,
                                                 byte_span(self.node(from)),
                                                 (receiver.start_byte, receiver.end_byte),
+                                                offset,
                                             )
+                                    } else if let Some(offset) = offset {
+                                        formal_slot_matches(callee, owner, slot + offset, &receiver)
                                     } else {
                                         formal_matches(callee, owner, slot, &receiver)
                                     }
