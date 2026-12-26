@@ -70,7 +70,7 @@ else:
         self.assertEqual((change["old"]["verdict"], change["new"]["verdict"]), ("WRONG", "RIGHT"))
         totals = json.loads((self.work / "judged/totals.json").read_text())
         self.assertEqual(totals["direct"], {"exact": {"clean": {"RIGHT": 1}}})
-        self.assertEqual(totals["transitions"], {"exact WRONG -> exact RIGHT": 1})
+        self.assertEqual(totals["transitions"], {"exact WRONG:macro -> exact RIGHT": 1})
         self.assertEqual(totals["units"], {"clean": 3, "with_errors": 0})
         receipt = json.loads((self.work / "judged/c-calls-receipt.json").read_text())
         self.assertEqual(receipt["libclang"], clang.info)

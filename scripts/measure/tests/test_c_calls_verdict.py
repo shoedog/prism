@@ -38,7 +38,10 @@ class VerdictTests(unittest.TestCase):
         case = Case("include_order")
         first = case.site("use.c", "f()", target("d1/s.h", "f", 1))
         self.assertEqual(outcome(first, case.records()), RIGHT)
-        self.assertEqual(outcome(first, case.records("units_swapped")), WRONG)
+        swapped = case.records("units_swapped")
+        self.assertEqual(outcome(first, swapped), WRONG)
+        # Without the run that reads d1, the swapped order leaves the target unread.
+        self.assertEqual(outcome(first, swapped[:1]), unjudged("target_not_read"))
 
     def test_macro_forward_place(self):
         case = Case("macro_forward")

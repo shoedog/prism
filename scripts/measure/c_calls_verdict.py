@@ -1,0 +1,325 @@
+"""Verdicts of the C oracle: pure functions on prism's call sites and libclang's parse records.
+
+A function is the same by identity and place, never by its name alone. Each compile run judges
+each (site, target) by the first line that applies; runs without errors decide alone if there is
+one, and deciding runs that differ leave the site unjudged."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import PurePosixPath
+
+RIGHT, WRONG, UNJUDGED, NOT_SEEN = "RIGHT", "WRONG", "UNJUDGED", "NOT_SEEN"
+INDIRECT = "IndirectResolution"
+C_SUFFIXES = (".c", ".h")
+
+
+def load_sites(records):
+    """The C call sites of a `--dump-sites` output. A synthetic record that resolves a field call
+    ("indirect") stands apart from the source record of the same place."""
+    sites, written = {}, {}
+    for record in records:
+        if record.get("record_kind") != "call_site":
+            continue
+        span = record["source_span"]
+        if PurePosixPath(span["file"]).suffix not in C_SUFFIXES:
+            continue
+        place = span["file"], span["start_byte"], span["end_byte"]
+        origin = "indirect" if record["origin"] == INDIRECT else "direct"
+        if origin == "direct":
+            written[place] = record["source_callee_text"]
+        site = sites.setdefault((*place, origin), dict(
+            file=span["file"], line=span["line"], start=span["start_byte"], end=span["end_byte"],
+            origin=origin, callee=record["source_callee_text"], targets={}))
+        for resolved in record["resolved_targets"]:
+            target = resolved["function_id"]
+            key = target["file"], target["name"], target["start_line"], target["end_line"]
+            found = site["targets"].get(key)
+            if found is None or resolved["confidence"] == "exact":
+                site["targets"][key] = dict(target=target, confidence=resolved["confidence"],
+                                            kind=resolved["kind"])
+    for (file, start, end, origin), site in sites.items():
+        # An indirect record names its target; the written callee is the source record's.
+        site["callee"] = written.get((file, start, end), site["callee"])
+    return [dict(site, targets=[site["targets"][key] for key in sorted(site["targets"])])
+            for _, site in sorted(sites.items())]
+
+
+def is_definition_of(definition, target):
+    return (definition["file"] == target["file"]
+            and target["name"] in (definition["name"], definition["source_name"])
+            and target["start_line"] <= definition["line"] <= target["end_line"])
+
+
+class Definitions:
+    """What all runs read together: the definitions of external functions, and each target."""
+
+    def __init__(self):
+        self.external, self.named = {}, {}
+
+    def add(self, record):
+        declared = {name: {tuple(place) for place in places}
+                    for name, places in record["declarations"].items()}
+        for definition in record["definitions"]:
+            key = definition["file"], definition["line"], definition["name"]
+            for name in {definition["name"], definition["source_name"]}:
+                self.named.setdefault((definition["file"], name), {})[key] = definition
+            if definition["linkage"] == "external":
+                entry = self.external.setdefault(definition["name"], {}).setdefault(
+                    key, (definition, set()))
+                entry[1].update(declared.get(definition["name"], ()))
+
+    def read(self, target):
+        return any(is_definition_of(definition, target)
+                   for definition in self.named.get((target["file"], target["name"]), {}).values())
+
+    def of(self, function, declared):
+        """The definitions that the called `function` can be. One run's own definition settles it;
+        among several external ones, those whose run saw a declaration that this run saw too."""
+        if function["definition"] is not None:
+            return [function["definition"]]
+        if function["linkage"] != "external":
+            return []
+        entries = list(self.external.get(function["name"], {}).values())
+        if len(entries) > 1:
+            here = {tuple(place) for place in declared.get(function["name"], ())}
+            entries = [entry for entry in entries if entry[1] & here] or entries
+        return [definition for definition, _ in entries]
+
+
+class Run:
+    """One record, indexed by place."""
+
+    def __init__(self, record):
+        self.errors = record["errors"]
+        self.read = record["read"]
+        self.skipped = record["skipped"]
+        self.declarations = record["declarations"]
+        self.calls, self.macros = {}, {}
+        for call in record["calls"]:
+            self.calls.setdefault((call["file"], call["start"]), []).append(call)
+        for macro in record["macros"]:
+            self.macros.setdefault((macro["file"], macro["offset"]), set()).add(macro["name"])
+
+    def at(self, site):
+        """The calls at a site: its byte range, or an empty range at its start."""
+        return [call for call in self.calls.get((site["file"], site["start"]), ())
+                if call["end"] in (site["end"], call["start"])]
+
+    def macro_at(self, site):
+        return site["callee"] in self.macros.get((site["file"], site["start"]), ())
+
+    def saw(self, site):
+        if site["file"] not in self.read:
+            return False
+        if self.at(site) or self.macro_at(site):
+            return True
+        return not any(start <= site["start"] < end
+                       for start, end in self.skipped.get(site["file"], ()))
+
+
+def judge_run(site, target, run, definitions):
+    """(verdict, reason) of one run that saw the site."""
+    calls = run.at(site)
+    if not calls and (run.errors or not run.macro_at(site)):
+        return UNJUDGED, "no_call_read"
+    unknown, several = False, False
+    for call in calls:
+        callee = call["callee"]
+        if callee["kind"] != "function":
+            unknown = True
+            continue
+        found = definitions.of(callee, run.declarations)
+        matches = any(is_definition_of(definition, target) for definition in found)
+        if matches and len(found) == 1:
+            return RIGHT, None
+        several |= matches
+        # A builtin beside another call is no function of any repository.
+        unknown |= not found and not (callee["name"].startswith("__builtin_") and len(calls) > 1)
+    if unknown:
+        return UNJUDGED, "callee_without_definition"
+    if several:
+        return UNJUDGED, "several_definitions"
+    if not definitions.read(target):
+        return UNJUDGED, "target_not_read"
+    return WRONG, None
+
+
+def combine(results):
+    """One verdict from the runs that saw the site: [(verdict, reason, errors, macro_at)]."""
+    if not results:
+        return dict(verdict=NOT_SEEN, reason=None, cause=None, state=None)
+    clean = [result for result in results if not result[2]]
+    deciding = clean or results
+    answers = {result[:2] for result in deciding}
+    verdict, reason = answers.pop() if len(answers) == 1 else (UNJUDGED, "runs_differ")
+    cause = None
+    if verdict == WRONG:
+        cause = "macro" if any(result[3] for result in deciding) else "other"
+    return dict(verdict=verdict, reason=reason, cause=cause, state="clean" if clean else "dirty")
+
+
+class Stores:
+    """The functions that all runs saw stored in each function pointer field."""
+
+    def __init__(self):
+        self.fields = {}
+
+    def add(self, record):
+        declarations = record["declarations"]
+        for store in record["stores"]:
+            self.fields.setdefault(self.key(store["record"], store["field"]), []).append(
+                (store["value"], declarations))
+
+    @staticmethod
+    def key(record, field):
+        return record["file"], record["line"], record["name"], field
+
+    def status(self, record, field, target, definitions):
+        stored = others = unknown = False
+        for value, declarations in self.fields.get(self.key(record, field), ()):
+            if value is None:
+                unknown = True
+                continue
+            found = definitions.of(value, declarations)
+            if len(found) == 1 and is_definition_of(found[0], target):
+                stored = True
+            else:
+                others = True
+        if not stored:
+            return "not_seen"
+        if others:
+            return "among_others"
+        return "only_function_other_values" if unknown else "only"
+
+
+class Judge:
+    """Feed every record to `define`, then every record to `read`, then take the rows."""
+
+    def __init__(self, sites):
+        self.sites = sites
+        self.by_file = {}
+        for number, site in enumerate(sites):
+            self.by_file.setdefault(site["file"], []).append(number)
+        self.definitions, self.stores = Definitions(), Stores()
+        self.results, self.fields = {}, {}
+
+    def define(self, record):
+        self.definitions.add(record)
+        self.stores.add(record)
+
+    def read(self, record):
+        run = Run(record)
+        for file in run.read:
+            for number in self.by_file.get(file, ()):
+                self.site(number, run)
+
+    def site(self, number, run):
+        site = self.sites[number]
+        if not run.saw(site):
+            return
+        if site["origin"] == "indirect":
+            for call in run.at(site):
+                if call["callee"].get("field"):
+                    self.fields.setdefault(number, call["callee"])
+        for index, entry in enumerate(site["targets"]):
+            verdict, reason = judge_run(site, entry["target"], run, self.definitions)
+            self.results.setdefault((number, index), []).append(
+                (verdict, reason, run.errors, run.macro_at(site)))
+
+    def rows(self):
+        """One row per site and target."""
+        rows = []
+        for number, site in enumerate(self.sites):
+            for index, entry in enumerate(site["targets"]):
+                row = dict(file=site["file"], line=site["line"], start=site["start"],
+                           end=site["end"], callee=site["callee"], origin=site["origin"],
+                           target=entry["target"], confidence=entry["confidence"],
+                           kind=entry["kind"], **combine(self.results.get((number, index), [])))
+                if site["origin"] == "indirect":
+                    row["store"] = self.store(number, entry["target"])
+                rows.append(row)
+        return rows
+
+    def store(self, number, target):
+        call = self.fields.get(number)
+        if call is None:
+            return dict(record=None, field=None, status="no_field_call")
+        status = self.stores.status(call["record"], call["field"], target, self.definitions)
+        return dict(record=call["record"]["name"], field=call["field"], status=status)
+
+
+def judge_sites(sites, records):
+    judge = Judge(sites)
+    for record in records:
+        judge.define(record)
+    for record in records:
+        judge.read(record)
+    return judge.rows()
+
+
+def label(row):
+    if row["verdict"] == WRONG:
+        return f"{WRONG}:{row['cause']}"
+    if row["verdict"] == UNJUDGED:
+        return f"{UNJUDGED}:{row['reason']}"
+    return row["verdict"]
+
+
+def totals(rows):
+    """{origin: {confidence: {clean | dirty | not_seen: {label: count}}}}, field stores apart."""
+    counts = Counter((row["origin"], row["confidence"], row["state"] or "not_seen", label(row))
+                     for row in rows)
+    result = {}
+    for (origin, confidence, state, name), count in sorted(counts.items()):
+        result.setdefault(origin, {}).setdefault(confidence, {}).setdefault(state, {})[name] = count
+    stores = Counter((row["confidence"], row["store"]["status"]) for row in rows if "store" in row)
+    for (confidence, status), count in sorted(stores.items()):
+        result.setdefault("field_stores", {}).setdefault(confidence, {})[status] = count
+    return result
+
+
+def side(row):
+    if row is None:
+        return None
+    return {key: row[key] for key in ("target", "confidence", "verdict", "reason", "cause",
+                                      "state")}
+
+
+def transitions(base, head):
+    """Sites whose targets or grades differ between two runs: the old and the new answer."""
+    arms = []
+    for rows in (base, head):
+        arm = {}
+        for row in rows:
+            site = row["file"], row["start"], row["end"], row["origin"]
+            target = row["target"]
+            key = target["file"], target["name"], target["start_line"], target["end_line"]
+            arm.setdefault(site, {})[key] = row
+        arms.append(arm)
+    old, new = arms
+    result = []
+    for site in sorted(old.keys() | new.keys()):
+        before, after = old.get(site, {}), new.get(site, {})
+        pairs = [(before[key], after[key]) for key in sorted(before.keys() & after.keys())
+                 if before[key]["confidence"] != after[key]["confidence"]]
+        removed = [before[key] for key in sorted(before.keys() - after.keys())]
+        added = [after[key] for key in sorted(after.keys() - before.keys())]
+        if len(removed) == 1 and len(added) == 1:
+            pairs.append((removed[0], added[0]))
+        else:
+            pairs += [(row, None) for row in removed] + [(None, row) for row in added]
+        for was, becomes in pairs:
+            row = was or becomes
+            result.append(dict({key: row[key] for key in ("file", "line", "start", "end",
+                                                          "callee", "origin")},
+                               old=side(was), new=side(becomes)))
+    return result
+
+
+def transition_totals(rows):
+    def answer(entry):
+        return "none" if entry is None else f"{entry['confidence']} {label(entry)}"
+
+    counts = Counter(f"{answer(row['old'])} -> {answer(row['new'])}" for row in rows)
+    return dict(sorted(counts.items()))

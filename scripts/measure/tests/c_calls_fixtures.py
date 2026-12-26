@@ -1,4 +1,7 @@
-"""The C programs, saved parse records and prism-shaped call sites of the C oracle tests."""
+"""The C programs, saved parse records and prism-shaped call sites of the C oracle tests.
+
+After a change to a fixture program or to what a record holds, write the records again from
+`scripts/`: `python3 -m measure.tests.c_calls_fixtures`."""
 
 from __future__ import annotations
 
@@ -84,3 +87,22 @@ def outcome(site, records):
 
 def write_jsonl(path: Path, records):
     path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+
+
+def saved_units():
+    for path in sorted(FIXTURES.glob("*/units*.json")):
+        yield path.parent.name, path.stem
+
+
+def regenerate():
+    from ..c_calls_clang import Clang
+
+    clang = Clang()
+    for name, units in saved_units():
+        case = Case(name)
+        write_jsonl(case.root / f"{units}.records.jsonl",
+                    [clang.parse(unit, case.repo, case.root) for unit in case.units(units)])
+
+
+if __name__ == "__main__":
+    regenerate()

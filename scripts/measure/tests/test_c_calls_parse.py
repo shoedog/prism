@@ -5,12 +5,7 @@ from __future__ import annotations
 import unittest
 
 from ..c_calls_clang import Clang, ClangUnavailable, call_arguments
-from .c_calls_fixtures import FIXTURES, Case, libclang
-
-
-def saved_units():
-    for path in sorted(FIXTURES.glob("*/units*.json")):
-        yield path.parent.name, path.stem
+from .c_calls_fixtures import Case, libclang, saved_units
 
 
 class PureTests(unittest.TestCase):
