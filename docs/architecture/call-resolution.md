@@ -552,21 +552,33 @@ A Go method promoted from an embedded type has one decision, for a receiver with
 embedded field read as a receiver (`s.Base.M()`) and a method's own receiver
 (`src/resolution/go/promoted_route.rs`, #1257). The promotion snapshot's method view names the
 method by the identity of the receiver's type; the older lookup by bare name only says what the
-answer was before. A function the view names is `Exact` `EmbeddedPromotion`. An embed that is not
-read hides it only from above: at the same depth it cannot supply a second one in a call that
-compiles (`beside_unread`, which interface satisfaction does not read). An embedded interface with a
-part declared once per build hides, for a call, the methods below its depth. A function that was not the
-certain answer before also needs: files on the way (the type, each struct passed and the method)
-that cover the caller's build, a `_test.go` file among them only for a `_test.go` caller; each
-package of those files and of the types embedded above the method read whole; and, for a caller in a
-`_test.go` file, no method or field of that name in a `_test.go` file on those types or on what they
-embed. Failing that, an older target stays as `NameOnly` (in the test case unchanged). An embedded
-interface gives no promoted target. Where the view names nothing, older targets stay as `NameOnly`,
-and without one the call drops. An unexported name is decided only for a method of the caller's own
-package. Known limits: a shallower method in a file that is not loaded is missed; a method declared
-once per build on an embedded type hides that type's methods; generic embeds are not read.
-`nav`'s interface manifest asks the same decision (`concrete_promoted`,
-`concrete_promoted_snapshot`).
+answer was before. A unique function the view names is `Exact` `EmbeddedPromotion`. For a
+compiling selector, uncertainty about an embed's method set can hide a winner only from a
+smaller depth. At the same depth a second supplier would make the call ambiguous. Recursive
+paths stop when they revisit an owner. The call view compares build variants by selector, so
+unrelated build-tagged methods do not weaken a stable target. Alternative bodies for the
+requested method remain `NameOnly`.
+
+A function that was not the certain answer before also needs files on the way (the type,
+each struct passed and the method) that cover the caller's build, with a `_test.go` file among
+them only for a `_test.go` caller. Their packages and the packages of types embedded above
+the method must be read whole. For a caller in a `_test.go` file, a test-file declaration
+of that selector on the way preserves the earlier candidates and their grades. An existing
+`Exact` edge to the uniquely identified declaration can stand when its signature cannot be
+canonicalized. An embedded interface winner or an unproved selector keeps older candidates
+as `NameOnly`. An unexported name is decided only for a method of the caller's own package.
+The interface manifest shares the field-proof decision and the typed promotion decision.
+
+Known limits:
+
+- Prism answers for the build of the caller's file. A call in ordinary source keeps that
+  answer when reached in the package's test build, even if a test file installs a nearer method.
+- The result-receiver rules still apply to `makeS().M()` in a test file. The method-result
+  route can miss a nearer method declared in that test build.
+- An embedded interface deeper than a concrete method can still divert a written receiver
+  through interface dispatch (#1280).
+- A missing file can hide a shallower declaration on an otherwise known type. Prism can
+  preserve the older certain answer in this case.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 

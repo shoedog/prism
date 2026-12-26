@@ -51,7 +51,9 @@ impl CallGraph {
         let resolved = match own.as_slice() {
             [] => {
                 let before = by_bare_name
-                    .and_then(|found| self.go_own_receiver_before(&identity, name, found))
+                    .and_then(|found| {
+                        self.go_own_receiver_before(&identity, name, &caller.file, found)
+                    })
                     .unwrap_or_default();
                 let ask = GoPromotionAsk::Everything;
                 let (promoted, _) =
@@ -98,6 +100,7 @@ impl CallGraph {
         &'a self,
         identity: &GoOwnerIdentity,
         method: &str,
+        caller_file: &str,
         mut found: Vec<ResolvedCallee<'a>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
         let private = !method.starts_with(char::is_uppercase);
@@ -127,9 +130,15 @@ impl CallGraph {
         // shallowest method wins, so only a type at the method's depth or above could hide it.
         let snapshot = self.go_promoted_selector_snapshot();
         let methods = &self.go_method_declarations;
-        match consult_promoted_snapshot_method(snapshot, methods, identity, method) {
+        let consult = consult_promoted_snapshot_method(snapshot, methods, identity, method);
+        let test_hides = |depth| {
+            caller_file.ends_with("_test.go")
+                && self.go_test_file_declares(&self.go_embed_levels(identity, depth), method)
+        };
+        match consult {
             GoPromotedSnapshotMethodConsult::Hit(hit)
-                if found.iter().any(|c| *c.target == hit.promoted.target) =>
+                if !test_hides(hit.promoted.depth)
+                    && found.iter().any(|c| *c.target == hit.promoted.target) =>
             {
                 Some(exact(
                     [&hit.promoted.target],
@@ -138,7 +147,8 @@ impl CallGraph {
             }
             // The view names a different method that hides the bare-name candidates if visible.
             GoPromotedSnapshotMethodConsult::Hit(hit)
-                if !private || local_file(&hit.promoted.target.file) =>
+                if (!private || local_file(&hit.promoted.target.file))
+                    && !test_hides(hit.promoted.depth) =>
             {
                 None
             }

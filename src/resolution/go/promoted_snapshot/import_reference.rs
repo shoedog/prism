@@ -111,7 +111,8 @@ pub(super) fn build_reference(
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
-                unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                unresolved: !methods_uncertain.is_empty()
+                    || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
                 kind: RawProfileKind::Struct,
                 alias_array_methods: BTreeSet::new(),
@@ -174,7 +175,7 @@ pub(super) fn build_reference(
                     own_method_shapes,
                     interface_method_signatures: BTreeMap::new(),
                 },
-                unresolved: methods_uncertain,
+                unresolved: !methods_uncertain.is_empty(),
                 unread_selectors: BTreeSet::new(),
                 alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {

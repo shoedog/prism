@@ -101,7 +101,8 @@ impl CallGraph {
                 telemetry.conflict_drop += 1;
                 None
             }
-            GoPromotedSnapshotMethodConsult::VariantDrop => {
+            GoPromotedSnapshotMethodConsult::VariantDrop
+            | GoPromotedSnapshotMethodConsult::CallVariants(_) => {
                 telemetry.variant_drop += 1;
                 None
             }

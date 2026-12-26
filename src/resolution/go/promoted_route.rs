@@ -19,8 +19,9 @@ use super::promoted_snapshot::{
 use crate::call_graph::go::import_index::{base_of, go_reads, GoImportIndex};
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::{
-    dir_of, exact, DropReason, GoOwnerIdentity, ReceiverRecovery, ResolutionConfidence,
-    ResolutionKind, ResolutionOutcome, ResolutionTelemetry, ResolvedCallee,
+    demoted, dir_of, exact, go_field_target_from_outcome, DropReason, GoOwnerIdentity,
+    ReceiverRecovery, ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolutionTelemetry,
+    ResolvedCallee,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +33,7 @@ pub(in crate::resolution) enum GoPromotionAsk {
     /// The older walk found a method for this type in its package, so a hit counts as the
     /// answer of before. Only the test files are asked.
     TestFiles,
-    /// `method_results.rs` made these checks when it typed the receiver.
+    /// The method-result route uses its own build and package checks.
     Nothing,
 }
 
@@ -56,12 +57,21 @@ impl CallGraph {
             &self.go_method_declarations,
             owner,
             method,
+            match before.as_slice() {
+                [one] if one.confidence == ResolutionConfidence::Exact => Some(one.target),
+                _ => None,
+            },
         );
         // The view compares names as text and cannot see that a private method of another
         // package is invisible: only one of the caller's own package counts.
         if !method.starts_with(char::is_uppercase)
-            && !matches!(&consult, Consult::Hit(hit)
-                if self.go_same_package(&hit.promoted.target.file, caller_file))
+            && !match &consult {
+                Consult::Hit(hit) => self.go_same_package(&hit.promoted.target.file, caller_file),
+                Consult::CallVariants(targets) => targets
+                    .iter()
+                    .all(|t| self.go_same_package(&t.file, caller_file)),
+                _ => false,
+            }
         {
             return (before, consult);
         }
@@ -69,9 +79,18 @@ impl CallGraph {
             Consult::Hit(hit) => {
                 self.go_promoted_hit(owner, caller_file, hit.promoted, before, ask)
             }
+            Consult::CallVariants(variants) => {
+                let mut targets = possible(before);
+                let existing: BTreeSet<_> = targets.iter().map(|callee| callee.target).collect();
+                targets.extend(demoted(
+                    variants.iter().filter(|target| !existing.contains(target)),
+                    ResolutionKind::EmbeddedPromotion,
+                ));
+                targets
+            }
             // The value behind an embedded interface is not known.
-            Consult::Interface(_) => Vec::new(),
-            Consult::Miss
+            Consult::Interface(_)
+            | Consult::Miss
             | Consult::ConflictDrop
             | Consult::VariantDrop
             | Consult::InvariantDrop => possible(before),
@@ -128,7 +147,7 @@ impl CallGraph {
 
     /// Level 0 is `owner`; level `n` holds what the types of level `n - 1` embed. This
     /// collects types, it looks for no winner.
-    fn go_embed_levels(
+    pub(super) fn go_embed_levels(
         &self,
         owner: &GoOwnerIdentity,
         depth: usize,
@@ -179,7 +198,11 @@ impl CallGraph {
     }
 
     /// Whether a `_test.go` file declares a method or a field `name` on one of the types.
-    fn go_test_file_declares(&self, levels: &[BTreeSet<GoOwnerIdentity>], name: &str) -> bool {
+    pub(super) fn go_test_file_declares(
+        &self,
+        levels: &[BTreeSet<GoOwnerIdentity>],
+        name: &str,
+    ) -> bool {
         let test_file = |file: &str| file.ends_with("_test.go") && go_reads(base_of(file));
         levels.iter().flatten().any(|owner| {
             self.go_method_declarations
@@ -225,6 +248,27 @@ impl CallGraph {
                     declaration.fields.contains_key(name)
                         || declaration.embedded_fields.contains_key(name)
                 })
+    }
+
+    /// The authoritative outcome when a field receiver carries a proven owner.
+    pub(crate) fn go_field_proof_outcome(
+        &self,
+        site: &CallSite,
+        receiver: &str,
+    ) -> Option<ResolutionOutcome<'_>> {
+        if site.receiver_recovery != Some(ReceiverRecovery::FieldTyped) {
+            return None;
+        }
+        let target = site
+            .receiver_outcome
+            .as_ref()
+            .and_then(go_field_target_from_outcome)?;
+        if target.owner.name != receiver {
+            return Some(ResolutionOutcome::dropped(DropReason::ExternalReceiver));
+        }
+        let name = &site.callee_name;
+        let today = self.go_field_target_lookup(&target, name, ResolutionKind::FieldTyped);
+        Some(self.go_field_promotion(today, &target.owner, name, &site.caller.file))
     }
 
     /// A receiver read through an embedded struct field (`s.PT.M()`). `today` is what the
@@ -328,7 +372,7 @@ impl CallGraph {
             Consult::ConflictDrop => telemetry.go_promoted_snapshot_conflict_drop = 1,
             Consult::VariantDrop => telemetry.go_promoted_snapshot_variant_drop = 1,
             Consult::InvariantDrop => telemetry.go_promoted_snapshot_invariant_drop = 1,
-            Consult::Hit(_) | Consult::Interface(_) | Consult::Miss => {}
+            Consult::Hit(_) | Consult::CallVariants(_) | Consult::Interface(_) | Consult::Miss => {}
         }
         telemetry.go_concrete_receiver_promoted_deferred = 1;
         let drop = DropReason::ConcreteReceiverPromotedDeferred;

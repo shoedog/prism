@@ -559,3 +559,12 @@ fn promoted_snapshot_non_unique_function_id_join_stays_dropped() {
         .insert(duplicate);
     assert_negative(&cg, Some("go_promoted_snapshot_variant_drop"));
 }
+
+#[test]
+fn go_promoted_snapshot_wrong_owner_join_stays_dropped() {
+    let cg = mutate_deserialized_owner(depth_one_fixture(), |snapshot| {
+        snapshot["declarations"][0]["promoted_methods"][0]["target_owner"]["name"] =
+            serde_json::json!("Wrong");
+    });
+    assert_negative(&cg, Some("go_promoted_snapshot_variant_drop"));
+}

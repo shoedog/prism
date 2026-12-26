@@ -2155,20 +2155,9 @@ impl CallGraph {
                         site.receiver_recovery
                             .unwrap_or(ReceiverRecovery::TypedParam),
                     );
-                    if caller_lang == Some(crate::languages::Language::Go)
-                        && site.receiver_recovery == Some(ReceiverRecovery::FieldTyped)
-                    {
-                        if let Some(target) = site
-                            .receiver_outcome
-                            .as_ref()
-                            .and_then(go_field_target_from_outcome)
-                        {
-                            if target.owner.name != recv_ty {
-                                return ResolutionOutcome::dropped(DropReason::ExternalReceiver);
-                            }
-                            let today = self.go_field_target_lookup(&target, name, recovered_kind);
-                            let caller = &site.caller.file;
-                            return self.go_field_promotion(today, &target.owner, name, caller);
+                    if caller_lang == Some(crate::languages::Language::Go) {
+                        if let Some(outcome) = self.go_field_proof_outcome(site, recv_ty) {
+                            return outcome;
                         }
                     }
                     let go_route =

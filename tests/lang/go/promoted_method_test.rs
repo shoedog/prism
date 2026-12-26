@@ -293,11 +293,13 @@ fn outside_type_above_a_local_method() {
 
 #[test]
 fn shallower_foreign_interface() {
-    let a = leaf_below("q.I", "M");
+    let a = format!(
+        "{}\nfunc entry() {{ s := N{{I: Leaf{{}}}}; use(s); s.Own() }}\n",
+        leaf_below("q.I", "M")
+    );
     let q = "package q\n\ntype I interface{ M() }\n";
     let cg = program(&[("a/a.go", &a), ("q/q.go", q), Z]);
-    assert_eq!(answer(&cg, "a/a.go", "use", "M"), DEFERRED);
-    assert_eq!(answer(&cg, "a/a.go", "Own", "M"), UNKNOWN);
+    assert_leaf_only_possible(&cg, "M");
 }
 
 #[test]
@@ -591,7 +593,7 @@ fn known_limit_missing_sibling() {
 
 /// The interface arm answers first, with other implementers beside `D.M`.
 #[test]
-fn known_limit_embedded_interface_below_the_method() {
+fn limit_embedded_interface_below_the_method() {
     let a = "package a\n\nimport \"example/q\"\n\ntype I interface{ M() }\n\ntype Mid struct{ I }\n\ntype S struct {\n\tMid\n\tq.D\n}\n\nfunc use(s *S) { s.M() }\n";
     let cg = program(&[("a/a.go", a), Q, Z]);
     assert_eq!(
@@ -608,19 +610,37 @@ fn known_limit_generic_embed_and_defined_struct() {
     assert_eq!(answer(&cg, "a/a.go", "defined", "M"), NO_SELECTOR);
 }
 
-/// A method declared once per build on an embedded type hides all its methods, and in one
-/// package the other call falls from certain to possible.
+/// A varying selector has no single body. The other selector is stable in every build.
 #[test]
-fn known_limit_method_per_build_on_an_embedded_type() {
-    let a = "package a\n\ntype Leaf struct{}\n\nfunc (Leaf) Same() {}\n\ntype S struct{ Leaf }\n\nfunc use(s S) {\n\ts.M()\n\ts.Same()\n}\n";
+fn stable_selector_beside_build_tagged_methods() {
+    let a = "package a\ntype Leaf struct{}\nfunc (Leaf) Same() {}\ntype S struct{ Leaf }\ntype Wrapper struct{ S }\nfunc (s S) Own() { s.Same() }\n";
+    let callers =
+        "package a\nfunc written(s S) { s.Same() }\nfunc field(s Wrapper) { s.S.Same() }\n";
     let x = "//go:build x\n\npackage a\n\nfunc (Leaf) M() {}\n";
     let nx = "//go:build !x\n\npackage a\n\nfunc (Leaf) M() {}\n";
-    let cg = tagged_program(
-        &[("a/a.go", a), ("a/x.go", x), ("a/nx.go", nx), Z],
-        &["", "x"],
-    );
-    assert_eq!(answer(&cg, "a/a.go", "use", "M"), DEFERRED);
-    assert_eq!(answer(&cg, "a/a.go", "use", "Same"), "a/a.go:5 nameonly");
+    let mut sources = vec![("a/a.go", a), ("a/a_test.go", callers), ("a/x.go", x), Z];
+    let optional = tagged_program(&sources, &["", "x"]);
+    assert_receiver_routes(&optional, "Same", "a/a.go:3");
+
+    let a = a.replace("s.Same()", "s.Same(); s.M()");
+    let callers = callers
+        .replace("Same()", "Same(); s.M()")
+        .replace("s.S.Same(); s.M()", "s.S.Same(); s.S.M()");
+    sources[0].1 = &a;
+    sources[1].1 = &callers;
+    sources.push(("a/nx.go", nx));
+    let split = tagged_program(&sources, &["", "x"]);
+    assert_receiver_routes(&split, "Same", "a/a.go:3");
+    for (file, caller) in [
+        ("a/a.go", "Own"),
+        ("a/a_test.go", "written"),
+        ("a/a_test.go", "field"),
+    ] {
+        assert_eq!(
+            answer(&split, file, caller, "M"),
+            "a/nx.go:5 nameonly, a/x.go:5 nameonly"
+        );
+    }
 }
 
 /// Load the program from disk once more: nothing in these tests depends on build order.
@@ -810,11 +830,183 @@ fn repair_r8_known_limit_method_below_partial_interface() {
 
 #[test]
 fn repair_r9_interface_wins_on_an_embedded_field_of_a_parameter() {
-    let a = "package a\n\nimport \"example/q\"\n\ntype Leaf struct{}\nfunc (Leaf) M() {}\ntype In struct{ Leaf }\ntype B struct{ In; q.I }\ntype S struct{ *B }\nfunc use(s S) { s.B.M() }\n";
+    let a = "package a\n\nimport \"example/q\"\n\ntype Leaf struct{}\nfunc (Leaf) M() {}\ntype In struct{ Leaf }\ntype B struct{ In; q.I }\ntype S struct{ *B }\nfunc use(s S) { s.B.M() }\nfunc entry() { use(S{&B{I: Leaf{}}}) }\n";
     let cg = program(&[
         ("a/a.go", a),
         ("q/q.go", "package q\n\ntype I interface{ M() }\n"),
         Z,
     ]);
-    assert_eq!(answer(&cg, "a/a.go", "use", "M"), "drop ExternalReceiver");
+    let manifest = prism::navigation::queries::interface_dispatch_manifest(&cg);
+    let rows = manifest["sites"].as_array().expect("manifest sites");
+    let row = rows
+        .iter()
+        .find(|row| row["line"] == 10 && row["method"] == "M")
+        .expect("field site");
+    assert_eq!(row["dispatch_route"], "field_proof");
+    assert_eq!(row["fanout"], 1);
+    assert_eq!(answer(&cg, "a/a.go", "use", "M"), "a/a.go:6 nameonly");
+}
+
+fn assert_receiver_routes(cg: &CallGraph, method: &str, target: &str) {
+    for (file, caller) in [
+        ("a/a_test.go", "written"),
+        ("a/a_test.go", "field"),
+        ("a/a.go", "Own"),
+    ] {
+        assert_eq!(
+            answer(cg, file, caller, method),
+            format!("{target} exact"),
+            "{caller}.{method}"
+        );
+    }
+}
+
+fn strategy_routes(strategy: &str, status: &str) {
+    let a = format!(
+        "package a\nimport \"example/rest\"\nimport \"example/names\"\n\
+         type {strategy} struct {{ rest.DeclarativeValidation; names.NameGenerator }}\n\
+         func (*{strategy}) Canonicalize(any) {{}}\n\
+         type {status} struct {{ *{strategy} }}\n\
+         type Wrapper struct {{ *{status} }}\n\
+         func (s *{status}) Own() {{ s.Canonicalize(nil) }}\n"
+    );
+    let test = format!(
+        "package a\nfunc written(s *{status}) {{ s.Canonicalize(nil) }}\n\
+         func field(w Wrapper) {{ w.{status}.Canonicalize(nil) }}\n"
+    );
+    let cg = tagged_program(&[
+        ("a/a.go", &a), ("a/a_test.go", &test),
+        ("rest/rest.go", "package rest\nimport \"example/runtime\"\ntype DeclarativeValidation struct{ *runtime.Scheme }\n"),
+        ("names/names.go", "package names\ntype NameGenerator interface { GenerateName(string) string }\n"),
+        ("runtime/scheme.go", "package runtime\ntype Scheme struct{}\n"),
+        ("runtime/model.go", "//go:build !ignore_autogenerated\n\npackage runtime\nfunc (Scheme) OpenAPIModelName() string { return \"\" }\n"),
+    ], &["", "ignore_autogenerated"]);
+    assert_receiver_routes(&cg, "Canonicalize", "a/a.go:5");
+}
+
+#[test]
+fn kubernetes_resourceclaim_status_strategy() {
+    strategy_routes("resourceclaimStrategy", "resourceclaimStatusStrategy");
+}
+
+#[test]
+fn kubernetes_podgroup_status_strategy() {
+    strategy_routes("podGroupStrategy", "podGroupStatusStrategy");
+}
+
+#[test]
+fn kubernetes_fake_volume_hosts() {
+    let a = "package a
+import . \"example/volume\"
+type fakeVolumeHost struct{ pluginMgr *VolumePluginMgr }
+func (f *fakeVolumeHost) GetPluginMgr() *VolumePluginMgr { return f.pluginMgr }
+func (*fakeVolumeHost) GetPodsDir() string { return \"\" }
+func (*fakeVolumeHost) WaitForKubeletErrNil() error { return nil }
+type fakeKubeletVolumeHost struct{ fakeVolumeHost }
+type fakeAttachDetachVolumeHost struct{ fakeVolumeHost }
+type Wrapper struct{ *fakeKubeletVolumeHost }
+func (s *fakeAttachDetachVolumeHost) Own() { s.GetPluginMgr(); s.GetPodsDir(); s.WaitForKubeletErrNil() }
+";
+    let cg = program(&[
+        ("a/a.go", a),
+        ("a/a_test.go", "package a\nfunc written(s *fakeKubeletVolumeHost) { s.GetPluginMgr(); s.GetPodsDir(); s.WaitForKubeletErrNil() }\nfunc field(w Wrapper) { w.fakeKubeletVolumeHost.GetPluginMgr(); w.fakeKubeletVolumeHost.GetPodsDir(); w.fakeKubeletVolumeHost.WaitForKubeletErrNil() }\n"),
+        ("volume/volume.go", "package volume\ntype VolumePluginMgr struct{}\n"),
+    ]);
+    for (method, target) in [
+        ("GetPluginMgr", "a/a.go:4"),
+        ("GetPodsDir", "a/a.go:5"),
+        ("WaitForKubeletErrNil", "a/a.go:6"),
+    ] {
+        assert_receiver_routes(&cg, method, target);
+    }
+}
+
+#[test]
+fn kubernetes_timing_ratio_histogram() {
+    let cg = program(&[
+        ("a/a.go", "package a\nimport (\"sync\"; \"example/b\")\ntype TimingRatioHistogram struct{ b.Registerable; timingRatioHistogramInner }\ntype timingRatioHistogramInner struct{ sync.Mutex }\nfunc (*timingRatioHistogramInner) Set(float64) {}\ntype Wrapper struct{ *TimingRatioHistogram }\nfunc (s *TimingRatioHistogram) Own() { s.Set(1) }\n"),
+        ("a/a_test.go", "package a\nfunc written(s *TimingRatioHistogram) { s.Set(1) }\nfunc field(w Wrapper) { w.TimingRatioHistogram.Set(1) }\n"),
+        ("b/b.go", "package b\nimport \"io\"\ntype Registerable interface{ io.Reader; FQName() string }\n"),
+    ]);
+    assert_receiver_routes(&cg, "Set", "a/a.go:5");
+}
+
+#[test]
+fn own_receiver_in_test_beside_namesake_keeps_test_method() {
+    let cg = program(&[
+        ("a/a.go", "package a\nimport \"example/c\"\ntype Mid struct{}\ntype W struct{ *c.Actual }\ntype P struct{ Mid; W }\n"),
+        ("a/a_test.go", "package a\nfunc (Mid) Len() int { return 0 }\nfunc (p P) own() int { return p.Len() }\n"),
+        ("c/c.go", "package c\ntype Actual struct{}\nfunc (*Actual) Len() int { return 1 }\n"),
+        ("b/b.go", "package b\ntype P int\n"),
+    ]);
+    assert_eq!(
+        answer(&cg, "a/a_test.go", "own", "Len"),
+        "a/a_test.go:2 nameonly"
+    );
+}
+
+#[test]
+fn limit_ordinary_caller_uses_its_own_file_build() {
+    let a = HOOKED_A.replace(
+        "func use(s S) { s.M() }",
+        "func use(s S) int { return s.M() }",
+    );
+    let cg = program(&[
+        ("a/a.go", &a),
+        ("a/a_test.go", "package a\nimport \"testing\"\nfunc (Hook) M() int { return 2 }\nfunc TestTarget(t *testing.T) { if use(S{}) != 2 { t.Fatal(\"test build must select Hook.M\") } }\n"),
+        ("q/q.go", "package q\ntype D struct{}\nfunc (*D) M() int { return 1 }\n"),
+        Z,
+    ]);
+    assert_promoted(&cg, "a/a.go", "use", "M", "q/q.go:3");
+}
+
+#[test]
+fn limit_test_method_on_a_function_result() {
+    let a = format!("{HOOKED_A}\nfunc makeS() S {{ return S{{}} }}\n");
+    let cg = program(&[
+        ("a/a.go", &a),
+        (
+            "a/a_test.go",
+            "package a\nfunc (Hook) M() {}\nfunc internal() { makeS().M() }\n",
+        ),
+        Q,
+        Z,
+    ]);
+    assert_eq!(
+        answer(&cg, "a/a_test.go", "internal", "M"),
+        "a/a_test.go:2 nameonly"
+    );
+}
+
+#[test]
+fn promotion_past_equal_or_deeper_unknown_embeds() {
+    for (types, embeds) in [
+        (
+            "type Original struct{}\ntype Defined Original",
+            "Leaf; Defined",
+        ),
+        ("type Generic[T any] struct{}", "Leaf; Generic[int]"),
+        ("", "*S; Leaf"),
+        ("import \"io\"", "Leaf; io.Reader"),
+    ] {
+        let a = format!(
+            "package a\n{types}\ntype S struct{{ {embeds} }}\n\
+             type Leaf struct{{}}\nfunc (Leaf) M() {{}}\n\
+             type Wrapper struct{{ S }}\nfunc (s S) Own() {{ s.M() }}\n"
+        );
+        let cg = program(&[
+            ("a/a.go", &a),
+            (
+                "a/a_test.go",
+                "package a\nfunc written(s S) { s.M() }\nfunc field(s Wrapper) { s.S.M() }\n",
+            ),
+            Z,
+        ]);
+        let line = a
+            .lines()
+            .position(|line| line.starts_with("func (Leaf)"))
+            .unwrap()
+            + 1;
+        assert_receiver_routes(&cg, "M", &format!("a/a.go:{line}"));
+    }
 }

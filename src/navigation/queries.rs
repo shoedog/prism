@@ -604,37 +604,58 @@ fn interface_dispatch_manifest_inner(
             // P17: this is the same full R1/R2/R3 verdict the resolver consumes.
             // It must be consulted immediately after the denominator predicate,
             // before the manifest's legacy R3 interface ladder.
-            let go_route = cg.go_concrete_receiver_route(
-                recv_ty,
-                site.receiver_owner_identity.as_ref(),
-                site.receiver_local_type_shadowed,
-                site.receiver_newly_recovered,
-                &site.callee_name,
-                &site.caller.file,
-            );
+            let field_proof = cg.go_field_proof_outcome(site, recv_ty);
+            let go_route = field_proof.is_none().then(|| {
+                cg.go_concrete_receiver_route(
+                    recv_ty,
+                    site.receiver_owner_identity.as_ref(),
+                    site.receiver_local_type_shadowed,
+                    site.receiver_newly_recovered,
+                    &site.callee_name,
+                    &site.caller.file,
+                )
+            });
             let mut visibility_interface = None;
             let legacy_bare = false;
             let mut terminal_targets: Option<Vec<&FunctionId>> = None;
             let dispatch_route;
             let impls: &[FunctionId];
-            match &go_route {
-                GoConcreteReceiverRoute::ConcreteDirect { .. } => {
+            match go_route.as_ref() {
+                None => {
+                    let outcome = field_proof.expect("field proof supplies the outcome");
+                    dispatch_route = if outcome.resolved.is_empty() {
+                        "field_proof_drop"
+                    } else {
+                        "field_proof"
+                    };
+                    terminal_targets = Some(
+                        outcome
+                            .resolved
+                            .iter()
+                            .map(|resolved| resolved.target)
+                            .collect(),
+                    );
+                    impls = &[];
+                }
+                Some(GoConcreteReceiverRoute::ConcreteDirect { .. }) => {
                     dispatch_route = "concrete_direct";
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::ConcretePromoted { .. }
-                | GoConcreteReceiverRoute::ConcretePromotedDeferred { .. }
-                | GoConcreteReceiverRoute::ConcreteNoSelector { .. } => {
+                Some(
+                    route @ (GoConcreteReceiverRoute::ConcretePromoted { .. }
+                    | GoConcreteReceiverRoute::ConcretePromotedDeferred { .. }
+                    | GoConcreteReceiverRoute::ConcreteNoSelector { .. }),
+                ) => {
                     dispatch_route = cg
-                        .go_concrete_promotion(&go_route, site)
+                        .go_concrete_promotion(route, site)
                         .map_or("unproven_drop", |(_, route)| route);
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
+                Some(GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
                     owner,
                     interface_name,
                     ..
-                } => {
+                }) => {
                     dispatch_route = "embedded_interface_dispatch";
                     visibility_interface =
                         Some((Some(owner.clone()), interface_name.clone(), false));
@@ -644,14 +665,14 @@ fn interface_dispatch_manifest_inner(
                         .map(Vec::as_slice)
                         .unwrap_or(&[]);
                 }
-                GoConcreteReceiverRoute::FuncValueField { .. } => {
+                Some(GoConcreteReceiverRoute::FuncValueField { .. }) => {
                     dispatch_route = "func_value_field";
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::InterfaceDispatch {
+                Some(GoConcreteReceiverRoute::InterfaceDispatch {
                     owner,
                     interface_name,
-                } => {
+                }) => {
                     dispatch_route = "interface_dispatch";
                     visibility_interface =
                         Some((Some(owner.clone()), interface_name.clone(), true));
@@ -661,15 +682,15 @@ fn interface_dispatch_manifest_inner(
                         .map(Vec::as_slice)
                         .unwrap_or(&[]);
                 }
-                GoConcreteReceiverRoute::R2OnDemandNameCollisionBail => {
+                Some(GoConcreteReceiverRoute::R2OnDemandNameCollisionBail) => {
                     dispatch_route = "unproven_drop";
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::ExternalNewRecoveryDrop => {
+                Some(GoConcreteReceiverRoute::ExternalNewRecoveryDrop) => {
                     dispatch_route = "unproven_drop";
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::Unproven => {
+                Some(GoConcreteReceiverRoute::Unproven) => {
                     // Retain the S4 and carried-interface screens, then route the
                     // surviving owner-bearing R3 seam through the #16 exact-owner consult.
                     let s4_route = cg.go_embedded_interface_route(
