@@ -23,7 +23,7 @@ package-var-with-field	STAY	platform/types.go:26 Mark	platform/types.go:9:Mark	�
 package-var-covered	STAY	platform/var_linux.go:6 Mark	platform/types.go:9:Mark	—	—
 package-var-shadowed-by-import	RED	app/use.go:7 Mark	—	—	MultiOwnerCollision
 package-var-in-other-file	STAY	app/vars.go:16 Mark	app/vars.go:12:Mark	—	—
-package-var-with-unread-plain-import	STAY	app/unread.go:7 Mark	—	—	MultiOwnerCollision
+package-var-with-unread-plain-import	STAY	app/unread.go:7 Mark	app/vars.go:12:Mark	—	—
 incomplete-intermediate-field-owner	RED	fields/use.go:7 Mark	—	—	MultiOwnerCollision
 import-path-names-mirror	STAY	mirroruse/use.go:5 Mark	mirror/dep.go:6:Mark	—	—
 platform-intermediate-uncovered	RED	platformfield/use.go:7 Mark	—	—	MultiOwnerCollision

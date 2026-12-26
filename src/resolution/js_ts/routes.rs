@@ -55,7 +55,9 @@
 //! no import binding for (a side-effect or dynamic import) has no row.
 //!
 //! One resolution decision depends on this table: an ESM named or default import binds through
-//! its `Alias` rows where the merged paths lane has none (`path_modules.rs`). The call-graph
+//! its `Alias` rows where the merged paths lane has none (`path_modules.rs`). The props of a
+//! JSX element through such an import also read the row's `limits.bundler_elsewhere`
+//! (`certified_props.rs`, #1256). The call-graph
 //! build computes it after `apply_js_paths` (`CallGraph::apply_js_module_routes`) and keeps it as
 //! `CallGraph::js_module_routes` (read with
 //! [`CallGraph::js_module_route`](crate::call_graph::CallGraph::js_module_route)); `nav
@@ -69,7 +71,7 @@ mod alias_review_tests;
 #[cfg(test)]
 mod alias_round2_tests;
 #[cfg(test)]
-mod alias_tests;
+pub(crate) mod alias_tests;
 mod bundler;
 mod configs;
 #[cfg(test)]

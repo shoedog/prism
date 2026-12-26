@@ -194,7 +194,7 @@ impl<'a> GoTypeNames<'a> {
 
     /// Whether the module graph names other directories for `path` than the import index does:
     /// a `replace` leads to a directory whose own module line is another.
-    fn replaced(self, path: &str) -> bool {
+    pub(crate) fn replaced(self, path: &str) -> bool {
         let graph = self.package_basenames.get(&go_import_path_dir_key(path));
         graph.is_some_and(|dirs| !dirs.iter().eq(&self.import_facts.index.lookup(path).dirs))
     }

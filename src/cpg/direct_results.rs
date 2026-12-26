@@ -327,8 +327,8 @@ pub(super) fn collect(
                 }
                 physical_target(cg, site, caller)
             };
-            let ctor = cg.python_constructors.target(outer);
-            let Some(consumer) = ctor.or_else(|| target_at(outer)) else {
+            let ctor = cg.python_constructors.link(outer);
+            let Some(consumer) = ctor.map(|link| &link.target).or_else(|| target_at(outer)) else {
                 continue;
             };
             let mut declaration = |target: &FunctionId| {
@@ -362,7 +362,7 @@ pub(super) fn collect(
                     consumer_file,
                     consumer,
                     function,
-                    ctor.is_some(),
+                    ctor.map(|link| link.called_class()),
                 ) else {
                     continue;
                 };
@@ -427,7 +427,7 @@ pub(super) fn collect(
                         producer_file,
                         producer,
                         function,
-                        false,
+                        None,
                     ) else {
                         continue;
                     };
@@ -491,13 +491,14 @@ fn python_offset<'a>(
     target_file: &'a ParsedFile,
     target: &'a FunctionId,
     function: Node<'a>,
-    constructor: bool,
+    called_class: Option<(&'a str, &'a str)>,
 ) -> Option<usize> {
     if let Some(receiver) = cg.python_class_method_offset(site, target) {
         return Some(receiver);
     }
     let scope = lexical_scope(function);
-    if caller.path != target_file.path {
+    let binding_file = called_class.map_or(target_file.path.as_str(), |(file, _)| file);
+    if caller.path != binding_file {
         let local = site
             .qualifier
             .as_deref()
@@ -514,10 +515,9 @@ fn python_offset<'a>(
     if rebindings.declaration_rebound(target_file, function) {
         return None;
     }
-    if constructor {
-        let name = scope.child_by_field_name("name")?;
+    if let Some(class) = called_class {
         return (!rebindings.declaration_rebound(target_file, scope)
-            && !rebindings.import_rebound(site, (&target.file, target_file.node_text(&name))))
+            && !rebindings.import_rebound(site, class))
         .then_some(1);
     }
     if scope.kind() == "class_definition" {

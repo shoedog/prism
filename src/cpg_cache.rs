@@ -429,9 +429,13 @@ mod stream;
 /// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
+/// - v260: Python constructor links to a proved inherited initializer (#1087).
 /// - v261: A TS/TSX identifier below erased type wrappers binds the parameter it is passed to (#1223).
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
+/// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
+/// - v268: a plain import from outside the repository no longer refuses a Go package variable
+///   as the start of a method result chain (#1180); call edges and their flows change.
 /// - v270: Go calls on an element of a written slice, array or map get its interface type
 ///   (#1180); call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 270;
