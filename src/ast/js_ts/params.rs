@@ -2,7 +2,20 @@
 
 use crate::ast::{ParameterUse, ParsedFile};
 use crate::languages::Language;
+use std::ops::Range;
 use tree_sitter::Node;
+
+#[cfg(test)]
+thread_local! {
+    static CHAIN_CALL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The part of a field access before its last field.
+fn field_base(access: Node<'_>) -> Option<Node<'_>> {
+    ["object", "operand", "argument", "value", "table"]
+        .iter()
+        .find_map(|field| access.child_by_field_name(field))
+}
 
 impl ParsedFile {
     /// PR-C: classify how a formal is used. `MemberOnly`
@@ -48,6 +61,21 @@ impl ParsedFile {
         }
     }
 
+    /// Whether a Def at this formal's span exists because of the chain-argument rule.
+    /// JS/TS already searched member objects for bare reads.
+    pub(crate) fn formal_def_requires_chain_arguments(
+        &self,
+        var_name: &str,
+        span: Range<usize>,
+    ) -> bool {
+        !self.language.is_js_family()
+            && self.source.get(span.clone()) == Some(var_name)
+            && self.callable_of_formal(span).is_some_and(|function| {
+                !self.scan_bare_references(&function, var_name, false)
+                    && self.has_bare_references(&function, var_name)
+            })
+    }
+
     fn has_member_read_of(&self, node: Node<'_>, var_name: &str) -> bool {
         if node.kind() == "member_expression" {
             if self.language.is_in_erased_type_context(node) {
@@ -75,10 +103,24 @@ impl ParsedFile {
     /// `dev` in `dev.name` does not). Used to decide whether to register a parameter
     /// Def for interprocedural data flow.
     pub fn has_bare_references(&self, func_node: &Node<'_>, var_name: &str) -> bool {
+        self.scan_bare_references(func_node, var_name, true)
+    }
+
+    fn scan_bare_references(
+        &self,
+        func_node: &Node<'_>,
+        var_name: &str,
+        include_chain_arguments: bool,
+    ) -> bool {
         if let Some(body) = self.function_body_node(func_node) {
-            return self.find_bare_ref(body, var_name);
+            return self.find_bare_ref(body, var_name, include_chain_arguments);
         }
-        self.find_bare_ref_excluding_parameters(*func_node, func_node, var_name)
+        self.find_bare_ref_excluding_parameters(
+            *func_node,
+            func_node,
+            var_name,
+            include_chain_arguments,
+        )
     }
 
     fn find_bare_ref_excluding_parameters(
@@ -86,6 +128,7 @@ impl ParsedFile {
         node: Node<'_>,
         func_node: &Node<'_>,
         var_name: &str,
+        include_chain_arguments: bool,
     ) -> bool {
         if let Some(params) = self.find_parameters_node(func_node) {
             if node.start_byte() >= params.start_byte() && node.end_byte() <= params.end_byte() {
@@ -93,7 +136,7 @@ impl ParsedFile {
             }
         }
         if Self::is_field_access_node(node.kind()) {
-            return false;
+            return include_chain_arguments && self.field_base_holds_bare_ref(node, var_name, true);
         }
         if self.language.is_identifier_node(node.kind()) && self.node_text(&node) == var_name {
             if let Some(parent) = node.parent() {
@@ -105,22 +148,78 @@ impl ParsedFile {
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if self.find_bare_ref_excluding_parameters(child, func_node, var_name) {
+            if self.find_bare_ref_excluding_parameters(
+                child,
+                func_node,
+                var_name,
+                include_chain_arguments,
+            ) {
                 return true;
             }
         }
         false
     }
 
-    fn find_bare_ref(&self, node: Node<'_>, var_name: &str) -> bool {
-        // If this is a field access (dev.name, dev->name), skip it — the `dev`
-        // identifier inside is not a bare reference. `member_expression` exists only in
-        // JS/TS/TSX, where the object can itself hold a bare read (`wrap(p).x`, `[p][0].x`).
+    /// Whether the bytes are a field access with a call in its base, `wrap(p).x`, `m[wrap(p)].x`:
+    /// no access path names it, as `p.x`, `p.a.x`, `a[i].x` or `this.x` are named.
+    pub(crate) fn field_access_below_a_call(&self, start: usize, end: usize) -> bool {
+        let root = self.tree.root_node();
+        root.descendant_for_byte_range(start, end)
+            .filter(|node| node.byte_range() == (start..end))
+            .and_then(field_base)
+            .is_some_and(|base| self.holds_a_call(base))
+    }
+
+    fn holds_a_call(&self, node: Node<'_>) -> bool {
+        let mut cursor = node.walk();
+        let found = self.language.is_call_node(node.kind())
+            || node
+                .children(&mut cursor)
+                .any(|child| self.holds_a_call(child));
+        found
+    }
+
+    /// `dev` in `dev.name` or `dev->name` is no bare reference, but the base of a field access can
+    /// hold one: `db.query(dev).first()`, `wrap(dev).x`. Outside JS/TS only the arguments of a call
+    /// in the base count. The chain rule excludes reads such as `m[dev].x` and `f"{dev}".x()`.
+    fn field_base_holds_bare_ref(
+        &self,
+        access: Node<'_>,
+        var_name: &str,
+        include_chain_arguments: bool,
+    ) -> bool {
+        field_base(access).is_some_and(|base| {
+            if access.kind() == "member_expression" {
+                self.find_bare_ref(base, var_name, include_chain_arguments)
+            } else {
+                include_chain_arguments && self.call_arguments_hold_bare_ref(base, var_name)
+            }
+        })
+    }
+
+    fn call_arguments_hold_bare_ref(&self, node: Node<'_>, var_name: &str) -> bool {
+        let is_call = self.language.is_call_node(node.kind());
+        #[cfg(test)]
+        if is_call {
+            CHAIN_CALL_VISITS.with(|visits| visits.set(visits.get() + 1));
+        }
+        let arguments = is_call
+            .then(|| node.child_by_field_name("arguments"))
+            .flatten();
+        if arguments.is_some_and(|arguments| self.find_bare_ref(arguments, var_name, true)) {
+            return true;
+        }
+        // The argument walk already searched nested calls there. Keep looking in the receiver.
+        let mut cursor = node.walk();
+        let found = node.children(&mut cursor).any(|child| {
+            Some(child) != arguments && self.call_arguments_hold_bare_ref(child, var_name)
+        });
+        found
+    }
+
+    fn find_bare_ref(&self, node: Node<'_>, var_name: &str, include_chain_arguments: bool) -> bool {
         if Self::is_field_access_node(node.kind()) {
-            return node.kind() == "member_expression"
-                && node
-                    .child_by_field_name("object")
-                    .is_some_and(|object| self.find_bare_ref(object, var_name));
+            return self.field_base_holds_bare_ref(node, var_name, include_chain_arguments);
         }
 
         if self.language.is_identifier_node(node.kind()) && self.node_text(&node) == var_name {
@@ -135,7 +234,7 @@ impl ParsedFile {
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if self.find_bare_ref(child, var_name) {
+            if self.find_bare_ref(child, var_name, include_chain_arguments) {
                 return true;
             }
         }
@@ -261,5 +360,36 @@ impl ParsedFile {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_function_without_a_body_reads_no_parameter() {
+        let source = "package p\n\nfunc sum(p []byte, q T) (r int)\n";
+        let parsed = ParsedFile::parse("sum.go", source, Language::Go).unwrap();
+        let function = parsed.all_functions()[0];
+        assert!(parsed.function_body_node(&function).is_none());
+        for name in ["p", "q"] {
+            assert!(!parsed.has_bare_references(&function, name), "{name}");
+        }
+        assert!(parsed.has_bare_references(&function, "r"));
+    }
+
+    #[test]
+    fn nested_chain_visits_each_call_once() {
+        let expression = (0..23).fold("'x'".to_owned(), |arg, _| format!("wrap({arg}).x"));
+        let source = format!("def f(p):\n    return {expression}\n");
+        let parsed = ParsedFile::parse("nested.py", &source, Language::Python).unwrap();
+        let function = parsed.all_functions()[0];
+        CHAIN_CALL_VISITS.with(|visits| visits.set(0));
+        assert_eq!(
+            parsed.classify_parameter_use(&function, "p"),
+            ParameterUse::Unused
+        );
+        assert_eq!(CHAIN_CALL_VISITS.with(std::cell::Cell::get), 23);
     }
 }

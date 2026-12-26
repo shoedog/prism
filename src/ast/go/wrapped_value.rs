@@ -2,7 +2,7 @@
 
 use tree_sitter::Node;
 
-use crate::ast::wrapped_value::{operands, Site, Tables, ValueFeedRole};
+use crate::ast::wrapped_value::{call_below, operands, Site, Tables, ValueFeedRole};
 use crate::ast::ParsedFile;
 
 pub(in crate::ast) const TABLES: Tables = Tables {
@@ -84,8 +84,12 @@ fn slots<'a>(file: &ParsedFile, node: Node<'a>) -> Vec<(Node<'a>, Option<ValueFe
                 .into_iter()
                 .flat_map(operands)
                 .map(|argument| (argument, Some(ValueFeedRole::Argument)))
+                .chain(field("function").and_then(|f| call_below(&TABLES, "call_expression", f)))
                 .collect()
         }
+        "selector_expression" => call_below(&TABLES, "call_expression", node)
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }

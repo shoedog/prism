@@ -58,6 +58,26 @@ fn python_certified_shapes_and_roles() {
             "a.x.y@2 <- b.z@3:argument, c@4:argument",
         ),
         ("t = f(a,\nb)  # note", "t@2 <- b@3:argument"),
+        // A chain that goes on from a call takes in the arguments of that call.
+        ("t = f(\na).g()", "t@2 <- a@3:argument"),
+        ("t = f(\na).x.y", "t@2 <- a@3:argument"),
+        (
+            "t = (\nq.f(a)\n.g(k=b)\n.h(c)\n)",
+            "t@2 <- a@3:argument, b@4:argument, c@5:argument",
+        ),
+        ("t = (await f(\na)).x", "t@2 <- a@3:argument"),
+        ("t = 1 + f(\na).x", "t@2 <- a@3:operand"),
+        // A condition passed to a call: a query builder takes in both sides.
+        ("t = f(\na.x == b)", "t@2 <- a.x@3:argument, b@3:argument"),
+        ("t = f(\na.x == 1)", "t@2 <- a.x@3:argument"),
+        (
+            "t = f(\n1 < a.x <= b)",
+            "t@2 <- a.x@3:argument, b@3:argument",
+        ),
+        (
+            "t = q.f(\n(a.x == b) & ~(a.y != c) | d\n).g()",
+            "t@2 <- a.x@3:argument, a.y@3:argument, b@3:argument, c@3:argument, d@3:argument",
+        ),
         // A read twice on one line is one node.
         ("t = (\na + f(a))", "t@2 <- a@3:operand"),
         // A nested scope that does not repeat the name on the line refuses nothing.
@@ -102,14 +122,28 @@ fn python_refused_shapes() {
         "t = f(\nx for x in a)",
         "t = f(\nlambda: a)",
         "t = f(\n*a)",
+        "t = f(\na == 1)",
+        "t = f(\na == b)",
+        "t = f(\na is b)",
+        "t = f(\na.x is b)",
+        "t = f(\na.x in b)",
+        "t = f(\na.x == b in c)",
+        "t = f(\na not in b)",
+        "t = f(\nnot a)",
+        "t = f(\n~a.g())",
+        "t = f(\nk=a.x == b)",
+        "t = (\na.x == b)",
         "t = f(\n**a)",
         "t = f(\na[0])",
         "t = f(\nb[a])",
         "t = f(\na.g())",
-        "t = f(\na).g()",
-        "t = f(\nnot a)",
+        // a chain that starts at no call, a callee that is called, and a receiver by name
+        "t = [\na].g()",
+        "t = (a\n+ b).g()",
+        "t = f(\na)()",
+        "t = f(\na)[0].g()",
+        "t = (a\n.b.g())",
         "t = f(\n-a)",
-        "t = f(\na == 1)",
         "t = (1 if\na else 2)",
         "t = (\na\nor 1)",
         "t = f'''{b:{\na}}'''",
@@ -151,6 +185,9 @@ fn go_certified_shapes_and_roles() {
         ("t := f(\na).(string)", "t@3 <- a@4:argument"),
         ("a.X.Y =\nb.Z", "a.X.Y@3 <- b.Z@4:copy"),
         ("t := f(\nT(a))", "t@3 <- a@4:argument"),
+        ("t := f(\na).G()", "t@3 <- a@4:argument"),
+        ("t := f(\na).X.Y", "t@3 <- a@4:argument"),
+        ("t := q.\nF(a).\nG(b)", "t@3 <- a@4:argument, b@5:argument"),
         (
             "t := func() int {\nu := f(\na)\nreturn u\n}",
             "u@4 <- a@5:argument",
@@ -159,6 +196,12 @@ fn go_certified_shapes_and_roles() {
     for (statement, want) in rows {
         assert_eq!(go(statement), [want], "{statement}");
     }
+}
+
+#[test]
+fn go_type_assertion_inside_a_chain_feeds_the_result() {
+    assert_eq!(go("t := f(\na,\n).(T).G()"), ["t@3 <- a@4:argument"]);
+    assert!(go("t := f(\na,\n)[0].(T).G()").is_empty());
 }
 
 #[test]
@@ -200,7 +243,10 @@ fn go_refused_shapes() {
         "t := f(\na == b)",
         "t := f(\na && b)",
         "t := f(\na.G())",
-        "t := f(\na).G()",
+        "t := T{\na}.G()",
+        "t := f(\na)()",
+        "t := f(\na)[0].G()",
+        "t := a.\nB.G()",
         "t := f(\ntrue, nil, iota)",
         "t := len(\na)",
         "t := unsafe.Sizeof(\na)",

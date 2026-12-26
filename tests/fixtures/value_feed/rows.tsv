@@ -74,7 +74,7 @@ m.go	g02	R	N	R	N	R	-
 m.go	g03	R	R	R	R	R	-
 m.go	g04a	R	R	R	R	R	-
 m.go	g04b	R	N	R	N	R	-
-m.go	g05	R	N	N	N	N	argument inside a receiver chain
+m.go	g05	R	N	R	N	R	argument inside a receiver chain (#1285)
 m.go	g05x	R	R	R	R	R	-
 m.go	g06	R	N	R	N	R	-
 m.go	g07a	N	R	R	R	R	-

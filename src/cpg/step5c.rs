@@ -49,6 +49,7 @@ impl CodePropertyGraph {
         let mut go_sites = GoReturnSites::default();
         let mut singleton_inputs = BTreeSet::new();
         let mut base_reads = field_return::BaseReads::new();
+        let mut chain_only_defs = BTreeMap::new();
         let mut return_value_index: BTreeMap<
             (String, String, usize, usize, usize, usize),
             NodeIndex,
@@ -191,8 +192,9 @@ impl CodePropertyGraph {
                                 | "field_access"
                                 | "dot_index_expression"
                                 | "method_index_expression"
-                        )
-                        .then(|| {
+                        ) && !callee_parsed
+                            .field_access_below_a_call(value.start_byte, value.end_byte);
+                        let simple_path = simple_path.then(|| {
                             callee_parsed
                                 .bounded_member_path_at(value.start_byte, value.end_byte)
                                 .unwrap_or_else(|| AccessPath::from_expr(&value.text))
@@ -321,10 +323,17 @@ impl CodePropertyGraph {
                                     function,
                                     function_start_line,
                                     access: VarAccess::Def,
+                                    path,
+                                    start_byte,
+                                    end_byte,
                                     ..
                                 } if file == &resolved.target.file
                                     && function == &resolved.target.name
                                     && *function_start_line == resolved.target.start_line
+                                    && (path.has_fields() || !*chain_only_defs.entry(edge.target())
+                                        .or_insert_with(|| callee_parsed.formal_def_requires_chain_arguments(
+                                            &path.base, *start_byte..*end_byte,
+                                        )))
                             )
                     })
                 });
