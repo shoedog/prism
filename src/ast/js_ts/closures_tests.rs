@@ -3,6 +3,8 @@ use crate::ast::ParsedFile;
 use crate::languages::Language;
 
 /// The facts of the read of `q` on the line marked `@`, for the first `q` of the program.
+/// The binding before the return ends the lookups' borrow of the parsed file.
+#[allow(clippy::let_and_return)]
 fn facts_of(language: Language, marked: &str) -> Option<CaptureRead> {
     let line = marked
         .lines()
