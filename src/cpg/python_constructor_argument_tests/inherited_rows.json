@@ -1,0 +1,540 @@
+[
+  {
+    "id": "default",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": [
+      "app.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "positional",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(t)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(t)",
+    "value": [
+      "pos",
+      "default-q"
+    ],
+    "target": [
+      "app.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "keyword",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(q=k)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(q=k)",
+    "value": [
+      "default",
+      "kw"
+    ],
+    "target": [
+      "app.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "both and result",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(t, q=k)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(t, q=k)",
+    "value": [
+      "pos",
+      "kw"
+    ],
+    "target": [
+      "app.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "nearest",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass M(A):\n    def __init__(self):\n        self.value = \"middle\"\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "middle",
+    "target": [
+      "app.py",
+      5
+    ],
+    "error": null
+  },
+  {
+    "id": "imported base and re-exported class",
+    "files": {
+      "pkg/__init__.py": "from .leaf import C as Exported\n",
+      "pkg/base.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\n",
+      "pkg/middle.py": "from .base import A\nclass M(A): pass\n",
+      "pkg/leaf.py": "from .middle import M\nclass C(M): pass\n",
+      "app.py": "from pkg import Exported as Alias\ndef run(t=\"pos\", k=\"kw\"):\n    y = Alias(t, q=k)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "Alias(t, q=k)",
+    "value": [
+      "pos",
+      "kw"
+    ],
+    "target": [
+      "pkg/base.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "qualified call and re-exported base",
+    "files": {
+      "pkg/__init__.py": "from .base import A as Exported\n",
+      "pkg/base.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\n",
+      "leaf.py": "from pkg import Exported\nclass C(Exported): pass\n",
+      "app.py": "import leaf\ndef run(t=\"pos\", k=\"kw\"):\n    y = leaf.C(q=k)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "leaf.C(q=k)",
+    "value": [
+      "default",
+      "kw"
+    ],
+    "target": [
+      "pkg/base.py",
+      2
+    ],
+    "error": null
+  },
+  {
+    "id": "assignment",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    __init__ = alternate\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "conditional",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    if True:\n        __init__ = alternate\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "deleted",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    __init__ = alternate\n    del __init__\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "wrapped",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    @wrap\n    def __init__(self):\n        self.value = \"wrong\"\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "annotated only",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    __init__: object\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "new",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A):\n    def __new__(cls): return \"new\"\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "new",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write A app.py",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nA.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write A test_app.py",
+    "files": {
+      "test_app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nA.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "test_app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write M app.py",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nM.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write M test_app.py",
+    "files": {
+      "test_app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nM.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "test_app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write C app.py",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nC.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside write C test_app.py",
+    "files": {
+      "test_app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\nclass M(A): pass\nclass C(M): pass\nC.__init__ = alternate\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "test_app.py",
+    "expression": "C()",
+    "value": "alternate",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "metaclass call",
+    "files": {
+      "app.py": "class Meta(type):\n    def __call__(cls): return \"meta\"\nclass A(object, metaclass=Meta):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "meta",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "dataclass called generated",
+    "files": {
+      "app.py": "from dataclasses import dataclass\nclass A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass M(A): pass\n@dataclass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "C()",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "dataclass called (init=False)",
+    "files": {
+      "app.py": "from dataclasses import dataclass\nclass A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass M(A): pass\n@dataclass(init=False)\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": [
+      "app.py",
+      3
+    ],
+    "error": null
+  },
+  {
+    "id": "dataclass middle generated",
+    "files": {
+      "app.py": "from dataclasses import dataclass\nclass A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\n@dataclass\nclass M(A): pass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "C()",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "dataclass middle (init=False)",
+    "files": {
+      "app.py": "from dataclasses import dataclass\nclass A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\n@dataclass(init=False)\nclass M(A): pass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": [
+      "app.py",
+      3
+    ],
+    "error": null
+  },
+  {
+    "id": "ABC leaf",
+    "files": {
+      "app.py": "from abc import ABC\nclass A(ABC):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "abstract",
+    "files": {
+      "app.py": "from abc import ABC, abstractmethod\nclass A(ABC):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass M(A):\n    @abstractmethod\n    def method(self): pass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": "TypeError"
+  },
+  {
+    "id": "generic",
+    "files": {
+      "app.py": "from typing import Generic, TypeVar\nT=TypeVar(\"T\")\nclass A(Generic[T]):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "named tuple",
+    "files": {
+      "app.py": "from typing import NamedTuple\nclass A(NamedTuple):\n    value: str\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(t)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(t)",
+    "value": "pos",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "typed dict",
+    "files": {
+      "app.py": "from typing import TypedDict\nclass A(TypedDict):\n    value: str\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(value=t)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(value=t)",
+    "value": {
+      "value": "pos"
+    },
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "protocol",
+    "files": {
+      "app.py": "from typing import Protocol\nclass A(Protocol):\n    def __init__(self): self.value = \"protocol\"\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "protocol",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "enum",
+    "files": {
+      "app.py": "from enum import Enum\nclass A(Enum): pass\nclass C(A):\n    POS = \"pos\"\ndef run(t=\"pos\", k=\"kw\"):\n    y = C(t)\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C(t)",
+    "value": "pos",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "multiple bases",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass B: pass\nclass M(A, B): pass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "outside base",
+    "files": {
+      "app.py": "from collections import UserDict\nclass A(UserDict):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "base rebound",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass B:\n    def __init__(self): self.value = \"B\"\nA = B\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "B",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "duplicate base",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass A:\n    def __init__(self): self.value = \"second\"\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "second",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "syntax error in the base",
+    "files": {
+      "app.py": "from broken import A\nclass C(A): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n",
+      "broken.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nthis is invalid syntax\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": [
+      "default",
+      "default-q"
+    ],
+    "target": null,
+    "error": "SyntaxError"
+  },
+  {
+    "id": "object without init",
+    "files": {
+      "app.py": "class A(object): pass\nclass C(A):\n    value = \"object\"\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "object",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "new on base",
+    "files": {
+      "app.py": "class A(object):\n    def __new__(cls): return \"new\"\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A): pass\nclass C(M): pass\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "new",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "new on called",
+    "files": {
+      "app.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\ndef alternate(self, *args, **kwargs):\n    self.value = \"alternate\"\ndef wrap(fn): return alternate\nclass M(A): pass\nclass C(M):\n    def __new__(cls): return \"new\"\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return getattr(y, \"value\", y)\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "new",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "external module write product",
+    "files": {
+      "model.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\n",
+      "app.py": "from model import A, C\ndef patch(self): self.value = \"patch\"\nA.__init__ = patch\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return y.value\n"
+    },
+    "caller": "app.py",
+    "expression": "C()",
+    "value": "patch",
+    "target": null,
+    "error": null
+  },
+  {
+    "id": "external module write test",
+    "files": {
+      "model.py": "class A(object):\n    def __init__(self, p=\"default\", *, q=\"default-q\"):\n        self.value = (p, q)\nclass C(A): pass\n",
+      "test_app.py": "from model import A, C\ndef patch(self): self.value = \"patch\"\nA.__init__ = patch\ndef run(t=\"pos\", k=\"kw\"):\n    y = C()\n    return y.value\n"
+    },
+    "caller": "test_app.py",
+    "expression": "C()",
+    "value": "patch",
+    "target": null,
+    "error": null
+  }
+]

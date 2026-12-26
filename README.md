@@ -957,7 +957,7 @@ Cache behavior:
   rebuild only changed files, merge results
 - **Miss:** Cache stale or absent → full rebuild
 
-The current CPG cache format is v261. DataFlow confidence labels, reaching-definition function
+The current CPG cache format is v265. DataFlow confidence labels, reaching-definition function
 statistics, bounded Go interface return bindings, Python constructor bindings, and direct call
 result bindings agree across cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
@@ -970,7 +970,7 @@ so adding a new language provider never invalidates the cache.
 diff-review CPG cache: it's opt-in and covers only the files referenced in
 the *current diff*, so it's effectively per-diff/per-MR — a different diff
 touching different files misses and triggers a full rebuild. `prism nav`
-(whole-repo navigation) uses a separate cache (call edges at v114): a prism-owned,
+(whole-repo navigation) uses a separate cache (call edges at v121): a prism-owned,
 per-repo store under `dirs::cache_dir()/prism/nav/<hash(canonical repo
 root)>/`, gated by `nav`'s own `--cache-dir`/`--no-cache` (see [`prism
 nav`](#prism-nav--the-same-navigation-no-mcp-client-needed)). The two never

@@ -170,7 +170,14 @@ An ESM named or default import without a merged `Project` row then binds through
 that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
 (other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
 `.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
-imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+argument following and the props of an object literal still refuse a certified alias. The props of a JSX element
+are bound through one (#1256, `resolution/js_ts/certified_props.rs`) when the element has no qualifier, no
+bundler table elsewhere maps the name to another file, the export is not wrapped and passed no unresolved star,
+and the certified file names the member itself, once: as its own declaration (the file is then the target's), or
+as one relative `export { X } from "./X"` or `export { default as X } from "./X"` of the target file's own
+declaration. A star, a second hop, an import that is exported again and every type-only form do not. The other
+recorded limits (`bundler_computed_alias`, `alias_reference_output`, `alias_types_uninstalled`) do not refuse the
+props: they are limits of the call they follow. Relative imports through the older lane do
 not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
 ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
 Counted in `js_module_routes`, admitted although a program may
@@ -179,7 +186,7 @@ name something else: `alias_reference_output` (the file or its terminal lies in 
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
 `node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
 `docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
-Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Apart from those imports, and the `bundler_elsewhere` that the props of a JSX element read, no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
@@ -361,9 +368,23 @@ promoted method, or a declaration from the receiver's interface or its same-pack
 The interface declaration supplies its result types. The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
-and each field hop need a complete package and coverage of the caller's builds. A chain
-starting at a package variable stops if an import may bind that name, or if any plain
-import's package clause was unread, including standard library imports such as `fmt`.
+and each field hop need a complete package and coverage of the caller's builds.
+
+A chain that starts at a package variable stops if an import of the file may bind that name: an
+alias of that name, `import "C"` for the name `C`, a repository package whose clause is that name,
+any dot import, or import facts that were not read (an unread or unusual path, a spec that did not
+parse, a lost input or a damaged file of an imported package, an imported directory that was not
+read, or a directory named only by trailing path segments). For replacements, only a proven active
+unversioned `replace` into the repository stops recovery. An outside import with an unknown package
+name, such as `testing`, is safe to pass over because Go rejects a package that declares a name and
+imports under it (#1180). Recovery requires a complete package read, a nonlocal receiver, and
+declarations that cover every build of the caller. The variable can be declared in a sibling of a
+file with such imports. A review build reads a package
+whole only if a loaded file of it has an unnamed or dot import, or a loaded file imports it, so it
+can give such a chain no type where a full load does. The call on the variable itself does not use
+this test, and gets no target where the variable is named like the last segment of an import path
+of the file.
+
 Existing recovery takes priority. The final selector also needs a proved owner and supplier
 files that together cover the caller's builds. Promotion uses the canonical owner through
 aliases. Disjoint own methods can supply an intermediate result when their result types
@@ -699,7 +720,10 @@ site has no edge.
 ## Python constructor execution links (#1087, S7)
 
 A source call of a Python class can have an Exact `python_constructor_call` edge
-to the class's own `__init__`. The edge belongs to the function that executes the
+to the class's own `__init__` or the first initializer on a fully read chain of single
+repository bases. Inherited links require proved empty intermediate initializer slots and
+construction guards throughout the chain, and permit implicit or explicit builtin `object`
+as the terminus. The edge belongs to the function that executes the
 call, including calls in ordinary class suites executed by that function. The
 lexical lookup must reach the calling module. Calls in decorators, parameter
 defaults and annotations are excluded. The module binds the name through a
@@ -717,7 +741,7 @@ builtin spelling must be bound before the outer declaration containing the call.
 
 Relative from-imports, explicit package-initializer re-exports and attributes of imported
 modules can add an execution link when an unshadowed import precedes the owning declaration
-and loaded regular-package sources prove the route to the class's own initializer.
+and loaded regular-package sources prove the route to the class.
 Competing module bindings, visible writes, unproved hops and unknown external bases
 leave the ordinary resolution answer in place.
 
@@ -767,12 +791,12 @@ known ABC lineage, each abstract name needs a concrete binding in Python's metho
 resolution order. Decorated overrides and class-body assignments can supply that binding.
 The link describes the initializer selected by construction dispatch. An exception
 before initialization can still prevent that initializer from executing.
-The class needs one plain, unconditional, synchronous, non-generator initializer. Each
+The initializer must be one plain, unconditional, synchronous, non-generator initializer. Each
 decorator on the called class or a repository base must be identified through its
 import from outside the repository and be one of a short list (`dataclass`,
 `final`, `total_ordering`, ...).
-A base from outside the repository, other than an enum, is taken not to replace `__init__`
-or the way an instance is made.
+For the original own-initializer rule, a base from outside the repository, other than an
+enum, is taken not to replace `__init__` or the way an instance is made.
 
 The target-keyed incoming index is the inverse of the forward execution links
 and serves navigation, the scoped CPG planner, and constructor argument binding. Call and
