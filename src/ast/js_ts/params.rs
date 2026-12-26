@@ -4,6 +4,13 @@ use crate::ast::{ParameterUse, ParsedFile};
 use crate::languages::Language;
 use tree_sitter::Node;
 
+/// The part of a field access before its last field.
+fn field_base(access: Node<'_>) -> Option<Node<'_>> {
+    ["object", "operand", "argument", "value", "table"]
+        .iter()
+        .find_map(|field| access.child_by_field_name(field))
+}
+
 impl ParsedFile {
     /// PR-C: classify how a formal is used. `MemberOnly`
     /// is JS/TS/TSX only: no bare read (in the body, or in a default of the own
@@ -112,35 +119,53 @@ impl ParsedFile {
         false
     }
 
+    /// Whether the bytes are a field access with a call in its base, `wrap(p).x`, `m[wrap(p)].x`:
+    /// no access path names it, as `p.x`, `p.a.x`, `a[i].x` or `this.x` are named.
+    pub(crate) fn field_access_below_a_call(&self, start: usize, end: usize) -> bool {
+        let root = self.tree.root_node();
+        root.descendant_for_byte_range(start, end)
+            .filter(|node| node.byte_range() == (start..end))
+            .and_then(field_base)
+            .is_some_and(|base| self.holds_a_call(base))
+    }
+
+    fn holds_a_call(&self, node: Node<'_>) -> bool {
+        let mut cursor = node.walk();
+        let found = self.language.is_call_node(node.kind())
+            || node
+                .children(&mut cursor)
+                .any(|child| self.holds_a_call(child));
+        found
+    }
+
     /// `dev` in `dev.name` or `dev->name` is no bare reference, but the base of a field access can
-    /// hold one: `db.query(dev).first()`, `wrap(dev).x`. Outside JS/TS `(dev).x`, `(*dev).x` and
-    /// `((T *)dev)->x` are field reads like `dev.x`.
+    /// hold one: `db.query(dev).first()`, `wrap(dev).x`. Outside JS/TS only the arguments of a call
+    /// in the base count. No other read there has a node of its own (`m[dev].x`, `f"{dev}".x()`),
+    /// and a definition would end the walk at the callee instead of handing the value back.
     fn field_base_holds_bare_ref(&self, access: Node<'_>, var_name: &str) -> bool {
-        let Some(mut base) = ["object", "operand", "argument", "value", "table"]
-            .iter()
-            .find_map(|field| access.child_by_field_name(field))
-        else {
-            return false;
-        };
-        if access.kind() != "member_expression" {
-            while matches!(
-                base.kind(),
-                "parenthesized_expression"
-                    | "unary_expression"
-                    | "pointer_expression"
-                    | "cast_expression"
-            ) {
-                let mut cursor = base.walk();
-                let Some(inner) = base.named_children(&mut cursor).last() else {
-                    return false;
-                };
-                base = inner;
+        field_base(access).is_some_and(|base| {
+            if access.kind() == "member_expression" {
+                self.find_bare_ref(base, var_name)
+            } else {
+                self.call_arguments_hold_bare_ref(base, var_name)
             }
-            if self.language.is_identifier_node(base.kind()) {
-                return false;
-            }
+        })
+    }
+
+    fn call_arguments_hold_bare_ref(&self, node: Node<'_>, var_name: &str) -> bool {
+        let is_call = self.language.is_call_node(node.kind());
+        let arguments = is_call.then(|| node.child_by_field_name("arguments"));
+        if arguments
+            .flatten()
+            .is_some_and(|arguments| self.find_bare_ref(arguments, var_name))
+        {
+            return true;
         }
-        self.find_bare_ref(base, var_name)
+        let mut cursor = node.walk();
+        let found = node
+            .children(&mut cursor)
+            .any(|child| self.call_arguments_hold_bare_ref(child, var_name));
+        found
     }
 
     fn find_bare_ref(&self, node: Node<'_>, var_name: &str) -> bool {

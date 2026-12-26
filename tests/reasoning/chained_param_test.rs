@@ -1,10 +1,24 @@
-//! A parameter that the function uses only inside a call chain, `db.QueryRow(id).Scan(&x)`, is
-//! read as a whole there and has a definition (#1285).
+//! The arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, count like those of a plain
+//! call (#1285): a parameter used only there has a definition, the value is handed back by
+//! `return wrap(id).x`, and it reaches `row` in `row = (q.filter(id)<newline>.first())`.
 //!
 //! Rows as in `keyed_common.rs`: seed `@S`, sink `@K`, default walk. The verdict of main before
 //! #1285 stands in each comment.
 
 use super::keyed_common::{row, Verdict::*};
+
+/// The result of `get(d)` is used on the sink row.
+fn go_back(body: &str) -> String {
+    format!("package main\n\nfunc c(src T) {{\n\td := src // @S\n\tv := get(d)\n\tuse(v) // @K\n}}\n\nfunc get(p T) T {{\n\t{body}\n}}\n")
+}
+
+fn py_back(body: &str) -> String {
+    format!("def c(src):\n    d = src  # @S\n    v = get(d)\n    use(v)  # @K\n\n\ndef get(p):\n    {body}\n")
+}
+
+fn js_back(body: &str) -> String {
+    format!("function c(src) {{\n  const d = src; // @S\n  const v = get(d);\n  use(v); // @K\n}}\n\nfunction get(p) {{\n  {body}\n}}\n")
+}
 
 /// The caller: `d` is the seed, `get(d)` the call.
 fn go(callee: &str) -> String {
@@ -40,10 +54,6 @@ rows! {
     /// A field of the result of a call. Main: NotReached.
     go_field_of_a_call, "m.go", go("func get(p T) {\n\tuse(wrap(p).Name) // @K\n}"), Reached;
     /// Main: NotReached.
-    go_index_below_a_field, "m.go", go("func get(p T) {\n\tuse(m[p].Name) // @K\n}"), Reached;
-    /// Main: NotReached.
-    go_literal_below_a_method, "m.go", go("func get(p T) {\n\tBox{p}.Send() // @K\n}"), Reached;
-    /// Main: NotReached.
     python_execute_and_fetch, "m.py", py("def get(p):\n    return db.execute(\"q\" + p).fetchone()  # @K"), Reached;
     /// Main: NotReached.
     python_filter_and_first, "m.py", py("def get(p):\n    return q.filter(p).order_by(1).first()  # @K"), Reached;
@@ -52,11 +62,50 @@ rows! {
     /// Main: NotReached.
     python_awaited, "m.py", py("async def get(p):\n    return (await run(p)).rows  # @K"), Reached;
     /// Main: NotReached.
-    python_operand, "m.py", py("def get(p):\n    return (\"q\" + p).strip()  # @K"), Reached;
-    /// Main: NotReached.
     c_member_of_a_call, "m.c", c("int get(struct s *p) {\n  return find(p)->n; // @K\n}"), Reached;
     /// Main: NotReached.
     rust_method_on_a_call, "m.rs", rust("fn get(p: T) {\n    db.query(p).first(); // @K\n}"), Reached;
+
+    // ---- A chain over several lines ------------------------------------------------------------
+
+    /// Main: NotReached.
+    python_wrapped_chain, "m.py",
+        "def c(src, q):\n    d = src  # @S\n    v = (\n        q.filter(d)\n        .order_by(1)\n        .first()\n    )\n    use(v)  # @K\n", Reached;
+    /// Main: NotReached.
+    go_wrapped_chain, "m.go",
+        "package main\n\nfunc c(src T) {\n\td := src // @S\n\tv := q.\n\t\tFind(d).\n\t\tFirst()\n\tuse(v) // @K\n}\n", Reached;
+
+    // ---- The value is handed back --------------------------------------------------------------
+
+    // Main: Reached, by the rule that the argument of a call that it does not follow stays in the
+    // result. The call is followed now, so the `return` has to hand the value on.
+    go_back_whole, "m.go", go_back("return db.Find(p).First()"), Reached;
+    go_back_field, "m.go", go_back("return wrap(p).Name"), Reached;
+    go_back_field_of_an_indexed_call, "m.go", go_back("return m[wrap(p)].Name"), Reached;
+    go_back_through_a_wrapped_chain, "m.go",
+        go_back("row := db.\n\t\tFind(p).\n\t\tFirst()\n\treturn row"), Reached;
+    python_back_whole, "m.py", py_back("return q.filter(p).first()"), Reached;
+    python_back_field, "m.py", py_back("return wrap(p).x.y"), Reached;
+    python_back_awaited_field, "m.py", py_back("return (await wrap(p)).x"), Reached;
+    python_back_through_a_wrapped_chain, "m.py",
+        py_back("row = (\n        q.filter(p)\n        .first()\n    )\n    return row"), Reached;
+    /// Main: NotReached (JS/TS followed the call before).
+    js_back_field, "m.js", js_back("return wrap(p).x;"), Reached;
+    /// Main: Reached. `p.Name` is a path, which the `return` reads as before.
+    go_back_own_field, "m.go", go_back("return p.Name"), Reached;
+
+    // ---- Known limits: a read below a field access outside call arguments ----------------------
+
+    // Such a read has no node of its own. A definition would end the walk in the callee, so the
+    // parameter keeps none: the sink in the callee is missed, the result of the call is reached.
+    known_limit_go_index, "m.go", go("func get(p T) {\n\tuse(m[p].Name) // @K\n}"), NotReached;
+    known_limit_go_literal, "m.go", go("func get(p T) {\n\tuse(Box{p}.Name) // @K\n}"), NotReached;
+    known_limit_python_format, "m.py", py("def get(p):\n    use(f\"q{p}\".encode())  # @K"), NotReached;
+    known_limit_python_operand, "m.py", py("def get(p):\n    return (\"q\" + p).strip()  # @K"), NotReached;
+    go_back_index, "m.go", go_back("return use(m[p].Name)"), Reached;
+    go_back_literal, "m.go", go_back("return Box{p}.Name"), Reached;
+    python_back_format, "m.py", py_back("return f\"q{p}\".encode()"), Reached;
+    python_back_operand, "m.py", py_back("return (\"q\" + p).strip()"), Reached;
 
     // ---- Same before and after -----------------------------------------------------------------
 

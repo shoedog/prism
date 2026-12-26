@@ -172,8 +172,9 @@ impl CodePropertyGraph {
                                 | "field_access"
                                 | "dot_index_expression"
                                 | "method_index_expression"
-                        )
-                        .then(|| {
+                        ) && !callee_parsed
+                            .field_access_below_a_call(value.start_byte, value.end_byte);
+                        let simple_path = simple_path.then(|| {
                             callee_parsed
                                 .bounded_member_path_at(value.start_byte, value.end_byte)
                                 .unwrap_or_else(|| AccessPath::from_expr(&value.text))

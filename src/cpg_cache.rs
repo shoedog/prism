@@ -436,8 +436,9 @@ mod stream;
 /// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable
 ///   as the start of a method result chain (#1180); call edges and their flows change.
-/// - v276: a parameter read only below a field access, `db.QueryRow(id).Scan(&x)`, gets a definition
-///   in every language with parameter definitions (#1285); data-flow edges change. Same layout.
+/// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
+///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
+///   data-flow, return and value-feed edges change. Same layout.
 const CACHE_VERSION: u32 = 276;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
