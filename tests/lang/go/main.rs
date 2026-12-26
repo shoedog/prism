@@ -18,6 +18,7 @@ mod concrete_receiver_unproven_test;
 mod embedded_implementer_review_test;
 mod embedded_implementer_test;
 mod generic_call_shapes_test;
+mod grouped_package_var_test;
 mod indexed_builtin_grammar_test;
 mod indexed_value_compat_test;
 mod lang_test;
