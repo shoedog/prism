@@ -114,6 +114,7 @@ else:
         self.assertIn("--base and --run differ", result.stderr)
 
     def test_refused_inputs(self):
+        libclang()
         plain = self.measured("plain", self.sites("g", 4))
         result = self.oracle(plain)
         self.assert_exit(result, 2)
