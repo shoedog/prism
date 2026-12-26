@@ -1,0 +1,16 @@
+# Files over 2,000 weighted lines (scripts/file_size.py), one "<ceiling> <path>" per line.
+# scripts/ci/check_file_sizes.py holds them: no new entry, no higher ceiling.
+# A ceiling is the size at entry plus 50, rounded up to the next 10, for small edits.
+# Lower a ceiling only in the pull request that shrinks its file by 100 or more.
+# Merge a pull request that touches a listed file only with a CI run on the current main.
+# Remove a line when its file is at 2,000 or less.
+5180 src/call_graph.rs
+5090 tests/integration/resolution_test.rs
+3820 src/resolution.rs
+3310 tests/algo/taxonomy/taint_sink_js_ts_test.rs
+3140 src/type_providers/go.rs
+2680 src/cpg/tests.rs
+2660 tests/ast/cpg_cache_test.rs
+2480 eval/tools/dispatch_oracle.py
+2290 crates/prism-mcp/src/transport_tests.rs
+2260 src/cpg/callback_identity_tests.rs
