@@ -850,19 +850,54 @@ resolution outcome. A proved class method reserves the first formal for the clas
 static method binds from formal zero regardless of its name.
 
 In a method of a class at module level, `super().m(..)` without arguments never targets that method
-or another method of the same class node (file and byte span). The method of the base is the only
-target, Exact with kind `python_super_call`, when the classes from the caller's class up to it are
-at module level and each has one base, no class keyword, no type parameters and no decorator, the
-first class body that binds `m` does so by one unconditional plain, `@classmethod` or
-`@staticmethod` `def`, no visible write replaces the name or a class on the way or assigns its
-`__bases__`, and no loaded subclass with assigned `__bases__` or with several bases can put another
-class in between. That last check needs no method order: it withholds the target if a class above
-such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
-found method; an unread repository base withholds as well, a base from outside the repository does
-not. For `__new__`, the holder and its ancestors must also have plain headers and at most one base
-each, ending at a class with no explicit base or an unshadowed builtin base with metaclass `type`.
+or another method of the same class node (file and byte span). The method of one class above, the
+*holder*, is the only target, Exact with kind `python_super_call`, when the way from the caller's
+class `K` to the holder is proved (`constructors/super_targets.rs`):
+
+- **The way.** From `K` it goes up one base at a time while a class has one base. From the first
+  class with several bases (`K` included) it is that class's method order (C3,
+  `constructors/class_order.rs`); nothing above is read once the method is found. No order is built
+  when a base is unread (the reader finds no class, two of them, or a class or an outside name), a
+  class is rebound by a visible write, or C3 cannot keep all bases. `object` written last is left
+  out; before another base there is no order. `Generic[..]` is left out when a later subscripted
+  repository base brings `typing.Generic` or `Protocol` along, as Python does.
+- **Every class on the way** is at module level, has no type parameters and no class keyword but
+  `metaclass=abc.ABCMeta`, and no visible write replaces the name or the class or assigns its
+  `__bases__`. A base `B[..]` stands for `B` unless `B` or a class above it may bind
+  `__class_getitem__`.
+- **Every class before the holder** does not bind `m`, and each of its repository bases is the one
+  that the route of a single base proves. The holder has one unconditional plain, `@classmethod` or
+  `@staticmethod` `def`.
+- **A class from outside the repository before the holder** withholds the target: it may have the
+  method. Only `typing.Generic` and `abc.ABC` are passed, when the order holds no other outside
+  class and `m` is not `__init_subclass__` or `__class_getitem__`. `Protocol` writes an `__init__`
+  into its subclasses, so a class that names it may bind every name with two leading underscores.
+- **Class decorators** are identified through their import. `final`, `unique`, `trait` and
+  `mypyc_attr` count for no name. `total_ordering` may add the four order methods and `dataclass`
+  the `__x__` names but `__post_init__`: a class before the holder must not get `m` that way, and the
+  holder keeps what its body defines. `django.utils.deconstruct.deconstructible` (from outside, or
+  from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
+  refuses the class. Constructor links keep their own, shorter list.
+
+**Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
+its base. With its method order read, the lookup goes on after `K` in it, and the first class that
+may bind `m` must be the holder; an outside class before the holder withholds as above. Without an
+order the check withholds if a class above the subclass may bind `m` and is neither on the way, nor
+below `K`, nor above the holder, if a repository base is unread, or if the subclass has two bases
+that reach the holder and an outside class other than `Generic` and `ABC` stands above it. A listed
+decorator makes a class count for the names it can set, an unknown one for every `__x__` name.
+`__bases__` assigned on a class below `K`, or on any class of an order that is used, withholds.
+
+`__new__` keeps the narrower rule: the holder and every class above it have a plain header (no
+decorator, class keyword or type parameter) and at most one base each, ending at a class with no
+explicit base or an unshadowed builtin base with metaclass `type`.
+
 Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
 underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
-`super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
-seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not
-seen either (`src/resolution/python/super_call_cases.json`).
+`super()` of `A` from another class; a disagreeing subclass in a file that is not loaded is not
+seen; nor are a write under a computed name (`setattr(Base, name, f)`), a class built at run time,
+or `__bases__` assigned on a class that only then comes below `K`. An unknown decorator on a sibling
+may set an ordinary name; a metaclass may have its own `mro()` or `__getitem__`; a class from
+outside may itself inherit the holder; an `__init_subclass__` may assign the method; Python's own
+machinery writes `__final__`, `__abstractmethods__` and `__dataclass_fields__`
+(`src/resolution/python/super_call_cases.json`).

@@ -245,3 +245,72 @@ fn super_skip_follows_the_found_method_and_the_calling_method() {
         assert_eq!(edges, Vec::from_iter(formal.map(str::to_owned)), "{row}");
     }
 }
+
+const LOG: &str = "class Log:\n    def log(self, msg):\n        return msg\n";
+
+fn two_bases(body: &str) -> String {
+    format!("from base import Base\nfrom log import Log\nclass Job(Log, Base):\n    def run(self, cmd):\n{body}")
+}
+
+#[test]
+fn super_through_two_bases_binds_positional_and_keyword_arguments() {
+    let base = "class Base:\n    def run(self, mode, cmd):\n        return cmd\n";
+    for call in ["super().run(1, cmd)", "super().run(cmd=cmd, mode=1)"] {
+        let app = two_bases(&format!("        {call}\n"));
+        let parsed = files(&[("base.py", base), ("log.py", LOG), ("app.py", &app)]);
+        let cpg = CodePropertyGraph::build(&parsed);
+        assert_eq!(
+            argument_edges(&cpg),
+            BTreeSet::from([edge("cmd", "cmd")]),
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn super_through_two_bases_returns_the_result() {
+    // The value starts in the base method: only its return can bring it into `app.py`.
+    let base =
+        "class Base:\n    def run(self, cmd):\n        data = 'tracked'\n        return data\n";
+    let app = two_bases("        out = super().run(cmd)\n        print(out)\n");
+    let parsed = files(&[("base.py", base), ("log.py", LOG), ("app.py", &app)]);
+    let cpg = CodePropertyGraph::build(&parsed);
+    let data = cpg
+        .all_defs_of("base.py", "data")
+        .into_iter()
+        .next()
+        .unwrap();
+    let root = cpg.var_node_for_location(&data).unwrap();
+    let view = AstOrderView::new(&cpg, &parsed);
+    let trace = cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On);
+    assert!(trace.frontier_by_root[&root]
+        .iter()
+        .filter_map(|&node| cpg.to_var_location(node))
+        .any(|loc| loc.file == "app.py" && loc.line == 6 && loc.path.base == "out"));
+}
+
+#[test]
+fn super_walk_reaches_the_sink_of_the_base_behind_a_mixin() {
+    for call in ["super().run(cmd)", "super().run(cmd=cmd)"] {
+        let app = two_bases(&format!("        {call}\n"));
+        let parsed = files(&[("base.py", SINK), ("log.py", LOG), ("app.py", &app)]);
+        let cpg = CodePropertyGraph::build(&parsed);
+        let reached = reached(&parsed, &cpg, "run", "cmd", "return_flow");
+        assert!(
+            reached
+                .iter()
+                .any(|loc| loc.file == "base.py" && loc.line == 4 && loc.path.base == "cmd"),
+            "{call}: {reached:?}"
+        );
+    }
+}
+
+/// The class from outside comes first in the method order: it may have the method.
+#[test]
+fn super_no_edge_behind_an_outside_base() {
+    let base = "class Base:\n    def handle_data(self, data):\n        return data\n";
+    let app = "import html.parser\nfrom base import Base\nclass Job(html.parser.HTMLParser, Base):\n    def handle_data(self, data):\n        super().handle_data(data)\n        super().handle_data(data=data)\n";
+    let parsed = files(&[("base.py", base), ("app.py", app)]);
+    let cpg = CodePropertyGraph::build(&parsed);
+    assert_eq!(argument_edges(&cpg), BTreeSet::new());
+}
