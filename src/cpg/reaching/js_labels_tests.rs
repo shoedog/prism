@@ -90,7 +90,7 @@ fn a_kill_needs_every_route() {
 
 #[test]
 fn a_store_that_may_be_skipped_kills_nothing() {
-    for store in ["x ||= 2;", "x &&= 2;", "x ??= 2;", "(x ||= 2);"] {
+    for store in ["x ||= 2;", "x &&= 2;", "x ??= 2;"] {
         let source = format!("function f() {{\n  let x = 1;\n  {store}\n  rx(x);\n}}\n");
         assert_eq!(label(&source, "x = 1"), EXACT, "{store}");
     }

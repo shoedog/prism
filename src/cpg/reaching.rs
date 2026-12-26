@@ -58,6 +58,7 @@ mod go_header;
 mod graph;
 pub(super) mod join_kind;
 mod js_labels;
+mod js_trace;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
@@ -270,6 +271,7 @@ pub(crate) fn reaching_definitions_with_exact(
         exact_edges,
         file_cfg_edges,
     );
+    js_trace::owner(parsed, *func_node, (dfg_edges, exact_edges), &outcome);
     #[cfg(test)]
     cfg_edge_index::tests::record_outcome(&outcome);
     #[cfg(test)]

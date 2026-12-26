@@ -476,10 +476,9 @@ fn unwrap(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
-/// An expression that is a whole statement, parentheses aside.
+/// An expression that is a whole statement. In parentheses it is none.
 fn is_the_statement(node: Node<'_>) -> bool {
-    std::iter::successors(node.parent(), Node::parent)
-        .find(|parent| parent.kind() != "parenthesized_expression")
+    node.parent()
         .is_some_and(|parent| parent.kind() == "expression_statement")
 }
 

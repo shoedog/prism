@@ -123,9 +123,25 @@ fn trace_lines() -> Vec<Value> {
         .collect()
 }
 
-/// The ledger: the rows of the function `f` of each program.
+/// Where prism refuses more than the ledger's model. Sloppy-mode `arguments` aliases the formals, so
+/// `owner_has_dynamic_scope` refuses the whole function; the model refuses only the pairs of the rewritten
+/// formal (`arguments`).
+const REFUSED_BY_PRISM: (&str, &str) = ("cases/arguments_and_formal.js", "dynamic_scope");
+
+/// The ledger: the rows of the function `f` of each program, with [`REFUSED_BY_PRISM`] applied.
 fn ledger() -> Rows {
-    rows(lines("expected.jsonl"))
+    let mut ledger = rows(lines("expected.jsonl"));
+    assert_eq!((ledger.owners.len(), ledger.pairs.len()), (354, 1828));
+    let (file, reason) = REFUSED_BY_PRISM;
+    let owners = ledger.owners.iter_mut();
+    for (_, row) in owners.filter(|((of, _), _)| of == file) {
+        assert_eq!(row["refused"], Value::Null);
+        *row = json!({"file": file, "refused": reason});
+    }
+    let before = ledger.pairs.len();
+    ledger.pairs.retain(|(of, _, _), _| of != file);
+    assert_eq!(before - ledger.pairs.len(), 2);
+    ledger
 }
 
 /// The bytes of the function `f` of each program, as the ledger's owner rows give them.
@@ -141,7 +157,6 @@ fn first_differences(differences: &[String]) -> String {
 #[test]
 fn owner_rows_equal_the_ledger() {
     let (ledger, trace) = (ledger(), rows(trace_lines()));
-    assert_eq!(ledger.owners.len(), 354);
     let mut differences = Vec::new();
     for (key, want) in &ledger.owners {
         let got = trace.owners.get(key);
@@ -183,7 +198,6 @@ fn read_call(source: &str, line: usize, name: &str) -> bool {
 #[test]
 fn every_traced_pair_equals_its_ledger_row() {
     let (ledger, programs) = (ledger(), programs());
-    assert_eq!(ledger.pairs.len(), 1828);
     let traced = traced_pairs(&functions(&ledger));
     let (mut compared, mut differences) = (0, Vec::new());
     for ((file, pair), got) in &traced {
@@ -269,7 +283,7 @@ fn every_exact_of_the_ledger_is_in_the_truth_and_no_killed_is() {
     let truth = truth();
     let mut seen = BTreeMap::<&str, usize>::new();
     let mut wrong = Vec::new();
-    for ((file, _, _), row) in &ledger().pairs {
+    for ((file, _, _), row) in &rows(lines("expected.jsonl")).pairs {
         let arrived = truth[file]["arrives"].as_array().unwrap();
         let arrived = arrived.contains(&row["pair"]);
         match row["graph"].as_str() {
@@ -294,14 +308,18 @@ fn today_is_the_stored_label() {
         let row = row.unwrap_or_else(|| panic!("no row {file} {pair}"));
         (row["graph"].clone(), row["today"].clone())
     };
-    // #700: the old value on a line with two statements is stored `exact` today.
+    // `default` above the storing `case`: the case runs first, so the old value is gone; stored `exact` today.
     assert_eq!(
-        today("cases/two_statements_on_a_line.js", json!(["x", 22, 4])),
+        today("cases/default_before_case_store.js", json!(["x", 22, 5])),
         (json!("killed"), json!("exact"))
     );
-    // A one-line conditional write: both values arrive.
+    // A formal that one branch rewrites arrives where the other is taken; stored `killed` today.
     assert_eq!(
-        today("cases/one_line_if.js", json!(["x", 44, 3])),
+        today("cases/formal_default.js", json!(["y", 11, 3])),
+        (json!("exact"), json!("killed"))
+    );
+    assert_eq!(
+        today("cases/async_owner.js", json!(["x", 50, 5])),
         (json!("exact"), json!("exact"))
     );
 }

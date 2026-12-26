@@ -58,6 +58,7 @@ fn a_store_that_may_be_skipped_refuses_the_name() {
         "p(x ||= 2);",
         "if (x ??= 2) p();",
         "const a = (x ||= 2);",
+        "(x ??= 2);",
         "o?.m(x = 2);",
         "o?.(x = 2);",
         "o?.[x = 2];",
@@ -145,13 +146,7 @@ fn a_store_that_always_runs_is_sure() {
 
 #[test]
 fn a_logical_assignment_that_is_the_statement_is_admitted_and_is_not_sure() {
-    for line in [
-        "x ||= 2;",
-        "x &&= 2;",
-        "x ??= 2;",
-        "(x ??= 2);",
-        "if (y) x ||= 2;",
-    ] {
+    for line in ["x ||= 2;", "x &&= 2;", "x ??= 2;", "if (y) x ||= 2;"] {
         for grammar in GRAMMARS {
             let (stores, _) = pair_in(grammar, &after_let(line), "x = 1").unwrap();
             let sure: Vec<_> = stores.iter().map(|store| store.sure).collect();
