@@ -429,6 +429,8 @@ mod stream;
 /// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
+/// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
+///   data-flow edges change. Same layout.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable
 ///   as the start of a method result chain (#1180); call edges and their flows change.
 const CACHE_VERSION: u32 = 268;

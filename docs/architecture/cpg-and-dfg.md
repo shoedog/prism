@@ -305,6 +305,15 @@ counts (found as S1a places a region read; which node a position is in is reachi
 repeated context are the accepted cost (recovery #670).
 Refusal classes (#660 S1d-1, `reaching/refusal_classes.rs` over `js_write_census/refusals.rs`): writes not spelled as a target move an `exact` or `sameline` label, never a `NameOnly` one, and add no edge, def or counter. A direct `eval` anywhere in the owner and a sloppy mapped `arguments` (the formals of the owner and of every enclosing non-arrow callable, by name), a block-level function declaration in sloppy code (Annex B, a formal's name excepted), a `var` of a catch parameter's name inside `catch (a)` (G6a), a write to a function expression's or a class's own name from inside it (G6b, no declaration scoping it), a use or def inside a `with` body and an owner defined inside one become `NameOnly(CfgIncomplete)`; a formal replaced at entry by a hoisted function declaration (through labels only) or written by a later default in the own parameter list is `NameOnly(Killed)` from its own def. Which environment a position is in (parameter list, body, or eager: computed key, decorator) is one rule, `js_write_census/position.rs`. Trace names `eval`, `arguments`, `annexb`, `catch-var`, `immutable-name`, `with`, `dead-formal`.
 
+TS/TSX constructor parameter properties (#1254, `src/parameter_slots.rs`): a parameter of a non-static
+`constructor` with a body (a `method_definition` of a `class_body`) gets the ordinary parameter Def also
+when it carries decorators, `public`/`private`/`protected`, `override` or `readonly`, optional ones and
+constant defaults included; the same list then keeps the Defs of its constant-default neighbours. Still
+refused: another default (`private a = make()`), a modifier or decorator in any other callable (decorated
+method parameters too), duplicate or escaped names, a list with parse errors, and, for constant defaults
+only, a list with a destructured or rest parameter. No write to `this.a` is modelled, and the argument
+positions and the review crate's sink-strength proof (`js_proof*`) are unchanged.
+
 JS/TS/TSX parameter Defs: a formal that is read bare gets a Def at its identifier. A *member-only*
 formal (no bare read, including a bare read inside a member object such as `wrap(p).x`; at least one
 static non-computed `p.x`/`p?.x` read outside erased TS type positions; callable free of ERROR/MISSING
