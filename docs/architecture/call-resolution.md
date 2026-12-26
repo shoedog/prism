@@ -359,9 +359,22 @@ promoted method, or a declaration from the receiver's interface or its same-pack
 The interface declaration supplies its result types. The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
-and each field hop need a complete package and coverage of the caller's builds. A chain
-starting at a package variable stops if an import may bind that name, or if any plain
-import's package clause was unread, including standard library imports such as `fmt`.
+and each field hop need a complete package and coverage of the caller's builds.
+
+A chain that starts at a package variable stops if an import of the file may bind that name: an
+alias of that name, `import "C"` for the name `C`, a repository package whose clause is that name,
+any dot import, or import facts that were not read (an unread or unusual path, a spec that did not
+parse, a lost input or a damaged file of an imported package, an imported directory that was not
+read, a directory named only by trailing path segments, or a `replace` into the repository). A plain
+import with no directory in the repository, such as `testing`, does not stop it (#1180): Go rejects a
+package that declares a name and imports under it, and the recovery needs the package read
+completely, a receiver that is no local, and declarations that cover every build of the caller. The
+variable can be declared in a sibling of a file with such imports. A review build reads a package
+whole only if a loaded file of it has an unnamed or dot import, or a loaded file imports it, so it
+can give such a chain no type where a full load does. The call on the variable itself does not use
+this test, and gets no target where the variable is named like the last segment of an import path
+of the file.
+
 Existing recovery takes priority. The final selector also needs a proved owner and supplier
 files that together cover the caller's builds. Promotion uses the canonical owner through
 aliases. Disjoint own methods can supply an intermediate result when their result types
