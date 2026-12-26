@@ -16,9 +16,11 @@ pub(super) struct PromotedSelectors {
     pub(super) promoted: BTreeSet<GoPromotedMethodSnapshot>,
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
-    /// Methods at the depth of an unread embed, which only a call may use.
+    /// Methods available only to a call.
     pub(super) beside_unread: BTreeSet<GoPromotedMethodSnapshot>,
     pub(super) conflict: bool,
+    pub(super) uncertain: bool,
+    pub(super) partial_interface: bool,
 }
 
 /// What an embedded field supplies: a method, or a method of an interface value.
@@ -110,6 +112,7 @@ struct WorldOutcome<'a> {
 struct WalkEvidence {
     uncertain: bool,
     unread_depth: usize,
+    partial_interface_depth: usize,
     interface_files: BTreeSet<String>,
     for_interfaces: bool,
 }
@@ -139,6 +142,7 @@ pub(super) fn promoted_for_profile(
         } else {
             1
         },
+        partial_interface_depth: usize::MAX,
         interface_files: BTreeSet::new(),
         for_interfaces,
     };
@@ -180,6 +184,22 @@ pub(super) fn promoted_for_profile(
         evidence,
     };
     let mut out = select(&shallower, &walked, profiles, for_interfaces);
+    out.uncertain = walked.evidence.uncertain;
+    let partial_interface_depth = walked.evidence.partial_interface_depth;
+    if partial_interface_depth != usize::MAX {
+        out.partial_interface = true;
+        out.conflict = true;
+        // All methods of the partial interface are at its depth. The call can use methods
+        // selected at or above both limits, and selection still compares every build.
+        let limit = unread_depth.min(partial_interface_depth);
+        let eligible = shallower
+            .into_iter()
+            .chain(rest)
+            .filter(|candidate| candidate.depth <= limit)
+            .collect();
+        out.beside_unread = select(&eligible, &walked, profiles, for_interfaces).promoted;
+        return out;
+    }
     // What an unread type supplies is at `unread_depth` or deeper, so it cannot take a method
     // at that depth away: a call that compiles has no second one there.
     let found: BTreeSet<_> = shallower
@@ -582,7 +602,9 @@ fn interface_methods(
             let target_file = &declared.snapshot.defining_file;
             let (visible, exact) =
                 exact_declaration_visibility(&child.target, file, mode, target_file, profiles);
-            evidence.uncertain |= visible && !exact;
+            if visible && !exact {
+                evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
+            }
             if exact {
                 declarations.insert(target_file.clone());
                 let mut required = required_profiles.clone();
@@ -601,8 +623,8 @@ fn interface_methods(
                 );
             }
         }
-        // Missing parts invalidate the entire owner. They never restrict the builds
-        // used to compare its selectors.
+        // Missing parts invalidate the interface method set. Selectors are still compared
+        // across all builds.
         if declarations.is_disjoint(required_profiles) {
             let files = required_profiles.union(&declarations).cloned().collect();
             let complete = super::super::build_profile::active_profile_partitions(profiles, &files)
@@ -611,7 +633,9 @@ fn interface_methods(
                         !required_profiles.is_subset(active) || !declarations.is_disjoint(active)
                     })
                 });
-            evidence.uncertain |= !complete;
+            if !complete {
+                evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
+            }
         }
         evidence.interface_files.extend(declarations);
         seen.remove(&child.target);

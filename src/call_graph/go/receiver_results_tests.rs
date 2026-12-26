@@ -136,12 +136,12 @@ fn method_receiver_results_review_fold() {
 
 #[test]
 fn method_receiver_results_terminal_red() {
-    results_table("go_method_results_r2", "RED", 15);
+    results_table("go_method_results_r2", "RED", 16);
 }
 
 #[test]
 fn method_receiver_results_terminal_controls() {
-    results_table("go_method_results_r2", "STAY", 21);
+    results_table("go_method_results_r2", "STAY", 20);
 }
 
 #[test]

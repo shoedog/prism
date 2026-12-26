@@ -244,7 +244,14 @@ impl CallGraph {
         let ask = GoPromotionAsk::Everything;
         let (resolved, _) = self.go_promoted_target(owner, method, caller_file, before, ask);
         if resolved.is_empty() {
-            return today;
+            return if today.resolved.is_empty() {
+                today
+            } else {
+                ResolutionOutcome::dropped_with_telemetry(
+                    DropReason::ExternalReceiver,
+                    today.telemetry,
+                )
+            };
         }
         let mut telemetry = today.telemetry;
         if !resolved.iter().all(|callee| there.contains(callee.target)) {

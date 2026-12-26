@@ -9,13 +9,10 @@ const CALLEE: &str =
     "package q\n\ntype D struct{}\n\nfunc (*D) Echo(x string) string {\n\ty := x\n\treturn y\n}\n";
 
 /// The `(file, line)` of every variable the value of `v` in `function` reaches.
-fn reached(function: &str) -> Vec<(String, usize)> {
+fn reached(function: &str, sources: &[(&str, &str)]) -> Vec<(String, usize)> {
     let root = tempfile::tempdir().expect("temporary Go module");
-    for (path, source) in [
-        ("go.mod", "module example\n\ngo 1.22\n"),
-        ("a/a.go", CALLER),
-        ("q/q.go", CALLEE),
-    ] {
+    std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").expect("go.mod");
+    for (path, source) in sources {
         let path = root.path().join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("fixture directory");
         std::fs::write(path, source).expect("fixture");
@@ -47,7 +44,7 @@ fn reached(function: &str) -> Vec<(String, usize)> {
 
 #[test]
 fn value_walks_into_the_promoted_method_and_back() {
-    let reached = reached("named");
+    let reached = reached("named", &[("a/a.go", CALLER), ("q/q.go", CALLEE)]);
     // `y := x` of the method, and `sink(w)` in the caller.
     assert!(reached.contains(&("q/q.go".to_string(), 6)), "{reached:?}");
     assert!(reached.contains(&("a/a.go".to_string(), 21)), "{reached:?}");
@@ -56,9 +53,37 @@ fn value_walks_into_the_promoted_method_and_back() {
 /// Two paths to one `q.D` do not compile: the call names no method.
 #[test]
 fn value_walks_into_no_method_of_a_refused_call() {
-    let reached = reached("refused");
+    let reached = reached("refused", &[("a/a.go", CALLER), ("q/q.go", CALLEE)]);
     assert!(
         reached.iter().all(|(file, _)| file != "q/q.go"),
+        "{reached:?}"
+    );
+}
+
+#[test]
+fn repair_r1_value_walks_into_base_beside_partial_interface_and_back() {
+    let reached = reached("use", &[
+        ("u/u.go", "//go:build x || y\n\npackage u\n\nimport \"example/v\"\n\nfunc sink(string) {}\nfunc use(w v.W) {\n\tv := \"seed\"\n\ty := w.M(v)\n\tsink(y)\n}\n"),
+        ("v/v.go", "package v\n\ntype Leaf interface{ Extra() }\ntype Outer interface{ Mid }\ntype Base struct{}\nfunc (Base) M(x string) string {\n\ty := x\n\treturn y\n}\ntype W struct{ Outer; Base }\n"),
+        ("v/mid_x.go", "//go:build x\n\npackage v\n\ntype Mid interface{ Leaf }\n"),
+        ("v/mid_y.go", "//go:build y && !x\n\npackage v\n\ntype Mid interface{ Leaf }\n"),
+        ("z/z.go", "package z\n\ntype W struct{}\nfunc (W) M(x string) string { return x }\n"),
+    ]);
+    assert!(reached.contains(&("v/v.go".to_string(), 7)), "{reached:?}");
+    assert!(reached.contains(&("u/u.go".to_string(), 11)), "{reached:?}");
+}
+
+#[test]
+fn repair_r9_value_does_not_walk_into_leaf_behind_interface() {
+    let reached = reached("use", &[
+        ("a/a.go", "package a\n\nimport \"example/q\"\n\ntype Leaf struct{}\nfunc (Leaf) M(x string) string {\n\ty := x\n\treturn y\n}\ntype In struct{ Leaf }\ntype B struct{ In; q.I }\ntype S struct{ *B }\nfunc use(s S) {\n\tv := \"seed\"\n\t_ = s.B.M(v)\n}\n"),
+        ("q/q.go", "package q\n\ntype I interface{ M(string) string }\n"),
+        ("z/z.go", "package z\n\ntype Other struct{}\nfunc (Other) M(x string) string { return x }\n"),
+    ]);
+    assert!(
+        !reached
+            .iter()
+            .any(|(file, line)| file == "a/a.go" && (6..=8).contains(line)),
         "{reached:?}"
     );
 }

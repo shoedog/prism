@@ -75,3 +75,35 @@ fn unread_embeds_are_part_of_profile_comparison() {
         "different unread embeds must conflict"
     );
 }
+
+#[test]
+fn repair_r10_partial_interface_method_set_stays_conflicting() {
+    use crate::resolution::go::promoted_snapshot::{
+        consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult,
+        GoPromotedSnapshotVerdict,
+    };
+
+    let graph = load_graph(&root());
+    let snapshot = graph.go_promoted_selector_snapshot();
+    let (identity, owner) = snapshot
+        .interface_owners
+        .iter()
+        .find(|(owner, _)| owner.package_dir == "r1_variants" && owner.name == "Wrapper")
+        .unwrap();
+    assert_eq!(owner.verdict, GoPromotedSnapshotVerdict::ProfileConflict);
+    assert_eq!(
+        consult_promoted_snapshot_method(snapshot, &graph.go_method_declarations, identity, "Name"),
+        GoPromotedSnapshotMethodConsult::ConflictDrop
+    );
+    let [profile] = owner.declarations.as_slice() else {
+        panic!("expected one Wrapper declaration: {owner:?}");
+    };
+    assert!(profile.promoted_methods.is_empty());
+    assert!(profile.interface_methods.is_empty());
+    let call_methods: Vec<_> = profile
+        .beside_unread
+        .iter()
+        .map(|entry| entry.method.as_str())
+        .collect();
+    assert_eq!(call_methods, ["Name"]);
+}

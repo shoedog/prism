@@ -90,9 +90,10 @@ impl CallGraph {
         Some(ResolutionOutcome::hit(resolved))
     }
 
-    /// What the promotion by bare name answers, which the one decision starts from: it
-    /// stands without a namesake, and beside one only where the view names the same
-    /// method, with promotions of the caller's package as guesses if needed.
+    /// The earlier promotion by bare name stands without a namesake. Beside one, the view
+    /// must agree for an Exact answer. If it names no visible method, local candidates stay
+    /// NameOnly: a shallower embed the view cannot use may hide them, or only a namesake
+    /// may promote them.
     fn go_own_receiver_before<'a>(
         &'a self,
         identity: &GoOwnerIdentity,
@@ -134,6 +135,12 @@ impl CallGraph {
                     [&hit.promoted.target],
                     ResolutionKind::EmbeddedPromotion,
                 ))
+            }
+            // The view names a different method that hides the bare-name candidates if visible.
+            GoPromotedSnapshotMethodConsult::Hit(hit)
+                if !private || local_file(&hit.promoted.target.file) =>
+            {
+                None
             }
             // No proof, for example beside an embedded type that is not loaded.
             _ => {

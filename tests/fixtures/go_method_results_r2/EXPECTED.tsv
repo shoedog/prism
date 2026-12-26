@@ -20,7 +20,7 @@ alias-twice	RED	alias/alias.go:23 Mark	alias/alias.go:7:Mark	—	—
 alias-twiceLocal	RED	alias/alias.go:24 Mark	alias/alias.go:7:Mark	—	—
 alias-unique	STAY	alias/alias.go:27 Mark	alias/alias.go:7:Mark	—	—
 alias-uniqueLocal	STAY	alias/alias.go:28 Mark	alias/alias.go:7:Mark	—	—
-alias-written	STAY	alias/alias.go:29 Mark	other/other.go:5:Mark	—	—
+alias-written	RED	alias/alias.go:29 Mark	alias/alias.go:7:Mark	—	—
 alias-writtenIntermediate	RED	alias/alias.go:38 Mark	alias/alias.go:7:Mark	—	—
 tagged-chain	RED	tagged/common.go:11 Mark	—	—	MultiOwnerCollision
 tagged-chainFast	STAY	tagged/fast.go:6 Mark	tagged/fast.go:5:Mark	—	—

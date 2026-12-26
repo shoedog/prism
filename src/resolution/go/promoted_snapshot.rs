@@ -12,7 +12,7 @@ use super::owner_partition::{
 use crate::ast::ParsedFile;
 use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::FunctionId;
-use crate::resolution::GoOwnerIdentity;
+use crate::resolution::{dir_of, GoOwnerIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -106,7 +106,8 @@ pub struct GoPromotedProfileSnapshot {
     /// keeps its name but switches between value and pointer receiver.
     pub own_method_shapes: BTreeSet<GoPromotedOwnMethodShape>,
     pub promoted_methods: BTreeSet<GoPromotedMethodSnapshot>,
-    /// Methods at the depth of an unread embed. A call reads them; an interface does not.
+    /// Methods only a call may use: beside an unread embed, or at or above the depth of a
+    /// partial embedded interface, subject to the unread depth.
     #[serde(default)]
     pub beside_unread: BTreeSet<GoPromotedMethodSnapshot>,
     #[serde(default)]
@@ -179,26 +180,17 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     method: &str,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let owner_snapshot = snapshot.interface_owners.get(owner);
-    let target_owner = owner_snapshot
-        .and_then(|entry| entry.declarations.first())
-        .and_then(|profile| {
-            profile
-                .promoted_methods
-                .iter()
-                .find(|entry| entry.method == method)
-        })
-        .map(|entry| &entry.target_owner);
-    let declarations = target_owner
-        .and_then(|owner| methods.get(owner))
-        .into_iter()
-        .flatten();
-    consult_method(owner_snapshot, declarations, method, |profile| {
-        &profile.promoted_methods
-    })
+    consult_method(
+        owner_snapshot,
+        |promoted| methods.get(&promoted.target_owner).into_iter().flatten(),
+        method,
+        |profile| &profile.promoted_methods,
+        false,
+    )
 }
 
-/// The method view of a call: a method at the depth of an unread embed counts too. The
-/// function must have one declaration among those of every type.
+/// The method view of a call also reads the call-only methods. The function must have one
+/// declaration, and a second declaration of the same function must be in its directory.
 pub(crate) fn consult_promoted_snapshot_call<'a>(
     snapshot: &'a GoPromotedSelectorSnapshot,
     methods: &'a GoMethodDeclarations,
@@ -206,25 +198,47 @@ pub(crate) fn consult_promoted_snapshot_call<'a>(
     method: &str,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let owner_snapshot = snapshot.interface_owners.get(owner);
-    let consult = |view| consult_method(owner_snapshot, methods.values().flatten(), method, view);
-    match consult(|profile| &profile.promoted_methods) {
-        GoPromotedSnapshotMethodConsult::Miss => consult(|profile| &profile.beside_unread),
+    let declarations = |promoted: &'a GoPromotedMethodSnapshot| {
+        let dir = dir_of(&promoted.target.file);
+        methods
+            .range(
+                GoOwnerIdentity {
+                    package_dir: dir.to_string(),
+                    package_clause: String::new(),
+                    name: String::new(),
+                }..,
+            )
+            .take_while(move |(owner, _)| owner.package_dir == dir)
+            .flat_map(|(_, declarations)| declarations)
+    };
+    let consult = |view, allow_conflict| {
+        consult_method(owner_snapshot, declarations, method, view, allow_conflict)
+    };
+    match consult(|profile| &profile.promoted_methods, false) {
+        GoPromotedSnapshotMethodConsult::Miss => consult(|profile| &profile.beside_unread, false),
+        GoPromotedSnapshotMethodConsult::ConflictDrop => {
+            match consult(|profile| &profile.beside_unread, true) {
+                hit @ GoPromotedSnapshotMethodConsult::Hit(_) => hit,
+                _ => GoPromotedSnapshotMethodConsult::ConflictDrop,
+            }
+        }
         answered => answered,
     }
 }
 
 type SelectorView = fn(&GoPromotedProfileSnapshot) -> &BTreeSet<GoPromotedMethodSnapshot>;
 
-fn consult_method<'a>(
+fn consult_method<'a, I: Iterator<Item = &'a GoMethodDeclaration>>(
     owner_snapshot: Option<&'a GoPromotedOwnerSnapshot>,
-    declarations: impl Iterator<Item = &'a GoMethodDeclaration>,
+    declarations: impl FnOnce(&'a GoPromotedMethodSnapshot) -> I,
     method: &str,
     view: SelectorView,
+    allow_conflict: bool,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let Some(owner_snapshot) = owner_snapshot else {
         return GoPromotedSnapshotMethodConsult::Miss;
     };
-    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
+    if !allow_conflict && owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
         return GoPromotedSnapshotMethodConsult::ConflictDrop;
     }
     if owner_snapshot.declarations.len() != 1 {
@@ -252,7 +266,7 @@ fn consult_method<'a>(
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     }
     let mut matching_declarations =
-        declarations.filter(|declaration| declaration.function_id == promoted.target);
+        declarations(promoted).filter(|declaration| declaration.function_id == promoted.target);
     let Some(method_declaration) = matching_declarations.next() else {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     };
@@ -528,7 +542,10 @@ fn snapshot_owners(
         if !structs.contains_key(owner) {
             continue;
         }
-        let mut conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let owner_conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let mut conflict = owner_conflict;
+        let mut uncertain = false;
+        let mut partial_interface = false;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -542,6 +559,8 @@ fn snapshot_owners(
                 for_interfaces,
             );
             conflict |= selectors.conflict;
+            uncertain |= selectors.uncertain;
+            partial_interface |= selectors.partial_interface;
             declaration.promoted_methods = selectors.promoted;
             declaration.beside_unread = selectors.beside_unread;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
@@ -552,7 +571,9 @@ fn snapshot_owners(
         if for_interfaces && conflict {
             for declaration in &mut declarations {
                 declaration.promoted_methods.clear();
-                declaration.beside_unread.clear();
+                if owner_conflict || uncertain || !partial_interface {
+                    declaration.beside_unread.clear();
+                }
                 declaration.interface_methods.clear();
             }
         }

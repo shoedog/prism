@@ -542,19 +542,19 @@ fn promoted_snapshot_missing_signature_declaration_stays_dropped() {
 fn promoted_snapshot_non_unique_function_id_join_stays_dropped() {
     let mut cg = depth_one_fixture();
     let target = promoted_target(&cg);
-    let duplicate = cg
+    let (mut owner, duplicate) = cg
         .go_method_declarations
-        .values()
-        .flatten()
-        .find(|declaration| declaration.function_id == target)
-        .expect("target declaration")
-        .clone();
-    cg.go_method_declarations
-        .entry(crate::resolution::GoOwnerIdentity {
-            package_dir: "duplicate".to_string(),
-            package_clause: "duplicate".to_string(),
-            name: "Duplicate".to_string(),
+        .iter()
+        .find_map(|(owner, declarations)| {
+            declarations
+                .iter()
+                .find(|declaration| declaration.function_id == target)
+                .map(|declaration| (owner.clone(), declaration.clone()))
         })
+        .expect("target declaration");
+    owner.name = "Duplicate".to_string();
+    cg.go_method_declarations
+        .entry(owner)
         .or_default()
         .insert(duplicate);
     assert_negative(&cg, Some("go_promoted_snapshot_variant_drop"));

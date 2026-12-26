@@ -37,7 +37,7 @@ fn write_module(root: &std::path::Path, sources: &[(&str, &str)]) {
 }
 
 /// A program that compiles.
-fn program(sources: &[(&str, &str)]) -> CallGraph {
+pub(super) fn program(sources: &[(&str, &str)]) -> CallGraph {
     vet(sources, "");
     build_go(sources)
 }
@@ -51,7 +51,7 @@ fn tagged_program(sources: &[(&str, &str)], tags: &[&str]) -> CallGraph {
 }
 
 /// The program as a review sees it when `missing` is not loaded.
-fn partial_program(sources: &[(&str, &str)], missing: &str) -> CallGraph {
+pub(super) fn partial_program(sources: &[(&str, &str)], missing: &str) -> CallGraph {
     vet(sources, "");
     let root = tempfile::tempdir().expect("temporary Go module");
     write_module(root.path(), sources);
@@ -635,4 +635,186 @@ fn control_answers_are_stable_across_loads() {
         answer(&load_graph(root.path()), "a/a.go", "use", "M"),
         first
     );
+}
+
+const PARTIAL_INTERFACE: &str = "type Leaf interface{ Extra() }\ntype Outer interface{ Mid }\n";
+const BASE: &str = "type Base struct{}\nfunc (Base) M() {}\n";
+const MID_X: (&str, &str) = (
+    "v/mid_x.go",
+    "//go:build x\n\npackage v\n\ntype Mid interface{ Leaf }\n",
+);
+const MID_Y: (&str, &str) = (
+    "v/mid_y.go",
+    "//go:build y && !x\n\npackage v\n\ntype Mid interface{ Leaf }\n",
+);
+const PARTIAL_CALL: &str =
+    "//go:build x || y\n\npackage u\n\nimport \"example/v\"\n\nfunc use(w v.W) { w.M() }\n";
+const NAMESAKE_W: (&str, &str) = ("z/z.go", "package z\n\ntype W struct{}\nfunc (W) M() {}\n");
+
+fn partial_interface_program(types: &str) -> CallGraph {
+    let v = format!("package v\n\n{PARTIAL_INTERFACE}\n{BASE}\n{types}\n");
+    tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("u/u.go", PARTIAL_CALL),
+            MID_X,
+            MID_Y,
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    )
+}
+
+#[test]
+fn repair_r1_method_beside_partial_interface() {
+    let cg = partial_interface_program("type W struct{ Outer; Base }");
+    assert_promoted(&cg, "u/u.go", "use", "M", "v/v.go:7");
+}
+
+#[test]
+fn repair_r2_typed_own_and_field_calls_beside_partial_interface() {
+    let v = format!(
+        "package v\n\n{PARTIAL_INTERFACE}\n{BASE}\n\
+        type W struct{{ Outer; Base }}\ntype S struct{{ *W }}\n"
+    );
+    let calls = "//go:build x || y\n\npackage v\n\nfunc use(w W) { w.M() }\nfunc (w W) own() { w.M() }\nfunc field(s S) { s.W.M() }\n";
+    let cg = tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("v/calls.go", calls),
+            MID_X,
+            MID_Y,
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    );
+    let callers = ["use", "own", "field"];
+    assert_eq!(
+        callers.map(|caller| answer(&cg, "v/calls.go", caller, "M")),
+        ["v/v.go:7 exact"; 3]
+    );
+    for caller in callers {
+        assert_promoted(&cg, "v/calls.go", caller, "M", "v/v.go:7");
+    }
+}
+
+#[test]
+fn repair_r3_method_above_partial_interface() {
+    let cg = partial_interface_program("type W struct{ Two; Base }\ntype Two struct{ Outer }");
+    assert_promoted(&cg, "u/u.go", "use", "M", "v/v.go:7");
+}
+
+#[test]
+fn repair_r4_interface_method_hides_deeper_method() {
+    let v = format!(
+        "package v\n\nimport \"example/q\"\n\n{BASE}\n\
+        type W struct{{ q.Outer; In }}\ntype In struct{{ Base }}\n"
+    );
+    let cg = tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("u/u.go", PARTIAL_CALL),
+            (
+                "q/q.go",
+                "package q\n\ntype Leaf interface{ Extra() }\ntype Outer interface{ Mid; M() }\n",
+            ),
+            (
+                "q/mid_x.go",
+                "//go:build x\n\npackage q\n\ntype Mid interface{ Leaf }\n",
+            ),
+            (
+                "q/mid_y.go",
+                "//go:build y && !x\n\npackage q\n\ntype Mid interface{ Leaf }\n",
+            ),
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    );
+    assert_eq!(answer(&cg, "u/u.go", "use", "M"), DEFERRED);
+}
+
+#[test]
+fn repair_r5_field_of_defined_type_hides_deeper_method() {
+    let v = format!(
+        "package v\n\nimport \"example/q\"\n\n{PARTIAL_INTERFACE}\n{BASE}\n\
+        type W struct{{ q.G; In }}\ntype In struct{{ Base; Outer }}\n"
+    );
+    let cg = tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("u/u.go", PARTIAL_CALL),
+            (
+                "q/q.go",
+                "package q\n\ntype G F\ntype F struct{ M func() }\n",
+            ),
+            MID_X,
+            MID_Y,
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    );
+    assert_eq!(answer(&cg, "u/u.go", "use", "M"), DEFERRED);
+}
+
+#[test]
+fn repair_r6_interface_hides_deeper_method_in_one_build() {
+    let v = format!(
+        "package v\n\n{PARTIAL_INTERFACE}\n{BASE}\n\
+        type W struct{{ Outer; In }}\ntype In struct{{ Base }}\n"
+    );
+    let cg = tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("u/u.go", PARTIAL_CALL),
+            MID_X,
+            (
+                "v/mid_y.go",
+                "//go:build y && !x\n\npackage v\n\ntype Mid interface{ Leaf; M() }\n",
+            ),
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    );
+    assert_eq!(answer(&cg, "u/u.go", "use", "M"), NO_SELECTOR);
+}
+
+#[test]
+fn repair_r7_method_beside_partial_interface_in_one_build() {
+    let v = format!(
+        "package v\n\n{PARTIAL_INTERFACE}\n\
+        type Base struct{{}}\ntype W struct{{ Outer; Base }}\n"
+    );
+    let caller = PARTIAL_CALL.replace("x || y", "x");
+    let cg = tagged_program(
+        &[
+            ("v/v.go", &v),
+            ("u/u.go", &caller),
+            (
+                "v/base_x.go",
+                "//go:build x\n\npackage v\n\nfunc (Base) M() {}\n",
+            ),
+            MID_X,
+            MID_Y,
+            NAMESAKE_W,
+        ],
+        &["x", "y"],
+    );
+    assert_eq!(answer(&cg, "u/u.go", "use", "M"), DEFERRED);
+}
+
+#[test]
+fn repair_r8_known_limit_method_below_partial_interface() {
+    let cg = partial_interface_program("type W struct{ Outer; In }\ntype In struct{ Base }");
+    assert_eq!(answer(&cg, "u/u.go", "use", "M"), DEFERRED);
+}
+
+#[test]
+fn repair_r9_interface_wins_on_an_embedded_field_of_a_parameter() {
+    let a = "package a\n\nimport \"example/q\"\n\ntype Leaf struct{}\nfunc (Leaf) M() {}\ntype In struct{ Leaf }\ntype B struct{ In; q.I }\ntype S struct{ *B }\nfunc use(s S) { s.B.M() }\n";
+    let cg = program(&[
+        ("a/a.go", a),
+        ("q/q.go", "package q\n\ntype I interface{ M() }\n"),
+        Z,
+    ]);
+    assert_eq!(answer(&cg, "a/a.go", "use", "M"), "drop ExternalReceiver");
 }
