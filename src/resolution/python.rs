@@ -45,3 +45,6 @@ mod constructor_tests;
 
 #[cfg(test)]
 mod class_method_tests;
+
+#[cfg(test)]
+mod super_call_tests;
