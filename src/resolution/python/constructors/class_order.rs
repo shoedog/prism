@@ -41,7 +41,14 @@ impl Entry<'_> {
 pub(super) fn outside_binds(module: &str, member: &str, name: &str) -> Option<bool> {
     let generic = matches!(
         name,
-        "__init_subclass__" | "__class_getitem__" | "__doc__" | "__module__"
+        "__init_subclass__"
+            | "__class_getitem__"
+            | "__doc__"
+            | "__module__"
+            | "_is_protocol"
+            | "__slots__"
+            | "__firstlineno__"
+            | "__static_attributes__"
     );
     let abc = matches!(
         name,
@@ -61,7 +68,11 @@ pub(super) fn outside_binds(module: &str, member: &str, name: &str) -> Option<bo
                 || abc
                 || matches!(
                     name,
-                    "_is_protocol"
+                    "__init__"
+                        | "__subclasshook__"
+                        | "__non_callable_proto_members__"
+                        | "__annotate_func__"
+                        | "__annotations_cache__"
                         | "_is_runtime_protocol"
                         | "__parameters__"
                         | "__protocol_attrs__"
@@ -89,6 +100,8 @@ pub(super) fn protocol_slot(name: &str) -> bool {
             | "__dict__"
             | "__weakref__"
             | "__annotations__"
+            | "__annotate_func__"
+            | "__annotations_cache__"
             | "__doc__"
             | "__module__"
             | "__firstlineno__"
@@ -106,6 +119,7 @@ pub(super) struct Direct<'a> {
     pub(super) classes: Vec<ClassKey<'a>>,
     pub(super) subscripted: bool,
     pub(super) unread: bool,
+    pub(super) computed: bool,
 }
 
 impl<'a> Direct<'a> {
@@ -135,6 +149,7 @@ impl<'a> Direct<'a> {
             subscripted: bases.subscripted,
             unread: !bases.unread.is_empty()
                 || bases.classes.is_empty() && bases.outside.is_empty(),
+            computed: bases.computed,
         }
     }
 }
@@ -306,6 +321,37 @@ pub(super) fn merge<T: Clone + PartialEq>(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn python_typing_base_slot_inventory() {
+        let generic = [
+            "_is_protocol",
+            "__slots__",
+            "__firstlineno__",
+            "__static_attributes__",
+        ];
+        let protocol = [
+            "__init__",
+            "__subclasshook__",
+            "__non_callable_proto_members__",
+            "__annotate_func__",
+            "__annotations_cache__",
+        ];
+        let mut missing = Vec::new();
+        for (module, class, slots) in [
+            ("typing", "Generic", &generic[..]),
+            ("typing", "Protocol", &protocol[..]),
+            ("typing_extensions", "Protocol", &protocol[..]),
+        ] {
+            assert_eq!(outside_binds(module, class, "go"), Some(false));
+            for slot in slots {
+                if outside_binds(module, class, slot) != Some(true) {
+                    missing.push((module, class, slot));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
 
     /// `merge` over `name: bases` statements, the last class asked for its order.
     fn order(hierarchy: &str) -> Option<String> {

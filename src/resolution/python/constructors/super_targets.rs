@@ -194,7 +194,12 @@ fn absent_from_body(file: &ParsedFile, body: Node<'_>, name: &str) -> bool {
     !body.has_error() && !text.contains(name) && !text.contains("__slots__")
 }
 
-fn read_slot<'a>(file: &'a ParsedFile, path: &str, class: Node<'a>, name: &str) -> Slot<'a> {
+pub(super) fn read_slot<'a>(
+    file: &'a ParsedFile,
+    path: &str,
+    class: Node<'a>,
+    name: &str,
+) -> Slot<'a> {
     let Some(body) = class.child_by_field_name("body") else {
         return Slot::Unknown;
     };
@@ -406,10 +411,10 @@ impl<'a> Way<'_, 'a> {
             .entry((key, name.to_owned()))
             .or_insert_with(|| read_slot(module.file, file, class, name));
         match slot {
-            // A class before the holder must not get the name from a decorator either, nor
-            // from `Protocol`.
+            // Class creation and decorators can bind names that are absent from the body.
             Slot::Absent
-                if decorated == Effect::Nothing && !self.subclasses.protocol_binds(key, name) =>
+                if decorated == Effect::Nothing
+                    && !self.subclasses.class_creation_binds(key, name) =>
             {
                 Some(None)
             }

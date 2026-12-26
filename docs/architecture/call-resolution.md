@@ -863,44 +863,45 @@ class `K` to the holder is proved (`constructors/super_targets.rs`):
   `constructors/class_order.rs`). Building the order reads classes past the holder. No order is
   built when a base has several possible classes or an unread origin, a class is rebound by a
   visible write, or C3 cannot keep all bases. `object` written last is left out. Before another
-  base it prevents an order. `Generic[..]` is left out when a later subscripted
-  repository base brings `typing.Generic` or `Protocol` along, as Python does.
+  base it prevents an order. `typing.Generic[..]` is left out when a later subscripted
+  repository base brings a known `Generic` or `Protocol` along.
 - **Every class on the way** is at module level, has no type parameters and no class keyword but
   `metaclass=abc.ABCMeta`, and no visible write replaces the name or the class or assigns its
   `__bases__`. A subscription, including one read through an alias, needs a known origin.
-  A repository class that may bind `__class_getitem__` prevents that proof, and so does an ancestor
-  with a base that is no plain name, such as a call or a condition. A named ancestor that is not
-  loaded is not suspected of the hook.
+  The hook check looks for `__class_getitem__` on loaded ancestors and treats computed bases or
+  aliases of unread expressions as doubtful. Unloaded named classes and visible replacements of
+  named classes are exempt from this hook check.
 - **Every class before the holder** does not bind `m`, and each of its repository bases is the one
-  that the route of a single base proves. The holder has one unconditional plain, `@classmethod` or
+  that the route of a single base proves. A body that binds `__eq__` with no explicit `__hash__`
+  masks inherited hashing. The holder has one unconditional plain, `@classmethod` or
   `@staticmethod` `def`.
 - **A class from outside the repository before the holder** may have the method. When all outside
   entries have known effects, the lookup can pass `Generic`, `ABC` or `Protocol` for names they
-  leave alone. `Generic` defines `__init_subclass__` and `__class_getitem__`. `ABC` defines neither.
-  `Protocol` also has slots populated by its class machinery, such as `__subclasshook__` and the
-  initializer it installs on protocols.
+  leave alone. The name lists include `Generic`'s subscription hook and `Protocol`'s initializer,
+  subclass hook and type metadata. A direct protocol base can also populate slots at class creation.
 - **Class decorators** are identified through their import. `final`, `unique`, `trait` and
   `mypyc_attr` count for no name. `total_ordering` may add the four order methods and `dataclass`
   the `__x__` names but `__post_init__`: a class before the holder must not get `m` that way, and the
-  holder keeps what its body defines. `django.utils.deconstruct.deconstructible` (from outside, or
+  holder keeps what its body defines. `dataclass` options must be supported boolean keywords.
+  `slots=True` and `weakref_slot=True` refuse the class, and inherited constructor links through
+  `dataclass` require `init=False`. `django.utils.deconstruct.deconstructible` (from outside, or
   from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
   refuses the class. Constructor links keep their own, shorter list.
 
 **Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
 its base. With its method order read, lookup continues after `K` and the first class that may
-bind `m` must be the holder. The descendant reader checks package attributes before treating them
-as submodules. An outside wildcard import can shadow an earlier module binding. In an enclosing
-class body, a later or conditional binding leaves the base unread unless an earlier unconditional
-binding settles it at the header.
+bind `m` must be the holder. The reader checks package attributes before submodules and tracks
+wildcard imports that can shadow earlier bindings or provide names through module `__getattr__`.
+Class-body lookup uses value-producing bindings before the header. A nested class name with
+another binding is unread.
 
-Without a complete order, the check can use bases read as outside classes and alternatives whose
-possible classes are all known. A rebound or unread base before the holder withholds the target,
-including a call, a starred list, or a subscription with an unproved origin. Literal starred lists
-can identify possible subclasses. Only proved base links place classes surely above the holder.
-A class that may bind `m` withholds the target when it may intervene between `K` and the holder.
-With two base paths to the holder, the check applies the same name-specific effects to outside
-classes. A listed decorator counts for the names it can set, and an unknown one for every
-`__x__` name. The order and cached method checks retain the files they read for scoped builds.
+Unread bases matter only for subclasses the reader reaches using known base links or names in
+unread expressions. Without a complete order, only proved base links place classes surely above
+the holder. A class that may bind `m` withholds the target when it may intervene, and a descendant
+is exempt only through a chain of proved direct bases to `K`. With two paths to the holder, the
+check applies the same name-specific effects to outside classes. A listed decorator counts for
+the names it can set, and an unknown one for every `__x__` name. Base, order and cached method
+checks retain the files they read for scoped builds.
 
 `__new__` keeps the narrower rule: the holder and every class above it have a plain header (no
 decorator, class keyword or type parameter) and at most one base each, ending at a class with no
@@ -915,8 +916,10 @@ may set an ordinary name; a metaclass may have its own `mro()` or `__getitem__`;
 outside may itself inherit the holder; an `__init_subclass__` may assign the method.
 Remaining limits cover parameter-driven bases, reserved decorator slots such as `__final__`,
 `__dataclass_fields__` and `__dataclass_params__`, forks at the accepted Django path, writes such as
-`abc.ABC = Shim`, and intentional withholding when an opaque outside class can intervene
-(`src/resolution/python/super_call_cases.json`).
+`abc.ABC = Shim`, package attributes installed by imports and copied by a star import, class-body
+`nonlocal`, indirectly inherited protocol hooks, `__mro_entries__`, and calls that return a base
+without naming it. The reader can withhold for two harmless conditional arms or an outside class
+written before the caller (`src/resolution/python/super_call_cases.json`).
 
 ## JavaScript and TypeScript `new C()` links (#892)
 

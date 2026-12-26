@@ -139,7 +139,12 @@ impl Universe<'_> {
 
     /// `from package import submodule` where only the star imports of the package's
     /// `__init__` leave a doubt: every star names a file, and none of them binds the name.
-    pub(super) fn stars_leave_out(&self, package: &str, submodule: &str) -> bool {
+    pub(super) fn stars_leave_out(
+        &self,
+        package: &str,
+        submodule: &str,
+        files: &mut BTreeSet<String>,
+    ) -> bool {
         let mut pending = vec![format!("{}/__init__.py", package.replace('.', "/"))];
         let mut seen = BTreeSet::new();
         while let Some(file) = pending.pop() {
@@ -149,6 +154,7 @@ impl Universe<'_> {
             let Some(facts) = self.modules.get(file.as_str()) else {
                 return false;
             };
+            files.insert(file.clone());
             if !facts.normalized_names
                 || facts.suite.damaged(submodule)
                 || facts.globals.contains(submodule)

@@ -20,6 +20,7 @@ struct Case {
     certain: Option<(String, usize)>,
     skip: Option<usize>,
     targets: Vec<(String, usize)>,
+    dependency: Option<String>,
 }
 
 fn parse(files: &BTreeMap<String, String>) -> BTreeMap<String, ParsedFile> {
@@ -65,7 +66,23 @@ fn python_super_call_table() {
         let direct = sites
             .iter()
             .filter(|s| s.caller.start_line == case.caller.1);
-        assert_eq!(direct.count(), 2, "{name}");
+        if direct.count() != 2 {
+            failures.push(format!("{name}: expected two direct calls"));
+            continue;
+        }
+        if let Some(dependency) = &case.dependency {
+            let mut skeleton = CallGraph::build_skeleton(&files);
+            skeleton.prepare_python_constructor_scope(&files, None);
+            let changed = BTreeSet::from([dependency.clone()]);
+            let mut scope = changed.clone();
+            skeleton.extend_python_class_scope(&mut scope, &changed);
+            if !scope.contains(&case.caller.0) {
+                failures.push(format!(
+                    "{name}: {dependency} did not reach {:?}",
+                    case.caller
+                ));
+            }
+        }
         // A certain target is one that ran; only the pinned limits disagree with Python.
         if let Some(target) = case
             .certain

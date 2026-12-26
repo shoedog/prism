@@ -5,12 +5,13 @@
 //! and its base. Its method order says where the call goes (`class_order`). Where the order cannot
 //! be read, the links here over-approximate: a base that may be a class counts as that class.
 
-use super::bindings::{ancestors, children, Binding, Suite, Value};
+use super::bindings::{ancestors, children, descendants, Binding, Suite, Value};
 use super::class_decorators::effect;
 use super::class_order::{outside_binds, protocol_slot, Direct, Entry, Order};
 use super::routes::{import_path, Route};
-use super::super_targets::{may_bind, named_class, spells, ClassKey, Slot};
+use super::super_targets::{may_bind, read_slot, spells, ClassKey, Slot};
 use super::Universe;
+use crate::ast::ParsedFile;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -25,6 +26,8 @@ pub(super) struct Bases<'a> {
     /// The last names of the repository bases that cannot be read.
     pub(super) unread: BTreeSet<&'a str>,
     pub(super) subscripted: bool,
+    /// An unread expression, as distinct from an unloaded or replaced named class.
+    pub(super) computed: bool,
     /// Follow elements of a literal base list only to find possible descendant links.
     starred: bool,
     /// The files read on the way.
@@ -191,15 +194,21 @@ impl<'a> Subclasses<'a> {
             .any(|entry| matches!(entry, Entry::Class(key) if self.bases_written(*key)))
     }
 
-    /// A direct protocol base may populate this slot during class creation.
-    pub(super) fn protocol_binds(&self, key: ClassKey<'a>, name: &str) -> bool {
+    /// Class creation can mask inherited hashing or populate slots from a direct protocol base.
+    pub(super) fn class_creation_binds(&self, key: ClassKey<'a>, name: &str) -> bool {
         if name != "__hash__" && !protocol_slot(name) {
             return false;
         }
         self.classes.get(&key).is_some_and(|class| {
-            class.bases.outside.iter().any(|(module, name)| {
-                name == "Protocol" && matches!(module.as_str(), "typing" | "typing_extensions")
-            }) && (name != "__hash__" || spells(self.universe, key.0, class.node, "__eq__"))
+            if name == "__hash__" {
+                let file = self.universe.modules[key.0].file;
+                // An explicit hash binds the slot in its own right.
+                !matches!(read_slot(file, key.0, class.node, "__eq__"), Slot::Absent)
+            } else {
+                class.bases.outside.iter().any(|(module, name)| {
+                    name == "Protocol" && matches!(module.as_str(), "typing" | "typing_extensions")
+                })
+            }
         })
     }
 
@@ -215,7 +224,7 @@ impl<'a> Subclasses<'a> {
             return *binds;
         }
         let mut files = BTreeSet::new();
-        let binds = self.protocol_binds(key, name)
+        let binds = self.class_creation_binds(key, name)
             || self
                 .classes
                 .get(&key)
@@ -282,6 +291,37 @@ impl<'a> Subclasses<'a> {
         false
     }
 
+    fn surely_below(
+        &self,
+        subclass: ClassKey<'a>,
+        class: ClassKey<'a>,
+        files: &mut BTreeSet<String>,
+    ) -> bool {
+        let mut pending = vec![subclass];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            read(&self.classes, key, files);
+            if key == class {
+                return true;
+            }
+            if !seen.insert(key) || self.unproved_class(key) {
+                continue;
+            }
+            pending.extend(
+                self.classes[&key]
+                    .direct
+                    .iter()
+                    .filter_map(|base| match base.read {
+                        Some(Entry::Class(parent)) if !self.unproved_base(base, files) => {
+                            Some(parent)
+                        }
+                        _ => None,
+                    }),
+            );
+        }
+        false
+    }
+
     /// The classes strictly above `class`, as far as each link is certain.
     fn above(&self, class: ClassKey<'a>, files: &mut BTreeSet<String>) -> BTreeSet<ClassKey<'a>> {
         let mut above = BTreeSet::new();
@@ -328,13 +368,9 @@ impl<'a> Subclasses<'a> {
             let Some(found) = self.classes.get(&key) else {
                 return true;
             };
-            // An unread base that no name spells may bind the hook. A named one that is not loaded
-            // is not suspected, as one from outside, nor is the replacement of one by a write.
+            // A computed base can supply the hook even through a plain-name alias.
             if found.node.has_error()
-                || found
-                    .direct
-                    .iter()
-                    .any(|base| base.unread && named_class(base.node).is_none())
+                || found.direct.iter().any(|base| base.computed)
                 || spells(self.universe, key.0, found.node, HOOK)
                 || effect(self.universe, key.0, found.node, HOOK, dependencies).is_none()
             {
@@ -381,11 +417,7 @@ impl<'a> Subclasses<'a> {
             disagrees |= match &order.entries {
                 Some(entries) => self.order_disagrees(entries, class, holder, name, dependencies),
                 None => {
-                    let coarse = Coarse {
-                        way,
-                        below: &below,
-                        after: &after,
-                    };
+                    let coarse = Coarse { way, after: &after };
                     self.may_disagree_unread(subclass, &coarse, name, dependencies)
                 }
             };
@@ -440,7 +472,7 @@ impl<'a> Subclasses<'a> {
         name: &str,
         dependencies: &mut BTreeSet<String>,
     ) -> bool {
-        let Some(&holder) = coarse.way.last() else {
+        let (Some(&caller), Some(&holder)) = (coarse.way.first(), coarse.way.last()) else {
             return true;
         };
         let mut disagrees = false;
@@ -468,7 +500,8 @@ impl<'a> Subclasses<'a> {
             });
             pending.extend(&above.bases.classes);
             if !coarse.way.contains(&key) {
-                disagrees |= !coarse.below.contains(&key) && self.binds(key, name, dependencies);
+                disagrees |= self.binds(key, name, dependencies)
+                    && !self.surely_below(key, caller, dependencies);
             }
         }
         // Two lines to the holder let a class from outside stand between them.
@@ -486,7 +519,6 @@ impl<'a> Subclasses<'a> {
 /// What the check without a method order knows about the way.
 struct Coarse<'s, 'a> {
     way: &'s [ClassKey<'a>],
-    below: &'s BTreeSet<ClassKey<'a>>,
     /// The classes that come after the holder in every order.
     after: &'s BTreeSet<ClassKey<'a>>,
 }
@@ -505,6 +537,13 @@ fn dotted_parts(text: &str) -> Option<Vec<&str>> {
         .then_some(parts)
 }
 
+fn binds_value(binding: &Binding<'_>) -> bool {
+    let statement = binding.statement;
+    statement.kind() != "assignment"
+        || statement.child_by_field_name("type").is_none()
+        || statement.child_by_field_name("right").is_some()
+}
+
 /// The files that say what stands above the class `key`.
 fn read(
     classes: &BTreeMap<ClassKey<'_>, Class<'_>>,
@@ -518,16 +557,45 @@ fn read(
 }
 
 impl<'a> Bases<'a> {
-    fn origin(&mut self, mut node: Node<'a>) -> Node<'a> {
+    fn origin(&mut self, mut node: Node<'a>) -> (Node<'a>, bool) {
+        let mut subscripted = false;
         while let Some(value) = match node.kind() {
             "subscript" => node.child_by_field_name("value"),
             "parenthesized_expression" => children(node).next(),
             _ => None,
         } {
-            self.subscripted |= node.kind() == "subscript";
+            subscripted |= node.kind() == "subscript";
             node = value;
         }
-        node
+        self.subscripted |= subscripted;
+        (node, subscripted)
+    }
+
+    fn retain_names(&mut self, file: &'a ParsedFile, expression: Node<'a>) {
+        self.unread.extend(
+            descendants(expression)
+                .filter(|node| node.kind() == "identifier")
+                .map(|node| file.node_text(&node)),
+        );
+    }
+
+    fn unread_expression(&mut self, file: &'a ParsedFile, expression: Node<'a>) {
+        self.computed = true;
+        self.unread.insert("");
+        self.retain_names(file, expression);
+    }
+
+    fn check_subscription(&mut self, file: &'a ParsedFile, expression: Node<'a>) {
+        if self.outside.iter().any(|(module, name)| {
+            !matches!(
+                (module.as_str(), name.as_str()),
+                ("builtins", _) | ("typing" | "typing_extensions", "Generic" | "Protocol")
+            )
+        }) {
+            self.unread_expression(file, expression);
+        } else if !self.unread.is_empty() {
+            self.retain_names(file, expression);
+        }
     }
 
     fn expression(
@@ -535,37 +603,33 @@ impl<'a> Bases<'a> {
         universe: &'a Universe<'a>,
         path: &'a str,
         class: Node<'a>,
-        node: Node<'a>,
+        expression: Node<'a>,
     ) {
         let file = universe.modules[path].file;
-        let node = self.origin(node);
+        let (node, subscripted) = self.origin(expression);
         match node.kind() {
-            "identifier" => self.dotted(universe, path, class, &[file.node_text(&node)]),
-            "attribute" => match dotted_parts(file.node_text(&node)) {
+            "identifier" | "attribute" => match dotted_parts(file.node_text(&node)) {
                 Some(parts) => self.dotted(universe, path, class, &parts),
-                None => {
-                    let last = node.child_by_field_name("attribute");
-                    self.unread
-                        .insert(last.map_or("", |name| file.node_text(&name)));
-                }
+                None => self.unread_expression(file, expression),
             },
             "list_splat" => {
-                self.unread.insert("");
-                self.starred = true;
+                self.unread_expression(file, expression);
+                let starred = std::mem::replace(&mut self.starred, true);
                 if let Some(base_list) = children(node).next() {
                     self.expression(universe, path, class, base_list);
                 }
-                self.starred = false;
+                self.starred = starred;
             }
             // Either arm may be the base, so the class is found below both.
             "conditional_expression" => {
-                self.unread.insert("");
+                self.unread_expression(file, expression);
                 let arms: Vec<_> = children(node).collect();
                 let [yes, _, no] = arms[..] else { return };
                 for arm in [yes, no] {
                     // Both may spell one name: each arm is read as if it stood alone.
                     let mut read = Bases {
                         seen: self.seen.clone(),
+                        starred: self.starred,
                         ..Bases::default()
                     };
                     read.expression(universe, path, class, arm);
@@ -583,17 +647,10 @@ impl<'a> Bases<'a> {
                 }
                 self.starred = true;
             }
-            "call" => {
-                // A class used as a factory is still a possible ancestor by name.
-                let callee = node
-                    .child_by_field_name("function")
-                    .map_or("", |name| file.node_text(&name));
-                self.unread
-                    .insert(callee.rsplit('.').next().unwrap_or(callee));
-            }
-            _ => {
-                self.unread.insert("");
-            }
+            _ => self.unread_expression(file, expression),
+        }
+        if subscripted {
+            self.check_subscription(file, expression);
         }
     }
 
@@ -620,7 +677,15 @@ impl<'a> Bases<'a> {
                 let Some(body) = scope.child_by_field_name("body") else {
                     continue;
                 };
-                let bound = Suite::read(body, file).names.remove(head);
+                let bound = Suite::read(body, file)
+                    .names
+                    .remove(head)
+                    .and_then(|mut bound| {
+                        if is_class {
+                            bound.retain(binds_value);
+                        }
+                        (!bound.is_empty()).then_some(bound)
+                    });
                 if let Some(bound) = bound {
                     if is_class {
                         let at = class.start_byte();
@@ -691,36 +756,48 @@ impl<'a> Bases<'a> {
             self.unread.insert(last);
             bound = true;
         }
-        for binding in module.suite.names.get(head).into_iter().flatten() {
+        let bindings = module.suite.names.get(head).map_or(&[][..], Vec::as_slice);
+        for binding in bindings {
             self.value(universe, path, *binding, head, tail);
             bound = true;
         }
+        let mut repo_star_bound = false;
         for star in &module.suite.stars {
+            let can_shadow = || {
+                at.is_none_or(|at| star.end_byte() <= at)
+                    && !bindings.iter().any(|b| {
+                        b.direct
+                            && b.statement.start_byte() >= star.end_byte()
+                            && at.is_none_or(|at| b.statement.end_byte() <= at)
+                    })
+            };
             let from = star
                 .child_by_field_name("module_name")
                 .and_then(|from| import_path(path, module.file.node_text(&from)));
             match from.map(|from| universe.import_route(&from)) {
                 Some(Route::File(source)) => {
-                    let Some((&source, _)) = universe.modules.get_key_value(source.as_str()) else {
+                    let Some((&source, facts)) = universe.modules.get_key_value(source.as_str())
+                    else {
                         self.unread.insert(last);
                         bound = true;
                         continue;
                     };
                     self.files.insert(source.to_owned());
-                    bound |= self.module_name(universe, source, head, tail, None);
+                    let exported = self.module_name(universe, source, head, tail, None);
+                    if !exported && facts.suite.names.contains_key("__getattr__") && can_shadow() {
+                        self.unread.insert(last);
+                        self.computed = true;
+                        bound = true;
+                    }
+                    repo_star_bound |= exported;
+                    bound |= exported;
                 }
                 Some(Route::Outside) => {
-                    if at.is_none_or(|at| star.end_byte() <= at)
-                        && module.suite.names.get(head).is_some_and(|bindings| {
-                            bindings
-                                .iter()
-                                .any(|b| b.statement.end_byte() <= star.start_byte())
-                                && !bindings.iter().any(|b| {
-                                    b.direct
-                                        && b.statement.start_byte() >= star.end_byte()
-                                        && at.is_none_or(|at| b.statement.end_byte() <= at)
-                                })
-                        })
+                    if (repo_star_bound
+                        || bindings
+                            .iter()
+                            .any(|b| b.statement.end_byte() <= star.start_byte()))
+                        && can_shadow()
                     {
                         self.unread.insert(last);
                     }
@@ -771,21 +848,22 @@ impl<'a> Bases<'a> {
             && statement
                 .child_by_field_name("left")
                 .is_some_and(|left| file.node_text(&left) == head);
-        let Some(right) = statement
-            .child_by_field_name("right")
-            .filter(|_| plain_target)
-        else {
+        let Some(expression) = statement.child_by_field_name("right") else {
             return false;
         };
-        let right = self.origin(right);
-        if self.starred && tail.is_empty() && matches!(right.kind(), "list" | "tuple") {
+        let (right, subscripted) = self.origin(expression);
+        if plain_target
+            && self.starred
+            && tail.is_empty()
+            && matches!(right.kind(), "list" | "tuple")
+        {
             self.expression(universe, path, statement, right);
             return true;
         }
-        if !matches!(right.kind(), "identifier" | "attribute") {
-            return false;
-        }
-        let Some(mut parts) = dotted_parts(file.node_text(&right)) else {
+        let Some(mut parts) = dotted_parts(file.node_text(&right))
+            .filter(|_| plain_target && matches!(right.kind(), "identifier" | "attribute"))
+        else {
+            self.unread_expression(file, expression);
             return false;
         };
         parts.extend_from_slice(tail);
@@ -793,6 +871,9 @@ impl<'a> Bases<'a> {
         if self.aliases.insert((path, statement.start_byte())) {
             self.dotted(universe, path, statement, &parts);
             self.aliases.remove(&(path, statement.start_byte()));
+        }
+        if subscripted {
+            self.check_subscription(file, expression);
         }
         true
     }
@@ -813,10 +894,16 @@ impl<'a> Bases<'a> {
             .child_by_field_name("body")
             .and_then(|body| Suite::read(body, file).names.remove(head));
         let mut read = false;
-        for binding in bound.into_iter().flatten() {
+        for binding in bound.into_iter().flatten().filter(binds_value) {
             if let Value::Class(node) = binding.value {
                 self.nested(universe, path, node, rest);
                 read = true;
+            } else {
+                self.unread.insert(tail[tail.len() - 1]);
+                self.computed = true;
+                if let Some(right) = binding.statement.child_by_field_name("right") {
+                    self.retain_names(file, right);
+                }
             }
         }
         if !read {
@@ -862,7 +949,7 @@ impl<'a> Bases<'a> {
                         let child = universe.package_hop(&package, hop);
                         package = match child {
                             Some((child, _)) => child,
-                            None if universe.stars_leave_out(&package, hop) => {
+                            None if universe.stars_leave_out(&package, hop, &mut self.files) => {
                                 format!("{package}.{hop}")
                             }
                             None => return false,
