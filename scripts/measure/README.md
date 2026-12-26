@@ -862,6 +862,74 @@ Known limits (PROVISIONAL; zero incidence: 120 of 120 real patches regenerate th
 
 Gitlinks (issue #992, 2026-12-02): `review-diff` admits an ordinal whose pinned tree holds a gitlink, with the pointer opaque (the scratch worktree has an empty directory there), so every ordinal of `602-m2-120.json` is measurable. Known limit (PROVISIONAL, known-s992-1): a diff whose old or new mode is `160000` on any record (a pointer bump, an addition, a removal) refuses its ordinal before either arm, and a measured ordinal says nothing about code inside a submodule.
 
+## C oracle
+
+PROVISIONAL. `oracle c-calls` grades the C call targets of a run with a compiler's front end.
+libclang reads the listed files for syntax and types; nothing is built, run or fetched.
+
+```text
+python3 -m measure oracle c-calls --run RUN --repo DIR --units FILE --out DIR
+    [--base RUN] [--libclang FILE]
+```
+
+`RUN` is a `measure run --sites` directory. `DIR` holds the files libclang reads; every read
+file that the run saw must have the run's bytes, because sites are joined by byte range. It needs
+the distribution's libclang package, 17 or newer: `--libclang`, else `PRISM_LIBCLANG`, else the
+usual system names. The version and SHA-256 of the library are in the output. The parse runs in
+the memory guard with an 8 GiB limit.
+
+`--units` is JSON, one entry for each compile run (a file may be listed twice with other defines):
+
+```json
+{"units": [{"file": "src/server.c", "include_dirs": ["deps/hiredis", "src"],
+            "defines": ["_GNU_SOURCE", "NAME=VALUE"], "overlay": "generated"}]}
+```
+
+`file` and `include_dirs` are relative to `--repo`; the order of `include_dirs` is the search
+order. `overlay` is a directory for missing generated headers, relative to the units file and
+searched last.
+
+**Verdicts**, one row per site and target. In one compile run the first line that applies decides:
+
+| verdict | reason | when |
+|---|---|---|
+| `NOT_SEEN` | | the run did not read the site (another file, or a skipped `#if` block) |
+| `RIGHT` | | a call at the site reaches the target's definition (file, name and lines) |
+| `UNJUDGED` | `no_call_read` | no call was read there, and the run has errors or no macro stands there |
+| `UNJUDGED` | `callee_without_definition` | a called function has no definition in the read files, or the call goes through a pointer |
+| `UNJUDGED` | `several_definitions` | the target is one of several external definitions the call can mean |
+| `UNJUDGED` | `target_not_read` | no run read the target's definition |
+| `WRONG` | `cause`: `macro`, `other` | another definition that was read, or a macro without a call |
+
+Runs without errors decide alone if there is one; deciding runs that differ give `UNJUDGED`
+`runs_differ`. A row is `clean` if a run without errors saw its site, else `dirty`.
+
+An external function is matched to its definition by the run's own definition first, else by the
+only external definition of the name, else by the definition whose run saw a declaration that the
+calling run saw too. A `__builtin_` call beside another call at the site is ignored.
+
+A synthetic record that resolves a call through a pointer (`origin` `indirect`) also gets `store`:
+the record and field the compiler read, and whether the target is the `only` function seen stored
+there, one `among_others`, `only_function_other_values`, or `not_seen`. Stores are `=`
+assignments and initializers of function pointer fields.
+
+**Outputs:** `verdicts.jsonl`; `transitions.jsonl` with `--base` (site, old and new target, grade
+and verdict where the targets or grades differ; `--base` and `--run` need one corpus input);
+`totals.json` (by origin, confidence, clean or dirty); `parse.jsonl.gz` (one record per compile
+run: diagnostics, files read, includes, macros, calls with argument origins, definitions, stores);
+`c-calls-receipt.json`. Exit 0: done. 1: the parse worker failed. 2: refused input. 3: no usable
+libclang. 75: host-quiet, not launched.
+
+**Known limits.** One units file is one configuration: code under another `#if` branch is not
+read. `not_seen` of a store is not "never": `memcpy`, a struct copy and a store into a field
+through a plain pointer are not stores here. libclang records no macro expansion inside a macro
+body, so "a macro stands there" means one written at the site. An error that clang has and the
+project's compiler does not makes a unit `dirty`. A guarded header that one unit enters twice can
+report a site of the second, skipped pass as `NOT_SEEN` when no call or macro is there.
+
+Parse tests skip without libclang; verdict tests use the saved records in `fixtures/c_calls/`.
+After changing a fixture or what a record holds, run `python3 -m measure.tests.c_calls_fixtures`.
+
 ## Run a measurement gate
 
 ```sh
