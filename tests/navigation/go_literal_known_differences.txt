@@ -39,7 +39,7 @@ parallel-repeated-target bound:literal-only-pairs,callback:literal-only-pairs,ii
 parenthesized-element bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
 parenthesized-name bound:literal-only-nodes,callback:literal-only-nodes
 parenthesized-selector bound:literal-only-nodes,bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:literal-only-nodes,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs
-pointer-arg bound:literal-only-nodes,callback:literal-only-nodes
+pointer-arg bound:literal-only-nodes,bound:plain-only-flat,bound:plain-only-framed,bound:plain-only-pairs,callback:literal-only-nodes,callback:plain-only-flat,callback:plain-only-framed,callback:plain-only-pairs
 pointer-store bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
 prior-map-key bound:literal-only-nodes,callback:literal-only-nodes
 prior-pointer bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline,bound:literal-only-nodes,callback:extra-sink-1-inside-inline,callback:extra-sink-1-outside-inline,callback:literal-only-nodes,iife:extra-sink-1-inside-inline,iife:extra-sink-1-outside-inline,plain:extra-sink-1-inside-inline,plain:extra-sink-1-outside-inline
