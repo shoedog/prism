@@ -98,12 +98,12 @@ fn a_site_that_runs_outside_the_callable_around_it_has_no_caller() {
         "class K { [new A()]() {} }",
         "class K { @d(new A()) m() {} }",
         "class K { m(@d(new A()) p) {} }",
-        "const o = { [new A()]() {} };",
     ];
     for source in refused {
         assert_eq!(callers(source), [Err("no_caller")], "{source}");
     }
-    // Inside a function around the computed name, that function runs it.
+    // Outside a class body the module or the function around the computed name runs it.
+    assert_eq!(callers("const o = { [new A()]() {} };"), [Ok(0)]);
     assert_eq!(
         callers("function f() {\n  return { [new A()]() {} };\n}\n"),
         [Ok(1)]
