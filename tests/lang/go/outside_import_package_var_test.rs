@@ -250,12 +250,8 @@ fn control_declaration_misses_callers_build() {
 fn opposite_builds_cover_the_caller_together() {
     let var = |tag: &str| format!("//go:build {tag}\n\npackage main\n\n{VAR}");
     let (a, b) = (var("x"), var("!x"));
-    for (place, cg) in [(
-        "sibling",
-        build("import \"testing\"\n", &[("a.go", &a), ("b.go", &b)]),
-    )] {
-        assert_typed(&cg, place);
-    }
+    let cg = build("import \"testing\"\n", &[("a.go", &a), ("b.go", &b)]);
+    assert_typed(&cg, "sibling");
 }
 
 #[test]
