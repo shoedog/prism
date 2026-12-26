@@ -368,6 +368,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_function_without_a_body_reads_no_parameter() {
+        let source = "package p\n\nfunc sum(p []byte, q T) (r int)\n";
+        let parsed = ParsedFile::parse("sum.go", source, Language::Go).unwrap();
+        let function = parsed.all_functions()[0];
+        assert!(parsed.function_body_node(&function).is_none());
+        for name in ["p", "q"] {
+            assert!(!parsed.has_bare_references(&function, name), "{name}");
+        }
+        assert!(parsed.has_bare_references(&function, "r"));
+    }
+
+    #[test]
     fn nested_chain_visits_each_call_once() {
         let expression = (0..23).fold("'x'".to_owned(), |arg, _| format!("wrap({arg}).x"));
         let source = format!("def f(p):\n    return {expression}\n");
