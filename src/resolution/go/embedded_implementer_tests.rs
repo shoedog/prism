@@ -1,26 +1,58 @@
 use super::tests::load_graph;
+use crate::resolution::ResolutionConfidence;
 use std::path::Path;
 
 fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_embedded_implementers")
 }
 
+/// `Shallow.Name` (depth 1) stands above the unread `sync.Mutex` (depth 2): the strict index
+/// marks the type conflicting, and a call still has its one target (#1257).
 #[test]
-fn a_partial_method_set_is_not_consulted_for_a_concrete_call() {
-    use crate::resolution::go::promoted_snapshot::{
-        consult_promoted_snapshot, GoPromotedSnapshotConsult,
-    };
-    let graph = load_graph(&root());
-    let snapshot = graph.go_promoted_selector_snapshot();
-    let owner = snapshot
+fn a_method_above_an_unread_embed_answers_a_concrete_call() {
+    use crate::resolution::go::promoted_snapshot::GoPromotedSnapshotVerdict;
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("unread")).unwrap();
+    for file in ["go.mod", "unread/a.go"] {
+        std::fs::copy(root().join(file), temp.path().join(file)).unwrap();
+    }
+    std::fs::write(
+        temp.path().join("unread/call.go"),
+        "package unread\n\nfunc callName(s Shallow) { s.Name() }\n",
+    )
+    .unwrap();
+    let graph = load_graph(temp.path());
+    let (_, owner) = graph
+        .go_promoted_selector_snapshot()
         .owners
-        .keys()
-        .find(|owner| owner.package_dir == "unread" && owner.name == "Shallow")
+        .iter()
+        .find(|(owner, _)| owner.package_dir == "unread" && owner.name == "Shallow")
         .unwrap();
+    assert_eq!(owner.verdict, GoPromotedSnapshotVerdict::ProfileConflict);
+
+    let call = graph
+        .calls
+        .values()
+        .flatten()
+        .find(|site| site.caller.name == "callName")
+        .unwrap();
+    let outcome = graph.resolve_call_site_full(call);
+    let targets: Vec<_> = outcome
+        .resolved
+        .iter()
+        .map(|r| (r.target.file.as_str(), r.target.name.as_str(), r.confidence))
+        .collect();
     assert_eq!(
-        consult_promoted_snapshot(snapshot, &graph.go_method_declarations, owner, "Name"),
-        GoPromotedSnapshotConsult::ConflictDrop
+        targets,
+        [("unread/a.go", "Name", ResolutionConfidence::Exact)]
     );
+    let declared = std::fs::read_to_string(root().join("unread/a.go")).unwrap();
+    let line = declared
+        .lines()
+        .position(|line| line.starts_with("func (shallowName) Name()"))
+        .unwrap()
+        + 1;
+    assert_eq!(outcome.resolved[0].target.start_line, line);
 }
 
 #[test]

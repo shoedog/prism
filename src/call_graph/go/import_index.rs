@@ -409,6 +409,16 @@ impl GoImportIndex {
         }
     }
 
+    /// Whether the package of `file` was read whole and without a parse error.
+    pub(crate) fn complete_package(&self, file: &str) -> bool {
+        go_reads(base_of(file))
+            && self.directory_is_read(dir_of(file))
+            && !self.package_incomplete_for(file)
+            && self
+                .package_files(file)
+                .all(|entry| entry.outside.is_none() && !entry.parse_error)
+    }
+
     /// Which directories the import literal `path` names.
     pub(crate) fn lookup(&self, path: &str) -> GoLookup {
         if let Some(dirs) = self.by_path.get(path).filter(|d| !d.is_empty()) {

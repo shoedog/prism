@@ -3,14 +3,15 @@
 //! bare-name candidate is a method promoted from an embedded type, even a namesake.
 
 use super::build_profile::{build_profile_implies, GoBuildImplication};
-use super::promoted_snapshot::GoPromotedSnapshotConsult;
+use super::promoted_route::GoPromotionAsk;
+use super::promoted_snapshot::{consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult};
 use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::languages::Language;
 use crate::resolution::{
-    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ReceiverRecovery, ResolutionKind,
-    ResolutionOutcome, ResolvedCallee,
+    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ResolutionKind, ResolutionOutcome,
+    ResolvedCallee,
 };
 
 impl CallGraph {
@@ -52,11 +53,15 @@ impl CallGraph {
             .collect();
         let resolved = match own.as_slice() {
             [] => {
-                let Some(promoted) = by_bare_name
-                    .and_then(|found| self.go_own_receiver_promotion(&identity, name, found))
-                else {
+                let before = by_bare_name
+                    .and_then(|found| self.go_own_receiver_before(&identity, name, found))
+                    .unwrap_or_default();
+                let ask = GoPromotionAsk::Everything;
+                let (promoted, _) =
+                    self.go_promoted_target(&identity, name, &caller.file, before, ask);
+                if promoted.is_empty() {
                     return Some(ResolutionOutcome::dropped(DropReason::UnknownName));
-                };
+                }
                 promoted
             }
             [one] => {
@@ -88,9 +93,10 @@ impl CallGraph {
         Some(ResolutionOutcome::hit(resolved))
     }
 
-    /// Preserve existing Go promotions without a namesake. Otherwise use the snapshot for
-    /// an exact answer, keeping same-package private promotions as guesses if needed.
-    fn go_own_receiver_promotion<'a>(
+    /// What the promotion by bare name answers, which the one decision starts from: it
+    /// stands without a namesake, and beside one only where the view names the same
+    /// method, with same-package private promotions as guesses if needed.
+    fn go_own_receiver_before<'a>(
         &'a self,
         identity: &GoOwnerIdentity,
         method: &str,
@@ -121,10 +127,16 @@ impl CallGraph {
         }
         // This view of the snapshot also answers when a deeper embedded type is unread: the
         // shallowest method wins, so only a type at the method's depth or above could hide it.
-        let recovery = Some(ReceiverRecovery::GoPromotedMethodResult);
-        match self.go_consult_receiver_promotion(identity, method, recovery) {
-            GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
-                Some(exact([target], ResolutionKind::EmbeddedPromotion))
+        let snapshot = self.go_promoted_selector_snapshot();
+        let methods = &self.go_method_declarations;
+        match consult_promoted_snapshot_method(snapshot, methods, identity, method) {
+            GoPromotedSnapshotMethodConsult::Hit(hit)
+                if found.iter().any(|c| *c.target == hit.promoted.target) =>
+            {
+                Some(exact(
+                    [&hit.promoted.target],
+                    ResolutionKind::EmbeddedPromotion,
+                ))
             }
             _ if private => {
                 let candidates = demoted(

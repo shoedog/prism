@@ -10,6 +10,7 @@ use super::owner_partition::{
     GoMethodDeclarations, GoOwnerReferenceMode, GoStructDeclarations,
 };
 use crate::ast::ParsedFile;
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::FunctionId;
 use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,7 @@ mod selector_resolution;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
-    pub(super) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+    pub(crate) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
     pub(super) assertion_carrier_embeds: BTreeSet<GoOwnerIdentity>,
     #[serde(skip)]
@@ -105,6 +106,9 @@ pub struct GoPromotedProfileSnapshot {
     /// keeps its name but switches between value and pointer receiver.
     pub own_method_shapes: BTreeSet<GoPromotedOwnMethodShape>,
     pub promoted_methods: BTreeSet<GoPromotedMethodSnapshot>,
+    /// Methods at the depth of an unread embed. A call reads them; an interface does not.
+    #[serde(default)]
+    pub beside_unread: BTreeSet<GoPromotedMethodSnapshot>,
     #[serde(default)]
     pub ambiguous_promoted_methods: BTreeSet<String>,
     /// Methods that an embedded interface has: the type of its value is not known, so they
@@ -151,15 +155,6 @@ pub struct GoPromotedMethodSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GoPromotedSnapshotConsult<'a> {
-    Hit(&'a FunctionId),
-    Miss,
-    ConflictDrop,
-    VariantDrop,
-    InvariantDrop,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GoPromotedSnapshotMethod<'a> {
     pub promoted: &'a GoPromotedMethodSnapshot,
     pub declaration: &'a GoMethodDeclaration,
@@ -176,50 +171,7 @@ pub(crate) enum GoPromotedSnapshotMethodConsult<'a> {
     InvariantDrop,
 }
 
-pub(crate) fn consult_promoted_snapshot<'a>(
-    snapshot: &'a GoPromotedSelectorSnapshot,
-    methods: &'a GoMethodDeclarations,
-    owner: &GoOwnerIdentity,
-    method: &str,
-) -> GoPromotedSnapshotConsult<'a> {
-    consult_method(
-        snapshot.owners.get(owner),
-        methods.values().flatten(),
-        method,
-    )
-    .into()
-}
-
-impl<'a> From<GoPromotedSnapshotMethodConsult<'a>> for GoPromotedSnapshotConsult<'a> {
-    fn from(consult: GoPromotedSnapshotMethodConsult<'a>) -> Self {
-        match consult {
-            GoPromotedSnapshotMethodConsult::Hit(hit) => Self::Hit(&hit.promoted.target),
-            GoPromotedSnapshotMethodConsult::Miss
-            | GoPromotedSnapshotMethodConsult::Interface(_) => Self::Miss,
-            GoPromotedSnapshotMethodConsult::ConflictDrop => Self::ConflictDrop,
-            GoPromotedSnapshotMethodConsult::VariantDrop => Self::VariantDrop,
-            GoPromotedSnapshotMethodConsult::InvariantDrop => Self::InvariantDrop,
-        }
-    }
-}
-
-impl crate::call_graph::CallGraph {
-    pub(in crate::resolution) fn go_consult_receiver_promotion(
-        &self,
-        owner: &GoOwnerIdentity,
-        method: &str,
-        recovery: Option<crate::resolution::ReceiverRecovery>,
-    ) -> GoPromotedSnapshotConsult<'_> {
-        let snapshot = self.go_promoted_selector_snapshot();
-        if recovery == Some(crate::resolution::ReceiverRecovery::GoPromotedMethodResult) {
-            consult_promoted_snapshot_method(snapshot, &self.go_method_declarations, owner, method)
-                .into()
-        } else {
-            consult_promoted_snapshot(snapshot, &self.go_method_declarations, owner, method)
-        }
-    }
-}
-
+/// The method view: what the walk of the type's embedded fields selects for `method`.
 pub(crate) fn consult_promoted_snapshot_method<'a>(
     snapshot: &'a GoPromotedSelectorSnapshot,
     methods: &'a GoMethodDeclarations,
@@ -240,13 +192,34 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
         .and_then(|owner| methods.get(owner))
         .into_iter()
         .flatten();
-    consult_method(owner_snapshot, declarations, method)
+    consult_method(owner_snapshot, declarations, method, |profile| {
+        &profile.promoted_methods
+    })
 }
+
+/// The method view of a call: a method at the depth of an unread embed counts too. The
+/// function must have one declaration among those of every type.
+pub(crate) fn consult_promoted_snapshot_call<'a>(
+    snapshot: &'a GoPromotedSelectorSnapshot,
+    methods: &'a GoMethodDeclarations,
+    owner: &GoOwnerIdentity,
+    method: &str,
+) -> GoPromotedSnapshotMethodConsult<'a> {
+    let owner_snapshot = snapshot.interface_owners.get(owner);
+    let consult = |view| consult_method(owner_snapshot, methods.values().flatten(), method, view);
+    match consult(|profile| &profile.promoted_methods) {
+        GoPromotedSnapshotMethodConsult::Miss => consult(|profile| &profile.beside_unread),
+        answered => answered,
+    }
+}
+
+type SelectorView = fn(&GoPromotedProfileSnapshot) -> &BTreeSet<GoPromotedMethodSnapshot>;
 
 fn consult_method<'a>(
     owner_snapshot: Option<&'a GoPromotedOwnerSnapshot>,
     declarations: impl Iterator<Item = &'a GoMethodDeclaration>,
     method: &str,
+    view: SelectorView,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let Some(owner_snapshot) = owner_snapshot else {
         return GoPromotedSnapshotMethodConsult::Miss;
@@ -265,8 +238,7 @@ fn consult_method<'a>(
     if let Some(declared) = declaration.interface_methods.get(method) {
         return GoPromotedSnapshotMethodConsult::Interface(declared);
     }
-    let Some(promoted) = declaration
-        .promoted_methods
+    let Some(promoted) = view(declaration)
         .iter()
         .find(|promoted| promoted.method == method)
     else {
@@ -425,6 +397,7 @@ pub(crate) fn build(
                     own_methods,
                     own_method_shapes,
                     promoted_methods: BTreeSet::new(),
+                    beside_unread: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
                     interface_methods: BTreeMap::new(),
                 },
@@ -480,6 +453,7 @@ pub(crate) fn build(
                     own_methods: own_methods.clone(),
                     own_method_shapes: own_method_shapes.clone(),
                     promoted_methods: BTreeSet::new(),
+                    beside_unread: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
                     interface_methods: BTreeMap::new(),
                 },
@@ -569,6 +543,7 @@ fn snapshot_owners(
             );
             conflict |= selectors.conflict;
             declaration.promoted_methods = selectors.promoted;
+            declaration.beside_unread = selectors.beside_unread;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
             declarations.push(declaration);
@@ -577,6 +552,7 @@ fn snapshot_owners(
         if for_interfaces && conflict {
             for declaration in &mut declarations {
                 declaration.promoted_methods.clear();
+                declaration.beside_unread.clear();
                 declaration.interface_methods.clear();
             }
         }
@@ -728,7 +704,10 @@ fn visible_methods(
 ) -> (BTreeSet<GoMethodDeclaration>, bool) {
     let mut visible = BTreeSet::new();
     let mut uncertain = false;
-    for method in methods.get(owner).into_iter().flatten() {
+    // Go reads no `_x.go` or `.x.go` file: its methods hide nothing from a file Go reads.
+    let read = |file: &str| go_reads(base_of(file));
+    let declared = methods.get(owner).into_iter().flatten();
+    for method in declared.filter(|method| read(&method.defining_file) || !read(profile_file)) {
         let (potentially_visible, exact) = exact_declaration_visibility(
             owner,
             profile_file,

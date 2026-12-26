@@ -9,9 +9,6 @@ use crate::navigation::seed;
 use crate::navigation::types::*;
 use crate::navigation::NavigationSession;
 use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
-use crate::resolution::go::promoted_snapshot::{
-    consult_promoted_snapshot, GoPromotedSnapshotConsult,
-};
 use crate::resolution::ResolutionConfidence;
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
@@ -627,20 +624,12 @@ fn interface_dispatch_manifest_inner(
                     dispatch_route = "concrete_direct";
                     impls = &[];
                 }
-                GoConcreteReceiverRoute::ConcretePromoted { .. } => {
-                    dispatch_route = "concrete_promoted";
-                    impls = &[];
-                }
-                GoConcreteReceiverRoute::ConcretePromotedDeferred { owner } => {
-                    dispatch_route = match consult_promoted_snapshot(
-                        cg.go_promoted_selector_snapshot(),
-                        &cg.go_method_declarations,
-                        owner,
-                        &site.callee_name,
-                    ) {
-                        GoPromotedSnapshotConsult::Hit(_) => "concrete_promoted_snapshot",
-                        _ => "concrete_promoted_deferred_drop",
-                    };
+                GoConcreteReceiverRoute::ConcretePromoted { .. }
+                | GoConcreteReceiverRoute::ConcretePromotedDeferred { .. }
+                | GoConcreteReceiverRoute::ConcreteNoSelector { .. } => {
+                    dispatch_route = cg
+                        .go_concrete_promotion(&go_route, site)
+                        .map_or("unproven_drop", |(_, route)| route);
                     impls = &[];
                 }
                 GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
@@ -659,10 +648,6 @@ fn interface_dispatch_manifest_inner(
                 }
                 GoConcreteReceiverRoute::FuncValueField { .. } => {
                     dispatch_route = "func_value_field";
-                    impls = &[];
-                }
-                GoConcreteReceiverRoute::ConcreteNoSelector { .. } => {
-                    dispatch_route = "concrete_no_selector_drop";
                     impls = &[];
                 }
                 GoConcreteReceiverRoute::InterfaceDispatch {
