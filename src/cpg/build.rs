@@ -20,6 +20,9 @@ pub(in crate::cpg) mod callee_returns;
 #[path = "e5_trace.rs"]
 mod e5_trace;
 
+#[path = "go_field_only.rs"]
+mod go_field_only;
+
 #[path = "jsx_props.rs"]
 mod jsx_props;
 
@@ -1924,6 +1927,10 @@ impl CodePropertyGraph {
                     );
                     if arg_idxs.is_empty() {
                         arg_idxs.extend(later.lookup(site, arg_span));
+                    }
+                    if param_target.field_only {
+                        let one = exact_singleton;
+                        go_field_only::admit(&mut arg_idxs, &inputs, one, arg_span, later);
                     }
                     if let Some(to) = param_target.resolve(var_index, graph) {
                         for from in arg_idxs {
