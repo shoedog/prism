@@ -114,6 +114,7 @@ mod go_nodef_defs_tests;
 mod js_order;
 mod later_read;
 pub(crate) use js_prune::owner_has_dynamic_scope as js_owner_has_dynamic_scope;
+pub(crate) use js_roles::is_reference as js_occurrence_is_reference;
 pub(crate) use later_read::{retain_read_definitions, LaterReadFileFacts};
 #[cfg(test)]
 mod js_order_tests;

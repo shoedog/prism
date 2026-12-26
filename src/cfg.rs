@@ -23,6 +23,7 @@ mod go_literal;
 pub(crate) use go_literal::go_literal_reachable_rows;
 pub(crate) mod js_disposition;
 pub(crate) mod js_loops;
+pub(crate) mod js_names;
 pub(crate) mod js_owner;
 pub(crate) mod js_ownership;
 pub(crate) mod js_single;

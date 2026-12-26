@@ -20,6 +20,7 @@ mod js_binding;
 mod js_binding_alias;
 pub(crate) use js_binding::{JsBinding, JsBindingCache};
 pub use js_binding_alias::JsFollow;
+pub(crate) use js_binding_walk::Walk;
 // Public because the public JsLocalBinding variants carry JsTerminal (private_interfaces).
 pub use js_binding::JsTerminal;
 mod js_anonymous;

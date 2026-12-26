@@ -355,6 +355,11 @@ fn statement_target(node: Node<'_>) -> bool {
     false
 }
 
+/// Whether the NAME leaf stands for a value: no property, label or erased type position.
+pub(crate) fn is_reference(parsed: &ParsedFile, node: Node<'_>, owner: Node<'_>) -> bool {
+    !matches!(role(parsed, node, owner), Role::NotReference | Role::Erased)
+}
+
 /// Under an erased type boundary below `owner`, and not a decorator-metadata annotation.
 fn erased(parsed: &ParsedFile, node: Node<'_>, owner: Node<'_>) -> bool {
     let mut current = node;
