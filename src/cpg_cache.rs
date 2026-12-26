@@ -425,9 +425,10 @@ mod stream;
 /// - v253: Occurrence-scoped later-read inputs and Go entry and exit handling.
 /// - v254: Python constructor links and argument bindings through proved imports (#1087).
 /// - v256: Physical later-read order proofs and Go arm and exit handling.
+/// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
-const CACHE_VERSION: u32 = 259;
+const CACHE_VERSION: u32 = 258;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -977,7 +978,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 259);
+        assert_eq!(super::CACHE_VERSION, 258);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -173,7 +173,7 @@ fn control_an_interface_declared_once_per_build_gives_no_exact_edge() {
 fn an_interface_field_withholds_an_empty_set() {
     for (done, expected, withheld) in [
         ("error", "app/svc.go:10 exact", None),
-        ("<-chan struct{}", "app/svc.go:10 nameonly", Some(&1)),
+        ("<-chan struct{ n int }", "app/svc.go:10 nameonly", Some(&1)),
     ] {
         let types = format!(
             "package app\n\ntype api interface {{\n\tOnly()\n\tDone() {done}\n}}\n\ntype one struct{{}}\n\nfunc (o one) Only() {{}}\n\nfunc (o one) Done() {done} {{ return nil }}\n\ntype Svc struct{{ t api }}\n"

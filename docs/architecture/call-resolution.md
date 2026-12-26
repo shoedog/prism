@@ -313,10 +313,12 @@ alike in a single declaration and in a `var ( .. )` group (#1180). The base `b` 
 is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
 function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
 but a name that both packages declare as a type of their own, no alias, is two types
-(`src/resolution/go/satisfiers/supply.rs`): `http.Dir.Open` is no `fs.FS.Open`. Known limits: an alias of a
-type under a version path is not followed; `x := &T[A]{}` has no type and keeps the lookup by the method's
-name; a syntax error in the caller's own file drops the type of `x := q.F()`, and beside an import of a
-version path the older scan can type a receiver there by a wrong declaration.
+(`src/resolution/go/satisfiers/supply.rs`): `http.Dir.Open` is no `fs.FS.Open`. In a signature the empty
+struct type, one with no field between its braces, is read; a struct type with fields leaves the signature
+unread (#1180). Known limits: an alias of a type under a version path is not followed; `x := &T[A]{}` has no
+type and keeps the lookup by the method's name; a syntax error in the caller's own file drops the type of
+`x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
+declaration.
 
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
