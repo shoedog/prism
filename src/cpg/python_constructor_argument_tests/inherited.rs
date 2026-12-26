@@ -1,5 +1,6 @@
 use super::*;
 use crate::call_graph::CallGraph;
+use crate::cpg::Relation;
 use crate::resolution::{ResolutionConfidence, ResolutionKind};
 
 #[derive(serde::Deserialize)]
@@ -146,16 +147,37 @@ fn inherited_constructor_transports_arguments_fields_and_result() {
             let trace = with_walk_proofs(proofs, || {
                 cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On)
             });
+            let field = trace.frontier_by_root[&root]
+                .iter()
+                .copied()
+                .find(|&node| {
+                    cpg.to_var_location(node).is_some_and(|loc| {
+                        loc.function == "__init__"
+                            && loc.path.fields == ["x"]
+                            && loc.kind == VarAccessKind::Def
+                    })
+                })
+                .unwrap_or_else(|| panic!("{call}: self.x was not reached"));
+            let crossings = trace
+                .witness_hops(root, field)
+                .into_iter()
+                .filter(|hop| hop.2 == Relation::CallDescent)
+                .map(|(from, to, relation)| {
+                    let site = cpg
+                        .ledger_site(from, to, relation, Some(&view))
+                        .unwrap()
+                        .location;
+                    (
+                        parsed["app.py"].source.get(site.start_byte..site.end_byte),
+                        site.slot,
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(crossings, [(Some(call), Some(0))]);
             let reached = trace.frontier_by_root[&root]
                 .iter()
                 .filter_map(|&node| cpg.to_var_location(node))
                 .collect::<Vec<_>>();
-            assert!(
-                reached.iter().any(|loc| loc.function == "__init__"
-                    && loc.path.fields == ["x"]
-                    && loc.kind == VarAccessKind::Def),
-                "{call}: {reached:?}"
-            );
             assert!(
                 reached.iter().any(|loc| loc.function == "run"
                     && loc.path.base == "y"
@@ -164,6 +186,68 @@ fn inherited_constructor_transports_arguments_fields_and_result() {
             );
         }
     }
+}
+
+#[test]
+fn inherited_constructor_does_not_return_initializer_flow_through_a_property_override() {
+    let parsed = files(
+        "class A:\n    def __init__(self, payload):\n        self._value = payload\n    @property\n    def value(self): return self._value\nclass C(A):\n    @property\n    def value(self): return 'constant'\ndef run(t):\n    y = C(t)\n    print(y.value)\n",
+    );
+    let cpg = CodePropertyGraph::build(&parsed);
+    let t = cpg.all_defs_of("app.py", "t").into_iter().next().unwrap();
+    let root = cpg.var_node_for_location(&t).unwrap();
+    let view = AstOrderView::new(&cpg, &parsed);
+    let proofs = WalkProofs::from_parts_real(None, None, Some("return_flow"), false).unwrap();
+    let trace = with_walk_proofs(proofs, || {
+        cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On)
+    });
+    let reached = &trace.frontier_by_root[&root];
+    assert!(reached
+        .iter()
+        .any(|&node| cpg.to_var_location(node).is_some_and(|loc| {
+            loc.function == "__init__"
+                && loc.path.fields == ["_value"]
+                && loc.kind == VarAccessKind::Def
+        })));
+    let y = cpg.all_defs_of("app.py", "y").into_iter().next().unwrap();
+    let witness = trace.witness_hops(root, cpg.var_node_for_location(&y).unwrap());
+    assert!(
+        !witness.is_empty(),
+        "ordinary assignment propagation reaches y"
+    );
+    assert!(witness.iter().all(|hop| hop.2 != Relation::ReturnFlow));
+    assert!(reached
+        .iter()
+        .all(|&node| cpg.node_owner(node).is_none_or(|owner| owner.1 != "value")));
+}
+
+#[test]
+fn known_limit_self_dispatch_in_inherited_initializer_stays_on_the_base_class() {
+    // #1266: the base initializer's lexical self target survives a subclass override.
+    let parsed = files(
+        "class A:\n    def __init__(self, payload): self.prepare(payload)\n    def prepare(self, original): print(original)\nclass C(A):\n    def prepare(self, replacement): print(replacement)\ndef run(t):\n    source = t\n    C(source)\n",
+    );
+    let cpg = CodePropertyGraph::build(&parsed);
+    let source = cpg
+        .all_defs_of("app.py", "source")
+        .into_iter()
+        .next()
+        .unwrap();
+    let root = cpg.var_node_for_location(&source).unwrap();
+    let view = AstOrderView::new(&cpg, &parsed);
+    let proofs = WalkProofs::from_parts_real(None, None, Some("return_flow"), false).unwrap();
+    let trace = with_walk_proofs(proofs, || {
+        cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On)
+    });
+    let reached = trace.frontier_by_root[&root]
+        .iter()
+        .filter_map(|&node| {
+            let loc = cpg.to_var_location(node)?;
+            (loc.function == "prepare" && loc.kind == VarAccessKind::Def)
+                .then_some((loc.line, loc.path.base))
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(reached, BTreeSet::from([(3, "original".to_owned())]));
 }
 
 #[test]

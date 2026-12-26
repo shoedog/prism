@@ -41,9 +41,18 @@ struct ConstructorSite {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct ExecutionLink {
+pub(crate) struct ExecutionLink {
     caller: FunctionId,
-    target: FunctionId,
+    pub(crate) target: FunctionId,
+    // The import route reaches this class even when it inherits the target initializer.
+    called_file: String,
+    called_name: String,
+}
+
+impl ExecutionLink {
+    pub(crate) fn called_class(&self) -> (&str, &str) {
+        (&self.called_file, &self.called_name)
+    }
 }
 
 impl ConstructorCalls {
@@ -64,8 +73,12 @@ impl ConstructorCalls {
     }
 
     pub(crate) fn target(&self, site: &CallSite) -> Option<&FunctionId> {
+        Some(&self.link(site)?.target)
+    }
+
+    pub(crate) fn link(&self, site: &CallSite) -> Option<&ExecutionLink> {
         let link = self.site(site)?.link.as_ref()?;
-        (link.caller == site.caller).then_some(&link.target)
+        (link.caller == site.caller).then_some(link)
     }
 
     pub(crate) fn incoming(&self) -> impl Iterator<Item = (&FunctionId, &CallSite)> {
@@ -659,6 +672,7 @@ impl CallGraph {
                         })
                     })
                     .as_ref()
+                    .map(|proof| (proof, file, class))
                 } else {
                     None
                 };
@@ -679,7 +693,7 @@ impl CallGraph {
                         blocks_fallback: legacy.is_some(),
                         link: None,
                     });
-                if let Some(proof) = proof {
+                if let Some((proof, called_file, called_name)) = proof {
                     let id = &proof.target;
                     if for_scope && !proof.dependencies.is_empty() {
                         let routes = exports
@@ -696,6 +710,8 @@ impl CallGraph {
                     entry.link = Some(ExecutionLink {
                         caller: caller.clone(),
                         target: id.clone(),
+                        called_file: called_file.to_owned(),
+                        called_name: called_name.to_owned(),
                     });
                     index
                         .incoming
