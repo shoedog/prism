@@ -241,9 +241,7 @@ fn scopes() {
         assert_eq!(run(statement), [""; 0], "{path}");
         assert_eq!(run("t = g(\n  a);\n"), [""; 0], "{path}");
         assert_eq!(
-            run(&format!(
-                "function f(a) {{\nclass C {{\n  t = g(\n    a);\n}}\n}}\n"
-            )),
+            run("function f(a) {\nclass C {\n  t = g(\n    a);\n}\n}\n"),
             [""; 0],
             "{path}"
         );
