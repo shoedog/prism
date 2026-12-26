@@ -446,6 +446,9 @@ mod stream;
 /// - v273: a Go method promoted from an embedded type has one decision, by the identity of the
 ///   receiver's type (#1257); the snapshot records methods beside an unread embed; call edges and
 ///   their flows change.
+/// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
+///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
+///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 273;
