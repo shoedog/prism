@@ -282,3 +282,90 @@ fn python_super_certain_targets_that_python_does_not_run() {
         assert_eq!(listed, [target], "{name}");
     }
 }
+
+/// The certain `super()` targets of the calls in `caller`.
+fn certain_in(sources: &[(&str, &str)], caller: &str, name: &str) -> Vec<(String, usize)> {
+    let files = parse(
+        &sources
+            .iter()
+            .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+            .collect(),
+    );
+    let graph = CallGraph::build(&files);
+    super_sites(&graph, &files, caller, name)
+        .into_iter()
+        .flat_map(|site| graph.resolve_call_site_binding(site).resolved)
+        .filter(|r| r.kind == ResolutionKind::PythonSuperCall)
+        .map(|r| (r.target.file.clone(), r.target.start_line))
+        .collect()
+}
+
+/// Python 3.13 drops `Generic[T]` from the bases when a later base is an alias of `typing`, and
+/// keeps it before the alias of a class below `list`: there it then has no order.
+#[test]
+fn python_super_generic_leaves_the_bases_as_in_python() {
+    let app = "from typing import Generic, TypeVar\nfrom left import Left\nT = TypeVar('T')\nclass N(Generic[T], Left[T]):\n    def run(self):\n        super().run()\n";
+    let left = |bases: &str| {
+        format!("from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Left({bases}):\n    def run(self):\n        pass\n")
+    };
+    let target = vec![("left.py".to_owned(), 4)];
+    for (bases, expected) in [
+        ("Generic[T]", target.clone()),
+        // `list` gives another kind of alias: Python refuses to create `N`.
+        ("list, Generic[T]", Vec::new()),
+    ] {
+        let left = left(bases);
+        let sources = [("left.py", left.as_str()), ("app.py", app)];
+        assert_eq!(certain_in(&sources, "app.py", "run"), expected, "{bases}");
+    }
+}
+
+/// Class statements that Python refuses, and the names it cannot be trusted on.
+#[test]
+fn python_super_bases_without_an_order_get_no_target() {
+    let base = "class Base:\n    def run(self):\n        pass\nclass Other:\n    pass\n";
+    for bases in [
+        // `object` before another base.
+        "object, Base",
+        // The same base twice.
+        "Base, Base",
+        // No order keeps both.
+        "Other, Both",
+    ] {
+        let app = format!(
+            "from base import Base, Other\nclass Both(Other, Base):\n    pass\nclass Job({bases}):\n    def run(self):\n        super().run()\n"
+        );
+        let sources = [("base.py", base), ("app.py", app.as_str())];
+        assert_eq!(certain_in(&sources, "app.py", "run"), [], "{bases}");
+    }
+}
+
+/// `deconstructible` replaces `__new__`, so no constructor link passes through it.
+#[test]
+fn python_constructor_links_refuse_deconstructible() {
+    for (decorator, expected) in [("final", 1), ("deconstructible", 0)] {
+        let module = match decorator {
+            "final" => "typing",
+            _ => "django.utils.deconstruct",
+        };
+        let base = format!(
+            "from {module} import {decorator}\n@{decorator}\nclass Base:\n    def __init__(self, value):\n        pass\n"
+        );
+        let files = parse(&BTreeMap::from([
+            ("base.py".to_owned(), base),
+            (
+                "app.py".to_owned(),
+                "from base import Base\ndef make():\n    Base(1)\n".to_owned(),
+            ),
+        ]));
+        let graph = CallGraph::build(&files);
+        let linked = graph
+            .calls
+            .values()
+            .flatten()
+            .flat_map(|site| graph.resolve_call_site(site))
+            .filter(|r| r.kind == ResolutionKind::PythonConstructorCall)
+            .count();
+        assert_eq!(linked, expected, "{decorator}");
+    }
+}

@@ -175,7 +175,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v263) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v271) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,

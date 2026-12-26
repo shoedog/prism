@@ -2,23 +2,28 @@
 //!
 //! A subclass with one base never changes what `super()` finds in `K`: its order is itself, then
 //! the order of its base. A class with several bases below `K` can put another class between `K`
-//! and its base. The links here over-approximate: a base that may be a class counts as that class.
+//! and its base. Its method order says where the call goes (`class_order`). Where the order cannot
+//! be read, the links here over-approximate: a base that may be a class counts as that class.
 
 use super::bindings::{ancestors, children, Binding, Suite, Value};
 use super::class_decorators::effect;
+use super::class_order::{Direct, Entry, Order};
 use super::routes::{import_path, Route};
 use super::super_targets::{may_bind, spells, ClassKey};
 use super::Universe;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use tree_sitter::Node;
 
-/// What one base expression may stand for. A base from outside the repository adds nothing.
+/// What one base expression may stand for.
 #[derive(Default)]
-struct Bases<'a> {
-    classes: BTreeSet<ClassKey<'a>>,
+pub(super) struct Bases<'a> {
+    pub(super) classes: BTreeSet<ClassKey<'a>>,
+    /// The bases from outside the repository: module and name.
+    pub(super) outside: BTreeSet<(String, String)>,
     /// The last names of the repository bases that cannot be read.
-    unread: BTreeSet<&'a str>,
+    pub(super) unread: BTreeSet<&'a str>,
     /// The files read on the way.
     files: BTreeSet<String>,
     seen: BTreeSet<(&'a str, &'a str, Vec<&'a str>)>,
@@ -26,9 +31,12 @@ struct Bases<'a> {
     aliases: BTreeSet<(&'a str, usize)>,
 }
 
-struct Class<'a> {
-    node: Node<'a>,
-    bases: Bases<'a>,
+pub(super) struct Class<'a> {
+    pub(super) node: Node<'a>,
+    /// All bases together.
+    pub(super) bases: Bases<'a>,
+    /// Each base on its own, as written.
+    pub(super) direct: Rc<Vec<Direct<'a>>>,
     several: bool,
     /// Every base stands for at most one class.
     exact: bool,
@@ -80,11 +88,12 @@ fn class_definitions(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 }
 
 pub(super) struct Subclasses<'a> {
-    universe: &'a Universe<'a>,
-    classes: BTreeMap<ClassKey<'a>, Class<'a>>,
+    pub(super) universe: &'a Universe<'a>,
+    pub(super) classes: BTreeMap<ClassKey<'a>, Class<'a>>,
     children: BTreeMap<ClassKey<'a>, Vec<ClassKey<'a>>>,
     below: BTreeMap<ClassKey<'a>, BTreeSet<ClassKey<'a>>>,
     binds: BTreeMap<(ClassKey<'a>, String), bool>,
+    pub(super) orders: BTreeMap<ClassKey<'a>, Rc<Order<'a>>>,
 }
 
 impl<'a> Subclasses<'a> {
@@ -95,13 +104,20 @@ impl<'a> Subclasses<'a> {
         for (&path, module) in &universe.modules {
             for node in class_definitions(module.file.tree.root_node()) {
                 let mut bases = Bases::default();
+                let mut direct = Vec::new();
                 let mut count = 0;
                 let expressions = node.child_by_field_name("superclasses");
                 for base in expressions.into_iter().flat_map(children) {
                     if base.kind() != "keyword_argument" {
                         // A splat can hand over any number of bases.
                         count += 1 + usize::from(base.kind() == "list_splat");
-                        bases.expression(universe, path, node, base);
+                        let mut one = Bases::default();
+                        one.expression(universe, path, node, base);
+                        direct.push(Direct::new(base, &one));
+                        bases.classes.extend(one.classes);
+                        bases.outside.extend(one.outside);
+                        bases.unread.extend(one.unread);
+                        bases.files.extend(one.files);
                     }
                 }
                 let key = (path, node.start_byte());
@@ -114,6 +130,7 @@ impl<'a> Subclasses<'a> {
                     Class {
                         node,
                         bases,
+                        direct: Rc::new(direct),
                         several: count > 1,
                         exact,
                         bases_written: OnceCell::new(),
@@ -127,6 +144,7 @@ impl<'a> Subclasses<'a> {
             children: links,
             below: BTreeMap::new(),
             binds: BTreeMap::new(),
+            orders: BTreeMap::new(),
         }
     }
 
@@ -135,11 +153,47 @@ impl<'a> Subclasses<'a> {
         Some(self.universe.modules[key.0].file.node_text(&name))
     }
 
-    fn bases_written(&self, key: ClassKey<'a>, class: &Class<'_>) -> bool {
-        *class.bases_written.get_or_init(|| {
-            self.name(key)
-                .is_some_and(|name| self.universe.writes.method_slot(key.0, name, "__bases__"))
+    fn bases_written(&self, key: ClassKey<'a>) -> bool {
+        self.classes.get(&key).is_some_and(|class| {
+            *class.bases_written.get_or_init(|| {
+                self.name(key)
+                    .is_some_and(|name| self.universe.writes.method_slot(key.0, name, "__bases__"))
+            })
         })
+    }
+
+    /// `__bases__` assigned on a class whose bases went into the order `entries`.
+    pub(super) fn bases_written_in(&self, entries: &[Entry<'a>]) -> bool {
+        entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Class(key) if self.bases_written(*key)))
+    }
+
+    /// `Protocol` among the bases writes `__init__` and `__subclasshook__` into the class.
+    pub(super) fn names_protocol(&self, key: ClassKey<'a>) -> bool {
+        self.classes.get(&key).is_some_and(|class| {
+            class.bases.outside.iter().any(|(module, name)| {
+                name == "Protocol" && matches!(module.as_str(), "typing" | "typing_extensions")
+            })
+        })
+    }
+
+    fn binds(
+        &mut self,
+        key: ClassKey<'a>,
+        name: &str,
+        dependencies: &mut BTreeSet<String>,
+    ) -> bool {
+        if let Some(&binds) = self.binds.get(&(key, name.to_owned())) {
+            return binds;
+        }
+        let binds = name.starts_with("__") && self.names_protocol(key)
+            || self
+                .classes
+                .get(&key)
+                .is_none_or(|class| may_bind(self.universe, key.0, class.node, name, dependencies));
+        self.binds.insert((key, name.to_owned()), binds);
+        binds
     }
 
     /// `class` and every class that may be below it. A class with an unread base counts when the
@@ -166,6 +220,37 @@ impl<'a> Subclasses<'a> {
             );
         }
         below
+    }
+
+    /// The files of `class` and of every class that may be above it.
+    pub(super) fn files_above(&self, class: ClassKey<'a>) -> BTreeSet<String> {
+        let mut files = BTreeSet::new();
+        let mut pending = vec![class];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if seen.insert(key) {
+                read(&self.classes, key, &mut files);
+                let found = self.classes.get(&key);
+                pending.extend(found.into_iter().flat_map(|class| &class.bases.classes));
+            }
+        }
+        files
+    }
+
+    /// Whether `class` is `holder` or may be below it.
+    fn reaches(&self, class: ClassKey<'a>, holder: ClassKey<'a>) -> bool {
+        let mut pending = vec![class];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if key == holder {
+                return true;
+            }
+            if seen.insert(key) {
+                let found = self.classes.get(&key);
+                pending.extend(found.into_iter().flat_map(|class| &class.bases.classes));
+            }
+        }
+        false
     }
 
     /// The classes strictly above `class`, as far as each link is certain.
@@ -229,47 +314,135 @@ impl<'a> Subclasses<'a> {
             let below = self.below(class);
             self.below.insert(class, below);
         }
-        let below = &self.below[&class];
+        let below = self.below[&class].clone();
         // Whatever is above the holder comes after it in every order.
         let mut after = self.above(holder);
         after.retain(|key| !way.contains(key) && !below.contains(key));
         let mut disagrees = false;
-        for &subclass in below {
+        for &subclass in &below {
             read(&self.classes, subclass, dependencies);
-            let Some(class) = self.classes.get(&subclass) else {
+            let Some(several) = self.classes.get(&subclass).map(|class| class.several) else {
                 continue;
             };
             // Bases assigned at run time can be any.
-            disagrees |= self.bases_written(subclass, class);
-            if !class.several {
+            disagrees |= self.bases_written(subclass);
+            if !several {
                 continue;
             }
-            let mut pending = vec![subclass];
-            let mut seen = BTreeSet::new();
-            while let Some(key) = pending.pop() {
-                if !seen.insert(key) || after.contains(&key) {
-                    continue;
+            let order = self.order(subclass);
+            dependencies.extend(order.files.iter().cloned());
+            disagrees |= match &order.entries {
+                Some(entries) => self.order_disagrees(entries, class, holder, name, dependencies),
+                None => {
+                    let coarse = Coarse {
+                        way,
+                        below: &below,
+                        after: &after,
+                    };
+                    self.may_disagree_unread(subclass, &coarse, name, dependencies)
                 }
-                read(&self.classes, key, dependencies);
-                if key == holder {
-                    continue;
-                }
-                let Some(above) = self.classes.get(&key) else {
-                    continue;
-                };
-                disagrees |= self.bases_written(key, above);
-                if !way.contains(&key) {
-                    disagrees |= !above.bases.unread.is_empty()
-                        || !below.contains(&key)
-                            && *self.binds.entry((key, name.to_owned())).or_insert_with(|| {
-                                may_bind(self.universe, key.0, above.node, name, dependencies)
-                            });
-                }
-                pending.extend(&above.bases.classes);
-            }
+            };
         }
         disagrees
     }
+
+    /// `entries` is the method order of a subclass: the lookup goes on after `class` in it, and
+    /// the first class that may bind `name` has to be `holder`.
+    fn order_disagrees(
+        &mut self,
+        entries: &[Entry<'a>],
+        class: ClassKey<'a>,
+        holder: ClassKey<'a>,
+        name: &str,
+        dependencies: &mut BTreeSet<String>,
+    ) -> bool {
+        if self.bases_written_in(entries) {
+            return true;
+        }
+        let Some(at) = entries
+            .iter()
+            .position(|entry| *entry == Entry::Class(class))
+        else {
+            return true;
+        };
+        for entry in &entries[at + 1..] {
+            match entry {
+                Entry::Class(key) if *key == holder => return false,
+                Entry::Class(key) => {
+                    if self.binds(*key, name, dependencies) {
+                        return true;
+                    }
+                }
+                Entry::Outside(..) => {
+                    if !entry.passes(entries, name) {
+                        return true;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Without an order: a class above `subclass` that may bind `name` and is not known to come
+    /// after the holder, an unread repository base, or a class from outside that can come before
+    /// the holder.
+    fn may_disagree_unread(
+        &mut self,
+        subclass: ClassKey<'a>,
+        coarse: &Coarse<'_, 'a>,
+        name: &str,
+        dependencies: &mut BTreeSet<String>,
+    ) -> bool {
+        let Some(&holder) = coarse.way.last() else {
+            return true;
+        };
+        let mut disagrees = false;
+        let mut outside = false;
+        let mut pending = vec![subclass];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) || coarse.after.contains(&key) {
+                continue;
+            }
+            read(&self.classes, key, dependencies);
+            if key == holder {
+                continue;
+            }
+            disagrees |= self.bases_written(key);
+            let Some(above) = self.classes.get(&key) else {
+                continue;
+            };
+            outside |= above.bases.outside.iter().any(|(module, name)| {
+                !matches!(
+                    (module.as_str(), name.as_str()),
+                    ("typing", "Generic") | ("abc", "ABC") | ("builtins", "object")
+                )
+            });
+            let unread = !above.bases.unread.is_empty();
+            pending.extend(&above.bases.classes);
+            if !coarse.way.contains(&key) {
+                disagrees |=
+                    unread || !coarse.below.contains(&key) && self.binds(key, name, dependencies);
+            }
+        }
+        // Two lines to the holder let a class from outside stand between them.
+        let lines = self.classes.get(&subclass).map_or(0, |class| {
+            class
+                .direct
+                .iter()
+                .filter(|base| base.classes.iter().any(|&key| self.reaches(key, holder)))
+                .count()
+        });
+        disagrees || outside && lines > 1
+    }
+}
+
+/// What the check without a method order knows about the way.
+struct Coarse<'s, 'a> {
+    way: &'s [ClassKey<'a>],
+    below: &'s BTreeSet<ClassKey<'a>>,
+    /// The classes that come after the holder in every order.
+    after: &'s BTreeSet<ClassKey<'a>>,
 }
 
 /// The names of `a.b.c`; `None` when a part is anything but a name.
@@ -389,6 +562,8 @@ impl<'a> Bases<'a> {
             let shadowable = !universe.modules[path].suite.stars.is_empty();
             if !tail.is_empty() || shadowable || !super::stdlib::builtin(head) {
                 self.unread.insert(parts[parts.len() - 1]);
+            } else {
+                self.outside.insert(("builtins".into(), head.to_owned()));
             }
         }
     }
@@ -582,6 +757,13 @@ impl<'a> Bases<'a> {
             && matches!(universe.import_route(module), Route::Outside);
         if !outside {
             self.unread.insert(last);
+        } else if let Some((&name, parents)) = hops.split_last() {
+            let mut from = module.to_owned();
+            for parent in parents {
+                from.push('.');
+                from.push_str(parent);
+            }
+            self.outside.insert((from, name.to_owned()));
         }
     }
 }
