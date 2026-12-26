@@ -2,6 +2,7 @@
 
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::go::satisfiers::GoSatisfierMemo;
+use crate::resolution::ResolutionKind;
 use crate::resolution_identity::{resolve_type_path_to_type_scope, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -462,6 +463,13 @@ pub(crate) fn call_stats_with_go_import_trace(
         }
     }
 
+    // #892: the links of `new C()` are Exact and not `CallSite`s either.
+    let constructor_kind = ResolutionKind::JsConstructorCall.as_str();
+    for _ in cg.js_anonymous.constructors.links() {
+        *kinds.entry(constructor_kind).or_default() += 1;
+        *kind_exact.entry(constructor_kind).or_default() += 1;
+    }
+
     // P9 S3: framework-entry (Flask/FastAPI/Express route registration)
     // records are NOT `CallSite`s either (same rationale as the
     // go_registrations/property_accesses loops above) — count them
@@ -627,6 +635,11 @@ pub(crate) fn call_stats_with_go_import_trace(
         "go_level3_b1_edges": cg.go_level3_b1_telemetry.edges,
         "go_level3_b1_drops": cg.go_level3_b1_telemetry.drops,
     });
+    // Outside the `json!` above, which is at the macro's recursion limit.
+    if let Some(constructors) = cg.js_anonymous.constructors.stats() {
+        let object = stats.as_object_mut().expect("call-stats object");
+        object.insert("js_new".to_string(), constructors);
+    }
     if let Some(routes) = crate::resolution::js_ts::routes::route_stats(cg) {
         let object = stats.as_object_mut().expect("call-stats object");
         object.insert("js_module_routes".to_string(), routes);
