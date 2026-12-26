@@ -379,6 +379,16 @@ fn method_order<'a>(
     Some(order)
 }
 
+pub(super) fn plain_builtin_base(universe: &Universe<'_>, path: &str, name: &str) -> bool {
+    let module = &universe.modules[path];
+    (proven_outside_base("builtins", name, Context::Instance, false)
+        || proven_outside_base("builtins", name, Context::Metaclass, false))
+        && !module.suite.names.contains_key(name)
+        && module.suite.stars.is_empty()
+        && !module.globals.contains(name)
+        && !universe.writes.import_rebound(path, name)
+}
+
 fn safe_base<'a>(
     universe: &'a Universe<'a>,
     path: &'a str,
@@ -403,10 +413,7 @@ fn safe_base<'a>(
     {
         if (text == "object" && (!lineage.inherited_init || context == Context::Instance)
             || lineage.inherited_init && context == Context::Metaclass && text == "type")
-            && !module.suite.names.contains_key(text)
-            && module.suite.stars.is_empty()
-            && !module.globals.contains(text)
-            && !universe.writes.import_rebound(path, text)
+            && plain_builtin_base(universe, path, text)
         {
             return Some(Parent::Outside("builtins".into(), text.to_owned()));
         }
