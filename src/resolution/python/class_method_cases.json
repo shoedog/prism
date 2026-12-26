@@ -287,5 +287,211 @@
       "app.py",
       2
     ]
+  },
+  "computed-write-superset": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "test_writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nMODULE = \"app\"\npatch(f\"{MODULE}.C.m\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-constant": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.C.m\"\npatch(TARGET, replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-plus": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nOWNER = \"model.C\"\npatch(OWNER + \".m\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-chain": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nMODULE = \"model\"\nOWNER = MODULE + \".C\"\nTARGET = f\"{OWNER}.m\"\npatch(TARGET, replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-object": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nNAME = \"m\"\npatch.object(C, NAME, replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-unknown-object": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C as K\ndef install(name): patch.object(K, name, replacement).start()\ninstall(\"m\")\n"
+    },
+    "target": null
+  },
+  "computed-write-unknown-setattr": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nimport model as mod\ndef install(name): setattr(mod.C, name, replacement)\ninstall(\"m\")\n"
+    },
+    "target": null
+  },
+  "computed-write-setattr-local": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\ndef install():\n    name = \"m\"\n    setattr(C, name, replacement)\ninstall()\n"
+    },
+    "target": null
+  },
+  "computed-write-raw-adjacent": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\npatch(r\"model.C\" \".m\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-self-module": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\npatch(f\"{__name__}.C.m\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-multiple": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.C\"\npatch.multiple(TARGET, m=replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-other-class": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.D.m\"\npatch(TARGET, replacement).start()\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "computed-write-other-method": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.C.other\"\npatch(TARGET, replacement).start()\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "computed-write-rebound": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.C.other\"\nif __debug__:\n    TARGET = \"model.C.m\"\npatch(TARGET, replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-unloaded": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "computed-write-local-import": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\ndef install(name):\n    from model import C as K\n    patch.object(K, name, replacement).start()\ninstall(\"m\")\n"
+    },
+    "target": null
+  },
+  "computed-write-local-shadow": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nTARGET = \"model.C.m\"\ndef install():\n    TARGET = \"model.D.m\"\n    patch(TARGET, replacement).start()\ninstall()\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "computed-write-parameter-owner": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C, D\ndef install(C, name):\n    patch.object(C, name, replacement).start()\ninstall(D, \"m\")\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "computed-write-format-slot": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nNAME = \"m\"\npatch.object(C, f\"{NAME!s}\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-loop-key": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\n[patch.object(C, name, replacement).start() for name in [\"m\"]]\n"
+    },
+    "target": null
+  },
+  "computed-write-monkeypatch-dotted": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nclass Monkey:\n    def setattr(self, name, value): patch(name, value).start()\nmonkeypatch = Monkey()\nCLASS = \"model.C\"\nmonkeypatch.setattr(f\"{CLASS}.m\", replacement)\n"
+    },
+    "target": null
+  },
+  "computed-write-object-alias": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nOWNER = \"model.D\"\nOWNER = C\npatch.object(OWNER, \"m\", replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-multiple-alias": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nOWNER = \"model.D\"\nOWNER = C\npatch.multiple(OWNER, m=replacement).start()\n"
+    },
+    "target": null
+  },
+  "computed-write-setattr-alias": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n    other = None\nclass D:\n    m = None\n",
+      "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nOWNER = \"model.D\"\nOWNER = C\nsetattr(OWNER, \"m\", replacement)\n"
+    },
+    "target": null
   }
 }

@@ -1,6 +1,4 @@
-use super::bindings::{
-    ancestors, children, descendants, imports, namespace_entry, plain_string, Value,
-};
+use super::bindings::{ancestors, children, descendants, imports, namespace_entry, Suite, Value};
 use super::routes::{import_path, route, Route};
 use super::{Module, INIT};
 use crate::ast::ParsedFile;
@@ -8,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 use tree_sitter::Node;
 
+mod strings;
 mod writes;
+use strings::Strings;
 pub(super) use writes::{Changes, Writes};
 
 /// Slot writes affect the class object seen through each explicit alias. A
@@ -29,17 +29,24 @@ fn follow_changes(
     modules: &BTreeMap<&str, Module<'_>>,
     paths: &BTreeSet<String>,
 ) {
-    let mut pending: Vec<_> = writes
-        .slots
-        .iter()
-        .flat_map(|(file, names)| names.iter().map(|name| (file.clone(), name.clone(), None)))
-        .collect();
+    let mut pending = Vec::new();
+    for (index, slot) in [
+        (&writes.slots, Slot::Protected),
+        (&writes.unknown_slots, Slot::Unknown),
+    ] {
+        let slot = &slot;
+        pending.extend(index.iter().flat_map(|(file, names)| {
+            names
+                .iter()
+                .map(move |name| (file.clone(), name.clone(), slot.clone()))
+        }));
+    }
     pending.extend(writes.methods.iter().flat_map(|((file, name), methods)| {
         methods
             .iter()
-            .map(|method| (file.clone(), name.clone(), Some(method.clone())))
+            .map(|method| (file.clone(), name.clone(), Slot::Method(method.clone())))
     }));
-    while let Some((file, name, method)) = pending.pop() {
+    while let Some((file, name, slot)) = pending.pop() {
         let Some(module) = modules.get(file.as_str()) else {
             continue;
         };
@@ -64,8 +71,8 @@ fn follow_changes(
                 _ => None,
             };
             if let Some((file, name)) = next {
-                if record_slot(writes, &file, &name, method.as_deref()) {
-                    pending.push((file, name, method.clone()));
+                if record_slot(writes, &file, &name, &slot) {
+                    pending.push((file, name, slot.clone()));
                 }
             }
         }
@@ -81,27 +88,37 @@ fn follow_changes(
             if modules
                 .get(provider.as_str())
                 .is_some_and(|module| !super::reexports::private_star_name(&name, module))
-                && record_slot(writes, &provider, &name, method.as_deref())
+                && record_slot(writes, &provider, &name, &slot)
             {
-                pending.push((provider, name.clone(), method.clone()));
+                pending.push((provider, name, slot.clone()));
             }
         }
     }
 }
 
-fn record_slot(writes: &mut Changes, file: &str, class: &str, method: Option<&str>) -> bool {
-    match method {
-        Some(method) => writes
-            .methods
-            .entry((file.to_owned(), class.to_owned()))
-            .or_default()
-            .insert(method.to_owned()),
-        None => writes
-            .slots
-            .entry(file.to_owned())
-            .or_default()
-            .insert(class.to_owned()),
-    }
+#[derive(Clone)]
+enum Slot {
+    Protected,
+    Unknown,
+    Method(String),
+}
+
+fn record_slot(writes: &mut Changes, file: &str, class: &str, slot: &Slot) -> bool {
+    let index = match slot {
+        Slot::Protected => &mut writes.slots,
+        Slot::Unknown => &mut writes.unknown_slots,
+        Slot::Method(method) => {
+            return writes
+                .methods
+                .entry((file.to_owned(), class.to_owned()))
+                .or_default()
+                .insert(method.clone());
+        }
+    };
+    index
+        .entry(file.to_owned())
+        .or_default()
+        .insert(class.to_owned())
 }
 
 fn imported_name(
@@ -151,6 +168,7 @@ static KINDS: LazyLock<Vec<Option<Kind>>> = LazyLock::new(|| {
 pub(super) fn collect<'a>(
     path: &'a str,
     file: &'a ParsedFile,
+    suite: &Suite<'a>,
     paths: &BTreeSet<String>,
     roots: &BTreeSet<&str>,
     module_suffixes: &BTreeSet<String>,
@@ -262,6 +280,7 @@ pub(super) fn collect<'a>(
     for target in dotted {
         writer.record(target, &mut changes);
     }
+    let mut strings = Strings::new(path, file, suite);
     for (call, op, tail) in calls {
         let patch_method = |method| {
             tail == method
@@ -270,62 +289,69 @@ pub(super) fn collect<'a>(
                     .is_some_and(|(head, _)| operator_is(head, "patch", &aliases, &assignments))
         };
         let patch_object = patch_method("object");
-        let slot_write = patch_object
-            || ["setattr", "delattr"]
-                .into_iter()
-                .any(|name| operator_is(op, name, &aliases, &assignments));
-        let patch = operator_is(op, "patch", &aliases, &assignments);
+        let setattr = operator_is(op, "setattr", &aliases, &assignments);
+        let delattr = operator_is(op, "delattr", &aliases, &assignments);
+        let slot_write = patch_object || setattr || delattr;
         let Some(args) = call.child_by_field_name("arguments") else {
             continue;
         };
-        if patch_method("multiple") {
-            let Some(object) = argument(file, args, 0, &["target"]).and_then(|node| {
-                plain_string(file, node)
-                    .map(str::to_owned)
-                    .or_else(|| reference(file, node))
-            }) else {
-                continue;
-            };
-            for keyword in children(args).filter(|n| n.kind() == "keyword_argument") {
-                if let Some(name) = keyword
-                    .child_by_field_name("name")
-                    .map(|n| file.node_text(&n))
-                {
-                    writer.record_inner(qualified(&object, name), &mut changes, special_slot(name));
-                }
-            }
-            continue;
-        }
-        let target = if slot_write {
+        let multiple = patch_method("multiple");
+        if multiple || slot_write {
             let Some(first) = argument(file, args, 0, &["target", "obj", "object"]) else {
                 continue;
             };
-            let Some(object) = plain_string(file, first)
-                .map(str::to_owned)
-                .or_else(|| reference(file, first))
-            else {
+            let dotted = (setattr && argument(file, args, 2, &["value"]).is_none())
+                || (delattr && argument(file, args, 1, &["attribute", "name"]).is_none());
+            if dotted {
+                // The dotted form of monkeypatch.setattr or monkeypatch.delattr.
+                for object in strings.read(first) {
+                    writer.record(object, &mut changes);
+                }
                 continue;
-            };
-            if let Some(name) = argument(file, args, 1, &["attribute", "name"])
-                .and_then(|node| plain_string(file, node))
-            {
-                Some(qualified(&object, name))
-            } else {
-                (first.kind() == "string" && object.contains('.')).then_some(object)
             }
-        } else if patch {
-            argument(file, args, 0, &["target"])
-                .and_then(|node| plain_string(file, node))
-                .map(str::to_owned)
-        } else {
-            None
-        };
-        if let Some(target) = target {
-            writer.record(target, &mut changes);
+            let object = reference(file, first);
+            if multiple {
+                // patch.multiple accepts both an object and a dotted string.
+                let mut objects = strings.read(first);
+                objects.extend(object);
+                for keyword in children(args).filter(|n| n.kind() == "keyword_argument") {
+                    if let Some(name) = keyword
+                        .child_by_field_name("name")
+                        .map(|n| file.node_text(&n))
+                    {
+                        for object in &objects {
+                            writer.record_inner(
+                                qualified(object, name),
+                                &mut changes,
+                                special_slot(name),
+                            );
+                        }
+                    }
+                }
+            } else if let (Some(object), Some(key)) =
+                (object, argument(file, args, 1, &["attribute", "name"]))
+            {
+                let names = strings.attribute_names(key);
+                if names.is_empty() && (setattr || patch_object) {
+                    if let Some(class) = strings.class_reference(first, &object) {
+                        writer.record_unknown_slot(&class, &mut changes);
+                    }
+                }
+                for name in names {
+                    writer.record(qualified(&object, &name), &mut changes);
+                }
+            }
+        } else if operator_is(op, "patch", &aliases, &assignments) {
+            if let Some(target) = argument(file, args, 0, &["target"]) {
+                for target in strings.read(target) {
+                    writer.record(target, &mut changes);
+                }
+            }
         }
     }
     if !changes.bindings.is_empty()
         || !changes.slots.is_empty()
+        || !changes.unknown_slots.is_empty()
         || !changes.methods.is_empty()
         || !changes.builtins.is_empty()
     {
@@ -449,6 +475,24 @@ impl Writer<'_, '_> {
         self.record_inner(target, changes, true);
     }
 
+    fn record_unknown_slot(&self, object: &str, changes: &mut Changes) {
+        let Some((head, tail)) = object.split_once('.') else {
+            record_slot(changes, self.path, object, &Slot::Unknown);
+            return;
+        };
+        let mut record = |target: &str| {
+            if let Some((module, class)) = target.rsplit_once('.') {
+                if let Route::File(file) = route(module, self.paths) {
+                    record_slot(changes, &file, class, &Slot::Unknown);
+                }
+            }
+        };
+        record(object);
+        for alias in self.aliases.get(head).into_iter().flatten() {
+            record(&qualified(alias, tail));
+        }
+    }
+
     fn record_inner(&self, target: String, changes: &mut Changes, legacy: bool) {
         let mut pending = vec![target];
         let mut seen = BTreeSet::new();
@@ -481,7 +525,7 @@ impl Writer<'_, '_> {
             if method_route {
                 record_method(&target, self.paths, changes);
                 if class == head {
-                    record_slot(changes, self.path, head, Some(method));
+                    record_slot(changes, self.path, head, &Slot::Method(method.to_owned()));
                 }
             }
             if let Some(bases) = self.aliases.get(head) {
@@ -517,7 +561,7 @@ fn record_method(dotted: &str, paths: &BTreeSet<String>, writes: &mut Changes) {
     }
     if let Some((module, class)) = owner.rsplit_once('.') {
         if let Route::File(file) = route(module, paths) {
-            record_slot(writes, &file, class, Some(method));
+            record_slot(writes, &file, class, &Slot::Method(method.to_owned()));
         }
     }
 }

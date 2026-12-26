@@ -47,15 +47,14 @@ fn python_class_qualified_method_table() {
                     failures.push(format!("{name}: {outcome:?}"));
                 }
             } else {
-                assert!(
-                    outcome.resolved.iter().all(|callee| {
-                        callee.kind != ResolutionKind::PythonClassMethod
-                            && graph
-                                .python_class_method_offset(site, callee.target)
-                                .is_none()
-                    }),
-                    "{name}: {outcome:?}"
-                );
+                if !outcome.resolved.iter().all(|callee| {
+                    callee.kind != ResolutionKind::PythonClassMethod
+                        && graph
+                            .python_class_method_offset(site, callee.target)
+                            .is_none()
+                }) {
+                    failures.push(format!("{name}: {outcome:?}"));
+                }
             }
         }
         if let Some((target, line)) = case.target {

@@ -448,8 +448,15 @@ impl CallGraph {
             .map(|(path, file)| {
                 let root = file.tree.root_node();
                 let suite = Suite::read(root, file);
-                let (globals, path_changed) =
-                    mutations::collect(path, file, paths, &roots, &module_suffixes, &mut writes);
+                let (globals, path_changed) = mutations::collect(
+                    path,
+                    file,
+                    &suite,
+                    paths,
+                    &roots,
+                    &module_suffixes,
+                    &mut writes,
+                );
                 (
                     path.as_str(),
                     Module {

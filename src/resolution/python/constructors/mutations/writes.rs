@@ -6,6 +6,7 @@ type Names = BTreeMap<String, BTreeSet<String>>;
 pub(in crate::resolution::python::constructors) struct Changes {
     pub(super) bindings: Names,
     pub(super) slots: Names,
+    pub(super) unknown_slots: Names,
     pub(super) methods: BTreeMap<(String, String), BTreeSet<String>>,
     pub(super) builtins: BTreeSet<String>,
 }
@@ -28,6 +29,9 @@ impl Changes {
         for (file, names) in other.slots {
             self.slots.entry(file).or_default().extend(names);
         }
+        for (file, names) in other.unknown_slots {
+            self.unknown_slots.entry(file).or_default().extend(names);
+        }
         for (class, methods) in other.methods {
             self.methods.entry(class).or_default().extend(methods);
         }
@@ -36,6 +40,13 @@ impl Changes {
 
     pub(in crate::resolution::python::constructors) fn slot(&self, file: &str, name: &str) -> bool {
         self.slots
+            .get(file)
+            .is_some_and(|names| names.contains(name))
+            || self.unknown_slot(file, name)
+    }
+
+    fn unknown_slot(&self, file: &str, name: &str) -> bool {
+        self.unknown_slots
             .get(file)
             .is_some_and(|names| names.contains(name))
     }
@@ -62,10 +73,11 @@ impl Writes {
         std::iter::once(&self.repository)
             .chain(self.tests.values())
             .any(|writes| {
-                writes
-                    .methods
-                    .get(&key)
-                    .is_some_and(|names| names.contains(method))
+                writes.unknown_slot(file, class)
+                    || writes
+                        .methods
+                        .get(&key)
+                        .is_some_and(|names| names.contains(method))
             })
     }
 
