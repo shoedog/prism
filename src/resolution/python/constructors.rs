@@ -10,6 +10,7 @@ use tree_sitter::Node;
 mod bindings;
 mod class_decorators;
 mod class_methods;
+mod class_order;
 mod classes;
 mod descriptors;
 mod hooks;
