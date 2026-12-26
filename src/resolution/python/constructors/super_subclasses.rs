@@ -1,0 +1,445 @@
+//! Who may disagree about a `super()` call (#1087, #1185).
+//!
+//! A subclass with one base never changes what `super()` finds in `K`: its order is itself, then
+//! the order of its base. A class with several bases below `K` can put another class between `K`
+//! and its base. The links here over-approximate: a base that may be a class counts as that class.
+
+use super::bindings::{ancestors, children, descendants, Suite, Value};
+use super::routes::{import_path, Route};
+use super::super_targets::{may_bind, ClassKey};
+use super::Universe;
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
+
+/// What one base expression may stand for. A base from outside the repository adds nothing.
+#[derive(Default)]
+struct Bases<'a> {
+    classes: BTreeSet<ClassKey<'a>>,
+    /// The last names of the repository bases that cannot be read.
+    unread: BTreeSet<&'a str>,
+    /// The files read on the way.
+    files: BTreeSet<String>,
+    seen: BTreeSet<(&'a str, &'a str, Vec<&'a str>)>,
+}
+
+struct Class<'a> {
+    node: Node<'a>,
+    bases: Bases<'a>,
+    several: bool,
+    /// Every base stands for at most one class.
+    exact: bool,
+}
+
+pub(super) struct Subclasses<'a> {
+    universe: &'a Universe<'a>,
+    classes: BTreeMap<ClassKey<'a>, Class<'a>>,
+    children: BTreeMap<ClassKey<'a>, Vec<ClassKey<'a>>>,
+    below: BTreeMap<ClassKey<'a>, BTreeSet<ClassKey<'a>>>,
+    binds: BTreeMap<(ClassKey<'a>, String), bool>,
+}
+
+impl<'a> Subclasses<'a> {
+    /// Every class of the loaded files, at any depth, with the links from base to subclass.
+    pub(super) fn new(universe: &'a Universe<'a>) -> Self {
+        let mut classes = BTreeMap::new();
+        let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (&path, module) in &universe.modules {
+            for node in descendants(module.file.tree.root_node())
+                .filter(|node| node.kind() == "class_definition")
+            {
+                let mut bases = Bases::default();
+                let mut count = 0;
+                let expressions = node.child_by_field_name("superclasses");
+                for base in expressions.into_iter().flat_map(children) {
+                    if base.kind() != "keyword_argument" {
+                        // A splat can hand over any number of bases.
+                        count += 1 + usize::from(base.kind() == "list_splat");
+                        bases.expression(universe, path, node, base);
+                    }
+                }
+                let key = (path, node.start_byte());
+                for base in &bases.classes {
+                    links.entry(*base).or_default().push(key);
+                }
+                let exact = bases.unread.is_empty() && bases.classes.len() <= count.min(1);
+                classes.insert(
+                    key,
+                    Class {
+                        node,
+                        bases,
+                        several: count > 1,
+                        exact,
+                    },
+                );
+            }
+        }
+        Self {
+            universe,
+            classes,
+            children: links,
+            below: BTreeMap::new(),
+            binds: BTreeMap::new(),
+        }
+    }
+
+    fn name(&self, key: ClassKey<'a>) -> Option<&'a str> {
+        let name = self.classes.get(&key)?.node.child_by_field_name("name")?;
+        Some(self.universe.modules[key.0].file.node_text(&name))
+    }
+
+    /// `class` and every class that may be below it. A class with an unread base counts when the
+    /// last name of that base is the name of `class` or of a known subclass.
+    fn below(&self, class: ClassKey<'a>) -> BTreeSet<ClassKey<'a>> {
+        let mut below = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut pending = vec![class];
+        while !pending.is_empty() {
+            while let Some(key) = pending.pop() {
+                if below.insert(key) {
+                    names.extend(self.name(key));
+                    pending.extend(self.children.get(&key).into_iter().flatten());
+                }
+            }
+            pending.extend(
+                self.classes
+                    .iter()
+                    .filter(|(key, class)| {
+                        !below.contains(*key)
+                            && class.bases.unread.iter().any(|name| names.contains(name))
+                    })
+                    .map(|(key, _)| *key),
+            );
+        }
+        below
+    }
+
+    /// The classes strictly above `class`, as far as each link is certain.
+    fn above(&self, class: ClassKey<'a>) -> BTreeSet<ClassKey<'a>> {
+        let mut above = BTreeSet::new();
+        let mut pending = vec![class];
+        while let Some(key) = pending.pop() {
+            let Some(found) = self.classes.get(&key).filter(|found| found.exact) else {
+                continue;
+            };
+            for base in &found.bases.classes {
+                if above.insert(*base) {
+                    pending.push(*base);
+                }
+            }
+        }
+        above
+    }
+
+    /// Whether a loaded class with several bases below `K` can send the call elsewhere. `way` runs
+    /// from `K` to the class that holds the method. `dependencies` gets the files of every loaded
+    /// subclass of `K` and of every class above one with several bases.
+    pub(super) fn may_disagree(
+        &mut self,
+        way: &[ClassKey<'a>],
+        name: &str,
+        dependencies: &mut BTreeSet<String>,
+    ) -> bool {
+        let (Some(&class), Some(&holder)) = (way.first(), way.last()) else {
+            return true;
+        };
+        if !self.below.contains_key(&class) {
+            let below = self.below(class);
+            self.below.insert(class, below);
+        }
+        let below = &self.below[&class];
+        // Whatever is above the holder comes after it in every order.
+        let mut after = self.above(holder);
+        after.retain(|key| !way.contains(key) && !below.contains(key));
+        let mut disagrees = false;
+        for &subclass in below {
+            read(&self.classes, subclass, dependencies);
+            if !self.classes.get(&subclass).is_some_and(|c| c.several) {
+                continue;
+            }
+            let mut pending = vec![subclass];
+            let mut seen = BTreeSet::new();
+            while let Some(key) = pending.pop() {
+                if !seen.insert(key) || after.contains(&key) {
+                    continue;
+                }
+                read(&self.classes, key, dependencies);
+                if key == holder {
+                    continue;
+                }
+                let Some(above) = self.classes.get(&key) else {
+                    continue;
+                };
+                if !way.contains(&key) {
+                    disagrees |= !above.bases.unread.is_empty()
+                        || !below.contains(&key)
+                            && *self.binds.entry((key, name.to_owned())).or_insert_with(|| {
+                                may_bind(self.universe, key.0, above.node, name)
+                            });
+                }
+                pending.extend(&above.bases.classes);
+            }
+        }
+        disagrees
+    }
+}
+
+/// The files that say what stands above the class `key`.
+fn read(
+    classes: &BTreeMap<ClassKey<'_>, Class<'_>>,
+    key: ClassKey<'_>,
+    dependencies: &mut BTreeSet<String>,
+) {
+    dependencies.insert(key.0.to_owned());
+    if let Some(class) = classes.get(&key) {
+        dependencies.extend(class.bases.files.iter().cloned());
+    }
+}
+
+impl<'a> Bases<'a> {
+    fn expression(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        class: Node<'a>,
+        mut node: Node<'a>,
+    ) {
+        let file = universe.modules[path].file;
+        while node.kind() == "subscript" {
+            let Some(value) = node.child_by_field_name("value") else {
+                break;
+            };
+            node = value;
+        }
+        match node.kind() {
+            "identifier" => self.dotted(universe, path, class, &[file.node_text(&node)]),
+            "attribute" => {
+                let parts: Vec<_> = file.node_text(&node).split('.').map(str::trim).collect();
+                let plain = parts.iter().all(|part| {
+                    part.chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
+                });
+                if plain {
+                    self.dotted(universe, path, class, &parts);
+                } else {
+                    let last = node.child_by_field_name("attribute");
+                    self.unread
+                        .insert(last.map_or("", |name| file.node_text(&name)));
+                }
+            }
+            // A factory of the repository, or one that is handed classes of it.
+            "call" => {
+                let mut probe = Bases::default();
+                let callee = node.child_by_field_name("function");
+                if let Some(callee) = callee {
+                    probe.expression(universe, path, class, callee);
+                }
+                for argument in node
+                    .child_by_field_name("arguments")
+                    .into_iter()
+                    .flat_map(children)
+                {
+                    if matches!(argument.kind(), "identifier" | "attribute") {
+                        probe.expression(universe, path, class, argument);
+                    }
+                }
+                if !probe.classes.is_empty() || !probe.unread.is_empty() {
+                    let callee = callee.map_or("", |name| file.node_text(&name));
+                    self.unread
+                        .insert(callee.rsplit('.').next().unwrap_or(callee));
+                }
+                self.files.extend(probe.files);
+            }
+            _ => {
+                self.unread.insert("");
+            }
+        }
+    }
+
+    /// `a` or `a.b.c`, read where the header of `class` is read.
+    fn dotted(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        class: Node<'a>,
+        parts: &[&'a str],
+    ) {
+        let Some((&head, tail)) = parts.split_first() else {
+            return;
+        };
+        let file = universe.modules[path].file;
+        // A function around the class, or the class body it stands in directly.
+        let mut nearest = true;
+        for scope in ancestors(class) {
+            let is_class = scope.kind() == "class_definition";
+            if !is_class && scope.kind() != "function_definition" {
+                continue;
+            }
+            if nearest || !is_class {
+                let bound = scope
+                    .child_by_field_name("body")
+                    .and_then(|body| Suite::read(body, file).names.remove(head));
+                if let Some(bound) = bound {
+                    for binding in bound {
+                        self.value(universe, path, binding.value, head, tail);
+                    }
+                    return;
+                }
+            }
+            nearest = false;
+        }
+        if !self.module_name(universe, path, head, tail) {
+            let shadowable = !universe.modules[path].suite.stars.is_empty();
+            if !tail.is_empty() || shadowable || !super::stdlib::builtin(head) {
+                self.unread.insert(parts[parts.len() - 1]);
+            }
+        }
+    }
+
+    /// Follow the name `head` of the module `path`; `false` if the module does not bind it.
+    fn module_name(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        head: &'a str,
+        tail: &[&'a str],
+    ) -> bool {
+        let last = tail.last().copied().unwrap_or(head);
+        if !self.seen.insert((path, head, tail.to_vec())) {
+            return true;
+        }
+        let Some(module) = universe.modules.get(path) else {
+            return false;
+        };
+        let mut bound = false;
+        if !module.normalized_names || module.globals.contains(head) {
+            self.unread.insert(last);
+            bound = true;
+        }
+        for binding in module.suite.names.get(head).into_iter().flatten() {
+            self.value(universe, path, binding.value, head, tail);
+            bound = true;
+        }
+        for star in &module.suite.stars {
+            let from = star
+                .child_by_field_name("module_name")
+                .and_then(|from| import_path(path, module.file.node_text(&from)));
+            match from.map(|from| universe.import_route(&from)) {
+                Some(Route::File(source)) => {
+                    let Some((&source, _)) = universe.modules.get_key_value(source.as_str()) else {
+                        self.unread.insert(last);
+                        bound = true;
+                        continue;
+                    };
+                    self.files.insert(source.to_owned());
+                    bound |= self.module_name(universe, source, head, tail);
+                }
+                Some(Route::Outside) => {}
+                _ => {
+                    self.unread.insert(last);
+                    bound = true;
+                }
+            }
+        }
+        bound
+    }
+
+    fn value(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        value: Value<'a>,
+        head: &'a str,
+        tail: &[&'a str],
+    ) {
+        let last = tail.last().copied().unwrap_or(head);
+        match value {
+            Value::Class(node) => self.nested(universe, path, node, tail),
+            Value::Import { module, member } => {
+                self.import(universe, path, module, member, tail, last)
+            }
+            _ => {
+                self.unread.insert(last);
+            }
+        }
+    }
+
+    fn nested(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        class: Node<'a>,
+        tail: &[&'a str],
+    ) {
+        let Some((&head, rest)) = tail.split_first() else {
+            self.classes.insert((path, class.start_byte()));
+            return;
+        };
+        let file = universe.modules[path].file;
+        let bound = class
+            .child_by_field_name("body")
+            .and_then(|body| Suite::read(body, file).names.remove(head));
+        let mut read = false;
+        for binding in bound.into_iter().flatten() {
+            if let Value::Class(node) = binding.value {
+                self.nested(universe, path, node, rest);
+                read = true;
+            }
+        }
+        if !read {
+            self.unread.insert(tail[tail.len() - 1]);
+        }
+    }
+
+    /// `member` of `module`, or the module itself, followed by `tail`.
+    fn import(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        module: &'a str,
+        member: Option<&'a str>,
+        tail: &[&'a str],
+        last: &'a str,
+    ) {
+        let hops: Vec<&'a str> = member.into_iter().chain(tail.iter().copied()).collect();
+        // The longest prefix that names a loaded module holds the class.
+        let mut inside = false;
+        for split in (0..hops.len()).rev() {
+            let mut name = module.to_owned();
+            for hop in &hops[..split] {
+                if !name.ends_with('.') {
+                    name.push('.');
+                }
+                name.push_str(hop);
+            }
+            let Some(absolute) = import_path(path, &name) else {
+                break;
+            };
+            if universe.sibling_module(path, &name) {
+                break;
+            }
+            match universe.import_route(&absolute) {
+                Route::File(file) => {
+                    let Some((&file, _)) = universe.modules.get_key_value(file.as_str()) else {
+                        break;
+                    };
+                    self.files.insert(file.to_owned());
+                    if !self.module_name(universe, file, hops[split], &hops[split + 1..]) {
+                        self.unread.insert(last);
+                    }
+                    return;
+                }
+                Route::Outside => {
+                    inside |= name.starts_with('.') || universe.has_alternate_module(&absolute);
+                }
+                Route::Unproved => inside = true,
+            }
+        }
+        let outside = !inside
+            && !module.starts_with('.')
+            && !universe.has_alternate_module(module)
+            && matches!(universe.import_route(module), Route::Outside);
+        if !outside {
+            self.unread.insert(last);
+        }
+    }
+}

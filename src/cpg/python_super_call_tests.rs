@@ -106,11 +106,17 @@ fn super_result_returns_to_the_caller() {
     for (job_body, line, name) in [
         // Assigned, then read.
         ("        out = super().run()\n        print(out)\n", 4, "out"),
-        // Returned directly, through the method to its own caller.
+        // Returned by the method to its own caller.
         (
-            "        return super().run()\n    def start(self):\n        v = self.run()\n        print(v)\n",
-            6,
+            "        got = super().run()\n        return got\n    def start(self):\n        v = self.run()\n        print(v)\n",
+            7,
             "v",
+        ),
+        // Handed straight to another call.
+        (
+            "        self.put(super().run())\n    def put(self, value):\n        print(value)\n",
+            6,
+            "value",
         ),
     ] {
         let app = format!("from base import Base\nclass Job(Base):\n    def run(self):\n{job_body}");
@@ -201,7 +207,7 @@ fn super_skip_follows_the_found_method_and_the_calling_method() {
             _ => "receiver, ",
         };
         let base = format!(
-            "class Base:\n    {found}\n    def {name}({base_first}value):\n        return value\n"
+            "class Base:\n    {found}\n    def {name}({base_first}value):\n        return {base_first}value\n"
         );
         let app = format!(
             "from base import Base\nclass Job(Base):\n    {calling}\n    def {caller}({first}, t):\n        super().{name}(t)\n"
