@@ -118,7 +118,8 @@ def guarded(guard, limit, argv, env, stdout, stderr):
 def blob_oid(blob, width):
     """The object name git gives these bytes; one git process per kit file took most of a run."""
     hasher = hashlib.sha1 if width == 40 else hashlib.sha256
-    return hasher(b"blob %d\0" % len(blob) + blob).hexdigest().encode()
+    header = b"blob %d\0" % len(blob)
+    return hasher(header + blob, usedforsecurity=False).hexdigest().encode()
 
 
 def kit_dirty(repo=REPO):
