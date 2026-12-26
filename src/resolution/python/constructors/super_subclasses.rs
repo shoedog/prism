@@ -9,7 +9,7 @@ use super::bindings::{ancestors, children, Binding, Suite, Value};
 use super::class_decorators::effect;
 use super::class_order::{Direct, Entry, Order};
 use super::routes::{import_path, Route};
-use super::super_targets::{may_bind, spells, ClassKey};
+use super::super_targets::{may_bind, spells, ClassKey, Slot};
 use super::Universe;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,6 +94,8 @@ pub(super) struct Subclasses<'a> {
     below: BTreeMap<ClassKey<'a>, BTreeSet<ClassKey<'a>>>,
     binds: BTreeMap<(ClassKey<'a>, String), bool>,
     pub(super) orders: BTreeMap<ClassKey<'a>, Rc<Order<'a>>>,
+    /// What the body of a class on a way says about a name, read once.
+    pub(super) slots: BTreeMap<(ClassKey<'a>, String), Slot<'a>>,
 }
 
 impl<'a> Subclasses<'a> {
@@ -145,6 +147,7 @@ impl<'a> Subclasses<'a> {
             below: BTreeMap::new(),
             binds: BTreeMap::new(),
             orders: BTreeMap::new(),
+            slots: BTreeMap::new(),
         }
     }
 

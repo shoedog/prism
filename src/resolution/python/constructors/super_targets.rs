@@ -41,7 +41,8 @@ pub(super) struct Found<'a> {
 }
 
 /// What a class body says about a name.
-enum Slot<'a> {
+#[derive(Clone, Copy)]
+pub(super) enum Slot<'a> {
     Absent,
     Unknown,
     Def(Node<'a>),
@@ -398,7 +399,13 @@ impl<'a> Way<'_, 'a> {
             return None;
         }
         let decorated = effect(universe, file, class, name, self.dependencies)?;
-        match read_slot(module.file, file, class, name) {
+        // Many ways go through the same classes, and a body is read as a whole.
+        let slot = *self
+            .subclasses
+            .slots
+            .entry((key, name.to_owned()))
+            .or_insert_with(|| read_slot(module.file, file, class, name));
+        match slot {
             // A class before the holder must not get the name from a decorator either, nor
             // from `Protocol`.
             Slot::Absent
