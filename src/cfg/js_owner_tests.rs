@@ -179,7 +179,7 @@ fn each_refusal_has_its_reason() {
         ("if (!0) p();", "literal_test"),
         ("if (!!(v && false)) p();", "literal_test"),
         ("if ((v || 'a')) p();", "literal_test"),
-        ("if (null ?? v) p();", "literal_test"),
+        ("if (false ?? v) p();", "literal_test"),
         ("if (p(), true) q();", "literal_test"),
         ("if (void p()) q();", "literal_test"),
         ("if (v) p(); else if (true) q();", "literal_test"),
@@ -307,6 +307,46 @@ fn round1_parameter_static_blocks() {
 }
 
 #[test]
+fn logical_tests_distinguish_fixed_outcomes_from_free_fallbacks() {
+    for (test, expected) in [
+        ("(x ?? true) ? p() : q();", None),
+        ("(x ?? false) && p();", None),
+        ("(x ?? '') || p();", None),
+        ("x || '' || y;", None),
+        ("if (x && true) p();", None),
+        ("if (x && 1) p();", None),
+        ("if (null ?? x) p();", None),
+        ("if ((void p()) ?? x) p();", None),
+        ("if (!(p(), x || '')) p();", None),
+        ("if ((x && false) ?? true) p();", None),
+        ("if (false && x) p();", Some("literal_test")),
+        ("if (x && false) p();", Some("literal_test")),
+        ("if (true || x) p();", Some("literal_test")),
+        ("if (x || true) p();", Some("literal_test")),
+        ("if (0 ?? x) p();", Some("literal_test")),
+        ("if (null ?? false) p();", Some("literal_test")),
+        ("if ((x && false) ?? 0) p();", Some("literal_test")),
+        ("if ((x && false) ?? null) p();", Some("literal_test")),
+        ("if (!(p(), x && 0)) p();", Some("literal_test")),
+        ("if (!+1) p();", Some("literal_test")),
+        ("if ((x && +1) ?? false) p();", Some("literal_test")),
+        ("if (x || typeof y) p();", Some("literal_test")),
+        ("if (x && void y) p();", Some("literal_test")),
+        ("if (x && NaN) p();", Some("literal_test")),
+        ("if (x || Infinity) p();", Some("literal_test")),
+        ("if (x || 0x1n) p();", Some("literal_test")),
+        ("if (x && 1e-4000) p();", Some("literal_test")),
+        ("if (x && '') p();", Some("literal_test")),
+        ("if (x && '\\\n') p();", Some("literal_test")),
+        ("if (x || '\\n') p();", Some("literal_test")),
+        ("if (x || 'a') p();", Some("literal_test")),
+    ] {
+        let source = format!("function f(x, y) {{ {test} }}");
+        assert_eq!(refusal(&source), expected, "{test}");
+    }
+}
+
+#[test]
 fn round1_syntax_work_is_bounded_before_name_collection() {
     let array = format!("function f() {{ return [{}]; }}", "0,".repeat(60_000));
     assert_eq!(refusal(&array), Some("too_much_syntax"));
@@ -316,4 +356,30 @@ fn round1_syntax_work_is_bounded_before_name_collection() {
         ")".repeat(600)
     );
     assert_eq!(refusal(&nested), Some("too_much_syntax"));
+}
+
+#[test]
+fn a_logical_left_operand_that_always_evaluates_the_right_is_admitted() {
+    for test in [
+        "if (typeof x && p(y)) q();",
+        "false || p(y);",
+        "true && p(y);",
+    ] {
+        let source = format!("function f(x, y) {{ {test} }}");
+        assert_eq!(refusal(&source), None, "{test}");
+    }
+}
+
+#[test]
+fn an_unbound_undefined_fallback_has_no_skipped_binding_read() {
+    assert_eq!(
+        refusal_ts(
+            "function f(value: string) { return value || ([value] as string[]) || undefined; }"
+        ),
+        None
+    );
+    assert_eq!(
+        refusal_ts("function f(value: string, undefined: string) { return value || ([value] as string[]) || undefined; }"),
+        Some("literal_test")
+    );
 }

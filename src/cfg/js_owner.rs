@@ -16,7 +16,8 @@
 //! `literal_test`, `enum`, `namespace`, `static_block`, `jump` (a `break` or `continue` without a target),
 //! `debugger`, `unknown_statement`; then the limits `too_deep` and `too_many_nodes`. Nested functions are
 //! owners of their own: nothing in them refuses this one.
-use crate::ast::ParsedFile;
+use super::js_loops::const_true::number_is_zero;
+use crate::ast::{JsBindingCache, ParsedFile, Walk};
 use crate::data_flow::js_owner_has_dynamic_scope;
 use tree_sitter::Node;
 
@@ -153,16 +154,7 @@ fn offence(parsed: &ParsedFile, owner: Node<'_>, node: Node<'_>) -> Option<&'sta
         {
             Some("literal_test")
         }
-        "binary_expression"
-            if node
-                .child_by_field_name("operator")
-                .is_some_and(|op| matches!(parsed.node_text(&op), "&&" | "||"))
-                && node
-                    .child_by_field_name("left")
-                    .is_some_and(|left| is_constant(parsed, left)) =>
-        {
-            Some("literal_test")
-        }
+        "binary_expression" if skips_logical_operand(parsed, node) => Some("literal_test"),
         "enum_declaration" => Some("enum"),
         "internal_module" | "module" => Some("namespace"),
         "class_static_block" => Some("static_block"),
@@ -248,69 +240,161 @@ fn has_target(parsed: &ParsedFile, owner: Node<'_>, jump: Node<'_>) -> bool {
     })
 }
 
-/// A test that is a literal, `undefined`, `!` of one, or `&&`, `||`, `??` with one: it decides itself. So do
-/// `NaN`, `Infinity`, another unary operator on a literal, `void`, a comma that ends in one and a literal
-/// under parentheses or a TypeScript wrapper.
 fn is_constant(parsed: &ParsedFile, test: Node<'_>) -> bool {
-    let mut pending = vec![test];
-    while let Some(node) = pending.pop() {
-        let mut cursor = node.walk();
-        let mut parts = node.named_children(&mut cursor).filter(|c| !c.is_extra());
-        match node.kind() {
-            "number"
-            | "string"
-            | "true"
-            | "false"
-            | "null"
-            | "undefined"
-            | "regex"
-            | "object"
-            | "array"
-            | "arrow_function"
-            | "function_expression"
-            | "generator_function"
-            | "class"
-            | "new_expression" => return true,
-            "template_string" => {
-                let mut substitution = false;
-                for part in parts {
-                    if matches!(part.kind(), "string_fragment" | "escape_sequence") {
-                        return true;
-                    }
-                    substitution |= part.kind() == "template_substitution";
-                }
-                if !substitution {
-                    return true;
-                }
-            }
-            "identifier" => {
-                if matches!(parsed.node_text(&node), "undefined" | "NaN" | "Infinity") {
-                    return true;
-                }
-            }
-            "parenthesized_expression"
-            | "non_null_expression"
-            | "as_expression"
-            | "satisfies_expression" => pending.extend(parts.next()),
-            "type_assertion" | "sequence_expression" => pending.extend(parts.last()),
-            "unary_expression" => {
-                let operator = node.child_by_field_name("operator");
-                if operator.is_some_and(|o| matches!(parsed.node_text(&o), "void" | "typeof")) {
-                    return true;
-                }
-                pending.extend(node.child_by_field_name("argument"));
-            }
-            "binary_expression" => {
-                let operator = node.child_by_field_name("operator");
-                if operator.is_some_and(|o| matches!(parsed.node_text(&o), "&&" | "||" | "??")) {
-                    pending.extend(node.child_by_field_name("left"));
-                    pending.extend(node.child_by_field_name("right"));
-                }
-            }
-            _ => {}
+    constant_test(parsed, test).is_some()
+}
+
+/// A constant left operand matters here if the right operand can be made unreachable.
+fn skips_logical_operand(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    let operator = node.child_by_field_name("operator").map(|op| op.kind());
+    let Some(operator @ ("&&" | "||")) = operator else {
+        return false;
+    };
+    let left = node
+        .child_by_field_name("left")
+        .and_then(|left| constant_test(parsed, left));
+    if matches!(
+        (operator, left),
+        (_, None)
+            | ("&&", Some(TestValue::Truthy))
+            | (
+                "||",
+                Some(TestValue::Falsy | TestValue::Nullish | TestValue::FalsyOrNullish)
+            )
+    ) {
+        return false;
+    }
+    // Skipping unbound `undefined` cannot hide a store or a read of a local binding.
+    !node
+        .child_by_field_name("right")
+        .is_some_and(|right| is_unbound_undefined(parsed, right))
+}
+
+fn is_unbound_undefined(parsed: &ParsedFile, node: Node<'_>) -> bool {
+    if parsed.node_text(&node) != "undefined"
+        || !matches!(
+            parsed.js_ts_binding_walk(node, "undefined", &mut JsBindingCache::for_arg_follow()),
+            Walk::Unbound
+        )
+    {
+        return false;
+    }
+    // The binding walk's parameter index can miss a formal token with kind `undefined`.
+    // Check the enclosing formal patterns with the BoundNames walker.
+    let mut names = Vec::new();
+    for scope in std::iter::successors(node.parent(), Node::parent) {
+        if let Some(formals) = scope
+            .child_by_field_name("parameters")
+            .or_else(|| scope.child_by_field_name("parameter"))
+        {
+            parsed.js_ts_pattern_bound_names(formals, &mut names);
         }
     }
-    false
+    !names.iter().any(|name| name == "undefined")
+}
+
+#[derive(Clone, Copy)]
+enum TestValue {
+    Truthy,
+    Falsy,
+    Nullish,
+    // A false condition can still have variable nullishness, e.g. x && false.
+    FalsyOrNullish,
+    // Keep the existing refusal for cheap forms whose polarity we don't evaluate.
+    NonNullish,
+    Unclassified,
+}
+
+/// Classify the test after the owner's syntax-depth check has bounded recursion.
+fn constant_test(parsed: &ParsedFile, node: Node<'_>) -> Option<TestValue> {
+    use TestValue::*;
+    let mut cursor = node.walk();
+    let mut parts = node
+        .named_children(&mut cursor)
+        .filter(|child| !child.is_extra());
+    let field = |name| node.child_by_field_name(name);
+    let value = |child| constant_test(parsed, child);
+    match node.kind() {
+        "true"
+        | "regex"
+        | "object"
+        | "array"
+        | "arrow_function"
+        | "function_expression"
+        | "generator_function"
+        | "class"
+        | "new_expression" => Some(Truthy),
+        "false" => Some(Falsy),
+        "null" | "undefined" => Some(Nullish),
+        "identifier" => match parsed.node_text(&node) {
+            "undefined" => Some(Nullish),
+            "NaN" => Some(Falsy),
+            "Infinity" => Some(Truthy),
+            _ => None,
+        },
+        "number" => Some(match number_is_zero(parsed.node_text(&node)) {
+            Some(true) => Falsy,
+            Some(false) => Truthy,
+            None => NonNullish,
+        }),
+        "string" | "template_string" => {
+            let mut substitution = false;
+            for part in parts {
+                match part.kind() {
+                    "string_fragment" => return Some(Truthy),
+                    "escape_sequence"
+                        if !matches!(
+                            parsed.node_text(&part).chars().nth(1),
+                            Some('\n' | '\r' | '\u{2028}' | '\u{2029}')
+                        ) =>
+                    {
+                        return Some(Truthy);
+                    }
+                    "template_substitution" => substitution = true,
+                    _ => {}
+                }
+            }
+            (!substitution).then_some(Falsy)
+        }
+        "parenthesized_expression"
+        | "non_null_expression"
+        | "as_expression"
+        | "satisfies_expression" => parts.next().and_then(value),
+        "type_assertion" | "sequence_expression" => parts.last().and_then(value),
+        "unary_expression" => match parsed.node_text(&field("operator")?) {
+            "void" => Some(Nullish),
+            "typeof" => Some(Truthy),
+            "!" => Some(match value(field("argument")?)? {
+                Truthy => Falsy,
+                Falsy | Nullish | FalsyOrNullish => Truthy,
+                NonNullish | Unclassified => NonNullish,
+            }),
+            _ => value(field("argument")?).map(|_| NonNullish),
+        },
+        "binary_expression" => {
+            let operator = parsed.node_text(&field("operator")?);
+            if !matches!(operator, "&&" | "||" | "??") {
+                return None;
+            }
+            let left = field("left").and_then(value);
+            let right = field("right").and_then(value);
+            match (operator, left, right) {
+                ("&&", Some(Falsy | Nullish | FalsyOrNullish), _) => left,
+                ("&&", Some(Truthy), _) => right,
+                ("&&", _, Some(Falsy | Nullish | FalsyOrNullish)) => Some(FalsyOrNullish),
+                ("||" | "??", Some(Nullish), _) | ("||", Some(Falsy | FalsyOrNullish), _) => right,
+                ("||", Some(Truthy), _) | ("||", _, Some(Truthy)) => Some(Truthy),
+                ("??", Some(Truthy | Falsy | NonNullish), _) => left,
+                ("??", Some(FalsyOrNullish), Some(Falsy)) => right,
+                ("??", Some(FalsyOrNullish), Some(Nullish | FalsyOrNullish)) => left,
+                ("&&" | "||", Some(NonNullish | Unclassified), _)
+                | ("&&" | "||", _, Some(NonNullish | Unclassified))
+                | ("??", Some(Unclassified), Some(_)) => Some(Unclassified),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// A statement that `break` can leave.

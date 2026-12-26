@@ -44,6 +44,7 @@ fn lines(source: &str, edges: &[FlowEdge], outcome: &RdOutcome) -> Vec<Value> {
         for ((from, to), &label) in &result.labels {
             publish(
                 &mut published,
+                (&from.function, from.function_start_line),
                 &from.path.base,
                 from.start_byte,
                 &to.path.base,

@@ -10,7 +10,7 @@
 //! - a pair: `{"file", "owner", "pair": [name, definition byte, use line], "failed", "graph", "today"}`, one per
 //!   name, definition and line among the edges between bare names of a certified function. `failed` is the
 //!   condition that keeps the label (then `graph` is null), `graph` the label of the certified graph, `today`
-//!   the worst published label for the pair, or `no_edge` if no candidate survived publication.
+//!   the worst published label for that owner's pair, or `no_edge` if no candidate survived publication.
 use super::js_labels::JsLabels;
 use super::{RdOutcome, RdUnavailable};
 use crate::ast::ParsedFile;
@@ -34,6 +34,7 @@ type Comparison = (bool, Result<FlowConfidence, Failed>);
 
 struct OwnerRows {
     header: Value,
+    identity: (String, usize),
     pairs: BTreeMap<PairKey, Comparison>,
 }
 
@@ -88,6 +89,7 @@ impl FileTrace {
             }
             publish(
                 &mut published,
+                (&from.function, from.function_start_line),
                 &from.path.base,
                 from.start_byte,
                 &to.path.base,
@@ -100,6 +102,7 @@ impl FileTrace {
             if from.path.is_simple() && from.path == to.path {
                 publish(
                     &mut published,
+                    (&from.function, from.function_start_line),
                     &from.path.base,
                     from.start_byte,
                     &to.path.base,
@@ -116,10 +119,12 @@ impl FileTrace {
     }
 }
 
-type Published<'a> = BTreeMap<(&'a str, usize, usize, bool), FlowConfidence>;
+type PublishedKey<'a> = ((&'a str, usize), &'a str, usize, usize, bool);
+type Published<'a> = BTreeMap<PublishedKey<'a>, FlowConfidence>;
 
 fn publish<'a>(
     published: &mut Published<'a>,
+    owner: (&'a str, usize),
     from: &'a str,
     byte: usize,
     to: &str,
@@ -127,7 +132,7 @@ fn publish<'a>(
     label: FlowConfidence,
 ) {
     published
-        .entry((from, byte, line, from != to))
+        .entry((owner, from, byte, line, from != to))
         .and_modify(|stored| *stored = stored.worst(label))
         .or_insert(label);
 }
@@ -141,6 +146,8 @@ fn rows(
 ) -> OwnerRows {
     let file = &parsed.path;
     let span = [owner.start_byte(), owner.end_byte()];
+    let name = parsed.dfg_owner_name(&owner).expect("DFG owner has a name");
+    let identity = (name, parsed.node_line_range(&owner).0);
     let solver = match outcome {
         RdOutcome::Available(_) => "available",
         RdOutcome::Unavailable(RdUnavailable::DefinitionsCapExceeded { .. }) => "definitions_cap",
@@ -154,6 +161,7 @@ fn rows(
         Err(reason) => {
             return OwnerRows {
                 header: json!({"file": file, "owner": span, "refused": reason, "solver": solver}),
+                identity,
                 pairs: BTreeMap::new(),
             };
         }
@@ -191,7 +199,11 @@ fn rows(
             *row = (false, labels.label(edge));
         }
     }
-    OwnerRows { header, pairs }
+    OwnerRows {
+        header,
+        identity,
+        pairs,
+    }
 }
 
 impl OwnerRows {
@@ -199,9 +211,10 @@ impl OwnerRows {
         use std::fmt::Write as _;
         let _ = writeln!(text, "{}", self.header);
         let spelled = |label: FlowConfidence| label.doubt_spelling().unwrap_or("exact");
+        let identity = (self.identity.0.as_str(), self.identity.1);
         for ((name, byte, line), (two_names, label)) in self.pairs {
             let today = published
-                .get(&(name.as_str(), byte, line, two_names))
+                .get(&(identity, name.as_str(), byte, line, two_names))
                 .copied();
             let row = json!({
                 "file": self.header["file"], "owner": self.header["owner"], "pair": [name, byte, line],

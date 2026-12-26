@@ -398,3 +398,108 @@ fn round1_today_marks_a_pruned_pair() {
         }));
     assert_eq!(row["today"], "no_edge");
 }
+
+fn check_nested_today(source: &str, read_line: usize, today: &str) {
+    use petgraph::visit::EdgeRef;
+    use prism::{
+        ast::ParsedFile,
+        cpg::{CodePropertyGraph, CpgEdge, CpgNode},
+        languages::Language,
+    };
+
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("nested.js"), source).unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+        .arg(repo.path())
+        .env("PRISM_JS_CFG_TRACE", "1")
+        .env("PRISM_EDGES_BYTES", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let byte = source.find("x = 1").unwrap();
+    let pair = json!(["x", byte, read_line]);
+    let start = source.find("() =>").unwrap();
+    let end = source.find("};").unwrap() + 1;
+    let span = json!([start, end]);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let row = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["owner"] == span && row["pair"] == pair)
+        .unwrap_or_else(|| panic!("missing arrow pair {pair}: {stderr}"));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut dump: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|edge| edge["from"]["start_byte"] == byte && edge["to"]["line"] == read_line)
+        .map(|edge| {
+            json!([
+                edge["to"]["start_byte"],
+                edge["to"]["end_byte"],
+                edge["doubt"].as_str().unwrap_or("exact"),
+            ])
+        })
+        .collect();
+    // The CLI dump omits owners. Bind its byte spans and labels to the same CPG edges.
+    let file = ParsedFile::parse("nested.js", source, Language::JavaScript).unwrap();
+    let cpg = CodePropertyGraph::build(&BTreeMap::from([("nested.js".into(), file)]));
+    let mut published = BTreeMap::new();
+    let mut projection = Vec::new();
+    for edge in cpg.graph.edge_references() {
+        if let (
+            CpgEdge::DataFlow(label),
+            CpgNode::Variable {
+                function,
+                function_start_line,
+                start_byte,
+                ..
+            },
+            CpgNode::Variable {
+                line,
+                start_byte: read_start,
+                end_byte: read_end,
+                ..
+            },
+        ) = (
+            edge.weight(),
+            cpg.node(edge.source()),
+            cpg.node(edge.target()),
+        ) {
+            if *start_byte == byte && *line == read_line {
+                let label = label.doubt_spelling().unwrap_or("exact");
+                assert!(published
+                    .insert((function.as_str(), *function_start_line), label)
+                    .is_none());
+                projection.push(json!([read_start, read_end, label]));
+            }
+        }
+    }
+    dump.sort_by_key(Value::to_string);
+    projection.sort_by_key(Value::to_string);
+    assert_eq!(dump, projection);
+    assert_eq!(published.remove(&("outer", 1)), Some("sameline"));
+    let arrow_label = published.remove(&("inner", 2)).unwrap_or("no_edge");
+    assert!(published.is_empty(), "{published:?}");
+    assert_eq!(arrow_label, today);
+    assert_eq!(row["today"], arrow_label, "{row}");
+}
+
+#[test]
+fn today_uses_the_nested_arrows_exact_edge() {
+    check_nested_today(
+        "function outer() {\n  const inner = () => {\n    let x = 1;\n    return x;\n  };\n  return inner();\n}\n",
+        4,
+        "exact",
+    );
+}
+
+#[test]
+fn today_marks_a_nested_arrows_pruned_edge() {
+    check_nested_today(
+        "function outer() {\n  const inner = () => {\n    let x = 0;\n    switch (0) {\n      case 0: use(x);\n      default: x = 1;\n      case 1: use(x);\n    }\n  };\n  return inner();\n}\n",
+        5,
+        "no_edge",
+    );
+}
