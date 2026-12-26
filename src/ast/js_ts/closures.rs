@@ -33,7 +33,8 @@ impl Default for ClosureSyntax<'_> {
 /// does not answer for the written name.
 #[derive(Default)]
 struct WrittenBindings {
-    declarations: BTreeSet<usize>,
+    /// The declarator and the name: `const [q, ref] = ..` declares two.
+    declarations: BTreeSet<(usize, String)>,
     spellings: BTreeSet<String>,
 }
 
@@ -98,7 +99,8 @@ impl ParsedFile {
         let written = syntax
             .written
             .get_or_insert_with(|| self.js_ts_written_bindings(&mut syntax.bindings));
-        if written.declarations.contains(&declarator.id()) || written.spellings.contains(name) {
+        let own = (declarator.id(), name.to_string());
+        if written.declarations.contains(&own) || written.spellings.contains(name) {
             return None;
         }
 
@@ -366,32 +368,29 @@ impl ParsedFile {
         while let Some(node) = pending.pop() {
             let mut cursor = node.walk();
             pending.extend(node.named_children(&mut cursor));
-            let target = match node.kind() {
-                "call_expression" => self.js_ts_mutator_target(node),
-                "member_expression" | "subscript_expression"
-                    if self.member_is_write_target(node) =>
-                {
-                    let mut base = node;
-                    while let Some(object) = base
-                        .child_by_field_name("object")
-                        .and_then(strip_transparent_wrappers)
-                    {
-                        base = object;
-                        if !matches!(base.kind(), "member_expression" | "subscript_expression") {
-                            break;
-                        }
-                    }
-                    (base.kind() == "identifier").then_some(base)
+            let mut target = match node.kind() {
+                "call_expression" => self.js_ts_mutated_value(node),
+                "member_expression" | "subscript_expression" => {
+                    self.member_is_write_target(node).then_some(node)
                 }
                 _ => None,
             };
-            let Some(target) = target else {
+            while let Some(member) =
+                target.filter(|t| matches!(t.kind(), "member_expression" | "subscript_expression"))
+            {
+                target = member
+                    .child_by_field_name("object")
+                    .and_then(strip_transparent_wrappers);
+            }
+            let Some(target) = target.filter(|t| t.kind() == "identifier") else {
                 continue;
             };
             let name = self.node_text(&target);
             match self.js_ts_site_declaration(target, name, cache) {
                 Some((_, declaration)) => {
-                    written.declarations.insert(declaration.id());
+                    written
+                        .declarations
+                        .insert((declaration.id(), name.to_string()));
                 }
                 None => {
                     written.spellings.insert(name.to_string());

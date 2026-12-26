@@ -325,10 +325,47 @@ fn reflective_mutators_resolve_the_target_binding() {
         ("Object.assign(q, { value: 0 });", false),
         ("Object.defineProperty((q), 'value', { value: 0 });", false),
         ("Reflect.set(q, 'value', 0);", false),
+        ("Object.assign(q.child, { value: 0 });", false),
+        (
+            "Object.defineProperty(q.rows[0], 'value', { value: 0 });",
+            false,
+        ),
         ("Object.assign({}, q);", true),
+        ("Object.assign(other.q, { value: 0 });", true),
         ("{ const q = {}; Reflect.set(q, 'value', 0); }", true),
     ] {
         let source = page(&format!("  {write}\n{body}"));
         assert_eq!(facts(&source).is_some(), want, "{source}");
+    }
+}
+
+#[test]
+fn a_write_to_a_destructured_sibling_keeps_the_capture() {
+    for (write, want) in [("ref.current = 1;", true), ("q.current = 1;", false)] {
+        let source = format!(
+            "function page(input) {{\n  const [q, ref] = input;\n  {write}\n  const run = () => {{\n    @consume(q);\n  }};\n}}\n"
+        );
+        let (start, line) = (source.find("q, ref").unwrap(), 5);
+        let source = source.replace('@', "");
+        let parsed = ParsedFile::parse("a.js", &source, Language::JavaScript).unwrap();
+        let read =
+            parsed.js_ts_capture_read(start..start + 1, "q", line, &mut ClosureSyntax::default());
+        assert_eq!(read.is_some(), want, "{source}");
+    }
+}
+
+/// Known limit: a callback that its caller runs at once, inside the initializer of the const it
+/// reads. The program throws a `ReferenceError`.
+#[test]
+fn limit_a_callback_run_at_once_in_its_own_initializer() {
+    for (initializer, end) in [
+        ("[input].map(() => {", "  });"),
+        ("(function () {", "  }).call(null);"),
+        ("new (function () {", "  })();"),
+    ] {
+        let source = format!(
+            "function page(input) {{\n  const q = {initializer}\n    @consume(q);\n{end}\n}}\n"
+        );
+        assert!(facts(&source).is_some(), "{source}");
     }
 }

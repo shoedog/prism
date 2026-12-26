@@ -97,7 +97,13 @@ impl ParsedFile {
     }
 
     /// The identifier first argument of `Object.assign(m, ..)` and its siblings.
-    pub(super) fn js_ts_mutator_target<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
+    fn js_ts_mutator_target<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
+        self.js_ts_mutated_value(call)
+            .filter(|value| value.kind() == "identifier")
+    }
+
+    /// The first argument of `Object.assign(m.child, ..)` and its siblings.
+    pub(super) fn js_ts_mutated_value<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
         let callee = call.child_by_field_name("function")?;
         if callee.kind() != "member_expression" {
             return None;
@@ -117,7 +123,6 @@ impl ParsedFile {
         let first = arguments
             .named_children(&mut cursor)
             .find(|n| n.kind() != "comment")?;
-        let first = strip_transparent_wrappers(first)?;
-        (first.kind() == "identifier").then_some(first)
+        strip_transparent_wrappers(first)
     }
 }
