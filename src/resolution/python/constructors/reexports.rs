@@ -25,7 +25,8 @@ pub(super) struct Exports<'a> {
     /// The wide reading, for a base class of `super()`: star imports are asked as well.
     wide: bool,
     test_changes: Option<&'a Changes>,
-    /// In the wide reading, the star sources read for `quiet`, beyond the asked modules.
+    /// In the wide reading, files beyond the asked modules that can change the answer: those
+    /// looked for, which may appear, and the star sources read for `quiet`.
     files: BTreeSet<String>,
 }
 
@@ -42,6 +43,14 @@ impl<'a> Exports<'a> {
 
     pub(super) fn dependencies(&self) -> impl Iterator<Item = String> + '_ {
         self.asked().chain(self.files.iter().cloned())
+    }
+
+    /// `stem.py` and `stem/__init__.py` were looked for by the wide reading.
+    fn look_for(&mut self, stem: &str) {
+        if self.wide {
+            self.files.insert(format!("{stem}.py"));
+            self.files.insert(format!("{stem}/__init__.py"));
+        }
     }
 
     pub(super) fn constructors(test_changes: Option<&'a Changes>) -> Self {
@@ -127,7 +136,13 @@ impl<'a> Universe<'a> {
     }
 
     /// The route of `from module import ..` in `path`, `absolute` being the module it spells.
-    fn from_route(&self, path: &str, module: &str, absolute: &str, exports: &Exports<'a>) -> Route {
+    fn from_route(
+        &self,
+        path: &str,
+        module: &str,
+        absolute: &str,
+        exports: &mut Exports<'a>,
+    ) -> Route {
         let route = if self.sibling_module(path, module)
             || exports.constructor
                 && module.starts_with('.')
@@ -139,6 +154,9 @@ impl<'a> Universe<'a> {
         } else {
             self.import_route(absolute)
         };
+        if !matches!(route, Route::File(_)) {
+            exports.look_for(&absolute.replace('.', "/"));
+        }
         route
     }
 
@@ -166,6 +184,9 @@ impl<'a> Universe<'a> {
         }
         let package = path.strip_suffix("/__init__.py");
         let child = package.map(|dir| format!("{dir}/{name}"));
+        if let Some(child) = &child {
+            exports.look_for(child);
+        }
         if exports.constructor
             && (!exports.wide && !module.suite.stars.is_empty()
                 || self.writes.import_rebound(path, name)

@@ -174,9 +174,9 @@ fn plain_new_ancestry<'a>(
         }
         let module = &universe.modules[path];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.writes.mutated(path, owner)
+        if universe.base_writes.mutated(path, owner)
             || changes.is_some_and(|changes| changes.slot(path, owner))
-            || universe.writes.method_slot(path, owner, "__bases__")
+            || universe.base_writes.method_slot(path, owner, "__bases__")
         {
             return None;
         }
@@ -240,7 +240,7 @@ pub(super) fn spells(universe: &Universe<'_>, path: &str, class: Node<'_>, name:
     let module = &universe.modules[path];
     let written = class.child_by_field_name("name").is_some_and(|class| {
         universe
-            .writes
+            .base_writes
             .method_slot(path, module.file.node_text(&class), name)
     });
     let Some(body) = class.child_by_field_name("body") else {
@@ -378,7 +378,11 @@ impl<'a> Way<'_, 'a> {
     fn spelled_bases(&self, path: &str, class: Node<'_>) -> Option<()> {
         let file = self.universe.modules[path].file;
         let spelled = file.node_text(&class.child_by_field_name("name")?);
-        (!self.universe.writes.method_slot(path, spelled, "__bases__")).then_some(())
+        (!self
+            .universe
+            .base_writes
+            .method_slot(path, spelled, "__bases__"))
+        .then_some(())
     }
 
     /// The next class of the way: `Some(None)` when it is proved not to bind the name, the
@@ -398,11 +402,11 @@ impl<'a> Way<'_, 'a> {
         self.classes.push(key);
         let module = &universe.modules[file];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.writes.mutated(file, owner)
+        if universe.base_writes.mutated(file, owner)
             || self
                 .changes
                 .is_some_and(|changes| changes.slot(file, owner))
-            || universe.writes.method_slot(file, owner, name)
+            || universe.base_writes.method_slot(file, owner, name)
         {
             return None;
         }

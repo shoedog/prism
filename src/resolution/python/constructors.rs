@@ -185,6 +185,9 @@ struct Universe<'a> {
     modules: BTreeMap<&'a str, Module<'a>>,
     paths: &'a BTreeSet<String>,
     writes: mutations::Writes,
+    /// `writes` as a `super()` proof reads them: a write through a star import reaches the class
+    /// also where `__all__` seems to hide it.
+    base_writes: mutations::Writes,
     alternate_modules: BTreeSet<String>,
     alternate_package_names: BTreeSet<&'a str>,
     methods: BTreeSet<&'a str>,
@@ -533,12 +536,15 @@ impl CallGraph {
             })
             .map(|id| id.name.as_str())
             .collect();
-        mutations::follow_slot_aliases(&mut writes, &modules, paths);
+        let mut base_writes = writes.clone();
+        mutations::follow_slot_aliases(&mut writes, &modules, paths, false);
+        mutations::follow_slot_aliases(&mut base_writes, &modules, paths, true);
         let universe = Universe {
             modules,
             methods,
             paths,
             writes,
+            base_writes,
             alternate_modules,
             alternate_package_names,
             listing_failed: inputs.is_some_and(|inputs| {
