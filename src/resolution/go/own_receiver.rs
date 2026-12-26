@@ -3,14 +3,15 @@
 //! bare-name candidate is a method promoted from an embedded type, even a namesake.
 
 use super::build_profile::{build_profile_implies, GoBuildImplication};
-use super::promoted_snapshot::GoPromotedSnapshotConsult;
+use super::promoted_route::GoPromotionAsk;
+use super::promoted_snapshot::{consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult};
 use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::languages::Language;
 use crate::resolution::{
-    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ReceiverRecovery, ResolutionKind,
-    ResolutionOutcome, ResolvedCallee,
+    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ResolutionKind, ResolutionOutcome,
+    ResolvedCallee,
 };
 
 impl CallGraph {
@@ -49,11 +50,17 @@ impl CallGraph {
             .collect();
         let resolved = match own.as_slice() {
             [] => {
-                let Some(promoted) = by_bare_name
-                    .and_then(|found| self.go_own_receiver_promotion(&identity, name, found))
-                else {
+                let before = by_bare_name
+                    .and_then(|found| {
+                        self.go_own_receiver_before(&identity, name, &caller.file, found)
+                    })
+                    .unwrap_or_default();
+                let ask = GoPromotionAsk::Everything;
+                let (promoted, _) =
+                    self.go_promoted_target(&identity, name, &caller.file, before, ask);
+                if promoted.is_empty() {
                     return Some(ResolutionOutcome::dropped(DropReason::UnknownName));
-                };
+                }
                 promoted
             }
             [one] => {
@@ -85,12 +92,15 @@ impl CallGraph {
         Some(ResolutionOutcome::hit(resolved))
     }
 
-    /// Preserve existing Go promotions without a namesake. Otherwise use the snapshot for
-    /// an exact answer, keeping promotions of the caller's package as guesses if needed.
-    fn go_own_receiver_promotion<'a>(
+    /// The earlier promotion by bare name stands without a namesake. Beside one, the view
+    /// must agree for an Exact answer. If it names no visible method, local candidates stay
+    /// NameOnly: a shallower embed the view cannot use may hide them, or only a namesake
+    /// may promote them.
+    fn go_own_receiver_before<'a>(
         &'a self,
         identity: &GoOwnerIdentity,
         method: &str,
+        caller_file: &str,
         mut found: Vec<ResolvedCallee<'a>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
         let private = !method.starts_with(char::is_uppercase);
@@ -118,10 +128,29 @@ impl CallGraph {
         }
         // This view of the snapshot also answers when a deeper embedded type is unread: the
         // shallowest method wins, so only a type at the method's depth or above could hide it.
-        let recovery = Some(ReceiverRecovery::GoPromotedMethodResult);
-        match self.go_consult_receiver_promotion(identity, method, recovery) {
-            GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
-                Some(exact([target], ResolutionKind::EmbeddedPromotion))
+        let snapshot = self.go_promoted_selector_snapshot();
+        let methods = &self.go_method_declarations;
+        let consult = consult_promoted_snapshot_method(snapshot, methods, identity, method);
+        let test_hides = |depth| {
+            caller_file.ends_with("_test.go")
+                && self.go_test_file_declares(&self.go_embed_levels(identity, depth), method)
+        };
+        match consult {
+            GoPromotedSnapshotMethodConsult::Hit(hit)
+                if !test_hides(hit.promoted.depth)
+                    && found.iter().any(|c| *c.target == hit.promoted.target) =>
+            {
+                Some(exact(
+                    [&hit.promoted.target],
+                    ResolutionKind::EmbeddedPromotion,
+                ))
+            }
+            // The view names a different method that hides the bare-name candidates if visible.
+            GoPromotedSnapshotMethodConsult::Hit(hit)
+                if (!private || local_file(&hit.promoted.target.file))
+                    && !test_hides(hit.promoted.depth) =>
+            {
+                None
             }
             // No proof, for example beside an embedded type that is not loaded.
             _ => {

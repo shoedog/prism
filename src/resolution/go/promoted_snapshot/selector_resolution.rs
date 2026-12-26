@@ -16,6 +16,8 @@ pub(super) struct PromotedSelectors {
     pub(super) promoted: BTreeSet<GoPromotedMethodSnapshot>,
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
+    /// Revisit the disputed selectors under the call depth rule.
+    pub(super) needs_call_view: bool,
     pub(super) conflict: bool,
 }
 
@@ -108,8 +110,11 @@ struct WorldOutcome<'a> {
 struct WalkEvidence {
     uncertain: bool,
     unread_depth: usize,
+    partial_interface_depth: usize,
     interface_files: BTreeSet<String>,
     for_interfaces: bool,
+    for_calls: bool,
+    uncertain_methods: BTreeMap<String, usize>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -117,7 +122,7 @@ pub(super) fn promoted_for_profile(
     outer: &GoOwnerIdentity,
     outer_profile: &RawProfile,
     raw: &BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
-    conflicts: &BTreeMap<GoOwnerIdentity, bool>,
+    conflicts: Option<&BTreeMap<GoOwnerIdentity, bool>>,
     methods: &GoMethodDeclarations,
     profiles: &BTreeMap<String, GoBuildProfile>,
     for_interfaces: bool,
@@ -127,7 +132,11 @@ pub(super) fn promoted_for_profile(
     let mut fields = BTreeSet::new();
     record_fields(&outer_profile.snapshot, 0, &outer_required, &mut fields);
     let mut candidates = BTreeSet::new();
+    let for_calls = conflicts.is_none();
     let mut root_alternatives = BTreeSet::new();
+    if for_calls {
+        root_alternatives.insert(outer_required.clone());
+    }
     let mut evidence = WalkEvidence {
         uncertain: false,
         unread_depth: if !for_interfaces
@@ -137,8 +146,11 @@ pub(super) fn promoted_for_profile(
         } else {
             1
         },
+        partial_interface_depth: usize::MAX,
         interface_files: BTreeSet::new(),
         for_interfaces,
+        for_calls,
+        uncertain_methods: BTreeMap::new(),
     };
     let mut path = BTreeSet::from([outer.clone()]);
     for embedded in &outer_profile.snapshot.embedded_fields {
@@ -163,12 +175,70 @@ pub(super) fn promoted_for_profile(
     }
 
     candidates.retain(|candidate| {
-        candidate.depth < evidence.unread_depth
-            && !outer_profile
-                .snapshot
-                .own_methods
-                .contains(&candidate.method)
+        !outer_profile
+            .snapshot
+            .own_methods
+            .contains(&candidate.method)
     });
+    let walked = Walked {
+        fields,
+        root_alternatives,
+        evidence,
+    };
+    let limit = walked.evidence.unread_depth;
+    let partial = walked.evidence.partial_interface_depth;
+    if for_calls {
+        // Select with all known competitors first. An unknown selector can hide the
+        // winner only from a smaller depth in a compiling program.
+        let mut by_method = BTreeMap::<_, BTreeSet<_>>::new();
+        for candidate in candidates {
+            by_method
+                .entry(candidate.method.clone())
+                .or_default()
+                .insert(candidate);
+        }
+        let mut out = PromotedSelectors::default();
+        for (name, candidates) in by_method {
+            let uncertain = walked.evidence.uncertain_methods.get(&name).copied();
+            let selected = select(&candidates, &walked, profiles, for_interfaces, Some(&name));
+            if !selected.interface.contains_key(&name) {
+                out.promoted
+                    .extend(selected.promoted.into_iter().filter(|hit| {
+                        hit.depth <= limit.min(partial)
+                            && uncertain.is_none_or(|depth| hit.depth < depth)
+                    }));
+            }
+        }
+        return out;
+    }
+
+    candidates.retain(|candidate| candidate.depth < limit);
+    let mut out = select(&candidates, &walked, profiles, for_interfaces, None);
+    out.conflict |= partial != usize::MAX;
+    out.needs_call_view = out.conflict || limit != usize::MAX;
+    out
+}
+
+/// What the walk of one declaration recorded besides its candidates.
+struct Walked {
+    fields: BTreeSet<ProfiledField>,
+    root_alternatives: BTreeSet<BTreeSet<String>>,
+    evidence: WalkEvidence,
+}
+
+/// The selector of every method name among `candidates`, the same in every build.
+fn select(
+    candidates: &BTreeSet<ProfiledCandidate>,
+    walked: &Walked,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+    for_interfaces: bool,
+    selector: Option<&str>,
+) -> PromotedSelectors {
+    let Walked {
+        fields,
+        root_alternatives,
+        evidence,
+    } = walked;
     let method_names = candidates
         .iter()
         .map(|candidate| candidate.method.clone())
@@ -186,6 +256,7 @@ pub(super) fn promoted_for_profile(
         .chain(
             fields
                 .iter()
+                .filter(|field| selector.is_none_or(|name| field.name == name))
                 .flat_map(|field| field.required_profiles.iter().cloned()),
         )
         .chain(
@@ -193,7 +264,13 @@ pub(super) fn promoted_for_profile(
                 .iter()
                 .flat_map(|alternative| alternative.iter().cloned()),
         )
-        .chain(evidence.interface_files)
+        .chain(
+            evidence
+                .interface_files
+                .iter()
+                .filter(|_| selector.is_none())
+                .cloned(),
+        )
         .collect::<BTreeSet<_>>();
     let Some(partitions) =
         crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
@@ -226,7 +303,7 @@ pub(super) fn promoted_for_profile(
         let mut expected = None;
         let mut variants = Variants::new();
         for world in &worlds {
-            let outcome = select_in_world(&method, world, &candidates, &fields);
+            let outcome = select_in_world(&method, world, candidates, fields);
             if outcome.kind == OutcomeKind::Conflict {
                 out.conflict = true;
                 expected = None;
@@ -373,7 +450,7 @@ fn walk_target(
     depth: usize,
     value_can_use_pointer_receiver: bool,
     raw: &BTreeMap<GoOwnerIdentity, Vec<RawProfile>>,
-    conflicts: &BTreeMap<GoOwnerIdentity, bool>,
+    conflicts: Option<&BTreeMap<GoOwnerIdentity, bool>>,
     methods: &GoMethodDeclarations,
     profiles: &BTreeMap<String, GoBuildProfile>,
     path: &mut BTreeSet<GoOwnerIdentity>,
@@ -384,7 +461,7 @@ fn walk_target(
     candidates: &mut BTreeSet<ProfiledCandidate>,
     evidence: &mut WalkEvidence,
 ) {
-    if conflicts.get(&embedded.target).copied().unwrap_or(true)
+    if conflicts.is_some_and(|conflicts| conflicts.get(&embedded.target).copied().unwrap_or(true))
         || !path.insert(embedded.target.clone())
     {
         return;
@@ -392,6 +469,7 @@ fn walk_target(
     let mode = reference_mode(consumer_file, &embedded.target, profiles);
     let Some(target_profiles) = raw.get(&embedded.target) else {
         evidence.uncertain = true;
+        evidence.unread_depth = evidence.unread_depth.min(depth);
         path.remove(&embedded.target);
         return;
     };
@@ -406,6 +484,9 @@ fn walk_target(
         );
         if visible && !exact {
             evidence.uncertain = true;
+            if evidence.for_calls {
+                evidence.unread_depth = evidence.unread_depth.min(depth);
+            }
             continue;
         }
         if !exact {
@@ -413,7 +494,7 @@ fn walk_target(
         }
         let mut next_required = required_profiles.clone();
         next_required.insert(target_file.clone());
-        if depth == 1 {
+        if depth == 1 && !evidence.for_calls {
             root_alternatives.insert(next_required.clone());
         }
         if evidence.for_interfaces && target_profile.kind == RawProfileKind::Interface {
@@ -456,7 +537,13 @@ fn walk_target(
             methods,
             profiles,
         );
-        evidence.uncertain |= methods_uncertain;
+        evidence.uncertain |= !methods_uncertain.is_empty();
+        if evidence.for_calls {
+            for method in methods_uncertain {
+                let prior = evidence.uncertain_methods.entry(method).or_insert(depth);
+                *prior = (*prior).min(depth);
+            }
+        }
         for method in visible_methods {
             let mut method_profiles = next_required.clone();
             method_profiles.insert(method.defining_file.clone());
@@ -511,6 +598,9 @@ fn interface_methods(
     evidence: &mut WalkEvidence,
 ) {
     let file = &profile.snapshot.defining_file;
+    if evidence.for_calls && profile.unresolved {
+        evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
+    }
     for (method, signature) in &profile.comparison.interface_method_signatures {
         candidates.insert(ProfiledCandidate {
             selector_path: selector_path.to_vec(),
@@ -536,7 +626,9 @@ fn interface_methods(
             let target_file = &declared.snapshot.defining_file;
             let (visible, exact) =
                 exact_declaration_visibility(&child.target, file, mode, target_file, profiles);
-            evidence.uncertain |= visible && !exact;
+            if visible && !exact {
+                evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
+            }
             if exact {
                 declarations.insert(target_file.clone());
                 let mut required = required_profiles.clone();
@@ -555,8 +647,8 @@ fn interface_methods(
                 );
             }
         }
-        // Missing parts invalidate the entire owner. They never restrict the builds
-        // used to compare its selectors.
+        // Missing parts invalidate the interface method set. Selectors are still compared
+        // across all builds.
         if declarations.is_disjoint(required_profiles) {
             let files = required_profiles.union(&declarations).cloned().collect();
             let complete = super::super::build_profile::active_profile_partitions(profiles, &files)
@@ -565,7 +657,9 @@ fn interface_methods(
                         !required_profiles.is_subset(active) || !declarations.is_disjoint(active)
                     })
                 });
-            evidence.uncertain |= !complete;
+            if !complete {
+                evidence.partial_interface_depth = evidence.partial_interface_depth.min(depth);
+            }
         }
         evidence.interface_files.extend(declarations);
         seen.remove(&child.target);

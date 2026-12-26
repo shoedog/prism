@@ -443,7 +443,10 @@ mod stream;
 ///   from the read of its base, and two return-flow counters.
 /// - v270: Go calls on an element of a written slice, array or map get its interface type
 ///   (#1180); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 270;
+/// - v273: a Go method promoted from an embedded type has one decision, by the identity of the
+///   receiver's type (#1257); the snapshot records methods beside an unread embed; call edges and
+///   their flows change.
+const CACHE_VERSION: u32 = 273;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -993,7 +996,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 270);
+        assert_eq!(super::CACHE_VERSION, 273);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

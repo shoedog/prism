@@ -54,6 +54,7 @@ pub(super) fn extend(
                     own_methods,
                     own_method_shapes: BTreeSet::new(),
                     promoted_methods: BTreeSet::new(),
+                    beside_unread: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
                     interface_methods: BTreeMap::new(),
                 },

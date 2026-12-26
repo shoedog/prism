@@ -10,10 +10,12 @@ use super::owner_partition::{
     GoMethodDeclarations, GoOwnerReferenceMode, GoStructDeclarations,
 };
 use crate::ast::ParsedFile;
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::FunctionId;
 use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 mod assertion_carriers;
 #[cfg(test)]
@@ -26,11 +28,47 @@ mod selector_resolution;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoPromotedSelectorSnapshot {
     pub owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
-    pub(super) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
+    pub(crate) interface_owners: BTreeMap<GoOwnerIdentity, GoPromotedOwnerSnapshot>,
     pub(super) supply_owners: BTreeSet<GoOwnerIdentity>,
     pub(super) assertion_carrier_embeds: BTreeSet<GoOwnerIdentity>,
     #[serde(skip)]
     pub(super) assertion_index: super::assertion_proof::AssertionIndexCache,
+    #[serde(skip)]
+    duplicate_methods: DuplicateMethodIds,
+}
+
+/// Derived from the method declarations after build or cache load.
+#[derive(Debug, Default)]
+struct DuplicateMethodIds(OnceLock<BTreeSet<FunctionId>>);
+
+impl Clone for DuplicateMethodIds {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for DuplicateMethodIds {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DuplicateMethodIds {}
+
+impl DuplicateMethodIds {
+    fn get(&self, methods: &GoMethodDeclarations) -> &BTreeSet<FunctionId> {
+        self.0.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            methods
+                .values()
+                .flatten()
+                .filter_map(|declaration| {
+                    let id = &declaration.function_id;
+                    (!seen.insert(id)).then(|| id.clone())
+                })
+                .collect()
+        })
+    }
 }
 
 impl GoPromotedSelectorSnapshot {
@@ -54,6 +92,7 @@ impl GoPromotedSelectorSnapshot {
             supply_owners,
             assertion_carrier_embeds: BTreeSet::new(),
             assertion_index: Default::default(),
+            duplicate_methods: Default::default(),
         }
     }
 
@@ -105,6 +144,9 @@ pub struct GoPromotedProfileSnapshot {
     /// keeps its name but switches between value and pointer receiver.
     pub own_method_shapes: BTreeSet<GoPromotedOwnMethodShape>,
     pub promoted_methods: BTreeSet<GoPromotedMethodSnapshot>,
+    /// Call-only selector evidence for owners the method-set view could not settle.
+    #[serde(default)]
+    pub beside_unread: BTreeSet<GoPromotedMethodSnapshot>,
     #[serde(default)]
     pub ambiguous_promoted_methods: BTreeSet<String>,
     /// Methods that an embedded interface has: the type of its value is not known, so they
@@ -151,15 +193,6 @@ pub struct GoPromotedMethodSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GoPromotedSnapshotConsult<'a> {
-    Hit(&'a FunctionId),
-    Miss,
-    ConflictDrop,
-    VariantDrop,
-    InvariantDrop,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GoPromotedSnapshotMethod<'a> {
     pub promoted: &'a GoPromotedMethodSnapshot,
     pub declaration: &'a GoMethodDeclaration,
@@ -168,6 +201,7 @@ pub(crate) struct GoPromotedSnapshotMethod<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GoPromotedSnapshotMethodConsult<'a> {
     Hit(GoPromotedSnapshotMethod<'a>),
+    CallVariants(&'a BTreeSet<FunctionId>),
     /// An embedded interface has the method.
     Interface(&'a BTreeSet<GoEmbeddedInterfaceMethod>),
     Miss,
@@ -176,50 +210,7 @@ pub(crate) enum GoPromotedSnapshotMethodConsult<'a> {
     InvariantDrop,
 }
 
-pub(crate) fn consult_promoted_snapshot<'a>(
-    snapshot: &'a GoPromotedSelectorSnapshot,
-    methods: &'a GoMethodDeclarations,
-    owner: &GoOwnerIdentity,
-    method: &str,
-) -> GoPromotedSnapshotConsult<'a> {
-    consult_method(
-        snapshot.owners.get(owner),
-        methods.values().flatten(),
-        method,
-    )
-    .into()
-}
-
-impl<'a> From<GoPromotedSnapshotMethodConsult<'a>> for GoPromotedSnapshotConsult<'a> {
-    fn from(consult: GoPromotedSnapshotMethodConsult<'a>) -> Self {
-        match consult {
-            GoPromotedSnapshotMethodConsult::Hit(hit) => Self::Hit(&hit.promoted.target),
-            GoPromotedSnapshotMethodConsult::Miss
-            | GoPromotedSnapshotMethodConsult::Interface(_) => Self::Miss,
-            GoPromotedSnapshotMethodConsult::ConflictDrop => Self::ConflictDrop,
-            GoPromotedSnapshotMethodConsult::VariantDrop => Self::VariantDrop,
-            GoPromotedSnapshotMethodConsult::InvariantDrop => Self::InvariantDrop,
-        }
-    }
-}
-
-impl crate::call_graph::CallGraph {
-    pub(in crate::resolution) fn go_consult_receiver_promotion(
-        &self,
-        owner: &GoOwnerIdentity,
-        method: &str,
-        recovery: Option<crate::resolution::ReceiverRecovery>,
-    ) -> GoPromotedSnapshotConsult<'_> {
-        let snapshot = self.go_promoted_selector_snapshot();
-        if recovery == Some(crate::resolution::ReceiverRecovery::GoPromotedMethodResult) {
-            consult_promoted_snapshot_method(snapshot, &self.go_method_declarations, owner, method)
-                .into()
-        } else {
-            consult_promoted_snapshot(snapshot, &self.go_method_declarations, owner, method)
-        }
-    }
-}
-
+/// The method view: what the walk of the type's embedded fields selects for `method`.
 pub(crate) fn consult_promoted_snapshot_method<'a>(
     snapshot: &'a GoPromotedSelectorSnapshot,
     methods: &'a GoMethodDeclarations,
@@ -227,31 +218,73 @@ pub(crate) fn consult_promoted_snapshot_method<'a>(
     method: &str,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let owner_snapshot = snapshot.interface_owners.get(owner);
-    let target_owner = owner_snapshot
-        .and_then(|entry| entry.declarations.first())
-        .and_then(|profile| {
-            profile
-                .promoted_methods
-                .iter()
-                .find(|entry| entry.method == method)
-        })
-        .map(|entry| &entry.target_owner);
-    let declarations = target_owner
-        .and_then(|owner| methods.get(owner))
-        .into_iter()
-        .flatten();
-    consult_method(owner_snapshot, declarations, method)
+    consult_method(
+        owner_snapshot,
+        methods,
+        method,
+        |profile| &profile.promoted_methods,
+        false,
+        None,
+    )
+}
+
+/// The method view of a call also reads the call-only methods. The function must have one
+/// declaration across all owners. An existing Exact edge does not need signature proof.
+pub(crate) fn consult_promoted_snapshot_call<'a>(
+    snapshot: &'a GoPromotedSelectorSnapshot,
+    methods: &'a GoMethodDeclarations,
+    owner: &GoOwnerIdentity,
+    method: &str,
+    existing_exact: Option<&FunctionId>,
+) -> GoPromotedSnapshotMethodConsult<'a> {
+    let owner_snapshot = snapshot.interface_owners.get(owner);
+    let call = CallEvidence {
+        duplicates: &snapshot.duplicate_methods,
+        existing_exact,
+    };
+    let consult = |view, allow_conflict| {
+        consult_method(
+            owner_snapshot,
+            methods,
+            method,
+            view,
+            allow_conflict,
+            Some(call),
+        )
+    };
+    match consult(|profile| &profile.promoted_methods, false) {
+        GoPromotedSnapshotMethodConsult::Miss => consult(|profile| &profile.beside_unread, false),
+        GoPromotedSnapshotMethodConsult::ConflictDrop => {
+            match consult(|profile| &profile.beside_unread, true) {
+                hit @ (GoPromotedSnapshotMethodConsult::Hit(_)
+                | GoPromotedSnapshotMethodConsult::CallVariants(_)) => hit,
+                _ => GoPromotedSnapshotMethodConsult::ConflictDrop,
+            }
+        }
+        answered => answered,
+    }
+}
+
+type SelectorView = fn(&GoPromotedProfileSnapshot) -> &BTreeSet<GoPromotedMethodSnapshot>;
+
+#[derive(Clone, Copy)]
+struct CallEvidence<'a> {
+    duplicates: &'a DuplicateMethodIds,
+    existing_exact: Option<&'a FunctionId>,
 }
 
 fn consult_method<'a>(
     owner_snapshot: Option<&'a GoPromotedOwnerSnapshot>,
-    declarations: impl Iterator<Item = &'a GoMethodDeclaration>,
+    methods: &'a GoMethodDeclarations,
     method: &str,
+    view: SelectorView,
+    allow_conflict: bool,
+    call: Option<CallEvidence<'_>>,
 ) -> GoPromotedSnapshotMethodConsult<'a> {
     let Some(owner_snapshot) = owner_snapshot else {
         return GoPromotedSnapshotMethodConsult::Miss;
     };
-    if owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
+    if !allow_conflict && owner_snapshot.verdict == GoPromotedSnapshotVerdict::ProfileConflict {
         return GoPromotedSnapshotMethodConsult::ConflictDrop;
     }
     if owner_snapshot.declarations.len() != 1 {
@@ -265,8 +298,7 @@ fn consult_method<'a>(
     if let Some(declared) = declaration.interface_methods.get(method) {
         return GoPromotedSnapshotMethodConsult::Interface(declared);
     }
-    let Some(promoted) = declaration
-        .promoted_methods
+    let Some(promoted) = view(declaration)
         .iter()
         .find(|promoted| promoted.method == method)
     else {
@@ -275,18 +307,39 @@ fn consult_method<'a>(
     if promoted.field_shadowed {
         return GoPromotedSnapshotMethodConsult::Miss;
     }
-    if promoted.profile_variants.len() != 1 || !promoted.profile_variants.contains(&promoted.target)
-    {
+    if !promoted.profile_variants.contains(&promoted.target) {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     }
-    let mut matching_declarations =
-        declarations.filter(|declaration| declaration.function_id == promoted.target);
-    let Some(method_declaration) = matching_declarations.next() else {
+    let duplicates = call.map(|call| call.duplicates.get(methods));
+    let declarations = methods.get(&promoted.target_owner);
+    let unique = |target: &FunctionId| {
+        let mut matching = declarations
+            .into_iter()
+            .flatten()
+            .filter(|d| d.function_id == *target);
+        let declaration = matching.next()?;
+        (matching.next().is_none()
+            && !declaration.generic
+            && duplicates.is_none_or(|ids| !ids.contains(target)))
+        .then_some(declaration)
+    };
+    if promoted.profile_variants.len() > 1 {
+        return if call.is_some()
+            && promoted
+                .profile_variants
+                .iter()
+                .all(|target| unique(target).is_some())
+        {
+            GoPromotedSnapshotMethodConsult::CallVariants(&promoted.profile_variants)
+        } else {
+            GoPromotedSnapshotMethodConsult::VariantDrop
+        };
+    }
+    let Some(method_declaration) = unique(&promoted.target) else {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     };
-    if matching_declarations.next().is_some()
-        || method_declaration.generic
-        || method_declaration.signature.is_none()
+    if method_declaration.signature.is_none()
+        && call.and_then(|call| call.existing_exact) != Some(&promoted.target)
     {
         return GoPromotedSnapshotMethodConsult::VariantDrop;
     }
@@ -425,11 +478,13 @@ pub(crate) fn build(
                     own_methods,
                     own_method_shapes,
                     promoted_methods: BTreeSet::new(),
+                    beside_unread: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
                     interface_methods: BTreeMap::new(),
                 },
                 comparison,
-                unresolved: methods_uncertain || !declaration.unresolved_embedded_fields.is_empty(),
+                unresolved: !methods_uncertain.is_empty()
+                    || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
                 kind: RawProfileKind::Struct,
                 alias_array_methods: BTreeSet::new(),
@@ -480,6 +535,7 @@ pub(crate) fn build(
                     own_methods: own_methods.clone(),
                     own_method_shapes: own_method_shapes.clone(),
                     promoted_methods: BTreeSet::new(),
+                    beside_unread: BTreeSet::new(),
                     ambiguous_promoted_methods: BTreeSet::new(),
                     interface_methods: BTreeMap::new(),
                 },
@@ -490,7 +546,7 @@ pub(crate) fn build(
                     own_method_shapes,
                     interface_method_signatures: BTreeMap::new(),
                 },
-                unresolved: methods_uncertain,
+                unresolved: !methods_uncertain.is_empty(),
                 unread_selectors: BTreeSet::new(),
                 alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
@@ -554,7 +610,8 @@ fn snapshot_owners(
         if !structs.contains_key(owner) {
             continue;
         }
-        let mut conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let owner_conflict = conflicts.get(owner).copied().unwrap_or(true);
+        let mut conflict = owner_conflict;
         let mut declarations = Vec::new();
         for raw_profile in profiles_for_owner {
             let mut declaration = raw_profile.snapshot.clone();
@@ -562,12 +619,24 @@ fn snapshot_owners(
                 owner,
                 raw_profile,
                 raw,
-                &conflicts,
+                Some(&conflicts),
                 methods,
                 profiles,
                 for_interfaces,
             );
             conflict |= selectors.conflict;
+            if for_interfaces && (owner_conflict || selectors.needs_call_view) {
+                declaration.beside_unread = selector_resolution::promoted_for_profile(
+                    owner,
+                    raw_profile,
+                    raw,
+                    None,
+                    methods,
+                    profiles,
+                    true,
+                )
+                .promoted;
+            }
             declaration.promoted_methods = selectors.promoted;
             declaration.ambiguous_promoted_methods = selectors.ambiguous;
             declaration.interface_methods = selectors.interface;
@@ -725,10 +794,13 @@ fn visible_methods(
     mode: GoOwnerReferenceMode,
     methods: &GoMethodDeclarations,
     profiles: &BTreeMap<String, GoBuildProfile>,
-) -> (BTreeSet<GoMethodDeclaration>, bool) {
+) -> (BTreeSet<GoMethodDeclaration>, BTreeSet<String>) {
     let mut visible = BTreeSet::new();
-    let mut uncertain = false;
-    for method in methods.get(owner).into_iter().flatten() {
+    let mut uncertain = BTreeSet::new();
+    // Go reads no `_x.go` or `.x.go` file: its methods hide nothing from a file Go reads.
+    let read = |file: &str| go_reads(base_of(file));
+    let declared = methods.get(owner).into_iter().flatten();
+    for method in declared.filter(|method| read(&method.defining_file) || !read(profile_file)) {
         let (potentially_visible, exact) = exact_declaration_visibility(
             owner,
             profile_file,
@@ -737,7 +809,7 @@ fn visible_methods(
             profiles,
         );
         if potentially_visible && !exact {
-            uncertain = true;
+            uncertain.insert(method.method_name.clone());
         } else if exact {
             visible.insert(method.clone());
         }
