@@ -251,12 +251,13 @@ pub(super) fn index<'a>(
                 continue;
             }
             // The text comes from the source: a scoped skeleton has no qualifiers.
-            let Some((call, expression)) = source_call(site, module.file) else {
-                continue;
-            };
-            if !expression.starts_with("super") {
+            let source = module.file.source.get(site.start_byte..);
+            if !source.is_some_and(|source| source.starts_with("super")) {
                 continue;
             }
+            let Some((call, _)) = source_call(site, module.file) else {
+                continue;
+            };
             let Some(anchor) = at_call(universe, path, module, call) else {
                 continue;
             };
