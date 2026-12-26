@@ -70,6 +70,82 @@ fn a_repository_without_new_has_no_statistics() {
 }
 
 #[test]
+fn classic_script_runtime_rewrites_are_outside_binding_proof() {
+    let defs = "class C { constructor() {} }\nfunction run() { return new C(); }\n";
+    let cross_file = graph(&[
+        ("defs.js", defs),
+        ("patch.js", "class D { constructor() {} }\nC = D;\nrun();\n"),
+    ]);
+    let eval = format!("{defs}(0, eval)('C = class {{ constructor() {{}} }}');\nrun();\n");
+    let indirect = graph(&[("defs.js", &eval)]);
+    for cg in [&cross_file, &indirect] {
+        let index = &cg.js_anonymous.constructors;
+        assert_eq!(index.sites.len(), 1);
+        let link = index.sites[0].outcome.as_ref().unwrap();
+        assert_eq!(link.caller.name, "run");
+        assert_eq!(
+            (link.target.file.as_str(), link.target.start_line),
+            ("defs.js", 1)
+        );
+    }
+}
+
+#[test]
+fn commonjs_bracket_write_preserves_the_esm_class_fact() {
+    let cg = graph(&[
+        (
+            "defs.ts",
+            "declare const exports: Record<string, unknown>;\nexport class C { constructor() {} }\nclass D { constructor() {} }\nexports[\"C\"] = D;\n",
+        ),
+        ("main.ts", "import { C } from './defs';\nnew C();\n"),
+    ]);
+    let index = &cg.js_anonymous.constructors;
+    assert_eq!(index.sites.len(), 1);
+    let link = index.sites[0].outcome.as_ref().unwrap();
+    assert_eq!(
+        (link.target.file.as_str(), link.target.start_line),
+        ("defs.ts", 2)
+    );
+}
+
+#[test]
+fn a_link_before_class_initialization_names_the_binding() {
+    let cg = graph(&[("a.mjs", "new C();\nclass C { constructor() {} }\n")]);
+    let index = &cg.js_anonymous.constructors;
+    assert_eq!(index.sites.len(), 1);
+    assert_eq!(index.sites[0].line, 1);
+    let target = &index.sites[0].outcome.as_ref().unwrap().target;
+    assert_eq!(
+        (target.name.as_str(), target.start_line),
+        ("constructor", 2)
+    );
+}
+
+#[test]
+fn invalid_instance_constructor_modifiers_refuse_links() {
+    for file in ["a.js", "a.ts"] {
+        for member in [
+            "get constructor() {}",
+            "set constructor(v) {}",
+            "async constructor() {}",
+            "*constructor() {}",
+        ] {
+            for other in ["", "constructor() {}"] {
+                let source = format!("class C {{\n{member}\n{other}\n}}\nnew C();\n");
+                let cg = graph(&[(file, &source)]);
+                let index = &cg.js_anonymous.constructors;
+                assert_eq!(index.sites.len(), 1, "{file}: {source}");
+                assert_eq!(
+                    index.sites[0].outcome,
+                    Err(NewRefusal::NoOwnConstructor),
+                    "{file}: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_removal_or_a_merge_drops_the_links() {
     let fresh = || graph(&[("b.mjs", "class B { constructor() {} }\nnew B();\n")]);
     let mut removed = fresh();

@@ -393,6 +393,8 @@ are strict UTF-8 with unique object keys and no non-finite numbers. JSONL
 uses byte LF delimiters. S1 gzip or plain transport and its stored-byte
 validation apply.
 
+For ordinary calls, filter `call-stats --dump-sites` rows by `record_kind == "call_site"`.
+
 | Accepted input | Shape and use |
 |---|---|
 | Run | Successful S1 `prism.measure.receipt/1` directory with all required artifacts, validated by `receipt.admit`. The receipt and its binary, corpus, prediction, guard, host, options, version command, each analysis command and each guard status use their closed S1 schemas. The closed artifacts map uses the command-derived filenames and closed `{sha256,bytes}` entries. The host environment uses the closed S1 allow-list, each command environment must match its role, and `trace_env` admits string values under allowed `PRISM_*` keys. Check hashes and lengths even for artifacts the oracle does not grade. Only the recorded, still-resolving absolute snapshot path is used. Call arms must satisfy S2 pair admission. |

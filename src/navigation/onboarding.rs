@@ -53,6 +53,14 @@ pub struct CallOverview {
     pub dropped_external_receiver: usize,
     pub dropped_import_external: usize,
     pub unresolved_unknown_name: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_new: Option<JsNewOverview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JsNewOverview {
+    pub sites: usize,
+    pub linked: usize,
 }
 
 pub fn build_report(session: &NavigationSession) -> Result<ProjectOverview> {
@@ -76,6 +84,13 @@ pub fn build_report(session: &NavigationSession) -> Result<ProjectOverview> {
         dropped_external_receiver: required_usize(&stats, "dropped_external_receiver")?,
         dropped_import_external: required_usize(&stats, "dropped_import_external")?,
         unresolved_unknown_name: required_usize(&stats, "unresolved_unknown_name")?,
+        js_new: match stats.get("js_new") {
+            Some(counts) => Some(JsNewOverview {
+                sites: required_usize(counts, "sites")?,
+                linked: required_usize(counts, "linked")?,
+            }),
+            None => None,
+        },
     };
 
     let mut languages = BTreeMap::new();
@@ -372,7 +387,16 @@ pub fn render_overview(
     writeln!(output, "## Call resolution").unwrap();
     writeln!(output).unwrap();
     writeln!(output, "- Total sites: {}", report.calls.total_sites).unwrap();
-    writeln!(output, "- Exact edges: {}", report.calls.exact_edges).unwrap();
+    let constructor_links = report.calls.js_new.as_ref().map_or(0, |new| new.linked);
+    let exact_edges = report.calls.exact_edges.saturating_sub(constructor_links);
+    writeln!(output, "- Exact edges: {exact_edges}").unwrap();
+    if let Some(JsNewOverview { sites, linked }) = &report.calls.js_new {
+        writeln!(
+            output,
+            "- JS/TS constructor sites: {sites} ({linked} linked)"
+        )
+        .unwrap();
+    }
     writeln!(output, "- NameOnly edges: {}", report.calls.name_only_edges).unwrap();
     writeln!(output, "- Demoted edges: {}", report.calls.demoted_edges).unwrap();
     writeln!(
@@ -485,6 +509,7 @@ mod render_tests {
                 dropped_external_receiver: 0,
                 dropped_import_external: 0,
                 unresolved_unknown_name: 0,
+                js_new: None,
             },
             warnings: vec!["line\nbreak".to_string()],
             next_commands: vec![],

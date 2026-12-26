@@ -874,8 +874,15 @@ class's own `constructor`, read by navigation (callers, callees, MCP, `module-de
 `onboard`, `call-stats`). The links are in `ProofIndex::constructors`
 (`src/resolution/js_ts/constructors.rs`, syntax in `src/ast/js_ts/new_sites.rs`), beside and not in
 `CallGraph::calls` and `callers`: seeds, data flow, graph edges, `ego` and review findings do not
-see them. Exact means: if the line runs, this is the constructor of the proved binding, over the
-module route that every other JS/TS call takes. It does not say that the line is reached.
+see them. Exact names the constructor that runs if the binding lookup succeeds, using the same
+module route as ordinary JS/TS calls. A lookup before the class is initialized throws a
+`ReferenceError`.
+
+The binding proof models source declarations and writes in their own file. Classic scripts can
+rewrite the class from another script or through indirect `eval` at runtime. For imports, the
+proof uses the provider's source ESM export, so a CommonJS property overwrite such as
+`exports["C"] = D` after lowering, or a write through a separate consumer's `require`, is outside
+the proof.
 
 A link exists only if all of these hold; a refused site gets the first failing reason and no link,
 also no uncertain one.
@@ -892,10 +899,12 @@ also no uncertain one.
    neither), never written by decoded spelling, and its file has no direct `eval`
    (`class_unproved`). Proved once per class.
 5. Exactly one non-static `constructor` method with a body, alone on its line among the callables
-   of that name (`no_own_constructor`).
-6. The caller is the nearest callable, or the module. A field initialiser, static block, computed
-   key or member decorator has none (`no_caller`). A callback without a name inside a class belongs
-   to the nearest named callable around it, as ordinary calls do.
+   of that name. An instance getter, setter, async method or generator named `constructor`
+   invalidates the proof (`no_own_constructor`).
+6. The caller is the nearest callable, or the module. Sites directly in a class field initializer,
+   static block, computed member key or member decorator have no caller (`no_caller`). An object
+   literal's computed method key belongs to its enclosing callable, when present. A callback without
+   a name inside a class belongs to the nearest named callable around it, as ordinary calls do.
 
 `call-stats` adds `js_new: {sites, linked, refused}` when there is a `new`, and `--dump-sites` has
 one `js_constructor_site` row per `new_expression`: a target or a reason. Not covered: values into

@@ -68,6 +68,10 @@ fn check(
     let full = full_session(dir.path());
     assert_eq!(links_and_rows(&incremental), links_and_rows(&full));
     assert_eq!(links_and_rows(&incremental).0, links_after);
+    assert_eq!(
+        queries::call_stats(incremental.index.call_graph())["js_new"],
+        queries::call_stats(full.index.call_graph())["js_new"],
+    );
 }
 
 const BOX: &str = "export class Box {\n  constructor(v) { console.log(v); }\n}\n";

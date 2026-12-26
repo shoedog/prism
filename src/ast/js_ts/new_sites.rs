@@ -184,25 +184,37 @@ impl ParsedFile {
                 .is_some_and(|p| p.kind() == "export_statement" && decorated(p))
     }
 
-    /// The class's own constructor: exactly one direct member of its body that is a
-    /// non-static method named `constructor` with a body. Overload signatures are not.
+    /// The class's own constructor: one non-static `constructor` method with a body.
+    /// Invalid instance constructor modifiers rule out a link for the class.
     pub(crate) fn js_ts_own_constructor<'a>(&self, class: Node<'a>) -> Option<Node<'a>> {
         let body = class.child_by_field_name("body")?;
         let mut cursor = body.walk();
-        let mut found = body.named_children(&mut cursor).filter(|member| {
-            let mut parts = member.walk();
-            let is_static = member
-                .children(&mut parts)
-                .any(|part| part.kind().starts_with("static"));
+        let methods = body.named_children(&mut cursor).filter(|member| {
             member.kind() == "method_definition"
-                && !is_static
                 && member.child_by_field_name("body").is_some()
                 && member
                     .child_by_field_name("name")
                     .is_some_and(|n| self.node_text(&n) == "constructor")
         });
-        let first = found.next();
-        first.filter(|_| found.next().is_none())
+        let mut constructor = None;
+        for member in methods {
+            let mut parts = member.walk();
+            if member
+                .children(&mut parts)
+                .any(|part| part.kind().starts_with("static"))
+            {
+                continue;
+            }
+            if constructor.is_some()
+                || member
+                    .children(&mut parts)
+                    .any(|part| matches!(part.kind(), "get" | "set" | "async" | "*"))
+            {
+                return None;
+            }
+            constructor = Some(member);
+        }
+        constructor
     }
 }
 

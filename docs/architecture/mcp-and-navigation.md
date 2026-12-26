@@ -13,6 +13,11 @@ Navigation queries include `nodes-at`, `symbol-spans`, `callers`, `callees`, `eg
 construction and rendering live in `src/navigation/onboarding.rs`. `onboard --out` is explicit create-new-only
 output and must never overwrite an existing file.
 
+For JS/TS `new C()` sites, `onboard` adds `calls.js_new` with `sites` and `linked`. JSON
+`calls.total_sites` counts ordinary sites and `calls.exact_edges` includes constructor links.
+`call-stats` reports `js_new` with refusal counts, and `--dump-sites` emits `js_constructor_site`
+rows for individual sites.
+
 ## MCP Adapter, Startup/Idle Modes, Transport, Shared Daemon & Shim (`crates/prism-mcp/`)
 
 ### MCP Adapter

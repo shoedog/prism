@@ -2,7 +2,7 @@
 
 use crate::js_constructor_support::*;
 use prism::navigation::module_graph::{module_deps, repo_map};
-use prism::navigation::onboarding::build_report;
+use prism::navigation::onboarding::{build_report, render};
 use prism::navigation::{queries, NavigationIndex, NavigationSession};
 use prism::repo_loader::load_repo;
 use std::sync::Arc;
@@ -64,6 +64,44 @@ fn onboard_counts_the_edge() {
         let index = Arc::new(NavigationIndex::build(&repo));
         let report = build_report(&NavigationSession { repo, index }).unwrap();
         assert_eq!(report.modules.edges, expected, "{report:?}");
+    }
+}
+
+#[test]
+fn onboard_reports_js_constructor_sites_and_links() {
+    for (source, ordinary_sites, exact_edges, sites, linked) in [
+        (
+            "class Box { constructor() {} }\nnew Box();\nnew Missing();",
+            0,
+            1,
+            2,
+            1,
+        ),
+        ("function f() {}\nf();", 1, 1, 0, 0),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_tree(dir.path(), &[("main.mjs", source)]);
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        let index = Arc::new(NavigationIndex::build(&repo));
+        let report = build_report(&NavigationSession { repo, index }).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&render(&report, "json").unwrap()).unwrap();
+        assert_eq!(json["calls"]["total_sites"], ordinary_sites);
+        assert_eq!(json["calls"]["exact_edges"], exact_edges);
+        let markdown = render(&report, "markdown").unwrap();
+        assert!(markdown.contains(&format!("- Exact edges: {}\n", exact_edges - linked)));
+        if sites > 0 {
+            assert_eq!(
+                json["calls"]["js_new"],
+                serde_json::json!({"sites": sites, "linked": linked})
+            );
+            assert!(markdown.contains(&format!(
+                "- JS/TS constructor sites: {sites} ({linked} linked)\n"
+            )));
+        } else {
+            assert!(json["calls"].get("js_new").is_none());
+            assert!(!markdown.contains("JS/TS constructor sites"));
+        }
     }
 }
 

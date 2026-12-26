@@ -1,7 +1,7 @@
 //! `new C()` in JavaScript and TypeScript (#892): the proved link from a site to the class's
 //! own `constructor`, or why there is none. Only navigation reads this index: it stays outside
 //! `CallGraph::calls` and `callers`, so no edge, seed or review finding can change. A link is
-//! Exact: if the line runs, this is the constructor of the proved binding.
+//! Exact when lookup of the proved binding succeeds.
 
 use crate::ast::js_ts::new_sites::{NewBinding, NewRefusal};
 use crate::ast::{JsBinding, JsBindingCache, ParsedFile};

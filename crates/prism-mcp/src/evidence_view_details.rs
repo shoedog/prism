@@ -35,9 +35,7 @@ impl ViewDetails<'_> {
         }
         let graph = session.index.call_graph();
         if matches!(kind, NavigationViewKind::Callers { .. }) {
-            return graph
-                .python_constructor_class(&self.site(index)?.peer)
-                .map(str::to_owned);
+            return graph.method_owners.get(&self.site(index)?.peer).cloned();
         }
         let SymbolRef::Function {
             file,
@@ -50,13 +48,14 @@ impl ViewDetails<'_> {
             return None;
         };
         graph
-            .python_constructor_class(&prism::call_graph::FunctionId {
+            .method_owners
+            .get(&prism::call_graph::FunctionId {
                 file: file.clone(),
                 name: name.clone(),
                 start_line: *start_line,
                 end_line: *end_line,
             })
-            .map(str::to_owned)
+            .cloned()
     }
 
     pub(super) fn compact_calls(
