@@ -429,8 +429,6 @@ mod stream;
 /// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
-/// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
-///   edges and their flows change.
 const CACHE_VERSION: u32 = 257;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;

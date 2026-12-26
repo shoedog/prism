@@ -739,6 +739,10 @@ or a star import leaves the export set open.
 The census sees assignments to `C.m` through a name or import and calls to
 `setattr`, `patch`, `patch.object` and `patch.multiple` whose target it can read,
 including a known class passed to `setattr` or `patch.object` with an unknown slot name.
+The reader of patch targets follows literals, f-strings without a conversion or format
+specification, `+`, and names bound to such values. It takes every value bound to a name in its
+scope, without order (a value that was overwritten counts too), and does not read `%`,
+`.format` or `+=`. A receiver is known by its spelling as an imported module and class.
 Other writes are outside the census.
 Writes in product code apply repository-wide. A visible write in a test file
 applies throughout that file, including its helpers and fixture consumers.
