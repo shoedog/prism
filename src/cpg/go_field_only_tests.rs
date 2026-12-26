@@ -152,7 +152,7 @@ fn added(built: &CodePropertyGraph, base: &CodePropertyGraph) -> Vec<String> {
         *now.entry(entry).or_insert(0) -= count;
     }
     now.into_iter()
-        .flat_map(|(entry, count)| std::iter::repeat(entry).take(count.max(0) as usize))
+        .flat_map(|(entry, count)| std::iter::repeat_n(entry, count.max(0) as usize))
         .collect()
 }
 
