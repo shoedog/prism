@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
+from .. import c_calls
 from ..c_calls_clang import Clang, ClangUnavailable
 from ..c_calls_parse import call_arguments, parse_unit
 from .c_calls_fixtures import Case, libclang, saved_units
@@ -17,12 +20,23 @@ class PureTests(unittest.TestCase):
         spans = call_arguments(data, 0, len(data) if end is None else end)
         return [data[start:stop].decode().strip() for start, stop in spans]
 
+    def test_a_parse_worker_that_fails_is_a_refusal_with_its_message(self):
+        with TemporaryDirectory() as stage:
+            job = dict(libclang=str(Path(stage) / "absent.so"), repo=stage, base=stage, units=[],
+                       out=str(Path(stage) / "parse.jsonl.gz"))
+            with self.assertRaises(c_calls.Refusal) as refused:
+                c_calls.parse_units(job, Path(stage))
+        self.assertEqual(refused.exception.code, 1)
+        self.assertIn("parse failed", str(refused.exception))
+        self.assertIn("libclang", str(refused.exception))
+
     def test_written_arguments_of_a_call(self):
         self.assertEqual(self.split("f(a, g(b, c), d[1, 2], {3, 4})"),
                          ["a", "g(b, c)", "d[1, 2]", "{3, 4}"])
         self.assertEqual(self.split('f(")", \',\', /* ,( */ x, "\\"")'),
                          ['")"', "','", "/* ,( */ x", '"\\""'])
         self.assertEqual(self.split("p->ops[i](x, y)"), ["x", "y"])
+        self.assertEqual(self.split("f \\\n(x, y)"), ["x", "y"])  # a line continuation
         self.assertEqual(self.split("f(x // ,\n)"), ["x // ,"])
 
     def test_calls_without_written_arguments(self):

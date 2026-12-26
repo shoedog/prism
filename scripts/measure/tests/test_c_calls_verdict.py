@@ -231,6 +231,12 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(status("r->mixed()", "f", 4),
                          ("one", "mixed", "only_function_other_values"))
 
+    def test_an_indirect_record_where_the_compiler_reads_no_field_call(self):
+        case = Case("macro_forward")
+        site = case.site("use.c", "f(3)", target("lib.c", "f", 3), origin="IndirectResolution")
+        row = only([site], case.records())
+        self.assertEqual(row["store"], dict(record=None, field=None, status="no_field_call"))
+
     def test_transitions_list(self):
         from ..c_calls_verdict import judge_sites, load_sites, transitions
 

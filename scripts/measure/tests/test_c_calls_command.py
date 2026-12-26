@@ -89,6 +89,30 @@ else:
         self.assertIn("use.c", result.stderr)
         self.assertEqual(list((self.work / "judged").iterdir()), [])
 
+    def test_a_unit_outside_the_run_is_listed_in_the_receipt(self):
+        libclang()
+        head = self.measured("head", self.sites("g", 4), "--sites")
+        (self.source / "extra.c").write_text("int extra;\n", encoding="utf-8")
+        units = json.loads(self.units.read_text(encoding="utf-8"))
+        units["units"].append({"file": "extra.c"})
+        self.units.write_text(json.dumps(units), encoding="utf-8")
+        self.assert_exit(self.oracle(head), 0)
+        receipt = json.loads((self.work / "judged/c-calls-receipt.json").read_text())
+        self.assertEqual(receipt["inputs"]["files_not_in_run"], ["extra.c"])
+
+    def test_a_base_run_of_another_corpus_is_refused(self):
+        libclang()
+        base = self.measured("base", self.sites("f", 3), "--sites")
+        first = {self.key: self.entry}
+        files = {path.name: path.read_bytes() for path in self.case.repo.iterdir()}
+        self.source, self.key = self.work / "other", "Y"
+        self.make_corpus(files=files)
+        self.write_manifest({**first, self.key: self.entry})
+        head = self.measured("head", self.sites("g", 4), "--sites")
+        result = self.oracle(head, "--base", base)
+        self.assert_exit(result, 2)
+        self.assertIn("--base and --run differ", result.stderr)
+
     def test_refused_inputs(self):
         plain = self.measured("plain", self.sites("g", 4))
         result = self.oracle(plain)
@@ -98,6 +122,7 @@ else:
         bad = self.work / "bad.json"
         for units, message in (
                 ({"units": []}, "units"),
+                ({"units": ["use.c"]}, "each unit"),
                 ({"units": [{"file": "use.c", "extra": 1}]}, "extra"),
                 ({"units": [{"file": "../use.c"}]}, "use.c"),
                 ({"units": [{"file": "absent.c"}]}, "absent.c"),
