@@ -157,6 +157,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v118: Python zero-argument super() calls (CPG v263).
 // v120: a Go call on the method's own receiver finds its type by identity (#1257, CPG v267).
 // v121: Go method results start at package variables beside outside imports (#1180, CPG v268).
+// v122: Go calls on an element of a written slice, array or map are typed (#1180, CPG v270).
 // v125: Go methods promoted from embedded types are decided by identity (#1257, CPG v273).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 125;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

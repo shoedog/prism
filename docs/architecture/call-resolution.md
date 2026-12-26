@@ -327,6 +327,22 @@ type and keeps the lookup by the method's name; a syntax error in the caller's o
 `x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
 declaration.
 
+A call on an element of a slice, array or map whose type is written takes the element's interface
+(`src/call_graph/go/collection_receiver.rs`, #1180): `xs[i].M()`, and `v.M()` where `v` is declared by
+`v := xs[i]`, `v, ok := m[k]` or as the value variable of `for _, v := range xs`. The collection is a
+parameter or a local `var` with a written type, or a path of one or two directly declared fields on
+the method's receiver or on such a parameter or local. Its type is `[]E`, `[n]E` or `map[K]E`, and
+`E` is a plain or qualified name of an interface of the repository with a certain implementer for the
+method. `E` is read where it is written (for a field, in the file that declares the struct), so
+another meaning of the name at the call does not change it. The packages of `E`, of the interface
+and of every struct on a field path must be read, with one declaration in all builds of the caller.
+The call then has the targets of `var m E; m.M()`. Every other receiver keeps the answer it had:
+among them the first range variable, an assigned variable, channels, iterator functions, integers
+and strings, type parameters, named collections, pointers to arrays, slice expressions, variadic
+parameters, collections of collections, collections from a call or an initializer, package
+variables, named results, promoted fields, fields of generic types, and concrete, pointer or
+anonymous elements.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing
@@ -512,9 +528,11 @@ A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
 method receiver. Promoted fields, calls through an interface embedded by a struct field, generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
-the field follow the earlier resolution rules. A review marks a directory as read when a loaded
-file has a plain or dot import or another package imports it, so it can withhold a chain a full load
-proves.
+the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
+and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
+file of the package that a review did not load, even one without declarations, also leaves a call on a
+collection's element at its earlier answer (known limit): the file could declare another type that
+implements the interface, or change the interface.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
@@ -733,7 +751,7 @@ changed). One manifest walk (`src/repo_loader/manifest_walk.rs`) makes the loade
 builds that load no whole tree, and one classifier reads both, so a review gives a definitive class only
 where a full load does. A review parses the diff's files only, so it reads the texts of the unloaded `.go`
 files of every directory its Go files import (without a `go.mod` above, every directory a trailing part of
-the path names), and of the directory of a file with a default or dot import, for this index alone
+the path names), and of the directory of each such file itself, for this index alone
 (`src/repo_loader/go_siblings.rs`: each directory once, no graph node, no edge; again for the files a context
 round admits): a sibling that declares `F` (`unloaded_declaration`) or carries another package clause makes
 the edge `NameOnly` unless its constraint, read with its text, excludes it for the caller, one that cannot be

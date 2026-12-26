@@ -60,6 +60,8 @@ mod flow_confidence;
 mod free_single_cha;
 #[cfg(test)]
 mod free_single_label_tests;
+#[cfg(test)]
+mod go_collection_value_tests;
 mod go_loop_cycles;
 mod go_package_fields;
 #[cfg(test)]
