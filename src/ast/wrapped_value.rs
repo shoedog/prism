@@ -14,7 +14,8 @@
 //!   (Python `:=`), and shares none of its lines with another statement;
 //! - every node from the value down to the read is a listed kind entered through a slot that yields
 //!   its value: transparent (parentheses, `await`, a Go type assertion), an operand (arithmetic,
-//!   string building, a conditional's arm, the right side of `and`/`or`) or a call's argument;
+//!   string building, a conditional's arm, the right side of `and`/`or`), a call's argument, or a
+//!   call that a chain goes on from (`q.filter(src)` in `q.filter(src).first()`);
 //! - the read is an identifier or a whole chain (`req.body` certifies the path `req.body`, never
 //!   its base `req`), on one line, another one than the target's;
 //! - its base name does not also occur, on the same line, inside a nested scope of the value
@@ -22,8 +23,9 @@
 //!   nor does the target's base name on the target's line.
 //!
 //! Refused with everything else: chained and multiple targets, collections and composite literals,
-//! comprehensions, function literals, receivers and callees, star and spread arguments, subscripts,
-//! comparisons, conditional tests, the left side of `and`/`or`.
+//! comprehensions, function literals, named receivers and callees, star and spread arguments, subscripts,
+//! comparisons (but for a Python condition passed to a call, `q.where(Row.id == src)`),
+//! conditional tests, the left side of `and`/`or`.
 
 use std::collections::BTreeSet;
 
@@ -96,6 +98,31 @@ pub(super) fn operands(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut cursor)
         .filter(|child| !child.is_extra())
         .collect()
+}
+
+/// The call that a chain of attributes (selectors) goes on from: `q.filter(x)` for
+/// `q.filter(x).rows.first`. `None` where the chain starts at a name or at anything else.
+pub(super) fn call_below<'a>(
+    tables: &Tables,
+    call: &str,
+    node: Node<'a>,
+) -> Option<(Node<'a>, Option<ValueFeedRole>)> {
+    let (chain, object, _) = tables.chain;
+    let mut at = node;
+    while at.kind() == chain {
+        at = at.child_by_field_name(object)?;
+        loop {
+            at = match at.kind() {
+                "type_assertion_expression" => at.child_by_field_name("operand")?,
+                "parenthesized_expression" | "await" => match operands(at)[..] {
+                    [inner] => inner,
+                    _ => return None,
+                },
+                _ => break,
+            };
+        }
+    }
+    (node.kind() == chain && at.kind() == call).then_some((at, Some(ValueFeedRole::Argument)))
 }
 
 fn on_one_line(node: Node<'_>) -> bool {

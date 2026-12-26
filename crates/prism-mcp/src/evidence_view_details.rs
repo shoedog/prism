@@ -27,16 +27,15 @@ impl ViewDetails<'_> {
         kind: &NavigationViewKind,
         index: usize,
     ) -> Option<String> {
+        let constructor = ["python_constructor_call", "js_constructor_call"];
         if !item.why.iter().any(
-            |reason| matches!(reason, Reason::Resolution { kind } if kind == "python_constructor_call"),
+            |reason| matches!(reason, Reason::Resolution { kind } if constructor.contains(&kind.as_str())),
         ) {
             return None;
         }
         let graph = session.index.call_graph();
         if matches!(kind, NavigationViewKind::Callers { .. }) {
-            return graph
-                .python_constructor_class(&self.site(index)?.peer)
-                .map(str::to_owned);
+            return graph.method_owners.get(&self.site(index)?.peer).cloned();
         }
         let SymbolRef::Function {
             file,
@@ -49,13 +48,14 @@ impl ViewDetails<'_> {
             return None;
         };
         graph
-            .python_constructor_class(&prism::call_graph::FunctionId {
+            .method_owners
+            .get(&prism::call_graph::FunctionId {
                 file: file.clone(),
                 name: name.clone(),
                 start_line: *start_line,
                 end_line: *end_line,
             })
-            .map(str::to_owned)
+            .cloned()
     }
 
     pub(super) fn compact_calls(

@@ -1,6 +1,7 @@
 //! JavaScript/TypeScript/TSX parts of `ParsedFile`, and the JS/TS export and return fact models
 //! (`exports`, `returns`).
 
+pub(crate) mod closures;
 pub(crate) mod component_route;
 #[cfg(test)]
 mod component_route_coverage_tests;
@@ -14,6 +15,7 @@ mod export_facts_coverage_tests;
 pub mod exports;
 mod imports;
 mod local_bindings;
+pub(crate) mod new_sites;
 mod param_alias;
 pub(crate) mod param_slot;
 mod params;
