@@ -22,7 +22,6 @@ fn files(sources: &[(&str, &str)]) -> BTreeMap<String, ParsedFile> {
 }
 
 const SINK: &str = "import os\nclass Base:\n    def run(self, cmd):\n        os.system(cmd)\n";
-const ECHO: &str = "class Base:\n    def run(self, cmd):\n        return cmd\n";
 
 fn job(body: &str) -> String {
     format!("from base import Base\nclass Job(Base):\n    def run(self, cmd):\n{body}")

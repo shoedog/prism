@@ -194,6 +194,13 @@ pub(super) fn found<'a>(
     let mut way = vec![(path, class.start_byte())];
     let (mut path, mut class) = (path, class);
     loop {
+        // `__bases__` assigned on this class: the base it spells may not be its base.
+        let spelled = universe.modules[path]
+            .file
+            .node_text(&class.child_by_field_name("name")?);
+        if universe.writes.method_slot(path, spelled, "__bases__") {
+            return None;
+        }
         let (file, base) = base_class(universe, path, class, changes, dependencies)?;
         dependencies.insert(file.to_owned());
         let key = (file, base.start_byte());
