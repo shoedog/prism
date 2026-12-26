@@ -57,6 +57,7 @@ mod def_buckets;
 mod go_header;
 mod graph;
 pub(super) mod join_kind;
+mod js_labels;
 #[cfg(test)]
 mod legacy_classify;
 mod py_bind;
