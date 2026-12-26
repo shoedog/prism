@@ -888,6 +888,11 @@ proof uses the provider's source ESM export, so a CommonJS property overwrite su
 `exports["C"] = D` after lowering, or a write through a separate consumer's `require`, is outside
 the proof.
 
+A site in a type, in a signature without a body or in a `declare` leaves no code and has no caller.
+Known limits: a `new C()` in the heritage of a class in a declaration file (`.d.ts`) still gets a
+link, and code after a variable that is named `declare`, when only a comment with a line break
+separates them, is read as a `declare` and gets none.
+
 A link exists only if all of these hold; a refused site gets the first failing reason and no link,
 also no uncertain one.
 

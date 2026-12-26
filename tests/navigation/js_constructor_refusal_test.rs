@@ -420,6 +420,33 @@ fn known_limit_a_constructor_named_by_a_string() {
     );
 }
 
+/// Truth: a declaration file leaves no code, so nothing calls the constructor.
+#[test]
+fn known_limit_the_heritage_of_a_class_in_a_declaration_file() {
+    let s = session(&[
+        ("impl.ts", "export class C { constructor() {} }\n"),
+        (
+            "app.d.ts",
+            "import { C } from './impl';\nexport class D extends (new C(), C) {}\n",
+        ),
+    ]);
+    let rows = links(&s);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("app.d.ts"), "{rows:?}");
+}
+
+/// Truth: `declare` is an expression of its own here and the constructor runs.
+#[test]
+fn known_limit_a_variable_named_declare_before_a_comment_with_a_line_break() {
+    refused(
+        &[(
+            "main.ts",
+            "class C { constructor() {} }\nconst declare = 0;\ndeclare /*\n*/ const x = new C();\nexport {};\n",
+        )],
+        &["C no_caller"],
+    );
+}
+
 #[test]
 fn a_graph_without_routes_links_the_same_file_only() {
     let dir = tempfile::tempdir().unwrap();
