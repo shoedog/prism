@@ -1,0 +1,139 @@
+//! `p.M()` on the receiver `p` of the enclosing Go method looks `p`'s type up by identity:
+//! directory, package clause and name (#1257). The promotion snapshot can prove that a
+//! bare-name candidate is a method promoted from an embedded type, even a namesake.
+
+use super::build_profile::{build_profile_implies, GoBuildImplication};
+use super::promoted_snapshot::GoPromotedSnapshotConsult;
+use crate::call_graph::go::import_index::{base_of, go_reads};
+use crate::call_graph::go::import_sites::GoSiteBinding;
+use crate::call_graph::{CallGraph, CallSite};
+use crate::languages::Language;
+use crate::resolution::{
+    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ReceiverRecovery, ResolutionKind,
+    ResolutionOutcome, ResolvedCallee,
+};
+
+impl CallGraph {
+    /// The answer of the method's own receiver. `None`: the binding or the identity is not
+    /// proved, and the ladder answers as before.
+    pub(in crate::resolution) fn go_own_receiver<'a>(
+        &'a self,
+        site: &CallSite,
+    ) -> Option<ResolutionOutcome<'a>> {
+        match self.go_import_facts.site_binding(site)? {
+            GoSiteBinding::Local(kind, _) if kind == "receiver" => {}
+            _ => return None,
+        }
+        let caller = &site.caller;
+        // A receiver with type arguments, `P[T]`, keeps the lookup by its spelling.
+        let owner = self
+            .method_owners
+            .get(caller)
+            .filter(|o| !o.contains('['))?;
+        let caller_profile = self.go_file_profiles.get(&caller.file)?;
+        let identity = GoOwnerIdentity {
+            package_dir: dir_of(&caller.file).to_string(),
+            package_clause: caller_profile.package_clause.clone(),
+            name: owner.clone(),
+        };
+        let declared = self.go_method_declarations.get(&identity)?;
+        declared.iter().find(|d| d.function_id == *caller)?;
+
+        let name = site.callee_name.as_str();
+        let by_bare_name = self.owner_lookup(owner, name);
+        let own: Vec<_> = declared
+            .iter()
+            .filter(|d| d.method_name == name)
+            .filter(|d| go_reads(base_of(&d.defining_file)) || !go_reads(base_of(&caller.file)))
+            .filter(|d| caller_profile.is_test_file || !d.defining_file.ends_with("_test.go"))
+            .collect();
+        let resolved = match own.as_slice() {
+            [] => {
+                let Some(promoted) = by_bare_name
+                    .and_then(|found| self.go_own_receiver_promotion(&identity, name, found))
+                else {
+                    return Some(ResolutionOutcome::dropped(DropReason::UnknownName));
+                };
+                promoted
+            }
+            [one] => {
+                let target = std::iter::once(&one.function_id);
+                // Beside namesakes, every build of the caller must have the one declaration.
+                let certain = by_bare_name
+                    .iter()
+                    .flatten()
+                    .all(|c| *c.target == one.function_id)
+                    || self
+                        .go_file_profiles
+                        .get(&one.defining_file)
+                        .is_some_and(|defining| {
+                            build_profile_implies(caller_profile, defining)
+                                == GoBuildImplication::Proven
+                        });
+                if certain {
+                    exact(target, ResolutionKind::SelfReceiver)
+                } else {
+                    demoted(target, ResolutionKind::SelfReceiver)
+                }
+            }
+            // One declaration per build.
+            several => demoted(
+                several.iter().map(|d| &d.function_id),
+                ResolutionKind::SelfReceiver,
+            ),
+        };
+        Some(ResolutionOutcome::hit(resolved))
+    }
+
+    /// Preserve existing Go promotions without a namesake. Otherwise use the snapshot for
+    /// an exact answer, keeping promotions of the caller's package as guesses if needed.
+    fn go_own_receiver_promotion<'a>(
+        &'a self,
+        identity: &GoOwnerIdentity,
+        method: &str,
+        mut found: Vec<ResolvedCallee<'a>>,
+    ) -> Option<Vec<ResolvedCallee<'a>>> {
+        let private = !method.starts_with(char::is_uppercase);
+        let local_file = |file: &str| {
+            dir_of(file) == identity.package_dir
+                && self
+                    .go_file_profiles
+                    .get(file)
+                    .is_some_and(|profile| profile.package_clause == identity.package_clause)
+        };
+        if private {
+            found.retain(|c| local_file(&c.target.file));
+        }
+        if !found.is_empty()
+            && found.iter().all(|c| {
+                c.kind == ResolutionKind::EmbeddedPromotion
+                    && Language::from_path(&c.target.file) == Some(Language::Go)
+            })
+            && !self
+                .go_declaration_kind_index
+                .keys()
+                .any(|other| other.name == identity.name && other != identity)
+        {
+            return Some(found);
+        }
+        // This view of the snapshot also answers when a deeper embedded type is unread: the
+        // shallowest method wins, so only a type at the method's depth or above could hide it.
+        let recovery = Some(ReceiverRecovery::GoPromotedMethodResult);
+        match self.go_consult_receiver_promotion(identity, method, recovery) {
+            GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
+                Some(exact([target], ResolutionKind::EmbeddedPromotion))
+            }
+            // No proof, for example beside an embedded type that is not loaded.
+            _ => {
+                let candidates = demoted(
+                    found.iter().filter_map(|c| {
+                        (c.kind == ResolutionKind::EmbeddedPromotion && local_file(&c.target.file))
+                            .then_some(c.target)
+                    }),
+                    ResolutionKind::EmbeddedPromotion,
+                );
+                (!candidates.is_empty()).then_some(candidates)
+            }
+        }
+    }
+}

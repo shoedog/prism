@@ -28,6 +28,7 @@ mod loader_hygiene_test;
 mod module_graph_fix2_test;
 mod new_expr_grammar_test;
 mod outside_import_package_var_test;
+mod own_receiver_identity_test;
 mod owner_partition_fix_wave_test;
 mod owner_partition_telemetry_test;
 mod owner_partition_test;

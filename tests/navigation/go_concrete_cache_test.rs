@@ -5,10 +5,10 @@ use prism::resolution::GoOwnerIdentity;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const DIRTY_LOAD_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
-static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+pub(super) const DIRTY_LOAD_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
+pub(super) static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-struct EnvRestore(Option<std::ffi::OsString>);
+pub(super) struct EnvRestore(pub(super) Option<std::ffi::OsString>);
 
 impl Drop for EnvRestore {
     fn drop(&mut self) {
@@ -19,7 +19,7 @@ impl Drop for EnvRestore {
     }
 }
 
-fn write(root: &std::path::Path, path: &str, source: &str) {
+pub(super) fn write(root: &std::path::Path, path: &str, source: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().expect("fixture parent")).unwrap();
     std::fs::write(path, source).unwrap();
