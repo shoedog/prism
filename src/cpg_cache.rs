@@ -431,6 +431,8 @@ mod stream;
 ///   edges and their flows change.
 /// - v260: Python constructor links to a proved inherited initializer (#1087).
 /// - v261: A TS/TSX identifier below erased type wrappers binds the parameter it is passed to (#1223).
+/// - v262: a call argument on another line than the target feeds it in JS, TS and TSX (#1093);
+///   value-feed edges change. Same layout.
 /// - v263: Zero-argument `super()` calls drop their own class and can reach the base method (#1087).
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
@@ -448,7 +450,7 @@ mod stream;
 ///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 276;
+const CACHE_VERSION: u32 = 262;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -998,7 +1000,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 276);
+        assert_eq!(super::CACHE_VERSION, 262);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
