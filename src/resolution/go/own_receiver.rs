@@ -133,7 +133,7 @@ impl CallGraph {
         let consult = consult_promoted_snapshot_method(snapshot, methods, identity, method);
         let test_hides = |depth| {
             caller_file.ends_with("_test.go")
-                && self.go_test_file_declares(&self.go_embed_levels(identity, depth), method)
+                && self.go_test_file_declares(&self.go_embed_levels(identity, depth), method, None)
         };
         match consult {
             GoPromotedSnapshotMethodConsult::Hit(hit)

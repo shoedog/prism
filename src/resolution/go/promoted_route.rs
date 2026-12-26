@@ -114,9 +114,15 @@ impl CallGraph {
         }
         if ask != GoPromotionAsk::Nothing {
             let levels = self.go_embed_levels(owner, promoted.depth);
-            // The view answers for the build without test files.
+            // A test declaration can hide a method the view found. The selected
+            // method itself can come from a test file in the caller's package.
             if caller_file.ends_with("_test.go")
-                && self.go_test_file_declares(&levels, &promoted.method)
+                && self.go_test_file_declares(
+                    &levels,
+                    &promoted.method,
+                    self.go_same_package(&target.file, caller_file)
+                        .then_some(target),
+                )
             {
                 return before;
             }
@@ -197,11 +203,12 @@ impl CallGraph {
             .collect()
     }
 
-    /// Whether a `_test.go` file declares a method or a field `name` on one of the types.
+    /// Whether a `_test.go` file declares a selector named `name` other than the selected method.
     pub(super) fn go_test_file_declares(
         &self,
         levels: &[BTreeSet<GoOwnerIdentity>],
         name: &str,
+        selected: Option<&FunctionId>,
     ) -> bool {
         let test_file = |file: &str| file.ends_with("_test.go") && go_reads(base_of(file));
         levels.iter().flatten().any(|owner| {
@@ -209,7 +216,11 @@ impl CallGraph {
                 .get(owner)
                 .into_iter()
                 .flatten()
-                .any(|method| method.method_name == name && test_file(&method.defining_file))
+                .any(|method| {
+                    method.method_name == name
+                        && test_file(&method.defining_file)
+                        && Some(&method.function_id) != selected
+                })
                 || self
                     .go_field_types
                     .get(owner)

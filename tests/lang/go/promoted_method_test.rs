@@ -979,6 +979,40 @@ fn limit_test_method_on_a_function_result() {
 }
 
 #[test]
+fn test_constructor_beside_namesake_promotes_test_methods() {
+    let a = (
+        "a/client_test.go",
+        "package a_test\ntype client struct{ framer }\nfunc newClient() *client { return &client{} }\nfunc use() { c := newClient(); c.wantIdle(); c.wantFrame() }\n",
+    );
+    let framer = (
+        "a/framer_test.go",
+        "package a_test\ntype framer struct{}\nfunc (*framer) wantIdle() {}\nfunc (*framer) wantFrame() {}\n",
+    );
+    let b = (
+        "b/client_test.go",
+        "package b\ntype client struct{ *conn }\ntype conn struct{}\nfunc (*conn) wantFrame() {}\nfunc newClient() *client { return &client{conn: &conn{}} }\nfunc use() { c := newClient(); c.wantFrame() }\n",
+    );
+    let alone = program(&[a, framer]);
+    assert_promoted(&alone, a.0, "use", "wantIdle", "a/framer_test.go:3");
+
+    let both = program(&[a, framer, b]);
+    let owner = prism::resolution::GoOwnerIdentity {
+        package_dir: "a".into(),
+        package_clause: "a_test".into(),
+        name: "client".into(),
+    };
+    assert!(
+        both.go_promoted_selector_snapshot().owners[&owner].declarations[0]
+            .promoted_methods
+            .iter()
+            .any(|method| method.method == "wantIdle" && method.target.file == framer.0)
+    );
+    assert_promoted(&both, a.0, "use", "wantIdle", "a/framer_test.go:3");
+    assert_promoted(&both, a.0, "use", "wantFrame", "a/framer_test.go:4");
+    assert_promoted(&both, b.0, "use", "wantFrame", "b/client_test.go:4");
+}
+
+#[test]
 fn promotion_past_equal_or_deeper_unknown_embeds() {
     for (types, embeds) in [
         (
