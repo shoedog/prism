@@ -240,24 +240,27 @@ fn review(
 
 #[test]
 fn grouped_variable_types_a_method_result_in_a_complete_package() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path(), &CHAIN);
-    let all = ["types.go", "other.go", "api.go", "vars.go", "use.go"];
-    let targets = review(root.path(), &all, false, None, ("f", "c.Run"));
-    assert_eq!(targets, [T_RUN]);
+    let cg = build_go(&CHAIN);
+    assert_eq!(answer(&cg, "f", "c.Run"), [T_RUN]);
 }
 
+/// A method result through a package variable needs the whole package, grouped or not.
 #[test]
-fn control_review_of_a_part_of_the_package_keeps_the_refusal() {
+fn control_a_part_of_the_package_keeps_the_refusal() {
+    let exact = |targets: &[String]| targets.iter().any(|t| t.ends_with(" exact"));
     let root = tempfile::tempdir().unwrap();
     write(root.path(), &CHAIN);
-    // `other.go` is not loaded.
+    let repo = prism::repo_loader::load_repo(root.path()).unwrap();
+    let mut files = repo.files.clone();
+    files.remove("other.go").expect("loaded sibling");
+    let cg = CallGraph::build_with_scope_graph_inputs(&files, repo.scope_graph_inputs.as_ref());
+    let targets = answer(&cg, "f", "c.Run");
+    assert!(!exact(&targets), "{targets:?}");
     let part = ["types.go", "api.go", "vars.go", "use.go"];
-    let targets = review(root.path(), &part, false, None, ("f", "c.Run"));
-    assert!(
-        !targets.iter().any(|t| t.ends_with(" exact")),
-        "{targets:?}"
-    );
+    for scoped in [false, true] {
+        let targets = review(root.path(), &part, scoped, None, ("f", "c.Run"));
+        assert!(!exact(&targets), "scoped={scoped}: {targets:?}");
+    }
 }
 
 #[test]

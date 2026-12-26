@@ -48,8 +48,8 @@ pub struct GoTypedFact {
 
 /// S3: extract `(package_dir, var_name) -> declared type` for every
 /// package-scope (top-level, `source_file`-scoped) Go `var` declaration that
-/// carries an explicit type or takes the first value of a type assertion.
-/// Ambiguous keys drop, same policy as S1.
+/// carries an explicit type or takes the first value of a type assertion,
+/// alone or in a `var ( .. )` group. Ambiguous keys drop, same policy as S1.
 pub fn extract_go_package_vars(
     files: &BTreeMap<String, ParsedFile>,
 ) -> BTreeMap<(String, String), BTreeSet<GoTypedFact>> {
@@ -66,20 +66,16 @@ pub fn extract_go_package_vars(
             if child.kind() != "var_declaration" {
                 continue;
             }
-            let list = child
+            let group = child
                 .named_child(0)
-                .filter(|node| node.kind() == "var_spec_list");
-            let group = list.unwrap_or(child);
+                .filter(|node| node.kind() == "var_spec_list")
+                .unwrap_or(child);
             let mut vcur = group.walk();
             for spec in group.named_children(&mut vcur) {
                 if spec.kind() != "var_spec" {
                     continue;
                 }
                 let explicit = spec.child_by_field_name("type");
-                // Only assertion initializers opt in to grouped recovery.
-                if list.is_some() && explicit.is_some() {
-                    continue;
-                }
                 let mut ncur = spec.walk();
                 for name_node in spec.children_by_field_name("name", &mut ncur) {
                     let name = parsed.node_text(&name_node).trim().to_string();
