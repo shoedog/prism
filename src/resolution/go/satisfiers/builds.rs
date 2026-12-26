@@ -17,9 +17,8 @@ pub(super) struct SatisfierTargets<'a> {
 pub(super) struct GoSatisfierBuilds<'a, 'query> {
     graph: &'a CallGraph,
     caller: &'query str,
-    interface: &'query GoOwnerIdentity,
     called_method: &'query str,
-    required: &'query BTreeMap<String, String>,
+    required: &'query Requirements,
     promoted_files: &'query PromotedRequirementFiles<'a>,
     partitions: BTreeMap<Files, Option<Vec<Files>>>,
 }
@@ -28,15 +27,13 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
     pub(super) fn new(
         graph: &'a CallGraph,
         caller: &'query str,
-        interface: &'query GoOwnerIdentity,
         called_method: &'query str,
-        required: &'query BTreeMap<String, String>,
+        required: &'query Requirements,
         promoted_files: &'query PromotedRequirementFiles<'a>,
     ) -> Self {
         Self {
             graph,
             caller,
-            interface,
             called_method,
             required,
             promoted_files,
@@ -79,16 +76,17 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             let mut constrained_path = false;
             let mut direct = true;
             let mut target = None;
-            let satisfies = self.required.iter().all(|(name, signature)| {
-                let of_package = self.graph.go_may_supply_name(owner, self.interface, name);
+            let satisfies = self.required.iter().all(|(name, required)| {
+                let signature = required.signature.as_str();
+                let of_package = self.graph.go_may_supply_name(owner, &required.owner, name);
                 let supply = if let Some(method) = visible.get(name.as_str()).filter(|_| of_package)
                 {
-                    self.own_supply(method[0], signature)
+                    self.own_supply(method[0], required)
                 } else if include_promoted {
                     direct = false;
                     self.graph.go_promoted_supply(
                         owner,
-                        self.interface,
+                        &required.owner,
                         (name, signature, self.promoted_files[name.as_str()].as_ref()),
                         |mut paths| {
                             Iterator::any(&mut paths, |path| {
@@ -123,10 +121,11 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
 
         let mut methods = Vec::with_capacity(self.required.len());
         let mut deciding = BTreeSet::from([self.caller.to_owned()]);
-        for (name, signature) in self.required {
+        for (name, required) in self.required {
+            let signature = required.signature.as_str();
             let own = visible.get(name.as_str()).map_or(&[][..], Vec::as_slice);
             deciding.extend(own.iter().map(|method| method.defining_file.clone()));
-            let of_package = self.graph.go_may_supply_name(owner, self.interface, name);
+            let of_package = self.graph.go_may_supply_name(owner, &required.owner, name);
             let mut paths = Vec::new();
             let promoted = if include_promoted
                 && (!of_package
@@ -136,7 +135,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                     })) {
                 self.graph.go_promoted_supply(
                     owner,
-                    self.interface,
+                    &required.owner,
                     (name, signature, self.promoted_files[name.as_str()].as_ref()),
                     |candidates| {
                         paths.extend(candidates.filter(|path| path_visibility(path).0));
@@ -159,7 +158,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                     (
                         method.defining_file.as_str(),
                         of_package
-                            .then(|| self.own_supply(method, signature))
+                            .then(|| self.own_supply(method, required))
                             .flatten(),
                     )
                 })
@@ -224,11 +223,15 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
         conflict && !has_valid_build
     }
 
-    fn own_supply(&self, method: &'a GoMethodDeclaration, signature: &str) -> Option<Supply<'a>> {
+    fn own_supply(
+        &self,
+        method: &'a GoMethodDeclaration,
+        required: &GoRequirement,
+    ) -> Option<Supply<'a>> {
         (!method.generic
             && self
                 .graph
-                .go_method_supplies(method, self.interface, signature))
+                .go_method_supplies(method, &required.owner, &required.signature))
         .then_some(Supply::Method(&method.function_id))
     }
 }
