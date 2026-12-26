@@ -429,7 +429,8 @@ mod stream;
 /// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
-const CACHE_VERSION: u32 = 257;
+/// - v260: Python constructor links to a proved inherited initializer (#1087).
+const CACHE_VERSION: u32 = 260;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -979,7 +980,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 257);
+        assert_eq!(super::CACHE_VERSION, 260);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
