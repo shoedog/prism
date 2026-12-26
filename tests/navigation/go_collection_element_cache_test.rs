@@ -269,8 +269,8 @@ fn a_review_of_a_file_without_an_import_answers_like_a_full_load() {
     }
 }
 
-/// A file of the package that the review did not load could declare more methods of `T`, so the
-/// element's target stays possible, also where the file declares nothing.
+/// A file of the package that the review did not load could declare another type that implements
+/// `M`, so the element's target stays possible, also where the file declares nothing.
 #[test]
 fn known_limit_a_review_of_a_part_of_the_package_leaves_the_element_possible() {
     let source = "package p\ntype M interface {\n\tRun(string)\n}\ntype T struct{}\nfunc (T) Run(v string) {}\n\
