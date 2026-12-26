@@ -443,6 +443,11 @@ mod stream;
 ///   from the read of its base, and two return-flow counters.
 /// - v270: Go calls on an element of a written slice, array or map get its interface type
 ///   (#1180); call edges and their flows change. Same layout.
+/// - v272: the cached call graph holds the proved links of `new C()` in JS/TS (#892); navigation
+///   only, so data flow and call edges are unchanged.
+/// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
+///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
+///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
 /// - v279: a call on a Go interface that embeds one of another package has targets (#1180);

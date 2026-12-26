@@ -80,6 +80,65 @@ fn compare(files: &BTreeMap<String, ParsedFile>) -> CodePropertyGraph {
 }
 
 #[test]
+fn go_interface_shortcut_requires_an_ordinary_bare_read() {
+    let source = r#"package p
+type I interface { M(string) string }
+type A struct{}
+type B struct{}
+func (A) M(v string) string { return wrap(v).Name }
+func (B) M(v string) string { return v }
+func run(i I, arg string) string {
+    result := i.M(arg)
+    return result
+}
+"#;
+    let files = callee_cases::parsed("go", Language::Go, source);
+    let cpg = CodePropertyGraph::build(&files);
+    // Isolate the formal check from the receiver, which independently voids the certificate.
+    let hidden: BTreeSet<_> = cpg
+        .graph
+        .node_indices()
+        .filter(|&node| {
+            matches!(&cpg.graph[node], CpgNode::Variable { path, access: VarAccess::Use, .. }
+                if path.base == "i")
+        })
+        .collect();
+    assert!(!hidden.is_empty());
+    let assemble = || {
+        CodePropertyGraph::assemble_step5c_return_flow(
+            &crate::resolution::go::satisfiers::GoSatisfierMemo::new(&cpg.call_graph),
+            &cpg.var_index,
+            &hidden,
+            &cpg.func_index,
+            &mut cpg.graph.clone(),
+            &mut cpg.location_index.clone(),
+            &files,
+        )
+    };
+    let (stats, sites) = assemble();
+    let (reference_stats, reference_sites) = step5c_reference::with_reference(assemble);
+    assert_eq!(stats, reference_stats);
+    assert_eq!(sites, reference_sites);
+    let result = cpg
+        .graph
+        .node_indices()
+        .find(|&node| {
+            matches!(&cpg.graph[node], CpgNode::Variable { path, access: VarAccess::Def, .. }
+                if path.base == "result")
+        })
+        .expect("result definition");
+    let (call, targets) = sites.result_binding(result).expect("interface call site");
+    assert_eq!(targets.len(), 2);
+    for target in targets {
+        assert_eq!(
+            sites.certified(call, target),
+            target.start_line == 6,
+            "{target:?}"
+        );
+    }
+}
+
+#[test]
 fn generated_complete_identity() {
     crate::build_pool::install(|| {
         for (ext, language, source) in callee_cases::languages() {

@@ -393,12 +393,14 @@ are strict UTF-8 with unique object keys and no non-finite numbers. JSONL
 uses byte LF delimiters. S1 gzip or plain transport and its stored-byte
 validation apply.
 
+For ordinary calls, filter `call-stats --dump-sites` rows by `record_kind == "call_site"`.
+
 | Accepted input | Shape and use |
 |---|---|
 | Run | Successful S1 `prism.measure.receipt/1` directory with all required artifacts, validated by `receipt.admit`. The receipt and its binary, corpus, prediction, guard, host, options, version command, each analysis command and each guard status use their closed S1 schemas. The closed artifacts map uses the command-derived filenames and closed `{sha256,bytes}` entries. The host environment uses the closed S1 allow-list, each command environment must match its role, and `trace_env` admits string values under allowed `PRISM_*` keys. Check hashes and lengths even for artifacts the oracle does not grade. Only the recorded, still-resolving absolute snapshot path is used. Call arms must satisfy S2 pair admission. |
 | Source | Entire bound §2 snapshot, with regular `.ts,.tsx,.mts,.cts,.js,.jsx,.mjs,.cjs` source files including declarations. The host serves named regular source members and relative in-root resolutions. It omits `.git` and symlink aliases, including paths reached through directory links. A symlink's real target can participate under its own regular in-root name. An authenticated regular non-TS endpoint is out of scope for `ts-edges --all` only, after coordinate checks. The host uses no project config, plugins or external declarations. |
 | Edge row | Free-form object with `from,to,confidence,doubt`, optional consumed `kill_line,relation`. Each endpoint is free-form with relative POSIX `file`, `access=def\|use`, and `line,start_byte,end_byte` integer or null when present. Each `path` is free-form with required string `base` and ordered string `fields`. `confidence=exact\|nameonly`, null `doubt` or a nonblank reason for `nameonly`, and null or positive `kill_line`. Copy original extras, including those on endpoints and paths, to the grade callback and verdict. |
-| Call row | Free-form `call_site` with `caller,source_span,callee_text,origin,resolved_targets,exact_target,drop` and optional `relation`. The free-form span uses relative `file` and optional integer/null `line,start_byte,end_byte`. Caller and target IDs are free-form with relative `file`, nonblank `name`, positive `start_line` and optional null or at-least-start `end_line`. Each target object is free-form with `function_id,confidence` and optional string or null `kind`. Confidence is `exact\|name_only`. `exact_target` is null or a function ID and supplies no claims. `drop` is null or a nonblank string. Keep original extras in the callback and verdict, and include them in full-context cancellation. Free-form `go_level3_b1_candidate` objects are counted separately using just their discriminator. |
+| Call row | Free-form `call_site` with `caller,source_span,callee_text,origin,resolved_targets,exact_target,drop` and optional `relation`. The free-form span uses relative `file` and optional integer/null `line,start_byte,end_byte`. Caller and target IDs are free-form with relative `file`, nonblank `name`, positive `start_line` and optional null or at-least-start `end_line`. Each target object is free-form with `function_id,confidence` and optional string or null `kind`. Confidence is `exact\|name_only`. `exact_target` is null or a function ID and supplies no claims. `drop` is null or a nonblank string. Keep original extras in the callback and verdict, and include them in full-context cancellation. Free-form `go_level3_b1_candidate` and `js_constructor_site` objects are counted separately using just their discriminator. |
 | Change selection | Closed S2 `prism.measure.certificate/1` with the §3 top-level members, verified change stream and both named run receipt hashes. The closed `inputs` map has only `base,head`, each a closed `{run,receipt_sha256}` entry. Free-form `by_class` keys name the allowed classes. Its values and the remaining diagnostic maps and counters are opaque S2 evidence. The closed change row has `id,key,kind,count,base_bag,head_bag,records,class,error`. Each closed key has `from,to`, both closed `{file,line,base,fields,start_byte,end_byte}` endpoints. Each closed bag member has `confidence,doubt,kill_line,from_access,to_access`. Attached `records` are free-form objects passed as part of `ctx.change`. |
 | Filters | Use `base\|head` and S2 kinds `added,removed,label_moved,ambiguous` only with `--changes`. A class name must occur in the certificate. Union repeated values within a filter and intersect filters. Census and call differential default to all kinds at exact confidence. Target kinds are nonblank original wire names. Request `name_only` only with a checked question and explicit relation. A relation is a declared question name, or a built-in name when there is no module. |
 | Question | Closed CommonJS exports with unique nonblank `relations` and synchronous `grade`. The callback receives the original row and a context with `ts,program,checker,relation,arm,target_index,change,identifier_at_bytes,declarations,enclosing_call,node_at_bytes,program_with_default_lib`. The closed result is `verdict,property,why`. Verdict must be CORRECT, WRONG, UNDECIDED or INADMISSIBLE, both strings must be nonblank, and the relation/property pair must occur in the goldens. Passing a different program or a node from another graph to a lookup is an execution error. |
@@ -861,6 +863,101 @@ Input contract of `review-diff` (FORMATS §5): (i) the patch bytes are the outpu
 Known limits (PROVISIONAL; zero incidence: 120 of 120 real patches regenerate their pinned specs and the two real 120-ordinal runs produced only tool-written receipts; rows and pinning tests in FORMATS-OPEN-ROWS.md): known-s4-4, patches Git does not produce are admitted when they keep the pinned spec (regressing preimage ranges, two pure deletions at one point, record names that differ from the ---/+++ names, `diff --git a/ b/`, an unterminated record quote, arbitrary metadata, context under `-U0`, a premature no-newline marker, a nonzero start or two absent sides), and a Git record from a non-UTF-8 old name refuses the ordinal exactly when it carries an old `---` header (non-empty text deletion, rename with changed lines); a header-less record (pure rename, binary or empty-file deletion) is admitted and measures nothing; known-s4-5, `admit` accepts internally contradictory receipts (a success after a quiet ordinal, a wrong quiet reason, a quiet tail with the wrong reason, quiet without a guard event, a non-quiet guard error labelled refused, an `ok` base with an unusable envelope while the head failed, a failed head whose pre-arm digest differs from the base's), and with a missing guard status only non-empty captures are kept while a guard-only diagnostic appears under `commands`; known-s4-6, a persistent guard or helper change during `--version` is not rechecked before the quiet result is honoured. The gate recomputes each launched row's pinned identity, and hand-built patch bytes stay out of contract (IC-2).
 
 Gitlinks (issue #992, 2026-12-02): `review-diff` admits an ordinal whose pinned tree holds a gitlink, with the pointer opaque (the scratch worktree has an empty directory there), so every ordinal of `602-m2-120.json` is measurable. Known limit (PROVISIONAL, known-s992-1): a diff whose old or new mode is `160000` on any record (a pointer bump, an addition, a removal) refuses its ordinal before either arm, and a measured ordinal says nothing about code inside a submodule.
+
+## C oracle
+
+PROVISIONAL. `oracle c-calls` grades the C call targets of a run with a compiler's front end.
+libclang reads the listed files for syntax and types; nothing is built, run or fetched.
+
+```text
+python3 -m measure oracle c-calls --run RUN --repo DIR --units FILE --out DIR
+    [--base RUN] [--libclang FILE]
+```
+
+`RUN` is a `measure run --sites` directory. `DIR` holds the files libclang reads; every read
+file that the run saw must have the run's bytes, because sites are joined by byte range. It needs
+the distribution's libclang package, 17 or newer: `--libclang`, else `PRISM_LIBCLANG`, else the
+usual system names. The version and SHA-256 of the library are in the output. The parse runs in
+the memory guard with an 8 GiB limit. On macOS, the default clang `-isysroot` comes from
+`SDKROOT` or, if unset, `xcrun --show-sdk-path`. The receipt records the chosen default as
+`sdkroot` when one is found. Other platforms have no automatic sysroot.
+
+`--units` is JSON, one entry for each compile run (a file may be listed twice with other defines):
+
+```json
+{"units": [{"file": "src/server.c", "include_dirs": ["deps/hiredis", "src"],
+            "defines": ["_GNU_SOURCE", "NAME=VALUE"], "overlay": "generated"}]}
+```
+
+`file` is relative to `--repo` and must resolve inside it. `include_dirs` are searched in order.
+`overlay` is a directory for missing generated headers and is searched last. Relative
+`include_dirs` are based at `--repo`. Relative `overlay` and optional `sysroot` paths are based
+at the resolved units file. A unit's `sysroot` supplies its `-isysroot` in place of the default.
+
+**Verdicts**, one row per site and target. In one compile run the first line that applies decides:
+
+| verdict | reason | when |
+|---|---|---|
+| `NOT_SEEN` | | the run did not read the site (another file, or a skipped `#if` block) |
+| `UNJUDGED` | `inclusions_differ` | the unit read the file more than once and only some of the calls at the site reach the target |
+| `RIGHT` | | a call at the site names the target's definition (file, name and lines) |
+| `UNJUDGED` | `uncertain_external_linkage` | a called declaration or candidate definition has weak linkage, an assembler label, an alias, or a non-static inline body that no declaration of its run makes external |
+| `UNJUDGED` | `longer_call_reaches_target` | a longer call at the same start can name the target |
+| `UNJUDGED` | `longer_call_unresolved` | a longer call at the same start goes through a pointer or has no known definition; not a call through a field where the site has a call of its own, `TYPE(x)->free(x)`. Known limit: a macro that yields the field itself, `#define HOOK(k) (get(k)->fn)`, is graded by the call of `get` |
+| `UNJUDGED` | `no_call_read` | no call was read there, and the run has errors or no macro stands there |
+| `UNJUDGED` | `callee_without_definition` | a called function has no definition in the read files, or the call goes through a pointer |
+| `UNJUDGED` | `several_definitions` | the target is one of several external definitions the call can mean |
+| `UNJUDGED` | `target_not_read` | no run read the target's definition |
+| `WRONG` | `cause`: `macro`, `other` | the target was read and the calls resolve elsewhere, or the macro has no remaining candidate call |
+
+Runs without errors decide alone if there is one, including a clean `no_call_read` result.
+A `no_call_read` result from a run with errors is dropped when any other result exists.
+Deciding runs that differ give `UNJUDGED` `runs_differ`. A row is `clean` if a run without
+errors saw its site, else `dirty`.
+
+For ordinary external linkage, the judge uses the run's own definition, the only external
+definition of the name, or definitions whose run saw a declaration that the calling run saw
+too. An undefined `__builtin_` call beside another call can be incidental. At a macro site
+whose target definition was read, other undefined callees can also be incidental. The target
+name and its compiled names are candidates, including the forms `__builtin_X`,
+`__builtin___X_chk` and `__X_chk` for a name `X`.
+
+A synthetic record that resolves a call through a pointer (`origin` `indirect`) also gets `store`:
+the record and field the compiler read, and whether the target is the `only` function seen stored
+there, one `among_others`, `only_function_other_values`, or `not_seen`. The status is
+`fields_differ` when more than one field was observed, or `no_field_call` when none was.
+Stores are `=` assignments and initializers of function pointer fields.
+
+**Outputs:** `verdicts.jsonl`; `transitions.jsonl` with `--base` (site, old and new target, grade
+and verdict where the targets or grades differ; `--base` and `--run` need one corpus input);
+`totals.json` (by origin, confidence, clean or dirty); `parse.jsonl.gz` (one record per compile
+run: diagnostics, files read, includes, macros, calls with argument origins, definitions, stores);
+`c-calls-receipt.json`. Exit 0: done. 1: the parse worker failed. 2: refused input. 3: no usable
+libclang. 75: host-quiet, not launched. When more than half the parsed units have errors, the
+command prints one warning with the counts and an example error and includes it in `totals.json`.
+This warning leaves the exit code unchanged.
+
+**Known limits.** One units file is one configuration: code under another `#if` branch is not
+read. `not_seen` of a store is not "never": `memcpy`, a struct copy and a store into a field
+through a plain pointer are not stores here. libclang records no macro expansion inside a macro
+body, so "a macro stands there" means one written at the site. An error that clang has and the
+project's compiler does not makes a unit `dirty`. A guarded header that one unit enters twice can
+report a site of the second, skipped pass as `NOT_SEEN` when no call or macro is there. A GNU
+range designator on an array of arrays is read as a further dimension: the field credited is the
+same, but where the list goes on after it can be off. Like clang, the judge reads nothing of an
+initializer list after its first excess element (gcc does).
+
+- Verdicts grade which function the written call names in this configuration, including dead branches, `sizeof`, and unselected `_Generic` and `__builtin_choose_expr` arms.
+- `#define f ns_f` can yield `WRONG` when the units omit the renamed definition.
+- Calls whose first token comes from a macro argument can miss the macro site.
+- Initializers for non-first union members can give incomplete field-store evidence.
+- `--base` lists target and confidence changes. A verdict change alone does not produce a row.
+- `include_dirs` may be absolute. The receipt leaves out the bytes of headers outside the repository.
+- `c-calls-receipt.json` marks completion.
+- Records at one place are joined by span and origin, with `exact` winning for duplicate targets.
+
+Parse tests skip without libclang; verdict tests use the saved records in `fixtures/c_calls/`.
+After changing a fixture or what a record holds, run `python3 -m measure.tests.c_calls_fixtures`.
 
 ## Run a measurement gate
 
