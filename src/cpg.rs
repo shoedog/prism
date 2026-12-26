@@ -35,6 +35,7 @@ mod callback_identity_tests;
 #[cfg(test)]
 pub(crate) mod census_label_tests;
 mod cfg_queries;
+mod closure_reads;
 mod context;
 #[cfg(test)]
 mod d3_authority_tests;
