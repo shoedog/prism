@@ -3,6 +3,7 @@
 pub(crate) mod alias;
 pub(crate) mod anonymous;
 pub(crate) mod arg_follow;
+mod certified_props;
 pub(crate) mod cjs;
 pub(crate) mod namespace;
 pub mod path_modules;

@@ -21,7 +21,7 @@ fn rows() -> Vec<Row> {
 }
 
 /// The checkout sits two directories below the temporary one: some rows place files above it.
-pub(super) fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+pub(crate) fn checkout(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
     let d = tempfile::TempDir::new().unwrap();
     let root = d.path().join("w/r");
     std::fs::create_dir_all(&root).unwrap();
@@ -71,7 +71,7 @@ fn counters(root: &std::path::Path) -> serde_json::Value {
 }
 
 /// The Exact targets of every call of `name` in `file`, by caller: one entry per site.
-pub(super) fn exact(cg: &CallGraph, file: &str, name: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn exact(cg: &CallGraph, file: &str, name: &str) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for site in cg.calls.values().flatten() {
         if site.caller.file == file && site.callee_name == name {
