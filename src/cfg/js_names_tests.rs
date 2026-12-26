@@ -18,7 +18,7 @@ fn pair_in(
     let parsed = ParsedFile::parse(path, source, language).unwrap();
     let owner = parsed.all_functions()[0];
     let graph = certify(&parsed, owner, 4096).unwrap_or_else(|r| panic!("{r}: {source}"));
-    let names = JsNames::of(&parsed, owner, &graph);
+    let names = JsNames::of(&parsed, owner, &graph).unwrap_or_else(|r| panic!("{r}: {source}"));
     let byte = source.find(def).unwrap() + def.find('x').unwrap();
     let call = source.find("rx(").unwrap();
     let line = source[..call].matches('\n').count() + 1;
@@ -237,7 +237,11 @@ fn each_pair_condition_has_its_name() {
             "before_initialization",
         ),
         ("var x = 1;\n  var x;\n  rx(x);", "x = 1", "declared_twice"),
-        ("const x = 1;\n  x = 2;\n  rx(x);", "x = 1", "const_written"),
+        (
+            "const x = 1;\n  x ||= 2;\n  rx(x);",
+            "x = 1",
+            "const_written",
+        ),
         (
             "let x = 1;\n  x = x = 2;\n  rx(x);",
             "x = 1",
@@ -299,7 +303,7 @@ fn types_labels_and_tags_are_no_reads() {
         let parsed = ParsedFile::parse(grammar.0, source, grammar.1).unwrap();
         let owner = parsed.all_functions()[0];
         let graph = certify(&parsed, owner, 4096).unwrap();
-        let names = JsNames::of(&parsed, owner, &graph);
+        let names = JsNames::of(&parsed, owner, &graph).unwrap();
         let byte = source.find("x = 1").unwrap();
         assert_eq!(names.pair("x", byte, 3).err(), Some(Failed::NoRead));
     }
@@ -307,7 +311,7 @@ fn types_labels_and_tags_are_no_reads() {
     let parsed = ParsedFile::parse("t.tsx", source, Language::Tsx).unwrap();
     let owner = parsed.all_functions()[0];
     let graph = certify(&parsed, owner, 4096).unwrap();
-    let names = JsNames::of(&parsed, owner, &graph);
+    let names = JsNames::of(&parsed, owner, &graph).unwrap();
     let byte = source.find("div = 1").unwrap();
     assert_eq!(names.pair("div", byte, 4).err(), Some(Failed::NoRead));
 }

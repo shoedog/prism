@@ -10,12 +10,13 @@
 //! - a pair: `{"file", "owner", "pair": [name, definition byte, use line], "failed", "graph", "today"}`, one per
 //!   name, definition and line among the edges between bare names of a certified function. `failed` is the
 //!   condition that keeps the label (then `graph` is null), `graph` the label of the certified graph, `today`
-//!   the stored label (null where the solve was refused).
+//!   the worst published label for the pair, or `no_edge` if no candidate survived publication.
 use super::js_labels::JsLabels;
 use super::{RdOutcome, RdUnavailable};
 use crate::ast::ParsedFile;
-use crate::cpg::FlowConfidence;
-use crate::data_flow::{ExactFlowEdge, FlowEdge};
+use crate::cfg::js_names::Failed;
+use crate::cpg::{FlowConfidence, FlowDoubt};
+use crate::data_flow::{ExactFlowEdge, FlowEdge, VarLocation};
 use crate::languages::Language;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -28,23 +29,116 @@ fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("PRISM_JS_CFG_TRACE").is_ok_and(|v| v == "1"))
 }
 
-/// The edges of a function that the producer labels: the legacy ones and the supplemental exact ones.
-pub(super) type Edges<'a> = (&'a [FlowEdge], &'a [FlowEdge]);
+type PairKey = (String, usize, usize);
+type Comparison = (bool, Result<FlowConfidence, Failed>);
 
-/// Write the rows of `owner`.
-pub(super) fn owner(parsed: &ParsedFile, owner: Node<'_>, edges: Edges<'_>, outcome: &RdOutcome) {
-    let js = matches!(
-        parsed.language,
-        Language::JavaScript | Language::TypeScript | Language::Tsx
-    );
-    if !enabled() || !js {
-        return;
-    }
-    let text = rows(parsed, owner, edges, outcome);
-    let _ = std::io::stderr().lock().write_all(text.as_bytes());
+struct OwnerRows {
+    header: Value,
+    pairs: BTreeMap<PairKey, Comparison>,
 }
 
-fn rows(parsed: &ParsedFile, owner: Node<'_>, edges: Edges<'_>, outcome: &RdOutcome) -> String {
+/// Pending trace rows for the file's solver calls. Publication can still remove or relabel pairs.
+pub(crate) struct FileTrace(Vec<OwnerRows>);
+
+impl FileTrace {
+    pub(crate) fn new(parsed: &ParsedFile) -> Option<Self> {
+        (enabled()
+            && matches!(
+                parsed.language,
+                Language::JavaScript | Language::TypeScript | Language::Tsx
+            ))
+        .then(|| Self(Vec::new()))
+    }
+
+    pub(crate) fn capture(
+        &mut self,
+        parsed: &ParsedFile,
+        owner: Node<'_>,
+        legacy: &[FlowEdge],
+        supplemental: &[FlowEdge],
+        outcome: &RdOutcome,
+    ) {
+        self.0
+            .push(rows(parsed, owner, legacy, supplemental, outcome));
+    }
+
+    pub(crate) fn finish(
+        self,
+        parsed: &ParsedFile,
+        edges: &[FlowEdge],
+        labels: &BTreeMap<(VarLocation, VarLocation), FlowConfidence>,
+        exact: &BTreeMap<ExactFlowEdge, FlowConfidence>,
+    ) {
+        let mut published = Published::new();
+        let fallback = FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+        for edge in edges {
+            let (from, to) = (&edge.from, &edge.to);
+            if !from.path.is_simple() || !to.path.is_simple() {
+                continue;
+            }
+            let mut label = labels
+                .get(&(from.clone(), to.clone()))
+                .copied()
+                .unwrap_or(fallback);
+            if label != fallback
+                && exact.get(&ExactFlowEdge::from_legacy(edge)) == Some(&fallback)
+                && crate::data_flow::is_s1_signature_pair(parsed, from, to)
+            {
+                label = fallback;
+            }
+            publish(
+                &mut published,
+                &from.path.base,
+                from.start_byte,
+                &to.path.base,
+                to.line,
+                label,
+            );
+        }
+        for (edge, &label) in exact {
+            let (from, to) = (&edge.from, &edge.to);
+            if from.path.is_simple() && from.path == to.path {
+                publish(
+                    &mut published,
+                    &from.path.base,
+                    from.start_byte,
+                    &to.path.base,
+                    to.line,
+                    label,
+                );
+            }
+        }
+        let mut text = String::new();
+        for owner in self.0 {
+            owner.render(&published, &mut text);
+        }
+        let _ = std::io::stderr().lock().write_all(text.as_bytes());
+    }
+}
+
+type Published<'a> = BTreeMap<(&'a str, usize, usize, bool), FlowConfidence>;
+
+fn publish<'a>(
+    published: &mut Published<'a>,
+    from: &'a str,
+    byte: usize,
+    to: &str,
+    line: usize,
+    label: FlowConfidence,
+) {
+    published
+        .entry((from, byte, line, from != to))
+        .and_modify(|stored| *stored = stored.worst(label))
+        .or_insert(label);
+}
+
+fn rows(
+    parsed: &ParsedFile,
+    owner: Node<'_>,
+    legacy: &[FlowEdge],
+    supplemental: &[FlowEdge],
+    outcome: &RdOutcome,
+) -> OwnerRows {
     let file = &parsed.path;
     let span = [owner.start_byte(), owner.end_byte()];
     let solver = match outcome {
@@ -58,8 +152,10 @@ fn rows(parsed: &ParsedFile, owner: Node<'_>, edges: Edges<'_>, outcome: &RdOutc
     let mut labels = match JsLabels::solve(parsed, owner) {
         Ok(labels) => labels,
         Err(reason) => {
-            let row = json!({"file": file, "owner": span, "refused": reason, "solver": solver});
-            return format!("{row}\n");
+            return OwnerRows {
+                header: json!({"file": file, "owner": span, "refused": reason, "solver": solver}),
+                pairs: BTreeMap::new(),
+            };
         }
     };
     let graph = labels.graph();
@@ -75,62 +171,47 @@ fn rows(parsed: &ParsedFile, owner: Node<'_>, edges: Edges<'_>, outcome: &RdOutc
         .flat_map(|(from, list)| list.iter().map(move |&to| (from, to)))
         .map(|(from, to)| json!([node(from), node(to)]))
         .collect();
-    let row = json!({
+    let header = json!({
         "file": file, "owner": span, "refused": null, "nodes": nodes, "edges": flows, "solver": solver,
     });
-    let mut text = format!("{row}\n");
-
-    let stored = |edge: &FlowEdge, supplemental: bool| match outcome {
-        RdOutcome::Available(result) if supplemental => result
-            .exact_labels
-            .get(&ExactFlowEdge::from_legacy(edge))
-            .copied(),
-        RdOutcome::Available(result) => result
-            .labels
-            .get(&(edge.from.clone(), edge.to.clone()))
-            .copied(),
-        RdOutcome::Unavailable(_) => None,
-    };
     // Keyed by the definition's name. An edge between two names is listed only where no edge of the one name
     // has that definition and line.
     let mut pairs = BTreeMap::new();
-    let (legacy, supplemental) = edges;
-    let all = legacy
-        .iter()
-        .map(|edge| (edge, false))
-        .chain(supplemental.iter().map(|edge| (edge, true)));
-    for (edge, supplemental) in all {
+    for edge in legacy.iter().chain(supplemental) {
         let (from, to) = (&edge.from, &edge.to);
         if !from.path.is_simple() || !to.path.is_simple() {
             continue;
         }
-        let key = (from.path.base.as_str(), from.start_byte, to.line);
+        let key = (from.path.base.clone(), from.start_byte, to.line);
         let two_names = from.path.base != to.path.base;
-        let today: Option<FlowConfidence> = stored(edge, supplemental);
         let row = pairs
             .entry(key)
-            .or_insert_with(|| (two_names, labels.label(edge), None));
+            .or_insert_with(|| (two_names, labels.label(edge)));
         if row.0 && !two_names {
-            *row = (false, labels.label(edge), None);
-        }
-        if row.0 == two_names {
-            row.2 = match (row.2, today) {
-                (Some(one), Some(other)) => Some(FlowConfidence::worst(one, other)),
-                (one, other) => one.or(other),
-            };
+            *row = (false, labels.label(edge));
         }
     }
-    let spelled = |label: FlowConfidence| label.doubt_spelling().unwrap_or("exact");
-    for ((name, byte, line), (_, label, today)) in pairs {
-        let row = json!({
-            "file": file, "owner": span, "pair": [name, byte, line],
-            "failed": label.err().map(|failed| failed.name()),
-            "graph": label.ok().map(spelled),
-            "today": today.map(spelled),
-        });
-        text.push_str(&format!("{row}\n"));
+    OwnerRows { header, pairs }
+}
+
+impl OwnerRows {
+    fn render(self, published: &Published<'_>, text: &mut String) {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "{}", self.header);
+        let spelled = |label: FlowConfidence| label.doubt_spelling().unwrap_or("exact");
+        for ((name, byte, line), (two_names, label)) in self.pairs {
+            let today = published
+                .get(&(name.as_str(), byte, line, two_names))
+                .copied();
+            let row = json!({
+                "file": self.header["file"], "owner": self.header["owner"], "pair": [name, byte, line],
+                "failed": label.err().map(|failed| failed.name()),
+                "graph": label.ok().map(spelled),
+                "today": today.map_or("no_edge", spelled),
+            });
+            let _ = writeln!(text, "{row}");
+        }
     }
-    text
 }
 
 #[cfg(test)]

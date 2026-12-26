@@ -332,3 +332,69 @@ fn the_variable_changes_no_output_and_only_1_turns_it_on() {
     assert_eq!(run.plain, run.zero.0);
     assert!(!run.zero.1.lines().any(|line| line.starts_with('{')));
 }
+
+#[test]
+fn round1_today_includes_published_fallbacks() {
+    let repo = tempfile::tempdir().unwrap();
+    let source = "function f<T>(p: T, n: T, r: T = n) {\n return p === undefined ? undefined : {p, n, r};\n}";
+    std::fs::write(repo.path().join("fallback.ts"), source).unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+        .arg(repo.path())
+        .env("PRISM_JS_CFG_TRACE", "1")
+        .env("PRISM_EDGES_BYTES", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let byte = source.find("p: T").unwrap();
+    let pair = json!(["p", byte, 2]);
+    let row = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["pair"] == pair)
+        .unwrap_or_else(|| panic!("missing {pair}: {stderr}"));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let edge = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|edge| edge["from"]["start_byte"] == byte && edge["to"]["line"] == 2)
+        .unwrap_or_else(|| panic!("missing edge for {pair}: {stdout}"));
+    assert_eq!(edge["doubt"], "cfg_incomplete");
+    assert_eq!(row["today"], edge["doubt"]);
+}
+
+#[test]
+fn round1_today_marks_a_pruned_pair() {
+    let repo = tempfile::tempdir().unwrap();
+    let source = "const seen = [];\nfunction f() {\n  let x = 0;\n  switch (0) {\n    case 0: seen.push(x);\n    default: x = 1;\n    case 1: seen.push(x);\n  }\n}\nf();\nconsole.log(seen);\n";
+    std::fs::write(repo.path().join("pruned.js"), source).unwrap();
+    let out = crate::prism_bin()
+        .unwrap()
+        .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+        .arg(repo.path())
+        .env("PRISM_JS_CFG_TRACE", "1")
+        .env("PRISM_EDGES_BYTES", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let byte = source.find("x = 1").unwrap();
+    let pair = json!(["x", byte, 5]);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let row = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["pair"] == pair)
+        .unwrap_or_else(|| panic!("missing {pair}: {stderr}"));
+    assert!(!stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .any(|row| {
+            row["from"]["file"] == "pruned.js"
+                && row["from"]["start_byte"] == byte
+                && row["to"]["line"] == 5
+        }));
+    assert_eq!(row["today"], "no_edge");
+}

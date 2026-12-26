@@ -25,13 +25,14 @@ pub(crate) const ENTRY: usize = 0;
 
 /// Statements within statements that the graph builder follows; an `else if` chain counts once.
 const MAX_DEPTH: usize = 200;
+const MAX_SYNTAX_NODES: usize = 65_536;
+const MAX_SYNTAX_DEPTH: usize = 512;
 
-/// The bytes a node runs, and the line it starts on. The entry runs none.
+/// The bytes a node runs. The entry runs none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct JsNode {
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) line: usize,
 }
 
 #[derive(Debug)]
@@ -66,6 +67,9 @@ pub(crate) fn certify(
     if owner.has_error() {
         return Err("syntax_error");
     }
+    if owner.descendant_count() > MAX_SYNTAX_NODES || syntax_too_deep(owner) {
+        return Err("too_much_syntax");
+    }
     if js_owner_has_dynamic_scope(parsed, owner) {
         return Err("dynamic_scope");
     }
@@ -78,7 +82,6 @@ pub(crate) fn certify(
             nodes: vec![JsNode {
                 start: owner.start_byte(),
                 end: owner.start_byte(),
-                line: line(owner),
             }],
             successors: vec![Vec::new()],
             places: Vec::new(),
@@ -97,12 +100,34 @@ pub(crate) fn certify(
     Ok(graph)
 }
 
+fn syntax_too_deep(owner: Node<'_>) -> bool {
+    let mut pending = vec![(owner, 0)];
+    while let Some((node, depth)) = pending.pop() {
+        if depth > MAX_SYNTAX_DEPTH {
+            return true;
+        }
+        let mut cursor = node.walk();
+        let in_else = node.kind() == "else_clause";
+        pending.extend(node.named_children(&mut cursor).map(|child| {
+            // The graph builder traverses an else-if chain as a single branch.
+            let nested =
+                child.kind() != "else_clause" && !(in_else && child.kind() == "if_statement");
+            (child, depth + usize::from(nested))
+        }));
+    }
+    false
+}
+
 /// The first statement or construct of the owner's own code, in source order, that refuses it.
 fn first_offence(parsed: &ParsedFile, owner: Node<'_>, body: Node<'_>) -> Option<&'static str> {
     let functions = parsed.language.callable_boundary_node_types();
     // Preorder: a node comes before what it holds and before what follows it.
     let mut pending = vec![body];
+    pending.extend(owner.child_by_field_name("parameters"));
     while let Some(node) = pending.pop() {
+        if parsed.language.is_erased_type_boundary(node) {
+            continue;
+        }
         if let Some(reason) = offence(parsed, owner, node) {
             return Some(reason);
         }
@@ -120,10 +145,21 @@ fn offence(parsed: &ParsedFile, owner: Node<'_>, node: Node<'_>) -> Option<&'sta
     match node.kind() {
         "for_statement" | "for_in_statement" | "while_statement" | "do_statement" => Some("loop"),
         "try_statement" => Some("try"),
-        "if_statement"
+        "with_statement" => Some("dynamic_scope"),
+        "if_statement" | "ternary_expression"
             if node
                 .child_by_field_name("condition")
                 .is_some_and(|test| is_constant(parsed, test)) =>
+        {
+            Some("literal_test")
+        }
+        "binary_expression"
+            if node
+                .child_by_field_name("operator")
+                .is_some_and(|op| matches!(parsed.node_text(&op), "&&" | "||"))
+                && node
+                    .child_by_field_name("left")
+                    .is_some_and(|left| is_constant(parsed, left)) =>
         {
             Some("literal_test")
         }
@@ -170,7 +206,6 @@ fn is_known_statement(kind: &str) -> bool {
             | "while_statement"
             | "do_statement"
             | "try_statement"
-            | "with_statement"
             | "enum_declaration"
     )
 }
@@ -222,10 +257,29 @@ fn is_constant(parsed: &ParsedFile, test: Node<'_>) -> bool {
         let mut cursor = node.walk();
         let mut parts = node.named_children(&mut cursor).filter(|c| !c.is_extra());
         match node.kind() {
-            "number" | "string" | "true" | "false" | "null" | "undefined" | "regex" | "object"
-            | "array" => return true,
+            "number"
+            | "string"
+            | "true"
+            | "false"
+            | "null"
+            | "undefined"
+            | "regex"
+            | "object"
+            | "array"
+            | "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "class"
+            | "new_expression" => return true,
             "template_string" => {
-                if !parts.any(|part| part.kind() == "template_substitution") {
+                let mut substitution = false;
+                for part in parts {
+                    if matches!(part.kind(), "string_fragment" | "escape_sequence") {
+                        return true;
+                    }
+                    substitution |= part.kind() == "template_substitution";
+                }
+                if !substitution {
                     return true;
                 }
             }
@@ -241,7 +295,7 @@ fn is_constant(parsed: &ParsedFile, test: Node<'_>) -> bool {
             "type_assertion" | "sequence_expression" => pending.extend(parts.last()),
             "unary_expression" => {
                 let operator = node.child_by_field_name("operator");
-                if operator.is_some_and(|o| parsed.node_text(&o) == "void") {
+                if operator.is_some_and(|o| matches!(parsed.node_text(&o), "void" | "typeof")) {
                     return true;
                 }
                 pending.extend(node.child_by_field_name("argument"));
@@ -284,11 +338,7 @@ impl Builder<'_> {
             return Err("too_many_nodes");
         }
         let (start, end) = (syntax.start_byte(), syntax.end_byte());
-        self.graph.nodes.push(JsNode {
-            start,
-            end,
-            line: line(syntax),
-        });
+        self.graph.nodes.push(JsNode { start, end });
         self.graph.successors.push(Vec::new());
         self.graph.places.push((start, end, index));
         for &previous in from {
@@ -452,10 +502,6 @@ fn named(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut cursor)
         .filter(|child| !child.is_extra())
         .collect()
-}
-
-fn line(node: Node<'_>) -> usize {
-    node.start_position().row + 1
 }
 
 #[cfg(test)]

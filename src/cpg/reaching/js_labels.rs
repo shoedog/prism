@@ -46,7 +46,7 @@ impl JsLabels {
             return Err("not_js");
         }
         let graph = js_owner::certify(parsed, owner, RD_MAX_LINES)?;
-        let names = JsNames::of(parsed, owner, &graph);
+        let names = JsNames::of(parsed, owner, &graph)?;
         let count = names.stores().len();
         if count > RD_MAX_DEFS {
             return Err("too_many_stores");
@@ -122,6 +122,10 @@ impl JsLabels {
                 }),
                 _ => return Err(Failed::ReadsDisagree),
             };
+        }
+        if pair.reads_formal && matches!(label, FlowConfidence::NameOnly(FlowDoubt::Killed { .. }))
+        {
+            return Err(Failed::ReadsDisagree);
         }
         Ok(label)
     }

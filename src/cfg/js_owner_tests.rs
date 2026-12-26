@@ -156,7 +156,6 @@ fn node_at_is_none_between_nodes() {
     assert_eq!(graph.node_at(source.len() - 1), None);
     assert_ne!(graph.node_at(at("p();")), graph.node_at(at("q();")));
     assert!(graph.node_at(at("q();")).is_some());
-    assert_eq!(graph.nodes[graph.node_at(at("q();")).unwrap()].line, 3);
 }
 
 #[test]
@@ -225,12 +224,12 @@ fn free_tests_and_code_of_other_functions_are_not_refused() {
         "if (v === 1) p();",
         "if (v && w) p();",
         "if (x = 6) p();",
-        "if (`a${v}`) p();",
+        "if (`${v}`) p();",
         "if (-v) p();",
         "switch (v) { case 1: break; case 'a': p(); }",
         "const g = () => { for (;;) {} };",
         "class C { m() { try {} catch {} } }",
-        "const b = false ? 1 : 2;",
+        "const b = v ? 1 : 2;",
         "a: b: { break a; }",
         "a: switch (v) { case 1: break a; case 2: break; }",
     ] {
@@ -264,11 +263,57 @@ fn statements_nested_past_the_limit_are_refused() {
         )
     };
     assert_eq!(refusal(&deep(20)), None);
-    assert_eq!(refusal(&deep(300)), Some("too_deep"));
+    assert_eq!(refusal(&deep(150)), Some("too_deep"));
+    assert_eq!(refusal(&deep(300)), Some("too_much_syntax"));
     // a long `else if` chain is not nesting
     let chain = "if (v) p(); else ".repeat(600);
     assert_eq!(
         refusal(&format!("function f(v) {{\n  {chain}q();\n}}\n")),
         None
     );
+}
+
+#[test]
+fn round1_cheap_constant_tests() {
+    for test in [
+        "if (typeof v) p();",
+        "if (new Foo()) p();",
+        "if (class {}) p();",
+        "if (() => {}) p();",
+        "if (function() {}) p();",
+        "if (`p${v}`) p();",
+        "const y = false ? v : 0;",
+        "false && v;",
+        "true || v;",
+    ] {
+        assert_eq!(
+            refusal(&format!("function f(v) {{ {test} }}")),
+            Some("literal_test"),
+            "{test}"
+        );
+    }
+    assert_eq!(
+        refusal("function f(v) { switch (true) { case v > 0: p(); } }"),
+        None
+    );
+}
+
+#[test]
+fn round1_parameter_static_blocks() {
+    assert_eq!(
+        refusal("function f(v = class { static {} }) {}"),
+        Some("static_block")
+    );
+}
+
+#[test]
+fn round1_syntax_work_is_bounded_before_name_collection() {
+    let array = format!("function f() {{ return [{}]; }}", "0,".repeat(60_000));
+    assert_eq!(refusal(&array), Some("too_much_syntax"));
+    let nested = format!(
+        "function f() {{ return {}x{}; }}",
+        "(".repeat(600),
+        ")".repeat(600)
+    );
+    assert_eq!(refusal(&nested), Some("too_much_syntax"));
 }

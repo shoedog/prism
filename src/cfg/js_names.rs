@@ -130,28 +130,36 @@ struct Read {
 pub(crate) struct Pair {
     pub(crate) def: usize,
     pub(crate) reads: Vec<usize>,
+    /// This line also reads the formal before the body runs.
+    pub(crate) reads_formal: bool,
 }
 
 pub(crate) struct JsNames {
     stores: Vec<Own>,
     /// Reads of the body, by name and line.
     reads: BTreeMap<(String, usize), Vec<Read>>,
+    formal_reads: BTreeSet<(usize, usize)>,
     /// Per binding, the first condition that refuses every pair of it.
     refused: Vec<Option<Failed>>,
 }
 
 impl JsNames {
-    pub(crate) fn of(parsed: &ParsedFile, owner: Node<'_>, graph: &JsGraph) -> Self {
+    pub(crate) fn of(
+        parsed: &ParsedFile,
+        owner: Node<'_>,
+        graph: &JsGraph,
+    ) -> Result<Self, &'static str> {
         let mut scan = Scan::new(parsed, owner, graph);
-        scan.run();
+        scan.run()?;
         let refused = (0..scan.bindings.len())
             .map(|binding| scan.condition(binding))
             .collect();
-        JsNames {
+        Ok(JsNames {
             stores: scan.stores,
             reads: scan.reads,
+            formal_reads: scan.formal_reads,
             refused,
-        }
+        })
     }
 
     /// The stores of the owner's own code.
@@ -198,6 +206,8 @@ impl JsNames {
         Ok(Pair {
             def,
             reads: nodes.into_iter().collect(),
+            reads_formal: own.store.node == super::js_owner::ENTRY
+                && self.formal_reads.contains(&(binding, use_line)),
         })
     }
 }
@@ -212,29 +222,28 @@ impl Scan<'_, '_> {
             .js_ts_scope_lookup(scope, &name, &mut self.cache);
         let declarations = declarations.unwrap_or_default();
         let facts = &self.bindings[binding];
-        let own: Vec<&Own> = self
-            .stores
-            .iter()
-            .filter(|own| own.binding == Binding::Local(binding))
-            .collect();
+        let own = || facts.stores.iter().map(|&index| &self.stores[index]);
         let formals = self.owner.child_by_field_name("parameters");
         let parameter = self.owner.child_by_field_name("parameter");
         let is_formal = |d: &Node<'_>| Some(*d) == formals || Some(*d) == parameter;
         let mut nodes = BTreeSet::new();
-        if facts.nested_store {
+        if self.unresolved_stores.contains(&name) {
+            Some(Failed::UnresolvedBinding)
+        } else if facts.nested_store {
             Some(Failed::NestedStore)
         } else if annex_b || self.block_functions.contains(&name) {
             Some(Failed::AnnexB)
-        } else if !declarations
-            .iter()
-            .all(|d| is_formal(d) || d.kind() == "variable_declarator" && !is_ambient(*d))
+        } else if declarations.is_empty()
+            || !declarations
+                .iter()
+                .all(|d| is_formal(d) || d.kind() == "variable_declarator" && !is_ambient(*d))
         {
             Some(Failed::BindingKind)
-        } else if before_initialization(scope, &declarations, &own, &facts.uses) {
+        } else if before_initialization(scope, &declarations, own, &facts.uses) {
             Some(Failed::BeforeInitialization)
         } else if declarations.len() > 1 {
             Some(Failed::DeclaredTwice)
-        } else if own.len() > 1
+        } else if facts.stores.len() > 1
             && declarations.iter().any(|d| {
                 let kind = d.parent().and_then(|p| p.child_by_field_name("kind"));
                 kind.is_some_and(|k| self.parsed.node_text(&k) == "const")
@@ -243,10 +252,13 @@ impl Scan<'_, '_> {
             Some(Failed::ConstWritten)
         } else if scope == self.owner && self.formals.get(&name).is_some_and(|&n| n > 1) {
             Some(Failed::ParameterScope)
-        } else if own.len() > 1 && self.names_arguments && declarations.iter().any(is_formal) {
+        } else if facts.stores.len() > 1
+            && self.names_arguments
+            && declarations.iter().any(is_formal)
+        {
             Some(Failed::Arguments)
-        } else if own.iter().any(|own| !own.store.sure && !own.logical)
-            || !own.iter().all(|own| nodes.insert(own.store.node))
+        } else if own().any(|own| !own.store.sure && !own.logical)
+            || !own().all(|own| nodes.insert(own.store.node))
         {
             Some(Failed::ExpressionStore)
         } else {
@@ -256,12 +268,15 @@ impl Scan<'_, '_> {
 }
 
 /// For a `let` or `const`: a store stands before it, or a `case` clause other than its own uses the name.
-fn before_initialization(
+fn before_initialization<'a, I>(
     scope: Node<'_>,
     declarations: &[Node<'_>],
-    own: &[&Own],
+    own: impl Fn() -> I,
     uses: &[usize],
-) -> bool {
+) -> bool
+where
+    I: Iterator<Item = &'a Own>,
+{
     declarations.iter().any(|&declarator| {
         let lexical = declarator
             .parent()
@@ -269,10 +284,7 @@ fn before_initialization(
         if !lexical {
             return false;
         }
-        if own
-            .iter()
-            .any(|own| own.store.byte < declarator.start_byte())
-        {
+        if own().any(|own| own.store.byte < declarator.start_byte()) {
             return true;
         }
         let clause = std::iter::successors(Some(declarator), Node::parent)

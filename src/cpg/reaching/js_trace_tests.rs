@@ -1,4 +1,4 @@
-use super::{owner, rows};
+use super::{publish, rows, FileTrace, Published};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::cpg::reaching::{RdOutcome, RdResult, RdUnavailable};
@@ -39,8 +39,22 @@ fn parsed(source: &str) -> ParsedFile {
 fn lines(source: &str, edges: &[FlowEdge], outcome: &RdOutcome) -> Vec<Value> {
     let parsed = parsed(source);
     let function = parsed.all_functions().into_iter().next().unwrap();
-    rows(&parsed, function, (edges, &[]), outcome)
-        .lines()
+    let mut published = Published::new();
+    if let RdOutcome::Available(result) = outcome {
+        for ((from, to), &label) in &result.labels {
+            publish(
+                &mut published,
+                &from.path.base,
+                from.start_byte,
+                &to.path.base,
+                to.line,
+                label,
+            );
+        }
+    }
+    let mut text = String::new();
+    rows(&parsed, function, edges, &[], outcome).render(&published, &mut text);
+    text.lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
@@ -91,7 +105,7 @@ fn a_pair_of_two_names_gives_way_to_the_pair_of_one_name() {
         let got = lines(SOURCE, &edges, &unavailable);
         assert_eq!(got.len(), 2);
         assert_eq!(got[1]["graph"], "exact");
-        assert_eq!(got[1]["today"], Value::Null);
+        assert_eq!(got[1]["today"], "no_edge");
     }
 }
 
@@ -120,8 +134,5 @@ fn a_refused_function_has_its_reason_and_no_graph() {
 #[test]
 fn without_the_switch_nothing_is_written() {
     // The switch is off in the test process; the CLI test turns it on.
-    let parsed = parsed(SOURCE);
-    let function = parsed.all_functions().into_iter().next().unwrap();
-    let outcome = RdOutcome::Unavailable(RdUnavailable::NoCfgEdges);
-    owner(&parsed, function, (&[], &[]), &outcome);
+    assert!(FileTrace::new(&parsed(SOURCE)).is_none());
 }

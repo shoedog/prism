@@ -151,3 +151,150 @@ fn a_refused_owner_has_no_solve() {
     let python = parse(("m.py", Language::Python), "def f():\n    pass\n");
     assert_eq!(solve(&python).err(), Some("not_js"));
 }
+
+#[test]
+fn round1_member_default_evaluates_the_reference_first() {
+    for pattern in [
+        "[o[x = 2] = rx(x)]",
+        "{a: o[x = 2] = rx(x)}",
+        "[(o[x++]).p = rx(x)]",
+    ] {
+        let source = format!("function f(o, a) {{\n  let x = 1;\n  ({pattern} = a);\n}}");
+        assert_eq!(
+            label(&source, "x = 1"),
+            Err(Failed::ReadAfterStore),
+            "{source}"
+        );
+    }
+    assert_eq!(
+        label(
+            "function f(a) {\n let x = 1;\n [x = rx(x)] = a;\n}",
+            "x = 1"
+        ),
+        EXACT
+    );
+}
+
+#[test]
+fn round1_guaranteed_abrupt_operations_refuse_the_owner() {
+    for grammar in GRAMMARS {
+        for (body, reason) in [
+            ("if (p) { let y = y; }", "tdz_read"),
+            ("const { y = y } = p;", "tdz_read"),
+            ("switch (p) { case y: let y = 1; }", "tdz_read"),
+            ("const y = 1; if (p) y++;", "const_write"),
+            ("const y = 1; [y] = p;", "const_write"),
+            ("const [y] = null;", "nullish_destructure"),
+            ("({y: x} = void p);", "nullish_destructure"),
+            ("[x] = undefined;", "nullish_destructure"),
+            ("const C = class extends 0 {};", "invalid_heritage"),
+            ("class C extends 'base' {}", "invalid_heritage"),
+        ] {
+            let source = format!("async function f(p) {{ let x = 1; {body} return x; }}");
+            assert_eq!(
+                solve(&parse(grammar, &source)).err(),
+                Some(reason),
+                "{source}"
+            );
+        }
+        for body in [
+            "const {y} = { y: 1 }; class C extends null {}",
+            "let undefined = {}; const {y} = undefined;",
+            "const y = 1; { let y = 2; y++; }",
+            "const y = 1; y ||= 2;",
+            "await p(); const y = p.value; const g = () => { let y = y; };",
+        ] {
+            let source = format!("async function f(p) {{ let x = 1; {body} return x; }}");
+            assert_eq!(solve(&parse(grammar, &source)).err(), None, "{source}");
+        }
+    }
+}
+
+#[test]
+fn round1_shadowed_undefined_is_a_binding() {
+    for grammar in GRAMMARS {
+        for store in [
+            "undefined = 2;",
+            "undefined++;",
+            "[undefined] = a;",
+            "({undefined} = a);",
+        ] {
+            let source = format!(
+                "function f(a) {{\n let undefined = 1;\n {store}\n return {{undefined}};\n}}"
+            );
+            let mut pair = edge("function f() {\n let x = 1;\n x = 2;\n rx(x);\n}", "x = 1");
+            pair.from.path = AccessPath::simple("undefined");
+            pair.to.path = pair.from.path.clone();
+            pair.from.start_byte = source.find("undefined = 1").unwrap();
+            assert_eq!(
+                solve(&parse(grammar, &source)).unwrap().label(&pair),
+                killed(3),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn round1_formal_key_store_does_not_bind_a_body_local() {
+    let source = "let x = 0;\nfunction f({ [x = 2]: a }) {\n var x;\n rx(x);\n}";
+    assert_eq!(label(source, "x = 2"), Err(Failed::NotLocal));
+}
+
+#[test]
+fn round1_formal_default_read_prevents_a_same_line_kill() {
+    assert_eq!(
+        label("function f(x, b = x) { x = 2; rx(x + b); }", "x, b"),
+        Err(Failed::ReadsDisagree)
+    );
+    assert_eq!(label("function f(x, b = x) { rx(x + b); }", "x, b"), EXACT);
+}
+
+#[test]
+fn round1_nested_bare_arrow_binds_its_own_parameter() {
+    assert_eq!(
+        label(
+            "function f(items) {\n let x = 1;\n items.map(x => x++);\n rx(x);\n}",
+            "x = 1"
+        ),
+        EXACT
+    );
+}
+
+#[test]
+fn round1_bare_arrow_owner_binds_its_formal_at_entry() {
+    for (prefix, suffix) in [
+        ("items?.map(", ");"),
+        ("p && use(", ");"),
+        ("p ? use(", ") : 0;"),
+    ] {
+        let source = format!("const f = {prefix}x => {{\n rx(x);\n}}{suffix}");
+        assert_eq!(label(&source, "x =>"), EXACT, "{source}");
+    }
+}
+
+#[test]
+fn round1_decorator_writes_refuse_matching_locals() {
+    for (decorator, reason) in [
+        (
+            "const C = @tag(x = 2) class Name {};",
+            Failed::UnresolvedBinding,
+        ),
+        (
+            "const C = @tag(() => x = 2) class Name {};",
+            Failed::UnresolvedBinding,
+        ),
+        (
+            "class C { m(@tag(x = 2) a: number) {} }",
+            Failed::NestedStore,
+        ),
+    ] {
+        let source = format!("function f() {{\n let x = 1;\n {decorator}\n rx(x);\n}}");
+        let parsed = parse(GRAMMARS[1], &source);
+        assert_eq!(
+            solve(&parsed).unwrap().label(&edge(&source, "x = 1")),
+            Err(reason),
+            "{source}"
+        );
+    }
+}

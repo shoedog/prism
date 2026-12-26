@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod abrupt;
+
 /// What the scan knows about one binding.
 pub(super) struct Facts<'a> {
     pub(super) name: String,
@@ -15,6 +17,7 @@ pub(super) struct Facts<'a> {
     /// First byte of each use and store of the owner's own code.
     pub(super) uses: Vec<usize>,
     pub(super) nested_store: bool,
+    pub(super) stores: Vec<usize>,
 }
 
 /// What is left to do, in evaluation order.
@@ -34,6 +37,8 @@ struct Task<'a> {
     nested: bool,
     /// In the owner's formals.
     formal: bool,
+    /// Binding a leaf of a formal pattern, outside its computed expressions.
+    formal_target: bool,
 }
 
 pub(super) struct Scan<'a, 'g> {
@@ -47,6 +52,9 @@ pub(super) struct Scan<'a, 'g> {
     pub(super) bindings: Vec<Facts<'a>>,
     pub(super) stores: Vec<Own>,
     pub(super) reads: BTreeMap<(String, usize), Vec<Read>>,
+    pub(super) formal_reads: BTreeSet<(usize, usize)>,
+    pub(super) unresolved_stores: BTreeSet<String>,
+    abrupt: Option<&'static str>,
     /// (node, binding) of the stores that have run.
     stored: BTreeSet<(usize, usize)>,
     /// Names of functions declared in a block of the owner's own code.
@@ -68,6 +76,9 @@ impl<'a, 'g> Scan<'a, 'g> {
             bindings: Vec::new(),
             stores: Vec::new(),
             reads: BTreeMap::new(),
+            formal_reads: BTreeSet::new(),
+            unresolved_stores: BTreeSet::new(),
+            abrupt: None,
             stored: BTreeSet::new(),
             block_functions: BTreeSet::new(),
             formals: BTreeMap::new(),
@@ -75,11 +86,12 @@ impl<'a, 'g> Scan<'a, 'g> {
         }
     }
 
-    pub(super) fn run(&mut self) {
+    pub(super) fn run(&mut self) -> Result<(), &'static str> {
         let task = |step, formal| Task {
             step,
             nested: false,
             formal,
+            formal_target: formal,
         };
         // Last in, first out: the formals are bound before the body runs.
         let mut pending = Vec::new();
@@ -98,12 +110,21 @@ impl<'a, 'g> Scan<'a, 'g> {
             let mut inner = task;
             match task.step {
                 Step::Visit(node) => self.visit(node, &mut inner, &mut next),
-                Step::Target(node) => self.target(node, &mut next),
+                Step::Target(node) => self.target(node, task, &mut next),
                 Step::Store(node, logical) => self.store(node, logical, task),
                 Step::Read(node) => self.read(node, task),
             }
-            pending.extend(next.into_iter().rev().map(|step| Task { step, ..inner }));
+            if let Some(reason) = self.abrupt {
+                return Err(reason);
+            }
+            pending.extend(next.into_iter().rev().map(|step| Task {
+                step,
+                formal_target: inner.formal_target
+                    && !(matches!(task.step, Step::Target(_)) && matches!(step, Step::Visit(_))),
+                ..inner
+            }));
         }
+        Ok(())
     }
 
     /// The steps of `node`, in evaluation order; `task` is what they inherit.
@@ -112,6 +133,9 @@ impl<'a, 'g> Scan<'a, 'g> {
         let kind = node.kind();
         if node.is_extra() || parsed.language.is_erased_type_boundary(node) {
             return;
+        }
+        if !task.nested {
+            self.abrupt = self.abrupt_expression(node);
         }
         if is_name(kind) {
             if !is_declaration_name(node) {
@@ -140,8 +164,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 }
             }
             task.nested = true;
-            if let Some(formal) = field("parameter") {
-                next.push(Step::Target(formal));
+            if kind == "arrow_function" && field("parameter").is_some() {
                 next.extend(field("body").map(Step::Visit));
                 return;
             }
@@ -225,7 +248,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         }
     }
 
-    fn target(&mut self, node: Node<'a>, next: &mut Vec<Step<'a>>) {
+    fn target(&mut self, node: Node<'a>, task: Task<'a>, next: &mut Vec<Step<'a>>) {
         let field = |name| node.child_by_field_name(name);
         match node.kind() {
             kind if is_name(kind) => next.push(Step::Store(node, false)),
@@ -238,10 +261,31 @@ impl<'a, 'g> Scan<'a, 'g> {
                 next.extend(field("value").map(Step::Target));
             }
             "assignment_pattern" | "object_assignment_pattern" => {
-                next.extend(field("right").map(Step::Visit));
-                next.extend(field("left").map(Step::Target));
+                let left = field("left");
+                let right = field("right").map(Step::Visit);
+                if left.is_some_and(|n| {
+                    matches!(
+                        unwrap(n).kind(),
+                        "member_expression" | "subscript_expression"
+                    )
+                }) {
+                    // Evaluate the reference before the default; the member write has no local def.
+                    next.extend(left.map(Step::Target));
+                    next.extend(right);
+                } else {
+                    next.extend(right);
+                    next.extend(left.map(Step::Target));
+                }
             }
             "required_parameter" | "optional_parameter" => {
+                if task.nested {
+                    next.extend(
+                        named(node)
+                            .into_iter()
+                            .filter(|n| n.kind() == "decorator")
+                            .map(Step::Visit),
+                    );
+                }
                 next.extend(field("value").map(Step::Visit));
                 next.extend(field("pattern").map(Step::Target));
             }
@@ -289,6 +333,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 scope,
                 uses: Vec::new(),
                 nested_store: false,
+                stores: Vec::new(),
             });
             self.bindings.len() - 1
         })
@@ -320,6 +365,12 @@ impl<'a, 'g> Scan<'a, 'g> {
         if let (Binding::Local(binding), Some(place)) = (binding, place) {
             behind = self.stored.contains(&(place, binding));
             self.bindings[binding].uses.push(node.start_byte());
+            if !behind && self.tdz_read(binding, node) {
+                self.abrupt = Some("tdz_read");
+            }
+            if task.formal {
+                self.formal_reads.insert((binding, line(node)));
+            }
         }
         // A read in the formals is none of the body's.
         if task.formal && !task.nested {
@@ -339,13 +390,16 @@ impl<'a, 'g> Scan<'a, 'g> {
             return;
         }
         let name = parsed.node_text(&node).to_owned();
-        let formal = task.formal && !task.nested;
+        let formal = task.formal_target && !task.nested;
         let binding = if formal {
             *self.formals.entry(name.clone()).or_default() += 1;
             Binding::Local(self.binding(self.owner, &name))
         } else {
             self.resolve(node, &name)
         };
+        if binding == Binding::Unresolved {
+            self.unresolved_stores.insert(name.clone());
+        }
         let Some(place) = self.place(node, task) else {
             if let Binding::Local(binding) = binding {
                 self.bindings[binding].nested_store = true;
@@ -353,8 +407,12 @@ impl<'a, 'g> Scan<'a, 'g> {
             return;
         };
         if let Binding::Local(binding) = binding {
+            if !formal && self.const_write(binding, node) {
+                self.abrupt = Some("const_write");
+            }
             self.stored.insert((place, binding));
             self.bindings[binding].uses.push(node.start_byte());
+            self.bindings[binding].stores.push(self.stores.len());
         }
         // The formal itself is bound at entry; a store inside a default is like any other.
         let top = match self.graph.nodes.get(place) {
@@ -362,6 +420,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             _ => self
                 .owner
                 .child_by_field_name("parameters")
+                .or_else(|| self.owner.child_by_field_name("parameter"))
                 .map_or(0..0, |formals| formals.byte_range()),
         };
         let sure = !logical && !is_skippable(parsed, node, top);
@@ -436,7 +495,10 @@ fn chain_is_optional(mut node: Node<'_>) -> bool {
 fn is_name(kind: &str) -> bool {
     matches!(
         kind,
-        "identifier" | "shorthand_property_identifier" | "shorthand_property_identifier_pattern"
+        "identifier"
+            | "undefined"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern"
     )
 }
 
