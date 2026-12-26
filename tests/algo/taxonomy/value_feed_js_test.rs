@@ -74,7 +74,7 @@ fn rows() -> Vec<Row> {
             }
         })
         .collect();
-    assert_eq!(rows.len(), 111, "row count");
+    assert_eq!(rows.len(), 114, "row count");
     rows
 }
 
@@ -236,6 +236,30 @@ fn test_value_feed_js_wrapped_sanitizer_through_a_callee_stays_sanitized() {
             Some(Reachability::Sanitized),
             "{source}"
         );
+    }
+}
+
+/// The closure-read step (#1256) starts from the first walk's definitions only, so a `const` that
+/// only a wrapped assignment reaches is not found where a closure reads it (a known limit, as
+/// before the hop). Its one-line twin is.
+#[test]
+fn test_value_feed_js_a_wrapped_const_is_not_followed_into_a_closure() {
+    use Reachability::{NotReached, Reached};
+    let body = |value: &str| {
+        format!("function f(p) {{\n  const src = source();\n  const t = {value};\n  const later = () => {{\n    sink(t);\n  }};\n  return later;\n}}\n")
+    };
+    for (value, want) in [("wrap(src)", Reached), ("wrap(\n    src\n  )", NotReached)] {
+        let source = body(value);
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.js"), &source).unwrap();
+        let line_of = |mark: &str| source.lines().position(|l| l.contains(mark)).unwrap() + 1;
+        let summary = reasoning(
+            &session_of(dir.path()),
+            "a.js",
+            line_of("source()"),
+            line_of("sink("),
+        );
+        assert_eq!(summary.reachability, Some(want), "{source}");
     }
 }
 

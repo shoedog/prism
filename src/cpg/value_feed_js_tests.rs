@@ -280,6 +280,41 @@ fn every_record_of_the_flat_walk_is_kept_on_the_js_fixtures() {
     assert_flat_records_kept("value_feed_js");
 }
 
+/// The graph's read of a declaration's value outside a call is zero-width, so a bare copy there
+/// takes no edge (a known limit); the plain assignment has one.
+#[test]
+fn a_bare_copy_has_an_edge_in_an_assignment_only() {
+    for path in EXTENSIONS {
+        for value in ["\n    x", " (\n    x)", " await\n    x"] {
+            let source = format!("async function f(x) {{\n  const t ={value};\n  return t;\n}}\n");
+            assert_eq!(
+                feeds(&graph(&[(path, &source)])),
+                [""; 0],
+                "{path}: {source}"
+            );
+        }
+        let source = "function f(x) {\n  let t;\n  t =\n    x;\n  return t;\n}\n";
+        assert_eq!(
+            feeds(&graph(&[(path, source)])),
+            ["f:x@4[35..36]:use -> f:t@3[27..28]:def Copy"],
+            "{path}"
+        );
+    }
+}
+
+/// A class inside a function has its methods' variables under the method and under that function,
+/// so two pairs hold the certified bytes and there is no edge (a known limit).
+#[test]
+fn a_method_of_a_class_in_a_function_takes_no_edge() {
+    let class = "class C {\n  m(a) {\n    const t = g(\n      a\n    );\n    return t;\n  }\n}\n";
+    for path in EXTENSIONS {
+        assert_eq!(feeds(&graph(&[(path, class)])).len(), 1, "{path}: control");
+        let nested = format!("function o() {{\n{class}}}\n");
+        let cpg = graph(&[(path, &nested)]);
+        assert_eq!(feeds(&cpg), [""; 0], "{path}");
+    }
+}
+
 /// No source text gives these graphs: an endpoint with no node, or with two, takes no edge.
 #[test]
 fn a_missing_or_doubled_endpoint_gives_no_edge() {

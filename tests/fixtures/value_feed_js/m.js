@@ -97,6 +97,14 @@ function r_j12(p0) {
   sink(t);
 }
 
+function r_j13(p0) {
+  const src = source();
+  let t;
+  t =
+    src;
+  sink(t);
+}
+
 function r_j20(p0) {
   const src = source();
   const t = wrap(

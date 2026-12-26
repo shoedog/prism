@@ -1,5 +1,5 @@
 //! Wrapped assignments: the reads of a value that sit on another line than the one name the value
-//! is given to (stmt-span S2-min, issue #1093; Python and Go).
+//! is given to (stmt-span S2-min, issue #1093; Python, Go, JavaScript, TypeScript and TSX).
 //!
 //! The forward walkers join a read to the definitions on its own line, so in
 //! `t = wrap(<newline> src <newline>)` the read of `src` reaches nothing. This module certifies,
@@ -16,6 +16,8 @@
 //!   its value: transparent (parentheses, `await`, a Go type assertion), an operand (arithmetic,
 //!   string building, a conditional's arm, the right side of `and`/`or`), a call's argument, or a
 //!   call that a chain goes on from (`q.filter(src)` in `q.filter(src).first()`);
+//! - JavaScript and TypeScript list less: the target and the read are names, and the routes are
+//!   parentheses, `await` and the arguments of a call of a name or a chain of names;
 //! - the read is an identifier or a whole chain (`req.body` certifies the path `req.body`, never
 //!   its base `req`), on one line, another one than the target's;
 //! - its base name does not also occur, on the same line, inside a nested scope of the value
@@ -76,6 +78,8 @@ pub(super) struct Site<'a> {
     pub statement: Node<'a>,
     pub target: Node<'a>,
     pub value: Node<'a>,
+    /// The statement's own assignment, where its kind is one of the nested writes.
+    pub write: Option<Node<'a>>,
 }
 
 /// The syntax tables of one language.
@@ -85,8 +89,12 @@ pub(super) struct Tables {
     /// The children of a route node whose value the node yields or takes in, with the role the node
     /// gives (`None`: transparent). Any other node gives none.
     pub slots: for<'a> fn(&ParsedFile, Node<'a>) -> Vec<(Node<'a>, Option<ValueFeedRole>)>,
-    /// Attribute (selector) node: its kind, object field and name field.
-    pub chain: (&'static str, &'static str, &'static str),
+    /// Attribute (selector) node: its kind, object field and name field. `None`: a target and a
+    /// read are identifiers only.
+    pub chain: Option<(&'static str, &'static str, &'static str)>,
+    /// Whether the edges join the nodes with exactly the certified bytes, and not every node of the
+    /// path on the line.
+    pub exact: bool,
     pub functions: &'static [&'static str],
     pub classes: &'static [&'static str],
     /// Scopes nested in an expression.
@@ -111,7 +119,7 @@ pub(super) fn call_below<'a>(
     call: &str,
     node: Node<'a>,
 ) -> Option<(Node<'a>, Option<ValueFeedRole>)> {
-    let (chain, object, _) = tables.chain;
+    let (chain, object, _) = tables.chain?;
     let mut at = node;
     while at.kind() == chain {
         at = at.child_by_field_name(object)?;
@@ -137,6 +145,10 @@ fn line(node: Node<'_>) -> usize {
     node.start_position().row + 1
 }
 
+fn bytes(node: Node<'_>) -> (usize, usize) {
+    (node.start_byte(), node.end_byte())
+}
+
 impl ParsedFile {
     /// The certified reads of every wrapped assignment, in source order. Empty for a language
     /// without tables.
@@ -144,6 +156,9 @@ impl ParsedFile {
         let tables = match self.language {
             Language::Python => &super::python::wrapped_value::TABLES,
             Language::Go => &super::go::wrapped_value::TABLES,
+            Language::JavaScript | Language::TypeScript | Language::Tsx => {
+                &super::js_ts::wrapped_value::TABLES
+            }
             _ => return Vec::new(),
         };
         let mut out = Vec::new();
@@ -184,7 +199,7 @@ impl ParsedFile {
                         path,
                         line: line(node),
                         role: role.unwrap_or(ValueFeedRole::Copy),
-                        span: None,
+                        span: tables.exact.then(|| bytes(node)),
                     });
                 }
                 continue;
@@ -195,25 +210,27 @@ impl ParsedFile {
         if reads.is_empty() {
             return None;
         }
-        let nested = self.nested_occurrences(tables, site.statement)?;
+        let nested = self.nested_occurrences(tables, site.statement, site.write)?;
         let clear = |base: &str, line| !nested.contains(&(line, base));
         reads.retain(|read| clear(&read.path.base, read.line));
         (!reads.is_empty() && clear(&target.base, target_line)).then(|| WrappedValue {
             target,
             target_line,
             reads: reads.into_iter().collect(),
-            target_span: None,
+            target_span: tables.exact.then(|| bytes(site.target)),
         })
     }
 
-    /// The path of an identifier or of a chain of names on an identifier, all on one line.
+    /// The path of an identifier or, where the tables admit one, of a chain of names on an
+    /// identifier, all on one line.
     fn value_chain(&self, tables: &Tables, node: Node<'_>) -> Option<AccessPath> {
-        let (kind, object, name) = tables.chain;
         let mut fields = Vec::new();
         let mut at = node;
-        while at.kind() == kind {
-            fields.push(self.node_text(&at.child_by_field_name(name)?).to_string());
-            at = at.child_by_field_name(object)?;
+        if let Some((kind, object, name)) = tables.chain {
+            while at.kind() == kind {
+                fields.push(self.node_text(&at.child_by_field_name(name)?).to_string());
+                at = at.child_by_field_name(object)?;
+            }
         }
         fields.reverse();
         (at.kind() == "identifier" && on_one_line(node))
@@ -235,21 +252,23 @@ impl ParsedFile {
         first && (rest.is_empty() || rest.starts_with(tables.line_comment.as_bytes()))
     }
 
-    /// The identifiers inside the nested scopes of `statement`, by line; `None` when an expression
-    /// in it writes a name.
+    /// The names inside the nested scopes of `statement`, by line; `None` when an expression in it,
+    /// other than its own assignment `write`, writes a name.
     fn nested_occurrences<'a>(
         &'a self,
         tables: &Tables,
         statement: Node<'_>,
+        write: Option<Node<'_>>,
     ) -> Option<BTreeSet<(usize, &'a str)>> {
         let mut out = BTreeSet::new();
         let mut stack = vec![(statement, false)];
         while let Some((node, nested)) = stack.pop() {
-            if tables.nested_writes.contains(&node.kind()) {
+            if tables.nested_writes.contains(&node.kind()) && write != Some(node) {
                 return None;
             }
             let nested = nested || tables.nested_scopes.contains(&node.kind());
-            if nested && node.kind() == "identifier" {
+            // `{a}` reads `a` too (JavaScript and TypeScript).
+            if nested && matches!(node.kind(), "identifier" | "shorthand_property_identifier") {
                 out.insert((line(node), self.node_text(&node)));
             }
             let mut cursor = node.walk();

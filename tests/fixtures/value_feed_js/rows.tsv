@@ -7,10 +7,11 @@ m.js	j05	R	N	R	N	R	-
 m.js	j06	R	N	R	N	R	-
 m.js	j07	R	N	R	N	R	-
 m.js	j08	R	N	R	N	R	-
-m.js	j09	R	N	R	N	R	-
+m.js	j09	R	N	N	N	N	bare copy in a declaration: its read is zero-width in the graph
 m.js	j10	R	N	R	N	R	-
 m.js	j11	R	N	R	N	R	-
 m.js	j12	R	N	R	N	R	-
+m.js	j13	R	N	R	N	R	bare copy in an assignment
 m.js	j20	R	N	N	N	N	spread
 m.js	j21	R	N	N	N	N	new
 m.js	j22	R	N	N	N	N	template
@@ -44,10 +45,11 @@ m.ts	j05	R	N	R	N	R	-
 m.ts	j06	R	N	R	N	R	-
 m.ts	j07	R	N	R	N	R	-
 m.ts	j08	R	N	R	N	R	-
-m.ts	j09	R	N	R	N	R	-
+m.ts	j09	R	N	N	N	N	bare copy in a declaration: its read is zero-width in the graph
 m.ts	j10	R	N	R	N	R	-
 m.ts	j11	R	N	R	N	R	-
 m.ts	j12	R	N	R	N	R	-
+m.ts	j13	R	N	R	N	R	bare copy in an assignment
 m.ts	j20	R	N	N	N	N	spread
 m.ts	j21	R	N	N	N	N	new
 m.ts	j22	R	N	N	N	N	template
@@ -81,10 +83,11 @@ m.tsx	j05	R	N	R	N	R	-
 m.tsx	j06	R	N	R	N	R	-
 m.tsx	j07	R	N	R	N	R	-
 m.tsx	j08	R	N	R	N	R	-
-m.tsx	j09	R	N	R	N	R	-
+m.tsx	j09	R	N	N	N	N	bare copy in a declaration: its read is zero-width in the graph
 m.tsx	j10	R	N	R	N	R	-
 m.tsx	j11	R	N	R	N	R	-
 m.tsx	j12	R	N	R	N	R	-
+m.tsx	j13	R	N	R	N	R	bare copy in an assignment
 m.tsx	j20	R	N	N	N	N	spread
 m.tsx	j21	R	N	N	N	N	new
 m.tsx	j22	R	N	N	N	N	template

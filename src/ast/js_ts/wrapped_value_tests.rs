@@ -100,6 +100,9 @@ fn certified_shapes_and_roles() {
                 "t@2 <- a@3.0:argument, a@3.3:argument",
             ),
             ("const t = g(a,\nb); // note", "t@2 <- b@3.0:argument"),
+            // Without a `;` the grammar takes the comment into the statement.
+            ("const t = g(\na) // note", one),
+            ("t = g(\na) // note", one),
             // A comment among the arguments is no argument.
             ("const t = g(\n/* x */ a);", "t@2 <- a@3.8:argument"),
             // A function on the line that does not repeat the name refuses nothing.
@@ -152,6 +155,8 @@ fn refused_shapes() {
             "u(); const t = g(\na);",
             "const t = g(\na) /* x */;",
             "const t = g(\na); /* x */",
+            "const t = g(\na) /* x */",
+            "const t = g(\na) // x\n;",
             "t = g(\na) /* x */;",
             "const t = g(\na b);",
             "for (const t = g(\na);;) {}",
@@ -169,6 +174,10 @@ fn refused_shapes() {
             "const t = g(\na, () => a);",
             "const t = g(\na, function () { return a; });",
             "const t = g(\na, class { m() { return a; } });",
+            // A method of an object literal is a function too, and `{a}` in one reads `a`.
+            "const t = g(\na, { m() { return a; } });",
+            "const t = g(\na, { get m() { return a; } });",
+            "const t = g(\na, () => ({ a }));",
             "const t = g(() => t,\na);",
             // callees and calls
             "const t = g(\n...a);",
