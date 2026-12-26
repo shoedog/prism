@@ -542,12 +542,10 @@ fn interface_dispatch_manifest_inner(
     let mut p16_prerequisite = Vec::new();
     let mut p16_candidates = Vec::new();
     // receiver_class wire strings (the Rust→JSON→Python contract; pinned by the
-    // `interface_manifest_receiver_class_strings` test). NOTE (review MAJOR 5):
-    // `SliceElem`/"slice_elem" is the RESERVED variant (Slice F) — the classifier returns
-    // None for it, so it never appears on a real site. It is DISTINCT from the spec-§5
-    // deferred manifest-only "slice_candidate" range class (a CpgContext AST scan,
-    // deferred — see the PR-2 deferred doc); the manifest currently emits only the four
-    // recovered classes below.
+    // `interface_manifest_receiver_class_strings` test). "slice_elem" is Go's call on an
+    // interface element of a written slice, array or map (#1180). It is DISTINCT from the
+    // spec-§5 deferred manifest-only "slice_candidate" range class (a CpgContext AST scan,
+    // deferred — see the PR-2 deferred doc).
     let class = |r: ReceiverRecovery| match r {
         ReceiverRecovery::TypedParam => "typed_param",
         ReceiverRecovery::ConstructorLocal => "constructor_local",

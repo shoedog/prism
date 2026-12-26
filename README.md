@@ -957,7 +957,7 @@ Cache behavior:
   rebuild only changed files, merge results
 - **Miss:** Cache stale or absent → full rebuild
 
-The current CPG cache format is v261. DataFlow confidence labels, reaching-definition function
+The current CPG cache format is v270. DataFlow confidence labels, reaching-definition function
 statistics, bounded Go interface return bindings, Python constructor bindings, and direct call
 result bindings agree across cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending

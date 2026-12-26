@@ -432,7 +432,9 @@ mod stream;
 /// - v261: A TS/TSX identifier below erased type wrappers binds the parameter it is passed to (#1223).
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
-const CACHE_VERSION: u32 = 261;
+/// - v270: Go calls on an element of a written slice, array or map get its interface type
+///   (#1180); call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 270;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -982,7 +984,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 261);
+        assert_eq!(super::CACHE_VERSION, 270);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

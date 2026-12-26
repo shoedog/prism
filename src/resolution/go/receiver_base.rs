@@ -220,20 +220,7 @@ impl CallGraph {
                 if !self.sole_type_and_aliases(&owner, &interface, facts) {
                     return Err("receiver_base_build");
                 }
-                let graph = facts.satisfiers.graph();
-                let satisfiers = graph.go_caller_scoped_satisfiers(
-                    &interface,
-                    method,
-                    ctx.caller_file,
-                    true,
-                    Some(&facts.satisfiers),
-                );
-                let consult = graph.go_finish_proven_interface_consult(
-                    satisfiers,
-                    site.arg_count,
-                    site.arg_spread,
-                );
-                if consult.route == GoProvenInterfaceRoute::Hit {
+                if self.go_interface_has_certain_implementer(&interface, ctx, facts, site) {
                     Ok(owner)
                 } else {
                     Err("receiver_base_interface")
@@ -252,6 +239,53 @@ impl CallGraph {
             GoConcreteReceiverRoute::Unproven => Err("receiver_base_owner"),
             _ => Err("receiver_base_method"),
         }
+    }
+
+    fn go_interface_has_certain_implementer(
+        &self,
+        interface: &GoOwnerIdentity,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> bool {
+        let graph = facts.satisfiers.graph();
+        let satisfiers = graph.go_caller_scoped_satisfiers(
+            interface,
+            &site.callee_name,
+            ctx.caller_file,
+            true,
+            Some(&facts.satisfiers),
+        );
+        let consult =
+            graph.go_finish_proven_interface_consult(satisfiers, site.arg_count, site.arg_spread);
+        consult.route == GoProvenInterfaceRoute::Hit
+    }
+
+    /// The interface that the site's call on a value of the named type `owner` dispatches
+    /// over, when every name of it has one build and it has a certain implementer.
+    pub(crate) fn go_dispatching_interface(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        owner: &GoOwnerIdentity,
+        site: &CallSite,
+    ) -> Option<GoOwnerIdentity> {
+        let GoConcreteReceiverRoute::InterfaceDispatch {
+            owner: interface, ..
+        } = self.go_concrete_receiver_route(
+            &owner.name,
+            Some(owner),
+            false,
+            false,
+            &site.callee_name,
+            ctx.caller_file,
+        )
+        else {
+            return None;
+        };
+        (self.sole_type_and_aliases(owner, &interface, facts)
+            && self.go_interface_has_certain_implementer(&interface, ctx, facts, site))
+        .then_some(interface)
     }
 
     /// Line B for the declaration of the type `owner`.

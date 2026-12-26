@@ -320,6 +320,19 @@ type and keeps the lookup by the method's name; a syntax error in the caller's o
 `x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
 declaration.
 
+A call on an element of a slice, array or map whose type is written takes the element's interface
+(`src/call_graph/go/collection_receiver.rs`, #1180): `xs[i].M()`, and `v.M()` where `v` is declared by
+`v := xs[i]`, `v, ok := m[k]` or as the value variable of `for _, v := range xs`. The collection is a
+parameter or a local `var` with a written type `[]E`, `[n]E` or `map[K]E`, and `E` is a plain or
+qualified name of an interface of the repository with a certain implementer for the method. `E` is
+read where it is written, so another meaning of the name at the call does not change it. The
+packages of `E` and of the interface must be read, with one declaration in all builds of the caller.
+The call then has the targets of `var m E; m.M()`. Every other receiver keeps the answer it had:
+among them the first range variable, an assigned variable, channels, iterator functions, integers
+and strings, type parameters, named collections, pointers to arrays, slice expressions, variadic
+parameters, collections of collections, collections from a call or an initializer, package
+variables, named results, and concrete, pointer or anonymous elements.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing

@@ -281,7 +281,10 @@ fn element_type_is_read_where_it_is_written() {
     let p = program_of(source.to_string(), &[]);
     assert_eq!(p.ask("func scope(", "xs[0].Run()"), ["use.go:9 exact"]);
     // The local `N` is no declaration of the index: the answer stays what it was.
-    assert_eq!(p.ask("func scope(", "ys[0].Run()"), Vec::<String>::new());
+    assert_eq!(
+        p.ask("func scope(", "ys[0].Run()"),
+        ["drop MultiOwnerCollision"]
+    );
 }
 
 #[test]
