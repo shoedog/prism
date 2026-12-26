@@ -167,7 +167,7 @@ fn unsupported_parameters_are_not_introduced_and_do_not_compress_slots() {
                   function defaults(value = 1) { sink(value); }\n\
                   function rests(...items: any[]) { sink(items); }\n\
                   function destructured({ field }: any) { sink(field); }\n\
-                  class Box { constructor(public property: any) {} }\n\
+                  class Box { constructor(public property: any) { sink(property); } }\n\
                   function run(first: any, second: any, third: any) {\n\
                     mixed(first, second, third);\n\
                     default_middle(first, second, third);\n\
@@ -198,11 +198,15 @@ fn unsupported_parameters_are_not_introduced_and_do_not_compress_slots() {
         );
         let field = source.find("field").unwrap();
         assert!(parameter_defs(&cpg, "destructured").contains(&("field".into(), field, field + 5)));
+        // A parameter property binds its identifier like any parameter (#1254).
+        let property = source.find("property: any").unwrap();
         assert!(
-            parameter_defs(&cpg, "constructor")
-                .iter()
-                .all(|(name, _, _)| name != "property"),
-            "{language:?}: unsupported constructor parameter gained a Def"
+            parameter_defs(&cpg, "constructor").contains(&(
+                "property".into(),
+                property,
+                property + 8
+            )),
+            "{language:?}: parameter property must have its Def"
         );
         let edges = argument_edges(&cpg, "mixed");
         // Literal defaults are now supported, but only their exact binding token.

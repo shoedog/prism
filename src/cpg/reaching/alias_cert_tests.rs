@@ -3,6 +3,7 @@
 //! order. No row moves a label: the certificates are visible only through the trace. The module needs
 //! nothing but `trace_lines`, so these rows compile and fail by assertion on a tree without the certificates.
 use super::census_defs_tests::trace_lines;
+use crate::cpg::census_label_tests::labels_of;
 use crate::languages::Language;
 
 const JS: Language = Language::JavaScript;
@@ -262,10 +263,16 @@ fn a_target_declared_by_another_form_is_refused() {
 }
 
 #[test]
-fn a_parameter_property_formal_is_refused_on_identity() {
-    // Fail closed: the producer's def for a parameter property is not at the identifier, so no identity.
+fn a_parameter_property_formal_is_certified() {
+    // The def of a parameter property is at its identifier (#1254), so the formal is an identity and
+    // the write through `u` overwrites `o.x`.
     let prop = "class C {\n  constructor(private o: any) {\n    const u = o;\n    o.x = 0;\n    u.x = 1;\n    return sink(o.x);\n  }\n}";
-    refused(TS, prop, "target-identity");
+    row(TS, prop, &[OK]);
+    assert_eq!(
+        labels_of(TS, prop, "o.x@4->o.x@6"),
+        ["NameOnly(AliasUnstable)"],
+        "{prop}"
+    );
 }
 
 #[test]

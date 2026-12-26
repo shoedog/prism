@@ -20,6 +20,7 @@ mod js_binding;
 mod js_binding_alias;
 pub(crate) use js_binding::{JsBinding, JsBindingCache};
 pub use js_binding_alias::JsFollow;
+pub(crate) use js_binding_walk::Walk;
 // Public because the public JsLocalBinding variants carry JsTerminal (private_interfaces).
 pub use js_binding::JsTerminal;
 mod js_anonymous;
@@ -516,6 +517,10 @@ pub struct ParsedFile {
     load: Option<crate::repo_loader::LoadId>,
     /// File-local extraction census, invalidated with loader stamps; never persisted.
     assignment_census: std::sync::OnceLock<crate::call_graph::c::macro_census::CMacroCensus>,
+    /// Lazily-built: the JS/TS `import` statements and `require` declarators by module name
+    /// (#1245). Not stored on disk.
+    pub(crate) js_module_candidates:
+        std::sync::OnceLock<crate::frameworks::js_ts::module_candidates::ModuleCandidates>,
 }
 
 /// How a formal parameter is used in its callable body (PR-C).
@@ -644,6 +649,7 @@ impl ParsedFile {
             c_census_lost: None,
             load: None,
             assignment_census: std::sync::OnceLock::new(),
+            js_module_candidates: std::sync::OnceLock::new(),
         };
         pf.functions = pf.build_function_table();
         Ok(pf)
@@ -760,6 +766,9 @@ mod js_param_defs_tests;
 
 #[cfg(test)]
 mod inert_default_parameter_tests;
+
+#[cfg(test)]
+mod parameter_property_tests;
 
 #[cfg(test)]
 mod param_alias_tests;
