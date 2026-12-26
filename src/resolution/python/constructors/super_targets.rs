@@ -149,11 +149,14 @@ fn base_class<'a>(
             return (binding.statement.end_byte() <= at).then_some((path, node));
         }
     }
-    let mut exports = Exports::constructors(changes);
-    let found = universe.imported_class(path, text, at, &mut exports);
-    dependencies.extend(exports.dependencies());
-    let (file, name) = found?;
-    Some((file, universe.modules.get(file)?.class(name)?))
+    let (from, member) = universe.imported_origin(path, text, at)?;
+    let mut ask = |mut exports: Exports<'a>| {
+        let found = exports.base(universe, path, &from, &member);
+        dependencies.extend(exports.dependencies());
+        found
+    };
+    // Today's reading first: what it proves stays. Only otherwise the wide one is asked.
+    ask(Exports::constructors(changes)).or_else(|| ask(Exports::bases(changes)))
 }
 
 fn plain_new_ancestry<'a>(
@@ -171,7 +174,7 @@ fn plain_new_ancestry<'a>(
         }
         let module = &universe.modules[path];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.mutated(path, owner)
+        if universe.writes.mutated(path, owner)
             || changes.is_some_and(|changes| changes.slot(path, owner))
             || universe.writes.method_slot(path, owner, "__bases__")
         {
@@ -395,7 +398,7 @@ impl<'a> Way<'_, 'a> {
         self.classes.push(key);
         let module = &universe.modules[file];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.mutated(file, owner)
+        if universe.writes.mutated(file, owner)
             || self
                 .changes
                 .is_some_and(|changes| changes.slot(file, owner))

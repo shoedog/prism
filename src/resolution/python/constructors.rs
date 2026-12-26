@@ -103,6 +103,8 @@ struct Module<'a> {
     globals: BTreeSet<&'a str>,
     normalized_names: bool,
     path_changed: bool,
+    /// Whether `__all__`, as written, hands a star importer no dunder name; read once.
+    plain_all: std::cell::OnceCell<bool>,
 }
 
 impl<'a> Module<'a> {
@@ -382,6 +384,23 @@ fn function_at_call<'a>(
 }
 
 impl<'a> Universe<'a> {
+    /// The module and member that `expression` names through an import of `file`. A file with a
+    /// star import of its own gives none.
+    fn imported_origin(&self, file: &str, expression: &str, at: usize) -> Option<(String, String)> {
+        let origin = self.modules.get(file)?;
+        if !origin.suite.stars.is_empty() {
+            return None;
+        }
+        if expression.contains('.') {
+            return self.constructor_member(file, expression, at);
+        }
+        if self.writes.import_rebound(file, expression) {
+            return None;
+        }
+        let (module, member, _) = origin.import_binding(expression, at)?;
+        Some((module.to_owned(), member?.to_owned()))
+    }
+
     fn imported_class(
         &'a self,
         file: &str,
@@ -389,19 +408,8 @@ impl<'a> Universe<'a> {
         at: usize,
         exports: &mut reexports::Exports<'a>,
     ) -> Option<(&'a str, &'a str)> {
-        let origin = self.modules.get(file)?;
-        if !origin.suite.stars.is_empty() {
-            return None;
-        }
-        if expression.contains('.') {
-            let (module, member) = self.constructor_member(file, expression, at)?;
-            return exports.class(self, file, &module, &member);
-        }
-        if self.writes.import_rebound(file, expression) {
-            return None;
-        }
-        let (module, member, _) = origin.import_binding(expression, at)?;
-        exports.class(self, file, module, member?)
+        let (module, member) = self.imported_origin(file, expression, at)?;
+        exports.class(self, file, &module, &member)
     }
 }
 
@@ -484,6 +492,7 @@ impl CallGraph {
                         suite,
                         globals,
                         path_changed,
+                        plain_all: Default::default(),
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_non_ascii_identifier(
                                 &root,
