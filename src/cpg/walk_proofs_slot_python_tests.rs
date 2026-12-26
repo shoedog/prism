@@ -96,6 +96,15 @@ py_cases! {
     staticmethod_first_formal_is_actual_zero:
         class("    @staticmethod\n", "a, cmd", "os.system(a); os.system(cmd)", "Runner.run(t, 0)"),
         "Runner.run(t, 0)", ("a, cmd", 0), "a", assert_admitted;
+    staticmethod_named_self_is_an_explicit_keyword:
+        class("    @staticmethod\n", "self", "os.system(self)", "Runner.run(self=t)"),
+        "Runner.run(self=t)", ("self):", 0), "self", assert_admitted;
+    staticmethod_keyword_does_not_enter_the_preceding_formal:
+        class("    @staticmethod\n", "self, x", "os.system(self); os.system(x)", "Runner.run('clean', x=t)"),
+        "Runner.run('clean', x=t)", ("self, x", 0), "self", assert_refused;
+    classmethod_keyword_with_unconventional_receiver_name:
+        class("    @classmethod\n", "receiver, x", "os.system(x)", "Runner.run(x=t)"),
+        "Runner.run(x=t)", ("x):", 0), "x", assert_admitted;
     plain_instance_call_through_self_offsets_the_receiver:
         via_self("", "", "self, cmd", "os.system(cmd)"),
         "self.run(t)", ("cmd)", 0), "cmd", assert_admitted;

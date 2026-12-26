@@ -223,6 +223,36 @@ pub fn js_ts_require_call_module(parsed: &ParsedFile, node: &Node<'_>) -> Option
     js_ts_literal_string_value(parsed, &arg)
 }
 
+/// `require("m").x`: the module and the member.
+pub fn js_ts_require_member_expression(
+    parsed: &ParsedFile,
+    node: &Node<'_>,
+) -> Option<(String, String)> {
+    let node = unwrap_parenthesized(*node);
+    if node.kind() != "member_expression" {
+        return None;
+    }
+    let object = node.child_by_field_name("object")?;
+    let property = node.child_by_field_name("property")?;
+    let module = js_ts_require_call_module(parsed, &object)?;
+    let member = parsed
+        .node_text(&property)
+        .trim_matches(|c| c == '\'' || c == '"' || c == '`')
+        .to_string();
+    Some((module, member))
+}
+
+/// The source of an `import` statement, without its quotes.
+pub fn js_ts_import_source(parsed: &ParsedFile, node: &Node<'_>) -> Option<String> {
+    let source = node.child_by_field_name("source")?;
+    Some(
+        parsed
+            .node_text(&source)
+            .trim_matches(|c| c == '\'' || c == '"')
+            .to_string(),
+    )
+}
+
 pub fn js_ts_literal_string_value(parsed: &ParsedFile, node: &Node<'_>) -> Option<String> {
     let node = unwrap_parenthesized(*node);
     let text = parsed.node_text(&node).trim();

@@ -40,6 +40,24 @@ fn linked(file: &str, line: usize) -> Vec<(String, usize, String)> {
 }
 
 #[test]
+fn constructor_computed_patch_targets() {
+    let app = ("app.py", "from model import C\ndef run(): return C()\n");
+    let model = ("model.py", CLASS);
+    assert_eq!(site_targets(&[app, model], "C"), linked("model.py", 2));
+    let mut failures = Vec::new();
+    for writer in [
+        "from unittest.mock import patch\nMODULE = 'model'\npatch(f'{MODULE}.C', replacement).start()\n",
+        "from unittest.mock import patch\nTARGET = 'model.C'\npatch(TARGET, replacement).start()\n",
+    ] {
+        let actual = site_targets(&[app, model, ("writer.py", writer)], "C");
+        if !actual.is_empty() {
+            failures.push((writer, actual));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn constructor_does_not_bind_an_unrelated_factory_even_when_refused() {
     let decoy = ("decoy.py", "def C(x=None): pass\n");
     for rows in [

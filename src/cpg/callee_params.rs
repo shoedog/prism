@@ -214,7 +214,7 @@ impl ParamCache<'_> {
 
 pub(super) struct ParamCache<'a> {
     pub(super) files: &'a BTreeMap<String, ParsedFile>,
-    entries: Mutex<BTreeMap<FunctionId, FactCell>>,
+    entries: Mutex<BTreeMap<(FunctionId, Option<usize>), FactCell>>,
     rest_entries: Mutex<BTreeMap<FunctionId, RestCell>>,
     pattern_entries: Mutex<BTreeMap<FunctionId, PatternCell>>,
 }
@@ -235,18 +235,19 @@ impl<'a> ParamCache<'a> {
         parsed: &ParsedFile,
         index: &VarIndex,
         graph: &DiGraph<CpgNode, CpgEdge>,
+        receiver: Option<usize>,
     ) -> FactCell {
         let cell = self
             .entries
             .lock()
             .expect("parameter cache lock")
-            .entry(callee.clone())
+            .entry((callee.clone(), receiver))
             .or_default()
             .clone();
         // Do not hold the map lock during discovery. The per-owner cell also
         // memoizes refusals; concurrent first demand cannot duplicate the walk.
         cell.get_or_init(|| {
-            compute_param_def_nodes(parsed, callee, index, graph).map(|nodes| {
+            param_def_nodes(parsed, callee, index, graph, receiver).map(|nodes| {
                 nodes
                     .into_iter()
                     .map(|node| node.map(|def| ParamTarget::from_node(&graph[def.node], def.bare)))
@@ -362,6 +363,28 @@ pub(super) fn compute_param_def_nodes(
         callee,
         &function,
         slots.into_iter().map(Some),
+        var_index,
+        graph,
+    ))
+}
+
+pub(super) fn param_def_nodes(
+    parsed: &ParsedFile,
+    callee: &FunctionId,
+    var_index: &VarIndex,
+    graph: &DiGraph<CpgNode, CpgEdge>,
+    receiver: Option<usize>,
+) -> Option<Vec<Option<ParamDef>>> {
+    let Some(skip) = receiver else {
+        return compute_param_def_nodes(parsed, callee, var_index, graph);
+    };
+    let function = locate_function(parsed, callee)?;
+    let slots = parsed.function_parameter_slot_occurrences(&function)?;
+    Some(lookup_formal_defs(
+        parsed,
+        callee,
+        &function,
+        slots.into_iter().skip(skip).map(Some),
         var_index,
         graph,
     ))

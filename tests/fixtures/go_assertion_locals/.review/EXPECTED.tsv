@@ -63,7 +63,7 @@ shadow	generic	main.go:32 M	main.go:12:M	—	—
 supply	use	main.go:37 M	main.go:8:M	—	main.go:8:M [exact]
 global	globalChain	main.go:42 Tail	main.go:34:Tail	—	—
 mixed-package-var	use	main.go:6 M	main.go:5:M	main.go:5:M [exact]	main.go:5:M [exact]
-global	explicitGroup	main.go:50 M	main.go:10:M	—	—
+global	explicitGroup	main.go:50 M	main.go:10:M	—	main.go:10:M [exact], main.go:15:M [exact]
 global	assertedGroup	main.go:51 M	main.go:10:M	—	—
 global	concreteGroup	main.go:52 M	main.go:10:M	—	main.go:10:M [exact]
 fallback	anonymousCarrier	main.go:18 M	main.go:7:M	main.go:7:M [name_only]	main.go:7:M [name_only]

@@ -133,6 +133,8 @@ fn decide(
             function,
             cert.actual,
             to,
+            cpg.call_graph
+                .python_class_method_offset_at(&cert.caller, cert.site, &cert.target),
         ) {
             Ok("python_keyword")
         } else {

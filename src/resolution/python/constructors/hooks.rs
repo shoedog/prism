@@ -11,6 +11,7 @@ pub(super) fn harmless(
     path: &str,
     hook: &str,
     binding: Binding<'_>,
+    method: Option<&str>,
 ) -> bool {
     let module = &universe.modules[path];
     let Value::Function(function) = binding.value else {
@@ -64,6 +65,7 @@ pub(super) fn harmless(
         module,
         active: BTreeSet::new(),
         helpers: BTreeMap::new(),
+        method,
     }
     .function(function, Some(hook), &tracked)
 }
@@ -82,6 +84,7 @@ fn is_variadic(node: Node<'_>) -> bool {
 }
 
 struct Check<'a, 'tree> {
+    method: Option<&'a str>,
     universe: &'a Universe<'tree>,
     path: &'a str,
     module: &'a Module<'tree>,
@@ -160,7 +163,7 @@ impl Check<'_, '_> {
                 if is_call_operator(parent) && self.universe.methods.contains(name) {
                     return false;
                 }
-                !special_slot(name) || !writes_through(parent)
+                !(special_slot(name) || self.method == Some(name)) || !writes_through(parent)
             }
             "subscript"
                 if parent
@@ -171,7 +174,7 @@ impl Check<'_, '_> {
                     || parent
                         .child_by_field_name("subscript")
                         .and_then(|key| plain_string(file, key))
-                        .is_some_and(|name| !special_slot(name))
+                        .is_some_and(|name| !special_slot(name) && self.method != Some(name))
             }
             "comparison_operator" => parent
                 .children(&mut parent.walk())
@@ -237,7 +240,7 @@ impl Check<'_, '_> {
                         }),
                     "setattr" | "delattr" => argument(file, args, 1, &["name"])
                         .and_then(|arg| plain_string(file, arg))
-                        .is_some_and(|name| !special_slot(name)),
+                        .is_some_and(|name| !special_slot(name) && self.method != Some(name)),
                     "vars" => args
                         .parent()
                         .is_some_and(|call| namespace_is_read(call, file)),

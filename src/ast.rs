@@ -516,6 +516,10 @@ pub struct ParsedFile {
     load: Option<crate::repo_loader::LoadId>,
     /// File-local extraction census, invalidated with loader stamps; never persisted.
     assignment_census: std::sync::OnceLock<crate::call_graph::c::macro_census::CMacroCensus>,
+    /// Lazily-built: the JS/TS `import` statements and `require` declarators by module name
+    /// (#1245). Not stored on disk.
+    pub(crate) js_module_candidates:
+        std::sync::OnceLock<crate::frameworks::js_ts::module_candidates::ModuleCandidates>,
 }
 
 /// How a formal parameter is used in its callable body (PR-C).
@@ -644,6 +648,7 @@ impl ParsedFile {
             c_census_lost: None,
             load: None,
             assignment_census: std::sync::OnceLock::new(),
+            js_module_candidates: std::sync::OnceLock::new(),
         };
         pf.functions = pf.build_function_table();
         Ok(pf)

@@ -79,16 +79,22 @@ pub(super) fn collect(
                 continue;
             }
             let target = callee.target;
+            let proved_receiver = cg.python_class_method_offset(site, target);
             let Some(target_file) = files
                 .get(&target.file)
                 .filter(|p| p.language == Language::Python)
             else {
                 continue;
             };
-            let Some((function, signature, receiver)) =
-                signatures.entry(target).or_insert_with(|| {
+            let Some((function, signature, receiver)) = signatures
+                .entry((target, proved_receiver.is_some()))
+                .or_insert_with(|| {
                     let function =
                         target_file.unwrap_decorated(locate_function(target_file, target)?);
+                    let signature = Signature::read(target_file, function)?;
+                    if proved_receiver.is_some() {
+                        return Some((function, signature, None));
+                    }
                     if rebindings.declaration_rebound(target_file, function) {
                         return None;
                     }
@@ -97,22 +103,28 @@ pub(super) fn collect(
                         function,
                         Some(rebindings.names(target_file)),
                     )?;
-                    Some((function, Signature::read(target_file, function)?, receiver))
+                    Some((function, signature, Some(receiver)))
                 })
             else {
                 continue;
             };
-            let scope = lexical_scope(*function);
-            if scope.kind() == "class_definition" {
-                if rebindings.attribute_rebound(target_file, target_file, scope, &target.name)
-                    || rebindings.attribute_rebound(caller, target_file, scope, &target.name)
-                {
+            if proved_receiver.is_none() {
+                let scope = lexical_scope(*function);
+                if scope.kind() == "class_definition" {
+                    if rebindings.attribute_rebound(target_file, target_file, scope, &target.name)
+                        || rebindings.attribute_rebound(caller, target_file, scope, &target.name)
+                    {
+                        continue;
+                    }
+                } else if rebindings.import_rebound(site, (&target.file, &target.name)) {
                     continue;
                 }
-            } else if rebindings.import_rebound(site, (&target.file, &target.name)) {
-                continue;
             }
-            let Some(receiver) = receiver.offset(caller, call, target_file, *function) else {
+            let Some(receiver) = proved_receiver.or_else(|| {
+                receiver
+                    .as_ref()?
+                    .offset(caller, call, target_file, *function)
+            }) else {
                 continue;
             };
             let Some(actuals) = Actuals::at_call(caller, call) else {
@@ -193,9 +205,12 @@ pub(super) fn proves_slot(
     function: Node<'_>,
     actual: (usize, usize),
     formal: (usize, usize),
+    proved_receiver: Option<usize>,
 ) -> bool {
     let function = target.unwrap_decorated(function);
-    let Some(receiver) = keyword_receiver(caller, call, target, function) else {
+    let Some(receiver) =
+        proved_receiver.or_else(|| keyword_receiver(caller, call, target, function))
+    else {
         return false;
     };
     let (Some(actuals), Some(signature)) = (
