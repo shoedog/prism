@@ -25,6 +25,15 @@ pub(super) struct Exports<'a> {
 }
 
 impl<'a> Exports<'a> {
+    pub(super) fn dependencies(&self) -> impl Iterator<Item = String> + '_ {
+        self.seen.keys().flat_map(|(path, _)| {
+            std::iter::once(path.clone()).chain(
+                path.match_indices('/')
+                    .map(|(slash, _)| format!("{}/__init__.py", &path[..slash])),
+            )
+        })
+    }
+
     pub(super) fn constructors(test_changes: Option<&'a Changes>) -> Self {
         Self {
             constructor: true,

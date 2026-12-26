@@ -354,6 +354,7 @@ pub(super) fn collect(
                     continue;
                 };
                 let Some(receiver) = python_offset(
+                    cg,
                     &mut rebindings,
                     caller,
                     outer,
@@ -418,6 +419,7 @@ pub(super) fn collect(
                 };
                 if producer_file.language == Language::Python {
                     let Some(receiver) = python_offset(
+                        cg,
                         &mut rebindings,
                         caller,
                         inner,
@@ -481,6 +483,7 @@ pub(super) fn collect(
 
 #[allow(clippy::too_many_arguments)]
 fn python_offset<'a>(
+    cg: &CallGraph,
     rebindings: &mut Rebindings<'a>,
     caller: &'a ParsedFile,
     site: &'a CallSite,
@@ -490,6 +493,9 @@ fn python_offset<'a>(
     function: Node<'a>,
     constructor: bool,
 ) -> Option<usize> {
+    if let Some(receiver) = cg.python_class_method_offset(site, target) {
+        return Some(receiver);
+    }
     let scope = lexical_scope(function);
     if caller.path != target_file.path {
         let local = site

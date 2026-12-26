@@ -425,6 +425,8 @@ mod stream;
 /// - v253: Occurrence-scoped later-read inputs and Go entry and exit handling.
 /// - v254: Python constructor links and argument bindings through proved imports (#1087).
 /// - v256: Physical later-read order proofs and Go arm and exit handling.
+/// - v257: Proved Python class-qualified descriptor calls and receiver slots (#1087).
+/// - v258: Go method signatures with the empty struct type are read; call and flow edges change.
 /// - v259: a Go package variable declared inside `var ( .. )` has its written type (#1180); call
 ///   edges and their flows change.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable

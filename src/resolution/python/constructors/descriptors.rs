@@ -3,7 +3,12 @@ use super::{import_path, route, Route, Universe};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
-pub(super) fn unsafe_binding(universe: &Universe<'_>, file: &str, binding: Binding<'_>) -> bool {
+pub(super) fn unsafe_binding(
+    universe: &Universe<'_>,
+    file: &str,
+    binding: Binding<'_>,
+    method: Option<&str>,
+) -> bool {
     let statement = binding.statement;
     let expressions: Vec<_> = match statement.kind() {
         "assignment" => statement.child_by_field_name("right").into_iter().collect(),
@@ -17,6 +22,7 @@ pub(super) fn unsafe_binding(universe: &Universe<'_>, file: &str, binding: Bindi
         universe,
         require_loaded: statement.kind() == "decorated_definition"
             || expressions.iter().copied().any(is_call),
+        method,
         seen: BTreeSet::new(),
         expressions: BTreeSet::new(),
         names: BTreeSet::new(),
@@ -37,6 +43,7 @@ fn is_call(mut node: Node<'_>) -> bool {
 }
 
 struct Search<'a, 'tree> {
+    method: Option<&'a str>,
     universe: &'a Universe<'tree>,
     require_loaded: bool,
     seen: BTreeSet<(String, usize, Option<usize>, bool)>,
@@ -178,9 +185,9 @@ impl Search<'_, '_> {
         let hook = "__set_name__";
         suite.damaged(hook)
             || suite.names.get(hook).is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| !super::hooks::harmless(self.universe, path, hook, *entry))
+                entries.iter().any(|entry| {
+                    !super::hooks::harmless(self.universe, path, hook, *entry, self.method)
+                })
             })
             || class
                 .child_by_field_name("superclasses")

@@ -415,7 +415,11 @@ pub(in crate::resolution::python) fn targets(
     }
 }
 
-fn parameters(params: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
+pub(in crate::resolution::python) fn parameters(
+    params: &Node<'_>,
+    src: &[u8],
+    out: &mut impl FnMut(String),
+) {
     let mut cursor = params.walk();
     for p in params.named_children(&mut cursor) {
         match p.kind() {
