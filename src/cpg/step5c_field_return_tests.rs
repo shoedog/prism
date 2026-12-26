@@ -132,19 +132,20 @@ fn one_node_one_input_one_flow_and_nothing_else() {
         *now = now.checked_sub(*count).expect("lost against main");
     }
     added.retain(|_, count| *count > 0);
-    let kinds: Vec<&str> = added
-        .keys()
-        .map(|entry| {
-            ["node ReturnValue", "ReturnInput", "ReturnFlow", "Contains"]
-                .into_iter()
-                .find(|kind| {
-                    entry.contains(kind) && (entry.starts_with("edge") || kind.starts_with("node"))
-                })
-                .unwrap_or_else(|| panic!("unexpected addition: {entry}"))
-        })
-        .collect();
+    // One node, with the three edges that belong to it.
     assert_eq!(added.values().sum::<usize>(), 4, "{added:#?}");
-    assert_eq!(kinds.len(), 4, "{added:#?}");
+    for (start, part) in [
+        ("node ReturnValue", ""),
+        ("edge Function", "} Contains ReturnValue"),
+        ("edge Variable", "} ReturnInput ReturnValue"),
+        (
+            "edge ReturnValue",
+            "} ReturnFlow { suppress_shortcut: true } Variable",
+        ),
+    ] {
+        let found = |entry: &&String| entry.starts_with(start) && entry.contains(part);
+        assert_eq!(added.keys().filter(found).count(), 1, "{part}: {added:#?}");
+    }
 
     assert_eq!(return_values(&main), 0);
     assert_eq!(

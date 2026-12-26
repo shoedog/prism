@@ -53,6 +53,7 @@ fn a_formal_or_local_of_the_owner_is_the_base() {
             "func f(p T) string { var q T; q.Name = p.Name; q.Items[0] = p; return p.Name }",
             "func f(p T) string { use(T{Name: p.Name}, &T{Name: p.Name}); return p.Name }",
             "func f(p T) string { ch := make(chan T); ch <- p; return p.Name }",
+            "func f() string { select { case p := <-ch: return p.Name } }",
             // Method declaration: the formal of a method.
             "func (t T) f(p T) string { return p.Name }",
         ],
