@@ -182,7 +182,8 @@ pub struct GoReceiverFacts<'a> {
     pub declaration_kinds: &'a crate::resolution::go::concrete_receiver::GoDeclarationKindIndex,
     pub dot_import_files: &'a BTreeSet<String>,
     pub(crate) satisfiers: crate::resolution::go::satisfiers::GoSatisfierMemo<'a>,
-    pub(crate) collection_elements: std::sync::Mutex<super::assertion_range::CollectionElements>,
+    pub(crate) collection_elements:
+        std::sync::Mutex<super::collection_receiver::CollectionElements>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

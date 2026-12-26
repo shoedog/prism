@@ -441,6 +441,8 @@ mod stream;
 ///   as the start of a method result chain (#1180); call edges and their flows change.
 /// - v269: a Go field returned directly keeps the result of the call (#1259): a second return pair
 ///   from the read of its base, and two return-flow counters.
+/// - v270: Go calls on an element of a written slice, array or map get its interface type
+///   (#1180); call edges and their flows change. Same layout.
 /// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
 ///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
 ///   data-flow, return and value-feed edges change. Same layout.

@@ -380,5 +380,6 @@ fn the_trace_block_counts_the_directories_a_review_read() {
     );
     let block = super::super::import_identity_trace::trace_block(cg);
     assert_eq!(block["inventory"]["full"], false);
-    assert_eq!(block["inventory"]["review_directories"], 1);
+    // `app` of the loaded file and `lib`, which it imports.
+    assert_eq!(block["inventory"]["review_directories"], 2);
 }

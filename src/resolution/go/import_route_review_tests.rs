@@ -170,12 +170,13 @@ fn control_a_second_module_root_without_the_directory_hides_nothing() {
 }
 
 #[test]
-fn a_review_without_go_files_or_plain_imports_reads_no_sibling() {
+fn a_review_reads_the_directory_of_each_loaded_go_file() {
     let relative = "package rel\n\nimport \"./lib\"\n\nfunc A() {\n\tlib.F()\n}\n";
     let temp = repo(&[
         ("lib/y.go", "package lib\n"),
         ("tool.py", "def f(): pass\n"),
         ("rel/rel.go", relative),
+        ("rel/other.go", "package rel\n"),
     ]);
     let siblings = |files: &[&str]| {
         let opts = ReviewOptions::new(temp.path());
@@ -185,7 +186,12 @@ fn a_review_without_go_files_or_plain_imports_reads_no_sibling() {
     };
     assert!(siblings(&["app/app.go", "lib/x.go"]));
     assert!(!siblings(&["tool.py"]));
-    assert!(!siblings(&["rel/rel.go", "lib/x.go"]));
+    // No plain import: the package of the file itself counts all the same (#1180).
+    assert!(siblings(&["rel/rel.go"]));
+    assert!(
+        !siblings(&["rel/rel.go", "rel/other.go"]),
+        "nothing is unloaded"
+    );
 }
 
 #[test]
@@ -194,6 +200,17 @@ fn control_directories_named_like_go_files_hide_nothing() {
     let temp = repo(&[("lib/dir.go/notes.txt", "x\n"), ("other/notes.txt", "x\n")]);
     std::os::unix::fs::symlink(temp.path().join("other"), temp.path().join("lib/link.go")).unwrap();
     assert_eq!(review(temp.path()), EXACT);
+}
+
+/// Reading a named pipe would wait for ever. It counts as a file that cannot be read.
+#[test]
+#[cfg(unix)]
+fn a_named_pipe_does_not_stop_a_review() {
+    let temp = repo(&[]);
+    let pipe = temp.path().join("lib/pipe.go");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    assert_eq!(review(temp.path()), NAMEONLY);
 }
 
 #[test]
