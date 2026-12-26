@@ -455,7 +455,7 @@ fn control_promoted_beside_a_namesake_that_is_no_struct() {
 }
 
 /// An embed that is not read stops the snapshot's proof. Without a namesake the promotion
-/// by name needs none; beside one it does, and the call is dropped.
+/// by name needs none; beside one it does, and the target is only possible.
 #[test]
 fn promotion_without_a_snapshot_proof_needs_no_namesake() {
     let a = "package a\n\nimport \"bytes\"\n\ntype base struct{}\n\nfunc (base) Solo() {}\n\ntype P struct {\n\tbase\n\t*bytes.Buffer\n}\n\nfunc (p *P) Own() { p.Solo() }\n";
@@ -464,6 +464,31 @@ fn promotion_without_a_snapshot_proof_needs_no_namesake() {
     let cg = build_go(&[("a/a.go", a), ("b/b.go", "package b\n\ntype P int\n")]);
     // Beside a namesake the unread `bytes.Buffer` prevents a proof; the target stays possible.
     assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 nameonly"]);
+}
+
+/// Go calls the method of the shallower embedded type, which lies in another package or is not
+/// read. The deeper local method stays a possible target; a lookup by the bare name is certain.
+#[test]
+fn known_limit_a_hidden_deeper_promotion_stays_possible_beside_a_namesake() {
+    let rest = "type Deep struct{}\nfunc (Deep) Len() int { return 0 }\n\n\
+                type Layer struct{ Deep }\n\nfunc (p *P) Own() int { return p.Len() }\n";
+    let unread = format!(
+        "package a\n\nimport \"bytes\"\n\ntype P struct {{\n\t*bytes.Buffer\n\tLayer\n}}\n\n{rest}"
+    );
+    let qualified = format!(
+        "package a\n\nimport \"example/c\"\n\ntype P struct {{\n\tc.Actual\n\tLayer\n}}\n\n{rest}"
+    );
+    for a in [&unread, &qualified] {
+        let cg = build_go(&[
+            ("a/a.go", a),
+            ("b/b.go", "package b\n\ntype P int\n"),
+            (
+                "c/c.go",
+                "package c\n\ntype Actual struct{}\n\nfunc (Actual) Len() int { return 1 }\n",
+            ),
+        ]);
+        assert_eq!(answer(&cg, "a/a.go", "Len"), ["a/a.go:11 nameonly"], "{a}");
+    }
 }
 
 /// The declaration of `a.P` is not loaded, so the only promotion by the bare name is the
