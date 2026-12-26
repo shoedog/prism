@@ -641,6 +641,9 @@ impl NavigationIndex {
 mod anon_guard_tests;
 
 #[cfg(test)]
+mod js_constructor_incremental_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::navigation::queries;

@@ -1,0 +1,111 @@
+//! The links of `new C()` (#892) in the module views, and after a cache hit.
+
+use crate::js_constructor_support::*;
+use prism::navigation::module_graph::{module_deps, repo_map};
+use prism::navigation::onboarding::build_report;
+use prism::navigation::{queries, NavigationIndex, NavigationSession};
+use prism::repo_loader::load_repo;
+use std::sync::Arc;
+
+// --- module views ---
+
+const CROSS_FILE: Files<'static> = &[
+    BOX,
+    (
+        "main.mjs",
+        "import { Box } from './box.mjs';\nfunction direct() { return new Box('x'); }\ndirect();\n",
+    ),
+];
+const ONE_FILE: Files<'static> = &[(
+    "main.mjs",
+    "class Box { constructor() {} }\nfunction direct() { return new Box(); }\ndirect();\n",
+)];
+
+#[test]
+fn module_deps_names_the_file_of_the_class() {
+    let deps = module_deps(&session(CROSS_FILE), "main.mjs");
+    let files: Vec<_> = deps
+        .items
+        .iter()
+        .filter(|i| i.resolution_confidence.is_some())
+        .map(|i| i.location.file.as_str())
+        .collect();
+    assert_eq!(files, ["box.mjs"]);
+    assert!(module_deps(&session(ONE_FILE), "main.mjs").items.is_empty());
+}
+
+fn module_edges(s: &NavigationSession) -> Vec<String> {
+    let graph = repo_map(s).graph.unwrap();
+    graph
+        .edges
+        .iter()
+        .map(|e| {
+            format!(
+                "{} -> {}",
+                graph.nodes[e.from].location.file, graph.nodes[e.to].location.file
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn repo_map_has_the_edge() {
+    assert_eq!(module_edges(&session(CROSS_FILE)), ["main.mjs -> box.mjs"]);
+    assert!(module_edges(&session(ONE_FILE)).is_empty());
+}
+
+#[test]
+fn onboard_counts_the_edge() {
+    let report = build_report(&session(CROSS_FILE)).unwrap();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["module_overview"]["dependency_edge_count"], 1,
+        "{json}"
+    );
+    let report = build_report(&session(ONE_FILE)).unwrap();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["module_overview"]["dependency_edge_count"], 0,
+        "{json}"
+    );
+}
+
+// --- cache builds read as the cold one ---
+
+fn answers(s: &NavigationSession) -> (Vec<String>, Vec<String>, String) {
+    (
+        links(s),
+        dump(s),
+        queries::call_stats(s.index.call_graph())["js_new"].to_string(),
+    )
+}
+
+#[test]
+fn a_cache_hit_and_a_cached_graph_without_edges_answer_as_the_cold_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    write_tree(dir.path(), FIRST_FILES);
+    let repo = Arc::new(load_repo(dir.path()).unwrap());
+    let build = || NavigationSession {
+        repo: repo.clone(),
+        index: Arc::new(NavigationIndex::build_cached_under(&repo, cache.path())),
+    };
+    let cold = build();
+    let expected = answers(&cold);
+    assert_eq!(expected.0.len(), 1);
+    assert_eq!(cold.index.cpg_loaded_from_cache(), Some(false));
+    let hit = build();
+    assert_eq!(hit.index.cpg_loaded_from_cache(), Some(true));
+    assert_eq!(answers(&hit), expected);
+    assert_eq!(hit.index.call_edges_loaded_from_cache(), Some(true));
+    let sidecar = prism::navigation::cache::nav_cache_subdir(cache.path(), &repo)
+        .join("resolved-call-edge-index.bin");
+    std::fs::remove_file(&sidecar).unwrap();
+    let without_edges = build();
+    assert_eq!(without_edges.index.cpg_loaded_from_cache(), Some(true));
+    assert_eq!(answers(&without_edges), expected);
+    assert_eq!(
+        without_edges.index.call_edges_loaded_from_cache(),
+        Some(false)
+    );
+}
