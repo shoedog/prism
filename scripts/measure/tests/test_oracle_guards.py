@@ -213,11 +213,12 @@ class OracleAdmissionTests(unittest.TestCase):
         refused = self.h.oracle(args, typescript=Path("unused"))
         self.h.assert_exit(refused, 2)
         self.assertIn("record_kind", refused.stderr)
-        set_rows([record, {"record_kind": "go_level3_b1_candidate", "opaque": {"anything": 1}}])
+        set_rows([record, {"record_kind": "go_level3_b1_candidate", "opaque": {"anything": 1}},
+                  {"record_kind": "js_constructor_site", "exact_target": None, "refused": "outside_name"}])
         request = argparse_namespace(args)
         from measure.corpora import load_manifest
         _, _, _, _, _, denominators = oracle_selection.call_population(request, load_manifest(self.h.manifest))
-        self.assertEqual((denominators["census"]["other_records"], denominators["census"]["dropped"]), (1, 1))
+        self.assertEqual((denominators["census"]["other_records"], denominators["census"]["dropped"]), (2, 1))
 
     def test_question_closure_unlisted_data_digest_and_symlink_refuse_before_node(self):
         from measure.oracle_inputs import prepare_inputs

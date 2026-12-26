@@ -53,6 +53,14 @@ pub struct CallOverview {
     pub dropped_external_receiver: usize,
     pub dropped_import_external: usize,
     pub unresolved_unknown_name: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_new: Option<JsNewOverview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JsNewOverview {
+    pub sites: usize,
+    pub linked: usize,
 }
 
 pub fn build_report(session: &NavigationSession) -> Result<ProjectOverview> {
@@ -67,15 +75,25 @@ pub fn build_report(session: &NavigationSession) -> Result<ProjectOverview> {
 
     let modules = summarize_modules(graph)?;
     let stats = queries::call_stats(session.index.call_graph());
+    let js_new = match stats.get("js_new") {
+        Some(counts) => Some(JsNewOverview {
+            sites: required_usize(counts, "sites")?,
+            linked: required_usize(counts, "linked")?,
+        }),
+        None => None,
+    };
+    // `total_sites` has no constructor sites, so their links are not counted here either.
+    let constructor_links = js_new.as_ref().map_or(0, |new| new.linked);
     let calls = CallOverview {
         total_sites: required_usize(&stats, "total_call_sites")?,
-        exact_edges: sum_counter_map(&stats, "kind_exact")?,
+        exact_edges: sum_counter_map(&stats, "kind_exact")?.saturating_sub(constructor_links),
         name_only_edges: sum_counter_map(&stats, "kind_nameonly")?,
         demoted_edges: required_usize(&stats, "demoted_edges")?,
         dropped_multi_owner: required_usize(&stats, "dropped_multi_owner")?,
         dropped_external_receiver: required_usize(&stats, "dropped_external_receiver")?,
         dropped_import_external: required_usize(&stats, "dropped_import_external")?,
         unresolved_unknown_name: required_usize(&stats, "unresolved_unknown_name")?,
+        js_new,
     };
 
     let mut languages = BTreeMap::new();
@@ -373,6 +391,13 @@ pub fn render_overview(
     writeln!(output).unwrap();
     writeln!(output, "- Total sites: {}", report.calls.total_sites).unwrap();
     writeln!(output, "- Exact edges: {}", report.calls.exact_edges).unwrap();
+    if let Some(JsNewOverview { sites, linked }) = &report.calls.js_new {
+        writeln!(
+            output,
+            "- JS/TS constructor sites: {sites} ({linked} linked)"
+        )
+        .unwrap();
+    }
     writeln!(output, "- NameOnly edges: {}", report.calls.name_only_edges).unwrap();
     writeln!(output, "- Demoted edges: {}", report.calls.demoted_edges).unwrap();
     writeln!(
@@ -485,6 +510,7 @@ mod render_tests {
                 dropped_external_receiver: 0,
                 dropped_import_external: 0,
                 unresolved_unknown_name: 0,
+                js_new: None,
             },
             warnings: vec!["line\nbreak".to_string()],
             next_commands: vec![],

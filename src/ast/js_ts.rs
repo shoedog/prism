@@ -14,6 +14,7 @@ mod export_facts_coverage_tests;
 pub mod exports;
 mod imports;
 mod local_bindings;
+pub(crate) mod new_sites;
 mod param_alias;
 pub(crate) mod param_slot;
 mod params;

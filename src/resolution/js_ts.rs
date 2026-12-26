@@ -5,6 +5,7 @@ pub(crate) mod anonymous;
 pub(crate) mod arg_follow;
 mod certified_props;
 pub(crate) mod cjs;
+pub(crate) mod constructors;
 pub(crate) mod namespace;
 pub mod path_modules;
 pub(crate) mod paths;
