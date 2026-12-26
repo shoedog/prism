@@ -92,6 +92,8 @@ pub enum ResolutionKind {
     PythonConstructorCall,
     /// A class-qualified Python call bound to a proved built-in descriptor.
     PythonClassMethod,
+    /// A zero-argument `super().m(..)` bound to the one method the base chain holds (#1087).
+    PythonSuperCall,
 }
 
 impl ResolutionKind {
@@ -130,6 +132,7 @@ impl ResolutionKind {
             ResolutionKind::BuildAlternative => "build_alternative",
             ResolutionKind::PythonConstructorCall => "python_constructor_call",
             ResolutionKind::PythonClassMethod => "python_class_method",
+            ResolutionKind::PythonSuperCall => "python_super_call",
         }
     }
 }

@@ -482,3 +482,30 @@ fn props_are_not_matched_through_a_certified_alias() {
     assert!(matches("./x"));
     assert!(!matches("@/x"));
 }
+
+/// The JSX twin: the props of an element are bound through both (#1256).
+#[test]
+fn props_of_a_jsx_element_are_matched_through_a_certified_alias() {
+    let matches = |spec: &str| {
+        let main = format!(
+            "import {{ F }} from '{spec}';\nexport function run() {{ return <F a={{1}} />; }}\n"
+        );
+        let (_d, root) = checkout(&[
+            ("tsconfig.json", TSCONFIG),
+            ("src/x.tsx", "export function F(p) { return p.a; }\n"),
+            ("src/main.tsx", &main),
+        ]);
+        let repo = crate::repo_loader::load_repo(&root).unwrap();
+        let cg = graph(&root);
+        let mut sites = cg.calls.values().flatten().filter(|s| s.callee_name == "F");
+        let site = sites.next().unwrap();
+        assert!(site.jsx_element);
+        let resolved = cg.resolve_call_site_full(site).resolved;
+        let [one] = &resolved[..] else {
+            panic!("{spec}: {resolved:?}")
+        };
+        cg.js_ts_props_export_matches(site, one.target, &repo.files["src/x.tsx"])
+    };
+    assert!(matches("./x"));
+    assert!(matches("@/x"));
+}

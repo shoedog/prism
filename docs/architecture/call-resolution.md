@@ -170,7 +170,14 @@ An ESM named or default import without a merged `Project` row then binds through
 that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
 (other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
 `.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
-imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+argument following and the props of an object literal still refuse a certified alias. The props of a JSX element
+are bound through one (#1256, `resolution/js_ts/certified_props.rs`) when the element has no qualifier, no
+bundler table elsewhere maps the name to another file, the export is not wrapped and passed no unresolved star,
+and the certified file names the member itself, once: as its own declaration (the file is then the target's), or
+as one relative `export { X } from "./X"` or `export { default as X } from "./X"` of the target file's own
+declaration. A star, a second hop, an import that is exported again and every type-only form do not. The other
+recorded limits (`bundler_computed_alias`, `alias_reference_output`, `alias_types_uninstalled`) do not refuse the
+props: they are limits of the call they follow. Relative imports through the older lane do
 not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
 ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
 Counted in `js_module_routes`, admitted although a program may
@@ -179,7 +186,7 @@ name something else: `alias_reference_output` (the file or its terminal lies in 
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
 `node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
 `docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
-Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Apart from those imports, and the `bundler_elsewhere` that the props of a JSX element read, no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
@@ -361,9 +368,23 @@ promoted method, or a declaration from the receiver's interface or its same-pack
 The interface declaration supplies its result types. The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
-and each field hop need a complete package and coverage of the caller's builds. A chain
-starting at a package variable stops if an import may bind that name, or if any plain
-import's package clause was unread, including standard library imports such as `fmt`.
+and each field hop need a complete package and coverage of the caller's builds.
+
+A chain that starts at a package variable stops if an import of the file may bind that name: an
+alias of that name, `import "C"` for the name `C`, a repository package whose clause is that name,
+any dot import, or import facts that were not read (an unread or unusual path, a spec that did not
+parse, a lost input or a damaged file of an imported package, an imported directory that was not
+read, or a directory named only by trailing path segments). For replacements, only a proven active
+unversioned `replace` into the repository stops recovery. An outside import with an unknown package
+name, such as `testing`, is safe to pass over because Go rejects a package that declares a name and
+imports under it (#1180). Recovery requires a complete package read, a nonlocal receiver, and
+declarations that cover every build of the caller. The variable can be declared in a sibling of a
+file with such imports. A review build reads a package
+whole only if a loaded file of it has an unnamed or dot import, or a loaded file imports it, so it
+can give such a chain no type where a full load does. The call on the variable itself does not use
+this test, and gets no target where the variable is named like the last segment of an import path
+of the file.
+
 Existing recovery takes priority. The final selector also needs a proved owner and supplier
 files that together cover the caller's builds. Promotion uses the canonical owner through
 aliases. Disjoint own methods can supply an intermediate result when their result types
@@ -494,6 +515,23 @@ or indirect receiver types, literal or generic interfaces, parenthesized chains,
 the field follow the earlier resolution rules. A review marks a directory as read when a loaded
 file has a plain or dot import or another package imports it, so it can withhold a chain a full load
 proves.
+
+A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
+clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
+that `p` is the receiver and the identity must list the enclosing method; otherwise, and for a receiver
+with type arguments, the lookup by bare name stays. Declarations in files that Go
+ignores by name count only for a caller in such a file, those in a `_test.go` file only for a test
+caller. One declaration of `M` on the identity is `Exact`; if the lookup by name also finds another
+target, the caller's build constraint must imply the declaration's, else it is `NameOnly`.
+Several declarations, one per build, are all `NameOnly` targets. With no declaration, existing Go
+`EmbeddedPromotion` targets stay as they are when no other Go type has the bare name. Otherwise the
+identity's promoted-selector snapshot can give one `Exact` `EmbeddedPromotion` target, provided the
+lookup by name also found it. An embedded type that is not read hides it only from the same depth or
+above, since the shallowest method wins. For an unexported name, only functions from the caller's
+directory and package clause are eligible. Without an eligible snapshot hit, same-package
+`EmbeddedPromotion` candidates stay as `NameOnly`. They can include a method that a shallower embedded
+type of another package hides (known limit; the next pull request of #1257 decides promotions in one
+place). A call with no remaining candidates drops `UnknownName`.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
@@ -792,3 +830,21 @@ A call through `C.m(..)` or `mod.C.m(..)` can resolve exactly to one uncondition
 single bases. Visible slot writes, competing definitions and unproved dispatch retain the ordinary
 resolution outcome. A proved class method reserves the first formal for the class, while a proved
 static method binds from formal zero regardless of its name.
+
+In a method of a class at module level, `super().m(..)` without arguments never targets that method
+or another method of the same class node (file and byte span). The method of the base is the only
+target, Exact with kind `python_super_call`, when the classes from the caller's class up to it are
+at module level and each has one base, no class keyword, no type parameters and no decorator, the
+first class body that binds `m` does so by one unconditional plain, `@classmethod` or
+`@staticmethod` `def`, no visible write replaces the name or a class on the way or assigns its
+`__bases__`, and no loaded subclass with assigned `__bases__` or with several bases can put another
+class in between. That last check needs no method order: it withholds the target if a class above
+such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
+found method; an unread repository base withholds as well, a base from outside the repository does
+not. For `__new__`, the holder and its ancestors must also have plain headers and at most one base
+each, ending at a class with no explicit base or an unshadowed builtin base with metaclass `type`.
+Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
+underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
+`super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
+seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not
+seen either (`src/resolution/python/super_call_cases.json`).

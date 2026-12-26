@@ -7,6 +7,7 @@ mod imports;
 pub(crate) mod qualifier_scope;
 mod receiver_scope;
 mod registration;
+mod returned_field;
 pub(in crate::ast) mod wrapped_value;
 
 #[cfg(test)]

@@ -203,7 +203,9 @@ impl ResultReader<'_, '_> {
                 }
                 written_owner(ctx, self.facts, *at, self.var_local)
             }
-            GoSiteBinding::PackageLevel | GoSiteBinding::Unresolved => {
+            // `Default`: the file block of a file with unnamed imports, which declares no
+            // such name itself. A sibling may, and `package_var_owner` reads the imports.
+            GoSiteBinding::PackageLevel | GoSiteBinding::Unresolved | GoSiteBinding::Default(_) => {
                 package_var_owner(ctx, self.facts, self.var_local)
             }
             _ => None,

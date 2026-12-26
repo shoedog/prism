@@ -110,6 +110,8 @@ mod parameter_property_tests;
 #[cfg(test)]
 mod parameter_slots_parity_tests;
 #[cfg(test)]
+pub(crate) mod props_alias_tests;
+#[cfg(test)]
 mod props_generated_tests;
 #[cfg(test)]
 mod props_matrix_tests;
@@ -157,6 +159,10 @@ mod python_constructor_argument_tests;
 #[cfg(test)]
 mod python_keyword_argument_tests;
 mod python_keyword_arguments;
+#[cfg(test)]
+mod python_super_call_build_tests;
+#[cfg(test)]
+mod python_super_call_tests;
 pub(crate) mod s1_trace;
 #[cfg(test)]
 mod s1_trace_tests;

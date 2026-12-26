@@ -63,6 +63,7 @@ impl super::CallGraph {
         let outcome = outcome.retain_family(&site.caller.file);
         let outcome = self.refuse_python_accessors(outcome);
         let outcome = self.admit_python_class_method(site, outcome);
+        let outcome = self.admit_python_super_call(site, outcome);
         self.refuse_multi_occurrence(site, outcome)
     }
 

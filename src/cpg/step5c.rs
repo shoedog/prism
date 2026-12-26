@@ -7,6 +7,8 @@ use crate::cpg::go_returns::{GoReturnSites, ReturnPool};
 mod blank_tests;
 #[path = "step5c_facts.rs"]
 mod facts;
+#[path = "step5c_field_return.rs"]
+pub(super) mod field_return;
 #[cfg(test)]
 #[path = "step5c_tests.rs"]
 pub(super) mod tests;
@@ -46,6 +48,7 @@ impl CodePropertyGraph {
         let mut stats = ReturnFlowStats::default();
         let mut go_sites = GoReturnSites::default();
         let mut singleton_inputs = BTreeSet::new();
+        let mut base_reads = field_return::BaseReads::new();
         let mut return_value_index: BTreeMap<
             (String, String, usize, usize, usize, usize),
             NodeIndex,
@@ -281,6 +284,30 @@ impl CodePropertyGraph {
                             }
                         }
                         modeled.push((endpoint, target));
+                        field_return::add_whole_base(
+                            field_return::Assembly {
+                                graph,
+                                var_index,
+                                func_index,
+                                location_index,
+                                return_value_index: &mut return_value_index,
+                                singleton_inputs: &mut singleton_inputs,
+                                stats: &mut stats,
+                                base_reads: &mut base_reads,
+                            },
+                            field_return::Operand {
+                                callee: resolved.target,
+                                parsed: callee_parsed,
+                                ret,
+                                value,
+                                rhs_uses,
+                                tracked,
+                                traced: metadata.traced.is_some(),
+                            },
+                            endpoint,
+                            target,
+                            &mut modeled,
+                        );
                     }
                 }
 
