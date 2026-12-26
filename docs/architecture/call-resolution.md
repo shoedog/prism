@@ -308,7 +308,8 @@ that the operand's declaration gives, if the operand is a plain name of a local
 (`src/call_graph/go/type_switch.rs`). A type that prism cannot follow further (generic, external, or a
 promoted method it does not find) closes the lookup by the method's name, for a named result as for a
 parameter. An assignment, or a later `:=` that reuses the local, does not
-change its type. A name that is no local has the type of the package-level `var`. The base `b` of `b.f.M()`
+change its type. A name that is no local has the type of the package-level `var`. A written type counts
+alike in a single declaration and in a `var ( .. )` group (#1180). The base `b` of `b.f.M()`
 is read the same way. Where the binder has no answer (a file with a syntax error), the older scan of the
 function stays. Interface satisfaction compares the names in signatures without an import path by spelling,
 but a name that both packages declare as a type of their own, no alias, is two types
