@@ -317,13 +317,13 @@ fn self_receiver_go_receiver_var_does_not_bind_rust_impl() {
         ],
         "a.go",
         "B",
-        &[("rs/src/lib.rs", E, ResolutionKind::SelfReceiver)],
+        &[],
         &[],
     );
 }
 
 #[test]
-fn self_receiver_mixed_pool_keeps_go_method_as_nameonly() {
+fn self_receiver_mixed_pool_finds_the_one_go_method() {
     case(
         &[
             (
@@ -338,11 +338,8 @@ fn self_receiver_mixed_pool_keeps_go_method_as_nameonly() {
         ],
         "a.go",
         "B",
-        &[
-            ("b.go", N, ResolutionKind::SelfReceiver),
-            ("rs/src/lib.rs", N, ResolutionKind::SelfReceiver),
-        ],
-        &[("b.go", N, ResolutionKind::SelfReceiver)],
+        &[("b.go", E, ResolutionKind::SelfReceiver)],
+        &[("b.go", E, ResolutionKind::SelfReceiver)],
     );
 }
 

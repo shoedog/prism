@@ -155,8 +155,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v116: Go grouped package variables have their written types (#1180, CPG v259).
 // v117: Python constructor links to a proved inherited initializer (CPG v260).
 // v118: Python zero-argument super() calls (CPG v263).
+// v120: a Go call on the method's own receiver finds its type by identity (#1257, CPG v267).
 // v121: Go method results start at package variables beside outside imports (#1180, CPG v268).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 118;
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 120;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -794,7 +795,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 118);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 120);
     }
 
     #[test]

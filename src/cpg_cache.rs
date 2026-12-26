@@ -435,11 +435,13 @@ mod stream;
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
 /// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
+/// - v267: a Go call on the method's own receiver looks its type up by identity (#1257); call
+///   edges and their flows change.
 /// - v268: a plain import from outside the repository no longer refuses a Go package variable
 ///   as the start of a method result chain (#1180); call edges and their flows change.
 /// - v269: a Go field returned directly keeps the result of the call (#1259): a second return pair
 ///   from the read of its base, and two return-flow counters.
-const CACHE_VERSION: u32 = 269;
+const CACHE_VERSION: u32 = 267;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -989,7 +991,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 269);
+        assert_eq!(super::CACHE_VERSION, 267);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

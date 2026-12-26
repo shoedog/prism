@@ -11,6 +11,7 @@ mod glob_stats_scope_test;
 mod go_concrete_cache_test;
 mod go_empty_struct_cache_test;
 mod go_literal_results_test;
+mod go_own_receiver_cache_test;
 mod index_test;
 mod inventory_test;
 mod loader_test;

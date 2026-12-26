@@ -10,6 +10,7 @@ pub(crate) mod func_type;
 pub(crate) mod import_identity;
 pub(crate) mod import_identity_trace;
 mod local_name;
+mod own_receiver;
 pub mod owner_partition;
 pub(crate) mod owner_partition_s4;
 pub mod promoted_snapshot;
