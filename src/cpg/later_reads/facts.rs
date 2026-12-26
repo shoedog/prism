@@ -1,6 +1,6 @@
 //! Index same-name reads and overlapping writes once per enclosing declaration.
 
-use crate::ast::go::qualifier_scope::{GoBinding, GoFileBindings};
+use crate::ast::go::qualifier_scope::{GoBinding, GoBindingKind, GoFileBindings};
 use crate::ast::python::read_roles::reads_name;
 use crate::ast::ParsedFile;
 use crate::cpg::walk_proofs::syntax::ancestors;
@@ -10,13 +10,14 @@ use std::ops::RangeInclusive;
 use tree_sitter::Node;
 
 mod exits;
-use exits::never_completes;
+use exits::ExitFacts;
 
 pub(super) struct Facts<'a> {
     parsed: &'a ParsedFile,
     scopes: BTreeMap<usize, Scope<'a>>,
     go: GoFileBindings<'a>,
     pointer_receivers: BTreeSet<usize>,
+    builtin_panic: bool,
 }
 
 struct Scope<'a> {
@@ -29,7 +30,6 @@ struct Scope<'a> {
 struct Transfers {
     labels: BTreeSet<usize>,
     exits: BTreeSet<(usize, usize)>,
-    break_targets: BTreeSet<usize>,
 }
 
 #[derive(Default)]
@@ -46,12 +46,17 @@ struct ReadRow {
 }
 
 impl<'a> Facts<'a> {
-    pub(super) fn new(parsed: &'a ParsedFile, pointer_receivers: BTreeSet<usize>) -> Self {
+    pub(super) fn new(
+        parsed: &'a ParsedFile,
+        pointer_receivers: BTreeSet<usize>,
+        builtin_panic: bool,
+    ) -> Self {
         Self {
             parsed,
             scopes: BTreeMap::new(),
             go: GoFileBindings::new(parsed),
             pointer_receivers,
+            builtin_panic,
         }
     }
 
@@ -80,7 +85,7 @@ impl<'a> Facts<'a> {
         let facts = self
             .scopes
             .entry(scope.id())
-            .or_insert_with(|| Scope::new(parsed, scope));
+            .or_insert_with(|| Scope::new(parsed, scope, &mut self.go, self.builtin_panic));
         let rows = facts.names.entry(name).or_insert_with(|| {
             let sites = facts.identifiers.remove(name).unwrap_or_default();
             read_rows(
@@ -258,7 +263,7 @@ fn read_row<'a>(
             .copied()
             .filter(|&site| {
                 owner(site) == Some(callable)
-                    && transfers.same_entry(first, site, &first_entries, &writes.sites, python)
+                    && transfers.same_entry(first, site, &first_entries, &writes.sites)
             })
             .map(|site| site.start_byte()),
     );
@@ -278,7 +283,6 @@ impl Transfers {
         later: Node<'_>,
         first_entries: &BTreeMap<usize, Node<'_>>,
         writes: &BTreeSet<usize>,
-        python: bool,
     ) -> bool {
         if self
             .labels
@@ -306,15 +310,9 @@ impl Transfers {
                     // A Go post statement can observe writes by any iteration.
                     parent.parent().unwrap_or(parent).byte_range()
                 } else {
-                    if !python
-                        && exits::is_case(child)
-                        && entry.is_some_and(|case| {
-                            exits::is_case(case)
-                                && never_completes(case, &self.break_targets, false)
-                        })
-                    {
-                        return false;
-                    }
+                    // Sibling arms share dispatch, not a statement list. An exit
+                    // in one arm cannot cut off another arm. Keep the common
+                    // region's write check, including writes before fallthrough.
                     parent.byte_range()
                 };
                 return writes.range(span).next().is_none();
@@ -350,7 +348,12 @@ fn owner(node: Node<'_>) -> Option<Node<'_>> {
 }
 
 impl<'a> Scope<'a> {
-    fn new(parsed: &'a ParsedFile, owner: Node<'a>) -> Self {
+    fn new(
+        parsed: &'a ParsedFile,
+        owner: Node<'a>,
+        go: &mut GoFileBindings<'a>,
+        builtin_panic: bool,
+    ) -> Self {
         let mut scope = Self {
             identifiers: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -358,6 +361,7 @@ impl<'a> Scope<'a> {
         };
         let mut pending = vec![owner];
         let mut go_exit_candidates = Vec::new();
+        let mut break_targets = BTreeSet::new();
         while let Some(node) = pending.pop() {
             match node.kind() {
                 "identifier" => {
@@ -374,7 +378,7 @@ impl<'a> Scope<'a> {
                     if let Some(target) = self::owner(node).and_then(|callable| {
                         crate::cfg::go_jump_construct(node, callable, parsed, false)
                     }) {
-                        scope.transfers.break_targets.insert(target.id());
+                        break_targets.insert(target.id());
                     }
                 }
                 "return_statement"
@@ -406,11 +410,22 @@ impl<'a> Scope<'a> {
             }
             pending.extend(children.into_iter().rev());
         }
+        let mut exits = ExitFacts::new(&break_targets, |callee| {
+            builtin_panic
+                && parsed.node_text(&callee) == "panic"
+                // A default import is usable only as a qualifier, never as a
+                // bare callee. A local or package declaration can be called.
+                && matches!(
+                    go_binding(go, "panic", callee).kind,
+                    GoBindingKind::Unresolved | GoBindingKind::ImportDefault(_)
+                )
+        });
         scope
             .transfers
             .exits
             .extend(go_exit_candidates.into_iter().filter_map(|(block, stmt)| {
-                never_completes(stmt, &scope.transfers.break_targets, false)
+                exits
+                    .never_completes(stmt)
                     .then_some((block, stmt.end_byte()))
             }));
         scope

@@ -184,21 +184,25 @@ impl<'a> OrderFacts<'a> {
         let list: Vec<Occurrence> = nodes
             .into_iter()
             .filter(|n| !is_declaring_name(*n))
-            .map(|n| Occurrence {
-                binding: built.facts.binding_at(name, n.start_byte()),
-                start: n.start_byte(),
-                storage: is_storage_access(n),
-                nested: built
-                    .nested
-                    .iter()
-                    .any(|(s, e)| *s <= n.start_byte() && n.end_byte() <= *e),
-            })
+            .map(|n| Self::occurrence(built, name, n))
             .collect();
         let list = std::rc::Rc::new(list);
         self.lines
             .borrow_mut()
             .insert((name.to_owned(), line), list.clone());
         list
+    }
+
+    fn occurrence(built: &Built<'a>, name: &str, node: Node<'a>) -> Occurrence {
+        Occurrence {
+            binding: built.facts.binding_at(name, node.start_byte()),
+            start: node.start_byte(),
+            storage: is_storage_access(node),
+            nested: built
+                .nested
+                .iter()
+                .any(|(s, e)| *s <= node.start_byte() && node.end_byte() <= *e),
+        }
     }
 
     /// The declaration the def binds, only when it writes the variable itself.
@@ -262,6 +266,18 @@ impl<'a> OrderFacts<'a> {
         use_line: usize,
         stats: &mut RdFileStats,
     ) -> bool {
+        self.keep_at(path, def_start, def_end, def_line, (use_line, None), stats)
+    }
+
+    pub(super) fn keep_at(
+        &self,
+        path: &AccessPath,
+        def_start: usize,
+        def_end: usize,
+        def_line: usize,
+        (use_line, read): (usize, Option<Node<'a>>),
+        stats: &mut RdFileStats,
+    ) -> bool {
         if !self.enabled || !path.fields.is_empty() || def_line <= use_line {
             return true;
         }
@@ -318,14 +334,18 @@ impl<'a> OrderFacts<'a> {
                     .min_by_key(|(s, _)| *s)
                     .copied()
             });
-        let reads = self.occurrences(built, &path.base, use_line);
-        let drop = !reads.is_empty()
-            && reads.iter().all(|o| {
-                !o.storage
-                    && !o.nested
-                    && o.binding == BindingId::Declaration(declaration)
-                    && outer_loop.is_none_or(|(s, e)| !(s <= o.start && o.start < e))
-            });
+        let cannot_reenter = |o: &Occurrence| {
+            !o.storage
+                && !o.nested
+                && o.binding == BindingId::Declaration(declaration)
+                && outer_loop.is_none_or(|(s, e)| !(s <= o.start && o.start < e))
+        };
+        let drop = if let Some(read) = read {
+            cannot_reenter(&Self::occurrence(built, &path.base, read))
+        } else {
+            let reads = self.occurrences(built, &path.base, use_line);
+            !reads.is_empty() && reads.iter().all(cannot_reenter)
+        };
         if drop {
             stats.dfg_pruned_order += 1;
         }

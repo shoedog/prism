@@ -175,7 +175,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v254) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v256) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -185,16 +185,19 @@ including for callers in retained files. The B8 rule that capture reads in defer
 Python and Go later bare arguments (#1232) reuse the first graph read's incoming definitions
 when both reads share an execution scope and binding, the common syntax or intervening
 statements cannot write that binding or its projected storage, and any loop separating
-the reads is free of such writes throughout. Labels and syntactically terminating Go statements
-between the reads prevent reuse, including blocks and complete branches with no path to their
-successor. Conditional exits can leave a path open. Python checks direct suite exits. Delayed
-evaluation across scopes, overlapping writes, and bindings exposed to writes by address-taking,
+the reads is free of such writes throughout. An intervening label prevents reuse.
+A syntactically terminating Go statement separates reads in a shared statement list.
+Sibling Go switch, type switch, and select arms have separate statement lists. A select
+can complete through an arm that ends normally or breaks out. An empty select and a
+standalone call to the unshadowed Go builtin `panic` cannot reach a successor.
+Python checks direct suite exits. Delayed evaluation across scopes, overlapping writes,
+and bindings exposed to writes by address-taking,
 capture, or Python `global`/`nonlocal` also prevent reuse. Go literal formals and named results
 write at entry to their literal, and a receive assignment writes before its select case body.
 Reuse requires a representative read in the body when the signature and body share a line.
-When a source row combines reads with different scope or storage rules, the Go scope and Python
-overwrite proofs apply to the physical argument before copying an incoming edge. An edge that
-survives retains its original confidence label.
+When a source row combines reads with different scope or storage rules, Go scope (S), Python
+dominance (D), and Go and Python order (O) use the physical argument before copying an edge.
+An edge that survives retains its original confidence label.
 
 Each added Use
 carries the physical call span and argument slot. Argument edges use the existing positional,

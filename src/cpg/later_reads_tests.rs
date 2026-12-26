@@ -161,15 +161,43 @@ fn later_reads_keep_only_the_argument_definitions() {
             Language::Go,
             "app.go",
             "package p\ntype T struct{ id string }\nfunc show(a string, b T) {\n println(a)\n _ = b\n}\nfunc f(c, d []T) {\n for _, x := range c {\n  println(x.id)\n }\n for _, x := range d {\n  show(x.id, |x)\n }\n}\n",
-            8,
-            11,
+            Some(8),
+            &[11][..],
         ),
         (
             Language::Python,
             "app.py",
             "def fmt(v): print(v)\ndef render(rows, v): print(v)\ndef f(rows):\n    x = input()\n    x = 'safe'\n    render([fmt(x) for _ in rows], |x)\n",
-            4,
-            5,
+            Some(4),
+            &[5],
+        ),
+        (
+            Language::Go,
+            "app.go",
+            "package main\ntype T struct{ id string }\nfunc show(a string, b T) {\n println(a)\n println(b.id)\n _ = b\n}\nfunc f(x T) {\n show(x.id, |x)\n x = T{\"later\"}\n}\nfunc main() { f(T{\"safe\"}) }\n",
+            Some(10),
+            &[8],
+        ),
+        (
+            Language::Python,
+            "app.py",
+            "def show(a, b): print(b)\ndef f(x):\n    show([x for _ in (1,)], |x)\n    x = 'later'\nf('safe')\n",
+            Some(4),
+            &[2],
+        ),
+        (
+            Language::Go,
+            "app.go",
+            "package main\ntype T struct{ id string }\nfunc show(a string, b T) {\n println(a)\n println(b.id)\n _ = b\n}\nfunc f(x T) {\n for i := 0; i < 2; i++ {\n  show(x.id, |x)\n  x = T{\"later\"}\n }\n}\nfunc main() { f(T{\"safe\"}) }\n",
+            None,
+            &[8, 11],
+        ),
+        (
+            Language::Python,
+            "app.py",
+            "def show(a, b): print(b)\ndef f(x):\n    for _ in range(2):\n        show([x for _ in (1,)], |x)\n        x = 'later'\nf('safe')\n",
+            None,
+            &[2, 5],
         ),
     ] {
         let incoming = |split: bool| {
@@ -188,16 +216,21 @@ fn later_reads_keep_only_the_argument_definitions() {
             cpg.graph
                 .edges_directed(actual, petgraph::Direction::Incoming)
                 .filter_map(|edge| match (cpg.node(edge.source()), edge.weight()) {
-                    (CpgNode::Variable { line, access: VarAccess::Def, .. }, CpgEdge::DataFlow(_)) => Some(*line),
+                    (CpgNode::Variable { line, access: VarAccess::Def, .. }, CpgEdge::DataFlow(_)) =>
+                        Some(line - usize::from(split && *line > actual_line)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
         };
         let split = incoming(true);
         let inline = incoming(false);
-        assert!(!split.contains(&stale) && split.contains(&fresh), "{path}: {split:?}");
-        if inline.contains(&stale) || !inline.contains(&fresh) {
-            mismatches.push((path, inline));
+        let expected = |lines: &[usize]| {
+            stale.is_none_or(|stale| !lines.contains(&stale))
+                && fresh.iter().all(|line| lines.contains(line))
+        };
+        assert!(expected(&split), "{program}: {split:?}");
+        if !expected(&inline) {
+            mismatches.push((program, inline));
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:?}");
@@ -272,8 +305,23 @@ fn later_reads_go_require_shared_definitions() {
             ("switch any(0).(type) { case int: h(x); return; default: return }; g(x)", false),
             ("switch 1 { case 1: h(x); fallthrough; default: return }; g(x)", false),
             ("select { default: h(x); return }; g(x)", false),
-            ("switch 1 { case 1: h(x); break; case 2: g(x) }", false),
+            ("switch 2 { case 1: h(x); break; case 2: g(x) }", true),
             ("switch 1 { case 1: h(x); fallthrough; case 2: g(x) }", true),
+            ("switch 2 { case 1: h(x); return; case 2: g(x) }", true),
+            ("switch 2 { case h(x)+1: return; case g2(0, x)+3: }", true),
+            ("switch any(0).(type) { case string: h(x); return; case int: g(x) }", true),
+            ("ch := make(chan int, 1); ch <- 1\n select { case <-make(chan int): h(x); return; case <-ch: g(x) }", true),
+            ("ch := make(chan int, 1)\n select { case make(chan int) <- h(x): return; case ch <- g2(0, x): }", true),
+            ("h(x); select {}; g(x)", false),
+            ("ch := make(chan int, 1); ch <- 1\n h(x); select { case <-ch: return }; g(x)", false),
+            ("ch := make(chan int, 1); ch <- 1\n h(x); select { case <-ch: break }; g(x)", true),
+            ("ch := make(chan int, 1); ch <- 1\n h(x); select { case <-ch: println(1) }; g(x)", true),
+            ("ch := make(chan int, 1); ch <- 1\n h(x); select { case <-ch: select { default: break }; return }; g(x)", false),
+            ("h(x); panic(1); g(x)", false),
+            ("h(x); (panic)(1); g(x)", false),
+            ("h(x); (panic(1)); g(x)", false),
+            ("panic := func(int) {}\n h(x); panic(1); g(x)", true),
+            ("defer func() { recover() }()\n h(x); defer panic(1); g(x)", true),
             ("h(x); if coin() { return }; g(x)", true),
             ("h(x); switch { case coin(): return }; g(x)", true),
             ("h(x); for coin() { break }; g(x)", true),
@@ -320,6 +368,33 @@ fn later_reads_go_require_shared_definitions() {
             )
         },
     );
+}
+
+#[test]
+fn go_panic_shadowed_in_another_file_can_return() {
+    let source = "package main\nfunc h(a int) int { return a }\nfunc g(b int) { println(b) }\nfunc main() {\n x := 2\n h(x); panic(1); g(x)\n}\n";
+    for (other, expected) in [
+        ("package main\nvar panic = func(int) {}\n", true),
+        ("package other\nvar panic = func(int) {}\n", false),
+    ] {
+        let files = BTreeMap::from([
+            (
+                "app.go".into(),
+                ParsedFile::parse("app.go", source, Language::Go).unwrap(),
+            ),
+            (
+                "other.go".into(),
+                ParsedFile::parse("other.go", other, Language::Go).unwrap(),
+            ),
+        ]);
+        let cpg = CodePropertyGraph::build(&files);
+        assert_eq!(
+            cpg.node_indices()
+                .any(|node| cpg.is_later_argument_read(node)),
+            expected,
+            "{other}"
+        );
+    }
 }
 
 #[test]
