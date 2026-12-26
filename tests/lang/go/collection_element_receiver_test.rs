@@ -860,3 +860,25 @@ fn field_declared_per_build() {
         ],
     );
 }
+
+/// A struct declared inside the function takes the name of the package struct: its field is
+/// not the package struct's field.
+#[test]
+fn local_struct_hides_the_package_struct() {
+    let p = program(
+        "type N interface{ Run(); Other() }\ntype U struct{}\n\nfunc (U) Run()   {}\nfunc (U) Other() {}\n\n\
+         type S struct{ ms []N }\n\n\
+         func a() {\n\ttype S struct{ ms []M }\n\tvar s S\n\ts.ms[0].Run()\n}\n\
+         func b() {\n\ttype S struct{ ms []M }\n\tfunc(s S) {\n\t\tfor _, m := range s.ms {\n\t\t\tm.Run()\n\t\t}\n\t}(S{})\n}\n",
+    );
+    let found = p.ask("func a(", "s.ms[0].Run()");
+    assert!(
+        !found.iter().any(|target| target.ends_with("exact")),
+        "{found:?}"
+    );
+    let found = p.ask("func b(", "m.Run()");
+    assert!(
+        !found.iter().any(|target| target.ends_with("exact")),
+        "{found:?}"
+    );
+}
