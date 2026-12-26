@@ -457,7 +457,9 @@ mod stream;
 ///   out (#1180); call edges and their flows change. Same layout.
 /// - v279: a call on a Go interface that embeds one of another package has targets (#1180);
 ///   call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 279;
+/// - v281: a base class of `super()` is found through star imports and re-exports when all the
+///   classes its name can stand for are one (#1087); call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 281;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1007,7 +1009,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 279);
+        assert_eq!(super::CACHE_VERSION, 281);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
