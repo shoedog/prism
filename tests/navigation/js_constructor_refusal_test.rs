@@ -126,7 +126,8 @@ fn control_a_specifier_with_a_js_and_a_ts_file() {
                 "import { A } from './a.js';\nfunction direct() { return new A(); }\ndirect();\n",
             ),
         ],
-        &["A export_unproved"],
+        // The route of `./a.js` is ambiguous (condition 3).
+        &["A module_unproved"],
     );
 }
 
@@ -227,7 +228,8 @@ fn control_an_abstract_class_a_namespace_a_class_expression_and_a_type_import() 
                 "import type { A } from './a';\nfunction direct() { return new A(); }\n",
             ),
         ],
-        &["A not_relative"],
+        // A type import declares no value, so condition 2 answers first.
+        &["A outside_name"],
     );
 }
 
@@ -415,7 +417,7 @@ function direct() { new Here(); return new Box(); }
 ";
     write_tree(dir.path(), &[BOX, ("main.mjs", same)]);
     let repo = load_repo(dir.path()).unwrap();
-    let cg = prism::call_graph::CallGraph::build(&repo.files);
+    let cg = prism::call_graph::CallGraph::build_with_scope_graph_inputs(&repo.files, None);
     let rows: Vec<String> = queries::call_site_dump(&cg)
         .into_iter()
         .filter(|r| r["record_kind"] == "js_constructor_site")

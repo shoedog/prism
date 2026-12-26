@@ -56,18 +56,15 @@ fn repo_map_has_the_edge() {
 
 #[test]
 fn onboard_counts_the_edge() {
-    let report = build_report(&session(CROSS_FILE)).unwrap();
-    let json = serde_json::to_value(&report).unwrap();
-    assert_eq!(
-        json["module_overview"]["dependency_edge_count"], 1,
-        "{json}"
-    );
-    let report = build_report(&session(ONE_FILE)).unwrap();
-    let json = serde_json::to_value(&report).unwrap();
-    assert_eq!(
-        json["module_overview"]["dependency_edge_count"], 0,
-        "{json}"
-    );
+    for (files, expected) in [(CROSS_FILE, 1), (ONE_FILE, 0)] {
+        // The report reads the root from disk, so the directory must outlive it.
+        let dir = tempfile::tempdir().unwrap();
+        write_tree(dir.path(), files);
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        let index = Arc::new(NavigationIndex::build(&repo));
+        let report = build_report(&NavigationSession { repo, index }).unwrap();
+        assert_eq!(report.modules.edges, expected, "{report:?}");
+    }
 }
 
 // --- cache builds read as the cold one ---
