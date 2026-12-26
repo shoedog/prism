@@ -187,6 +187,28 @@ fn python_super_call_and_files_that_are_listed_but_not_loaded() {
     assert_eq!(listed_targets(&sources, None), []);
 }
 
+/// The pattern above, for the source of a star import on the way to the base.
+#[test]
+fn python_super_star_source_that_is_listed_but_not_loaded() {
+    let mut sources: BTreeMap<String, String> = [
+        ("pkg/__init__.py", "from .one import *\nfrom .two import *\n"),
+        ("pkg/one.py", "class Root:\n    def go(self, x):\n        return x\n"),
+        ("pkg/two.py", "class Two: pass\n"),
+        (
+            "a.py",
+            "from pkg import Root\nclass A(Root):\n    def go(self, x):\n        super().go(x)\n        super().go(x=x)\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, source)| (path.to_owned(), source.to_owned()))
+    .collect();
+    let root = vec![("pkg/one.py".to_owned(), 2)];
+    assert_eq!(listed_targets(&sources, Some(&[])), root);
+    // The second source can hold another `Root`.
+    sources.remove("pkg/two.py");
+    assert_eq!(listed_targets(&sources, Some(&["pkg/two.py"])), []);
+}
+
 #[test]
 fn python_super_subclass_base_writes_are_kept_per_class() {
     let source = concat!(

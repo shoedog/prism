@@ -197,7 +197,9 @@ fn assert_builds_agree(
 
 fn write(root: &std::path::Path, sources: &Sources) {
     for (path, text) in sources {
-        std::fs::write(root.join(path), text).unwrap();
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
 }
 
@@ -445,4 +447,238 @@ fn python_super_call_refresh_follows_an_added_and_a_removed_base_file() {
         let cold = NavigationIndex::build(&repo);
         assert_eq!(snapshot(&cold.cpg), expected, "{log:?}: cold");
     }
+}
+
+/// Base classes through re-exports (#1087): the nine edits of the slice. The calling file `a.py`
+/// does not change in any of them.
+struct Reexport {
+    name: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    path: &'static str,
+    /// The new text; `None` removes the file.
+    text: Option<&'static str>,
+    /// `(file, line, formal)` of the certain target.
+    before: Option<(&'static str, usize, &'static str)>,
+    after: Option<(&'static str, usize, &'static str)>,
+}
+const A_PKG: &str =
+    "from pkg import Base\nclass A(Base):\n    def go(self, x):\n        super().go(x)\n";
+const A_TYPES: &str =
+    "from pkg.types import Base\nclass A(Base):\n    def go(self, x):\n        super().go(x)\n";
+const ONE: &str = "class Base:\n    def go(self, x):\n        return x\n";
+const TWO: &str = "class Base:\n    def go(self, z):\n        return z\n";
+const STAR_ONE: &str = "from .one import *\n";
+const STAR_BOTH: &str = "from .one import *\nfrom .more import *\n";
+const MORE: &str = "class More: pass\n";
+const OTHER_BASE: &str = "class Base: pass\n";
+
+/// An edit of a file that is there before and after.
+const REEXPORT_EDITS: &[Reexport] = &[
+    Reexport {
+        name: "silent-source-gets-a-class",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_BOTH),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/more.py", MORE),
+        ],
+        path: "pkg/more.py",
+        text: Some(OTHER_BASE),
+        before: Some(("pkg/one.py", 2, "x")),
+        after: None,
+    },
+    Reexport {
+        name: "silent-source-loses-the-class",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_BOTH),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/more.py", OTHER_BASE),
+        ],
+        path: "pkg/more.py",
+        text: Some(MORE),
+        before: None,
+        after: Some(("pkg/one.py", 2, "x")),
+    },
+    Reexport {
+        name: "star-names-another-source",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/__init__.py", STAR_ONE),
+        ],
+        path: "pkg/__init__.py",
+        text: Some("from .two import *\n"),
+        before: Some(("pkg/one.py", 2, "x")),
+        after: Some(("pkg/two.py", 2, "z")),
+    },
+    Reexport {
+        name: "plain-module-names-another-source",
+        files: &[
+            ("a.py", A_TYPES),
+            ("pkg/__init__.py", ""),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/types.py", "from .one import Base\n"),
+        ],
+        path: "pkg/types.py",
+        text: Some("from .two import Base\n"),
+        before: Some(("pkg/one.py", 2, "x")),
+        after: Some(("pkg/two.py", 2, "z")),
+    },
+    Reexport {
+        name: "all-gets-a-metadata-name",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_BOTH),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/more.py", MORE),
+        ],
+        path: "pkg/more.py",
+        text: Some("__all__ = [\"__path__\"]\n"),
+        before: Some(("pkg/one.py", 2, "x")),
+        after: None,
+    },
+];
+
+/// A file that appears or goes.
+const REEXPORT_LISTINGS: &[Reexport] = &[
+    Reexport {
+        name: "same-name-module-appears",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_ONE),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+        ],
+        path: "pkg/Base.py",
+        text: Some(""),
+        before: Some(("pkg/one.py", 2, "x")),
+        after: None,
+    },
+    Reexport {
+        name: "same-name-module-goes",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_ONE),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/Base.py", ""),
+        ],
+        path: "pkg/Base.py",
+        text: None,
+        before: None,
+        after: Some(("pkg/one.py", 2, "x")),
+    },
+    Reexport {
+        name: "missing-source-appears",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_BOTH),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+        ],
+        path: "pkg/more.py",
+        text: Some(MORE),
+        before: None,
+        after: Some(("pkg/one.py", 2, "x")),
+    },
+    Reexport {
+        name: "source-goes",
+        files: &[
+            ("a.py", A_PKG),
+            ("pkg/__init__.py", STAR_BOTH),
+            ("pkg/one.py", ONE),
+            ("pkg/two.py", TWO),
+            ("pkg/more.py", MORE),
+        ],
+        path: "pkg/more.py",
+        text: None,
+        before: Some(("pkg/one.py", 2, "x")),
+        after: None,
+    },
+];
+
+fn expected(target: Option<(&str, usize, &str)>) -> Snapshot {
+    target.map_or_else(refused, |(file, line, formal)| certain(file, line, formal))
+}
+
+#[test]
+fn python_super_reexport_edits_match_cold() {
+    assert_eq!(REEXPORT_EDITS.len(), 5);
+    for case in REEXPORT_EDITS {
+        let text = case.text.expect("an edit keeps the file");
+        eprintln!("{}", case.name);
+        assert_builds_agree(
+            &scenario(case.files),
+            case.path,
+            text,
+            expected(case.before),
+            expected(case.after),
+            true,
+        );
+    }
+}
+
+/// A stored graph is not used when the list of files changes: the active refresh, the cold build
+/// and the diff-scoped build are compared. A unified diff names no deleted file, so for a removed
+/// file the diff is of an edit elsewhere, and the caller stays out of the scope (known limit).
+#[test]
+fn python_super_reexport_added_and_removed_files_match_cold() {
+    assert_eq!(REEXPORT_LISTINGS.len(), 4);
+    let mut failures = Vec::new();
+    for case in REEXPORT_LISTINGS {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = scenario(case.files);
+        write(dir.path(), &files);
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        let index = NavigationIndex::build(&repo);
+        let before = snapshot(&index.cpg);
+        let path = case.path;
+        match case.text {
+            Some(text) => {
+                std::fs::write(dir.path().join(path), text).unwrap();
+                files.insert(path.to_owned(), text.to_owned());
+            }
+            None => {
+                std::fs::remove_file(dir.path().join(path)).unwrap();
+                files.remove(path);
+            }
+        }
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        let changed = BTreeSet::from([path.to_owned()]);
+        let refreshed = NavigationIndex::build_incremental_from_previous(&index, &repo, &changed);
+        let cold = NavigationIndex::build(&repo);
+        let parsed = parse(&files);
+        let named = case.text.map_or("extra0.py", |_| path);
+        let diff = DiffInput::parse_unified_diff(&format!(
+            "--- a/{named}\n+++ b/{named}\n@@ -1 +1 @@\n-old\n+new\n"
+        ));
+        let scoped = CpgContext::build_scoped(&parsed, &diff, None);
+        let scope = scoped.scope.as_ref().expect("expected a scoped build");
+        let caller_in_scope = scope.scoped_files.contains("a.py");
+        let in_scope = case.text.map_or_else(refused, |_| expected(case.after));
+        let got = (
+            before,
+            snapshot(&refreshed.cpg),
+            snapshot(&cold.cpg),
+            caller_in_scope,
+            snapshot(&scoped.cpg),
+        );
+        let want = (
+            expected(case.before),
+            expected(case.after),
+            expected(case.after),
+            case.text.is_some(),
+            in_scope,
+        );
+        if got != want {
+            failures.push(format!("{}: {got:?} != {want:?}", case.name));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
