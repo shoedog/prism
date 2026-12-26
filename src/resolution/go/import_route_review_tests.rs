@@ -170,12 +170,13 @@ fn control_a_second_module_root_without_the_directory_hides_nothing() {
 }
 
 #[test]
-fn a_review_without_go_files_or_plain_imports_reads_no_sibling() {
+fn a_review_reads_the_directory_of_each_loaded_go_file() {
     let relative = "package rel\n\nimport \"./lib\"\n\nfunc A() {\n\tlib.F()\n}\n";
     let temp = repo(&[
         ("lib/y.go", "package lib\n"),
         ("tool.py", "def f(): pass\n"),
         ("rel/rel.go", relative),
+        ("rel/other.go", "package rel\n"),
     ]);
     let siblings = |files: &[&str]| {
         let opts = ReviewOptions::new(temp.path());
@@ -185,7 +186,12 @@ fn a_review_without_go_files_or_plain_imports_reads_no_sibling() {
     };
     assert!(siblings(&["app/app.go", "lib/x.go"]));
     assert!(!siblings(&["tool.py"]));
-    assert!(!siblings(&["rel/rel.go", "lib/x.go"]));
+    // No plain import: the package of the file itself counts all the same (#1180).
+    assert!(siblings(&["rel/rel.go"]));
+    assert!(
+        !siblings(&["rel/rel.go", "rel/other.go"]),
+        "nothing is unloaded"
+    );
 }
 
 #[test]
