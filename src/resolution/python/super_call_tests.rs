@@ -235,3 +235,50 @@ fn python_super_new_reads_files_above_the_holder() {
         "scope for top.py: {scope:?}, targets with top.py unread: {targets:?}"
     );
 }
+
+/// Known limits, pinned as they are: the certain target is not what Python 3.13 runs.
+#[test]
+fn python_super_certain_targets_that_python_does_not_run() {
+    let limits = [
+        // An unknown decorator on a sibling sets an ordinary name: `S.go` of `deco.py` runs.
+        (
+            vec![
+                ("root.py", "class Root:\n    def go(self, x):\n        return x\n"),
+                ("a.py", "from root import Root\nclass A(Root):\n    def go(self, x):\n        super().go(x)\n"),
+                ("deco.py", "def patch_go(cls):\n    def go(self, x):\n        return x\n    cls.go = go\n    return cls\n"),
+                ("s.py", "from deco import patch_go\nfrom root import Root\n@patch_go\nclass S(Root):\n    pass\n"),
+                ("m.py", "from a import A\nfrom s import S\nclass M(A, S):\n    pass\n"),
+            ],
+            "go",
+            ("root.py".to_owned(), 2),
+        ),
+        // A metaclass with its own `__getitem__` above the holder: `Other.run` runs.
+        (
+            vec![
+                ("base.py", "class Meta(type):\n    def __getitem__(cls, item):\n        return Other\nclass Other:\n    def run(self, cmd):\n        return cmd\nclass Top(metaclass=Meta):\n    pass\nclass Base(Top):\n    def run(self, cmd):\n        return cmd\n"),
+                ("app.py", "from base import Base\nclass Job(Base[int]):\n    def run(self, cmd):\n        super().run(cmd)\n"),
+            ],
+            "run",
+            ("base.py".to_owned(), 10),
+        ),
+    ];
+    for (sources, name, target) in limits {
+        let files = parse(
+            &sources
+                .iter()
+                .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+                .collect(),
+        );
+        let graph = CallGraph::build(&files);
+        let listed: Vec<_> = graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.callee_name == name && site.caller.file != "base.py")
+            .flat_map(|site| graph.resolve_call_site_binding(site).resolved)
+            .filter(|r| r.kind == ResolutionKind::PythonSuperCall)
+            .map(|r| (r.target.file.clone(), r.target.start_line))
+            .collect();
+        assert_eq!(listed, [target], "{name}");
+    }
+}
