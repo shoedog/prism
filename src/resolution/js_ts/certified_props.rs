@@ -20,33 +20,37 @@ impl CallGraph {
         binding: &ImportBinding,
         export: &ResolvedJsExport,
     ) -> bool {
-        if !site.jsx_element
-            || site.qualifier.is_some()
-            || export.wrapped
-            || export.via_unresolved_star
-        {
-            return false;
-        }
+        site.jsx_element
+            && site.qualifier.is_none()
+            && !export.wrapped
+            && !export.via_unresolved_star
+            && self.js_ts_certified_route_proved(site, binding, export) == Some(true)
+    }
+
+    /// The route part of the proof. `None` refuses like `Some(false)`.
+    fn js_ts_certified_route_proved(
+        &self,
+        site: &CallSite,
+        binding: &ImportBinding,
+        export: &ResolvedJsExport,
+    ) -> Option<bool> {
         let key = (site.caller.file.clone(), binding.module_path.clone());
-        let Some(row) = self.js_module_routes.rows.get(&key) else {
-            return false;
-        };
-        if row.limits.bundler_elsewhere {
-            return false;
+        if self
+            .js_module_routes
+            .rows
+            .get(&key)?
+            .limits
+            .bundler_elsewhere
+        {
+            return Some(false);
         }
-        let Some((certified, _)) =
-            self.js_ts_import_module(&binding.module_path, &site.caller.file)
-        else {
-            return false;
-        };
-        let Some(member) = binding.member.as_deref() else {
-            return false;
-        };
-        match self.js_ts_named_export(&certified, member) {
-            Some(JsExportTarget::ReExport {
+        let (certified, _) = self.js_ts_import_module(&binding.module_path, &site.caller.file)?;
+        let member = binding.member.as_deref()?;
+        Some(match self.js_ts_named_export(&certified, member)? {
+            JsExportTarget::ReExport {
                 module_path,
                 imported,
-            }) => {
+            } => {
                 is_js_ts_relative_specifier(module_path)
                     && resolve_js_ts_relative_module(module_path, &certified, &self.indexed_files)
                         .is_some_and(|hop| hop == export.file)
@@ -54,19 +58,18 @@ impl CallGraph {
                         .js_ts_named_export(&export.file, imported)
                         .is_some_and(is_own_declaration)
             }
-            Some(own) => is_own_declaration(own) && certified == export.file,
-            None => false,
-        }
+            own => is_own_declaration(own) && certified == export.file,
+        })
     }
 
     /// The explicit named export `name` of `file`, unless the file claims it twice. A star is
     /// never an answer.
     fn js_ts_named_export(&self, file: &str, name: &str) -> Option<&JsExportTarget> {
         let facts = self.js_ts_exports.get(file)?;
-        if facts.conflicted.contains(name) {
-            return None;
-        }
-        facts.named.get(name)
+        facts
+            .named
+            .get(name)
+            .filter(|_| !facts.conflicted.contains(name))
     }
 }
 
