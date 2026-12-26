@@ -248,11 +248,115 @@ fn control_per_build() {
     assert_eq!(answer(&cg, "a/a.go", "Get"), BOTH_BUILDS);
 }
 
-/// Visibility asks for one build that compiles both files, as everywhere in the Go ladder.
+/// The caller has no build constraint, so the tagged declaration is only NameOnly.
 #[test]
-fn one_build_line_beside_a_namesake_is_certain() {
+fn one_build_line_beside_a_namesake_is_nameonly() {
     let cg = build_go(&[("a/a.go", PLAIN_A), ("a/x.go", GET_X), ("b/b.go", B)]);
-    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/x.go:5 exact"]);
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/x.go:5 nameonly"]);
+}
+
+const PROMOTED_M: &str = "package a\n\ntype Base struct{}\n\nfunc (Base) M() {}\n\ntype P struct{ Base }\n\nfunc (p *P) Own() { p.M() }\n";
+const DIRECT_M: &str = "package a\n\nfunc (*P) M() {}\n";
+const SPECIAL_M: &str = "//go:build special\n\npackage a\n\nfunc (*P) M() {}\n";
+const NAMESAKE_M: &str = "package b\n\ntype P struct{}\n\nfunc (*P) M() {}\n";
+
+#[test]
+fn tagged_method_over_a_promoted_method() {
+    let cg = build_go(&[
+        ("a/a.go", PROMOTED_M),
+        ("a/special.go", SPECIAL_M),
+        ("b/b.go", NAMESAKE_M),
+    ]);
+    assert_eq!(answer(&cg, "a/a.go", "M"), ["a/special.go:5 nameonly"]);
+}
+
+#[test]
+fn tagged_method_over_a_function_field() {
+    let cg = build_go(&[
+        ("a/a.go", "package a\n\nfunc (p *P) Own() { p.M() }\n"),
+        (
+            "a/default.go",
+            "//go:build !special\n\npackage a\n\ntype P struct{ M func() }\n",
+        ),
+        (
+            "a/special.go",
+            "//go:build special\n\npackage a\n\ntype P struct{}\n\nfunc (*P) M() {}\n",
+        ),
+    ]);
+    // Known limit: without a namesake the only declaration stays certain, as a method that is
+    // written for one platform only needs it.
+    assert_eq!(answer(&cg, "a/a.go", "M"), ["a/special.go:7 exact"]);
+}
+
+#[test]
+fn ignored_method_over_a_promoted_method() {
+    let cg = build_go(&[("a/a.go", PROMOTED_M), ("a/_old.go", DIRECT_M)]);
+    // Known limit: the ignored method fills the lookup by name, so `Base.M` is not found.
+    assert_eq!(answer(&cg, "a/a.go", "M"), [""; 0]);
+}
+
+#[test]
+fn a_left_over_ignored_file_does_not_count_beside_the_real_method() {
+    let real = "package a\n\ntype P struct{}\n\nfunc (*P) M() {}\n\nfunc (p *P) Own() { p.M() }\n";
+    let cg = build_go(&[("a/a.go", real), ("a/_old.go", DIRECT_M)]);
+    assert_eq!(answer(&cg, "a/a.go", "M"), ["a/a.go:5 exact"]);
+}
+
+#[test]
+fn ignored_caller_can_resolve_an_ignored_method() {
+    let cg = build_go(&[
+        ("a/a.go", "package a\n\ntype P struct{}\n"),
+        ("a/_caller.go", "package a\n\nfunc (p *P) Own() { p.M() }\n"),
+        ("a/_old.go", DIRECT_M),
+    ]);
+    assert_eq!(answer(&cg, "a/_caller.go", "M"), ["a/_old.go:3 exact"]);
+}
+
+#[test]
+fn test_method_over_a_promoted_method() {
+    let cg = build_go(&[("a/a.go", PROMOTED_M), ("a/override_test.go", DIRECT_M)]);
+    // Known limit: the test method fills the lookup by name, so `Base.M` is not found.
+    assert_eq!(answer(&cg, "a/a.go", "M"), [""; 0]);
+}
+
+#[test]
+fn caller_build_implies_the_method_build() {
+    for tag in ["special", "special && extra"] {
+        let caller = format!("//go:build {tag}\n\npackage a\n\nfunc (p *P) Own() {{ p.M() }}\n");
+        let cg = build_go(&[
+            ("a/a.go", "package a\n\ntype P struct{}\n"),
+            ("a/caller.go", &caller),
+            ("a/special.go", SPECIAL_M),
+            ("b/b.go", NAMESAKE_M),
+        ]);
+        assert_eq!(
+            answer(&cg, "a/caller.go", "M"),
+            ["a/special.go:5 exact"],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn private_method_beyond_a_foreign_private_method() {
+    let a = "package a\n\nimport \"example/b\"\n\ntype D struct{}\nfunc (D) m() {}\ntype W struct{ D }\ntype P struct{ b.P; W }\n\nfunc (p *P) Own() { p.m() }\n";
+    let b = "package b\n\ntype P struct{}\nfunc (*P) m() {}\n";
+    let c = "package c\n\ntype P struct{}\nfunc (*P) m() {}\n";
+    let cg = build_go(&[("a/a.go", a), ("b/b.go", b), ("c/c.go", c)]);
+    // Known limit: the foreign method fills the lookup by name, so the local one is not found.
+    assert_eq!(answer(&cg, "a/a.go", "m"), [""; 0]);
+}
+
+#[test]
+fn private_method_beside_a_foreign_private_field() {
+    let a = "package a\n\nimport \"example/b\"\n\ntype D struct{}\nfunc (D) m() {}\ntype P struct{ D; b.X }\n\nfunc (p *P) Own() { p.m() }\n";
+    let b = "package b\n\ntype P int\ntype X struct{ m func() }\n";
+    let cg = build_go(&[("a/a.go", a), ("b/b.go", b)]);
+    assert_eq!(answer(&cg, "a/a.go", "m"), ["a/a.go:6 nameonly"]);
+    assert_eq!(
+        kinds(&cg, "a/a.go", "m"),
+        [ResolutionKind::EmbeddedPromotion]
+    );
 }
 
 /// No build compiles the caller and the only loaded declaration: beside a namesake it is

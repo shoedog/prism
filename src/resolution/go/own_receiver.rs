@@ -2,8 +2,9 @@
 //! directory, package clause and name (#1257). The promotion snapshot can prove that a
 //! bare-name candidate is a method promoted from an embedded type, even a namesake.
 
-use super::owner_partition::{exact_declaration_visibility, GoOwnerReferenceMode};
+use super::build_profile::{build_profile_implies, GoBuildImplication};
 use super::promoted_snapshot::GoPromotedSnapshotConsult;
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::languages::Language;
@@ -29,13 +30,10 @@ impl CallGraph {
             .method_owners
             .get(caller)
             .filter(|o| !o.contains('['))?;
+        let caller_profile = self.go_file_profiles.get(&caller.file)?;
         let identity = GoOwnerIdentity {
             package_dir: dir_of(&caller.file).to_string(),
-            package_clause: self
-                .go_file_profiles
-                .get(&caller.file)?
-                .package_clause
-                .clone(),
+            package_clause: caller_profile.package_clause.clone(),
             name: owner.clone(),
         };
         let declared = self.go_method_declarations.get(&identity)?;
@@ -43,7 +41,15 @@ impl CallGraph {
 
         let name = site.callee_name.as_str();
         let by_bare_name = self.owner_lookup(owner, name);
-        let own: Vec<_> = declared.iter().filter(|d| d.method_name == name).collect();
+        let own: Vec<_> = declared
+            .iter()
+            .filter(|d| d.method_name == name)
+            .filter(|d| go_reads(base_of(&d.defining_file)) || !go_reads(base_of(&caller.file)))
+            .filter(|d| {
+                let defining = self.go_file_profiles.get(&d.defining_file);
+                caller_profile.is_test_file || !defining.is_some_and(|p| p.is_test_file)
+            })
+            .collect();
         let resolved = match own.as_slice() {
             [] => {
                 let Some(promoted) = by_bare_name
@@ -55,18 +61,18 @@ impl CallGraph {
             }
             [one] => {
                 let target = std::iter::once(&one.function_id);
-                // Beside namesakes, the one declaration must be proved to be in the build.
+                // Beside namesakes, every build of the caller must have the one declaration.
                 let certain = by_bare_name
                     .iter()
                     .flatten()
                     .all(|c| *c.target == one.function_id)
-                    || exact_declaration_visibility(
-                        &identity,
-                        &caller.file,
-                        GoOwnerReferenceMode::Bare,
-                        &one.defining_file,
-                        &self.go_file_profiles,
-                    ) == (true, true);
+                    || self
+                        .go_file_profiles
+                        .get(&one.defining_file)
+                        .is_some_and(|defining| {
+                            build_profile_implies(caller_profile, defining)
+                                == GoBuildImplication::Proven
+                        });
                 if certain {
                     exact(target, ResolutionKind::SelfReceiver)
                 } else {
@@ -82,21 +88,34 @@ impl CallGraph {
         Some(ResolutionOutcome::hit(resolved))
     }
 
-    /// Preserve existing Go promotions without a namesake. Otherwise keep only the
-    /// bare-name candidate that the receiver's promotion snapshot proves, of any kind.
+    /// Preserve existing Go promotions without a namesake. Otherwise use the snapshot for
+    /// an exact answer, keeping same-package private promotions as guesses if needed.
     fn go_own_receiver_promotion<'a>(
         &'a self,
         identity: &GoOwnerIdentity,
         method: &str,
-        found: Vec<ResolvedCallee<'a>>,
+        mut found: Vec<ResolvedCallee<'a>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
-        if found.iter().all(|c| {
-            c.kind == ResolutionKind::EmbeddedPromotion
-                && Language::from_path(&c.target.file) == Some(Language::Go)
-        }) && !self
-            .go_declaration_kind_index
-            .keys()
-            .any(|other| other.name == identity.name && other != identity)
+        let private = !method.starts_with(char::is_uppercase);
+        let local_file = |file: &str| {
+            dir_of(file) == identity.package_dir
+                && self
+                    .go_file_profiles
+                    .get(file)
+                    .is_some_and(|profile| profile.package_clause == identity.package_clause)
+        };
+        if private {
+            found.retain(|c| local_file(&c.target.file));
+        }
+        if !found.is_empty()
+            && found.iter().all(|c| {
+                c.kind == ResolutionKind::EmbeddedPromotion
+                    && Language::from_path(&c.target.file) == Some(Language::Go)
+            })
+            && !self
+                .go_declaration_kind_index
+                .keys()
+                .any(|other| other.name == identity.name && other != identity)
         {
             return Some(found);
         }
@@ -106,6 +125,15 @@ impl CallGraph {
         match self.go_consult_receiver_promotion(identity, method, recovery) {
             GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
                 Some(exact([target], ResolutionKind::EmbeddedPromotion))
+            }
+            _ if private => {
+                let candidates = demoted(
+                    found.iter().filter_map(|c| {
+                        (c.kind == ResolutionKind::EmbeddedPromotion).then_some(c.target)
+                    }),
+                    ResolutionKind::EmbeddedPromotion,
+                );
+                (!candidates.is_empty()).then_some(candidates)
             }
             _ => None,
         }
