@@ -244,7 +244,7 @@ impl CallGraph {
     }
 
     /// Whether the type itself declares the method or a field of that name.
-    fn go_declares_selector(&self, owner: &GoOwnerIdentity, name: &str) -> bool {
+    pub(super) fn go_declares_selector(&self, owner: &GoOwnerIdentity, name: &str) -> bool {
         self.go_method_declarations
             .get(owner)
             .into_iter()

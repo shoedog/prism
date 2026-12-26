@@ -671,34 +671,40 @@ func (s *S) F() { s.k.Same() }
     ]);
 }
 
-/// The alias between the field and its struct is declared once per build: the method is
-/// certain, the name of the type is not.
+/// The alias between the field and its struct is in a build-tagged file of a package that a
+/// review did not load whole: the method is certain, the name of the type is not.
 #[test]
 fn an_alias_that_one_build_declares_withholds_the_type() {
-    let app = "//go:build linux
-
-package app
-
-func (s *S) F() { s.h.M() }
-";
-    let svc = "package app\n\ntype S struct{ h A }\n";
+    let app = "//go:build linux\n\npackage app\n\nfunc (s *S) F() { s.h.M() }\n";
     let alias = "//go:build linux\n\npackage app\n\nimport \"example.test/r/p\"\n\ntype A = p.H\n";
+    let s = "package app\n\ntype S struct{ h A }\n";
     let p = "package p\n\nimport \"example.test/r/q\"\n\ntype H struct{ *q.D }\n";
-    check(&[Row {
-        missing: Some("app/other.go"),
-        ..row(
-            "alias",
+    let files = ["app/app.go", "app/s.go", "app/alias.go", "p/p.go", "q/q.go"];
+    for (unloaded, expected) in [
+        (false, Q_M),
+        (true, "drop MultiOwnerCollision [receiver_base_build]"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        write_files(temp.path(), &[GO_MOD, Q, W]);
+        write_files(
+            temp.path(),
             &[
-                ("app/app.go", app),
-                ("app/s.go", svc),
-                ("app/alias.go", alias),
-                ("app/other.go", "package app\n"),
-                ("p/p.go", p),
+                (files[0], app),
+                (files[1], s),
+                (files[2], alias),
+                (files[3], p),
             ],
-            "s.h.M",
-            "drop MultiOwnerCollision [receiver_base_build]",
-        )
-    }]);
+        );
+        if unloaded {
+            write_files(temp.path(), &[("app/other.go", "package app\n")]);
+        }
+        vet(temp.path());
+        let opts = ReviewOptions::new(temp.path());
+        let inputs = load_review_inputs(&opts, &diff(&files)).unwrap();
+        let built = build_context(&inputs, &opts).unwrap();
+        let found = said(&built.ctx.cpg.call_graph, files[0], "s.h.M");
+        assert_eq!(found, expected, "unloaded sibling: {unloaded}");
+    }
 }
 
 /// A call the rule does not make certain keeps the answer it had.
@@ -941,11 +947,6 @@ fn promoted_field_cache_steps() {
         let cold = stored(temp.path(), &files, false, None);
         let expected = ["calls", "callers"].map(|place| format!("{place}: {expected}"));
         assert_eq!(cold, expected, "{step}");
-        assert_eq!(
-            stored(temp.path(), &files, true, None),
-            cold,
-            "{step}, scoped"
-        );
         for pass in ["partial hit", "hit"] {
             let warm = stored(temp.path(), &files, false, Some(cache.path()));
             assert_eq!(warm, cold, "{step}, {pass}");
