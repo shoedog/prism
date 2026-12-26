@@ -92,6 +92,9 @@ pub enum ResolutionKind {
     PythonConstructorCall,
     /// A class-qualified Python call bound to a proved built-in descriptor.
     PythonClassMethod,
+    /// #892: `new C()` in JS/TS and the class's own `constructor`. Always Exact and not a
+    /// `CallSite`: navigation reads the proved index (`resolution::js_ts::constructors`).
+    JsConstructorCall,
 }
 
 impl ResolutionKind {
@@ -129,6 +132,7 @@ impl ResolutionKind {
             ResolutionKind::ContextualOwner => "contextual_owner",
             ResolutionKind::BuildAlternative => "build_alternative",
             ResolutionKind::PythonConstructorCall => "python_constructor_call",
+            ResolutionKind::JsConstructorCall => "js_constructor_call",
             ResolutionKind::PythonClassMethod => "python_class_method",
         }
     }

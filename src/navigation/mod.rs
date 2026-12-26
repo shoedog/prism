@@ -543,6 +543,39 @@ impl NavigationIndex {
                 });
         }
 
+        // #892: the proved links of `new C()`, like property accesses not `CallSite`s.
+        for (site, link) in cg.js_anonymous.constructors.links() {
+            let class = site.class_name.clone().unwrap_or_default();
+            idx.incoming_by_target
+                .entry(link.target.clone())
+                .or_default()
+                .push(IndexedIncomingCall {
+                    caller: link.caller.clone(),
+                    callee_name: class.clone(),
+                    call_site_line: site.line,
+                    start_byte: site.start_byte,
+                    end_byte: site.end_byte,
+                    qualifier: None,
+                    confidence: ResolutionConfidence::Exact,
+                    kind: ResolutionKind::JsConstructorCall,
+                });
+            idx.outgoing_by_caller
+                .entry(link.caller.clone())
+                .or_default()
+                .push(IndexedOutgoingCallSite {
+                    callee_name: class,
+                    call_site_line: site.line,
+                    start_byte: site.start_byte,
+                    end_byte: site.end_byte,
+                    qualifier: None,
+                    resolved: vec![IndexedResolvedTarget {
+                        target: link.target.clone(),
+                        confidence: ResolutionConfidence::Exact,
+                        kind: ResolutionKind::JsConstructorCall,
+                    }],
+                });
+        }
+
         // P9 S3: merge framework-entry (Flask/FastAPI/Express route
         // registration) records in beside the P7 loop above — same
         // rationale: `cg.framework_entries` is a `BTreeSet` (deterministic

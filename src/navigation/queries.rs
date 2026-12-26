@@ -98,6 +98,7 @@ pub fn call_site_dump_iter(cg: &CallGraph) -> impl Iterator<Item = serde_json::V
                 "drop": outcome.drop.map(|drop| format!("{drop:?}")),
             })
         })
+        .chain(cg.js_anonymous.constructors.dump_rows())
         .chain(cg.go_level3_b1_telemetry.sites.iter().map(|site| {
             serde_json::json!({
                 "record_kind": "go_level3_b1_candidate",

@@ -27,8 +27,9 @@ impl ViewDetails<'_> {
         kind: &NavigationViewKind,
         index: usize,
     ) -> Option<String> {
+        let constructor = ["python_constructor_call", "js_constructor_call"];
         if !item.why.iter().any(
-            |reason| matches!(reason, Reason::Resolution { kind } if kind == "python_constructor_call"),
+            |reason| matches!(reason, Reason::Resolution { kind } if constructor.contains(&kind.as_str())),
         ) {
             return None;
         }
