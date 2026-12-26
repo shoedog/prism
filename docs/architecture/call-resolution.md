@@ -327,6 +327,22 @@ type and keeps the lookup by the method's name; a syntax error in the caller's o
 `x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
 declaration.
 
+A call on an element of a slice, array or map whose type is written takes the element's interface
+(`src/call_graph/go/collection_receiver.rs`, #1180): `xs[i].M()`, and `v.M()` where `v` is declared by
+`v := xs[i]`, `v, ok := m[k]` or as the value variable of `for _, v := range xs`. The collection is a
+parameter or a local `var` with a written type, or a path of one or two directly declared fields on
+the method's receiver or on such a parameter or local. Its type is `[]E`, `[n]E` or `map[K]E`, and
+`E` is a plain or qualified name of an interface of the repository with a certain implementer for the
+method. `E` is read where it is written (for a field, in the file that declares the struct), so
+another meaning of the name at the call does not change it. The packages of `E`, of the interface
+and of every struct on a field path must be read, with one declaration in all builds of the caller.
+The call then has the targets of `var m E; m.M()`. Every other receiver keeps the answer it had:
+among them the first range variable, an assigned variable, channels, iterator functions, integers
+and strings, type parameters, named collections, pointers to arrays, slice expressions, variadic
+parameters, collections of collections, collections from a call or an initializer, package
+variables, named results, promoted fields, fields of generic types, and concrete, pointer or
+anonymous elements.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing
@@ -512,9 +528,28 @@ A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
 method receiver. Promoted fields, calls through an interface embedded by a struct field, generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
-the field follow the earlier resolution rules. A review marks a directory as read when a loaded
-file has a plain or dot import or another package imports it, so it can withhold a chain a full load
-proves.
+the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
+and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
+file of the package that a review did not load, even one without declarations, also leaves a call on a
+collection's element at its earlier answer (known limit): the file could declare another type that
+implements the interface, or change the interface.
+
+A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
+clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
+that `p` is the receiver and the identity must list the enclosing method; otherwise, and for a receiver
+with type arguments, the lookup by bare name stays. Declarations in files that Go
+ignores by name count only for a caller in such a file, those in a `_test.go` file only for a test
+caller. One declaration of `M` on the identity is `Exact`; if the lookup by name also finds another
+target, the caller's build constraint must imply the declaration's, else it is `NameOnly`.
+Several declarations, one per build, are all `NameOnly` targets. With no declaration, existing Go
+`EmbeddedPromotion` targets stay as they are when no other Go type has the bare name. Otherwise the
+identity's promoted-selector snapshot can give one `Exact` `EmbeddedPromotion` target, provided the
+lookup by name also found it. An embedded type that is not read hides it only from the same depth or
+above, since the shallowest method wins. For an unexported name, only functions from the caller's
+directory and package clause are eligible. Without an eligible snapshot hit, same-package
+`EmbeddedPromotion` candidates stay as `NameOnly`. They can include a method that a shallower embedded
+type of another package hides (known limit; the next pull request of #1257 decides promotions in one
+place). A call with no remaining candidates drops `UnknownName`.
 
 A Go bare call `f(..)` binds a function of the caller's own package or nothing (#1088 PR 0x, `src/resolution/go/bare_call.rs`). When the same-file rung (R4) and the same-package rung (R4.5: same directory without the files Go ignores, `_x.go` and `.x.go` (the same-package rung skips files Go ignores by name unless the caller's file is also ignored; the repository-wide rung can still return an ignored declaration when a dot import may supply the name), then package clause, build constraints and `_test.go` visibility, so a `_test.go` declaration only for a `_test.go` caller) find no function of that name while another package declares one, the site drops `UnknownName` when resolution reaches R5 (an earlier exit stands: a same-directory pool whose every candidate is filtered, such as a `_test.go` declaration seen by a non-test caller, drops `GoSamePkgAllFiltered` and is not counted), counted `go_bare_call_outside_package_drop` in `nav call-stats`, and never reaches the repository-wide rung R5 (`free_single`/`free_multi`). R5 had bound calls of the builtin `new`, of a local function value and of a parameter to a same-named function of another directory (on the six Go corpora 40 Exact edges, every one a call of a function value by the go/types oracle, and 2 NameOnly sites; no correct edge lost). Go never puts another package's declarations in scope under their bare name, except through a dot import: in a file with a dot import (`import . "p"`), an exported name (first letter upper case) may come from the imported package, so such a site keeps the earlier route, R5 included. The drop of an exported name also needs proof that the graph collected the caller file's dot-import facts (`go_dot_import_facts_files`, set by the full and incremental builds); a lightweight graph (`build_skeleton`, `build_direct_subset`, after `remove_files` or `merge`) has none, so an exported name keeps the earlier route there. An unexported name never comes from a dot import, and a dot import is file-scoped (a sibling file's gives nothing). A site whose only same-named functions are in other languages keeps the earlier route, where the family filter drops it (not counted). Other languages keep R5.
 
@@ -703,7 +738,7 @@ changed). One manifest walk (`src/repo_loader/manifest_walk.rs`) makes the loade
 builds that load no whole tree, and one classifier reads both, so a review gives a definitive class only
 where a full load does. A review parses the diff's files only, so it reads the texts of the unloaded `.go`
 files of every directory its Go files import (without a `go.mod` above, every directory a trailing part of
-the path names), and of the directory of a file with a default or dot import, for this index alone
+the path names), and of the directory of each such file itself, for this index alone
 (`src/repo_loader/go_siblings.rs`: each directory once, no graph node, no edge; again for the files a context
 round admits): a sibling that declares `F` (`unloaded_declaration`) or carries another package clause makes
 the edge `NameOnly` unless its constraint, read with its text, excludes it for the caller, one that cannot be
