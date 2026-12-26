@@ -229,6 +229,8 @@ fn filename_constraints(path: &str) -> (Option<String>, Option<String>) {
 }
 
 fn parse_build_header(source: &str) -> (Option<BuildExpr>, usize) {
+    // Go skips one leading UTF-8 BOM before scanning either directive form.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut go_build = Vec::new();
     let mut in_block = false;
     let mut ended = false;
@@ -634,6 +636,14 @@ const GOARCH: &[&str] = &["386", "amd64", "amd64p32", "arm", "armbe", "arm64", "
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_bom_still_ends_the_build_header() {
+        for header in ["//go:build other", "// +build other"] {
+            let source = format!("\u{feff}\u{feff}{header}\n\npackage p\n");
+            assert_eq!(parse_build_header(&source), (None, 0), "{header}");
+        }
+    }
 
     #[test]
     fn cgo_keeps_an_unread_build_header_uncertain() {
