@@ -82,19 +82,6 @@ impl AddedReach {
         self.go_returns.get(&(root, node)).copied()
     }
 
-    /// Adds one hop to the route of `hop`'s source, when `root` reaches that source only here.
-    pub(super) fn extend(&mut self, root: NodeIndex, hop: WitnessHop) -> bool {
-        let Some(&before) = self.nodes.get(&(root, hop.0)) else {
-            return false;
-        };
-        self.hops.push(AddedHop {
-            hop,
-            before: Some(before),
-        });
-        self.nodes.insert((root, hop.1), self.hops.len() - 1);
-        true
-    }
-
     /// Every hop of the kept routes.
     pub(super) fn hops(&self) -> impl Iterator<Item = WitnessHop> + '_ {
         self.hops.iter().map(|hop| hop.hop)

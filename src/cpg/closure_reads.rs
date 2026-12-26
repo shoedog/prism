@@ -46,12 +46,8 @@ impl CodePropertyGraph {
         for root in roots {
             for (read, definition) in self.capture_reads(trace, root, view, excluded, &mut memo) {
                 trace.frontier_by_root.entry(root).or_default().insert(read);
-                let hop = (definition, read, Relation::DataFlow);
-                if !trace.added.extend(root, hop) {
-                    trace
-                        .parents_by_root
-                        .insert((root, read), (definition, Relation::DataFlow));
-                }
+                let parent = (definition, Relation::DataFlow);
+                trace.parents_by_root.insert((root, read), parent);
                 added = true;
             }
         }
@@ -105,6 +101,8 @@ impl CodePropertyGraph {
             else {
                 continue;
             };
+            // In these languages a route that an additive stage added crosses a call too, so
+            // the witness of a definition taken here is all in `parents_by_root`.
             let crossed = trace
                 .witness_hops(root, definition)
                 .iter()

@@ -96,6 +96,20 @@ fn takes_only_a_const_with_a_value_read_in_a_nested_function() {
 }
 
 #[test]
+fn takes_a_binding_with_a_default_and_refuses_what_is_no_binding() {
+    let read = "  run(() => {\n    @eval(q);\n  });\n}\n";
+    for pattern in ["{ q = 1 }", "{ a: q = 1 }", "[q = 1]", "[...q]"] {
+        let source = format!("function page(input) {{\n  const {pattern} = input;\n{read}");
+        assert!(facts(&source).is_some(), "{pattern}");
+    }
+    // The first `q` is a property name, not a binding.
+    let property = format!("function page(input) {{\n  const o = {{ q: input }};\n{read}");
+    assert_eq!(facts(&property), None);
+    // A read in a parameter default of a block body does not follow from its entry.
+    assert_eq!(facts(&page("  run((a = @q) => {\n    a;\n  });\n")), None);
+}
+
+#[test]
 fn counts_only_value_reads_of_the_name() {
     for read in [
         "eval(q)",
@@ -104,12 +118,17 @@ fn counts_only_value_reads_of_the_name() {
         "use({ [q]: 1 })",
         "use(<q.Item />)",
         "use(<a title={q} />)",
+        "use((q) => 1, q)",
+        "use(q => 1, q)",
+        "use(function q() {}, q)",
+        "use(class q {}, q)",
     ] {
         let source = page(&format!("  run(() => {{\n    @{read};\n  }});\n"));
         assert!(facts(&source).is_some(), "{read}");
     }
     for other in [
         "use(<q />)",
+        "use(<q></q>)",
         "use(input.q)",
         "q = 1",
         "[q] = input",
@@ -122,6 +141,8 @@ fn counts_only_value_reads_of_the_name() {
     // A type position is no read, so it does not count against the line either way.
     let typed = "function page(input) {\n  const q = input;\n  run(() => {\n    @const a: typeof q = 1;\n  });\n}\n";
     assert_eq!(facts_of(Language::TypeScript, typed), None);
+    let parameter = page("  run(() => {\n    @use((q: number) => 1, q);\n  });\n");
+    assert!(facts_of(Language::TypeScript, &parameter).is_some());
 }
 
 #[test]
@@ -153,7 +174,10 @@ fn refuses_a_binding_with_a_member_write() {
         assert!(facts(&source).is_some(), "{other}");
     }
     // The occurrence itself receives the write.
-    assert_eq!(facts(&page("  run(() => {\n    @q.x = 1;\n  });\n")), None);
+    for write in ["q.x = 1", "(q).x = 1", "(q as any).x = 1", "q![0].x = 1"] {
+        let source = page(&format!("  run(() => {{\n    @{write};\n  }});\n"));
+        assert_eq!(facts_of(Language::TypeScript, &source), None, "{write}");
+    }
 }
 
 #[test]
