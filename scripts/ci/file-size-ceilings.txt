@@ -6,7 +6,7 @@
 # Remove a line when its file is at 2,000 or less.
 5180 src/call_graph.rs
 5090 tests/integration/resolution_test.rs
-3820 src/resolution.rs
+3760 src/resolution.rs
 3310 tests/algo/taxonomy/taint_sink_js_ts_test.rs
 3140 src/type_providers/go.rs
 2680 src/cpg/tests.rs

@@ -445,12 +445,15 @@ mod stream;
 ///   (#1180); call edges and their flows change. Same layout.
 /// - v272: the cached call graph holds the proved links of `new C()` in JS/TS (#892); navigation
 ///   only, so data flow and call edges are unchanged.
+/// - v273: a Go method promoted from an embedded type has one decision, by the identity of the
+///   receiver's type (#1257); the snapshot records methods beside an unread embed; call edges and
+///   their flows change.
 /// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
 ///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
 ///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 272;
+const CACHE_VERSION: u32 = 273;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1000,7 +1003,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 272);
+        assert_eq!(super::CACHE_VERSION, 273);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

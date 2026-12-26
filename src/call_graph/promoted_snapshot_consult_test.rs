@@ -115,7 +115,7 @@ fn deserialize_owner(value: Value) -> GoPromotedOwnerSnapshot {
 fn replace_receiver_snapshot(cg: &mut CallGraph, snapshot: GoPromotedOwnerSnapshot) {
     let owner = receiver_owner(cg);
     cg.go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .insert(owner, snapshot);
 }
 
@@ -129,7 +129,7 @@ fn mutate_deserialized_owner(mut cg: CallGraph, mutate: impl FnOnce(&mut Value))
     let owner = receiver_owner(&cg);
     let snapshot = cg
         .go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .get(&owner)
         .expect("receiver snapshot");
     let mut serialized = serde_json::to_value(snapshot).expect("serialize promoted owner snapshot");
@@ -141,7 +141,7 @@ fn mutate_deserialized_owner(mut cg: CallGraph, mutate: impl FnOnce(&mut Value))
 fn promoted_target(cg: &CallGraph) -> FunctionId {
     let owner = receiver_owner(cg);
     cg.go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .get(&owner)
         .expect("receiver snapshot")
         .declarations[0]
@@ -317,7 +317,10 @@ fn promoted_snapshot_conflict_dual_counts_and_hit_conservation_hold() {
 
     let mut control = depth_one_fixture();
     let owner = receiver_owner(&control);
-    control.go_promoted_selector_snapshot.owners.remove(&owner);
+    control
+        .go_promoted_selector_snapshot
+        .interface_owners
+        .remove(&owner);
     let control_stats = crate::navigation::queries::call_stats(&control);
     let candidate_stats = crate::navigation::queries::call_stats(&depth_one_fixture());
     assert_eq!(
@@ -539,20 +542,29 @@ fn promoted_snapshot_missing_signature_declaration_stays_dropped() {
 fn promoted_snapshot_non_unique_function_id_join_stays_dropped() {
     let mut cg = depth_one_fixture();
     let target = promoted_target(&cg);
-    let duplicate = cg
+    let (mut owner, duplicate) = cg
         .go_method_declarations
-        .values()
-        .flatten()
-        .find(|declaration| declaration.function_id == target)
-        .expect("target declaration")
-        .clone();
-    cg.go_method_declarations
-        .entry(crate::resolution::GoOwnerIdentity {
-            package_dir: "duplicate".to_string(),
-            package_clause: "duplicate".to_string(),
-            name: "Duplicate".to_string(),
+        .iter()
+        .find_map(|(owner, declarations)| {
+            declarations
+                .iter()
+                .find(|declaration| declaration.function_id == target)
+                .map(|declaration| (owner.clone(), declaration.clone()))
         })
+        .expect("target declaration");
+    owner.name = "Duplicate".to_string();
+    cg.go_method_declarations
+        .entry(owner)
         .or_default()
         .insert(duplicate);
+    assert_negative(&cg, Some("go_promoted_snapshot_variant_drop"));
+}
+
+#[test]
+fn go_promoted_snapshot_wrong_owner_join_stays_dropped() {
+    let cg = mutate_deserialized_owner(depth_one_fixture(), |snapshot| {
+        snapshot["declarations"][0]["promoted_methods"][0]["target_owner"]["name"] =
+            serde_json::json!("Wrong");
+    });
     assert_negative(&cg, Some("go_promoted_snapshot_variant_drop"));
 }
