@@ -132,53 +132,67 @@ fn python_super_call_cached_partial_and_scoped_edits_match_cold() {
         ),
     ];
     for (initial, (path, text), before, after) in edits {
-        let original = sources(&initial);
-        let mut edited = original.clone();
-        edited.insert(path.to_owned(), text.to_owned());
-        let cache = tempfile::tempdir().unwrap();
-        let first = CodePropertyGraph::build(&parse(&original));
-        assert_eq!(snapshot(&first), before, "{path}: before");
-        save_cache(&first, &compute_file_hashes(&original), false, cache.path()).unwrap();
-
-        let hashes = compute_file_hashes(&edited);
-        let parsed = parse(&edited);
-        let cold = CodePropertyGraph::build(&parsed);
-        assert_eq!(snapshot(&cold), after, "{path}: cold");
-        let CacheResult::PartialHit {
-            cached_call_graph,
-            cached_dfg,
-            changed_files,
-        } = load_cache(&hashes, false, cache.path())
-        else {
-            panic!("{path}: expected a partial hit");
-        };
-        assert_eq!(changed_files, BTreeSet::from([path.to_owned()]));
-        let partial = CodePropertyGraph::build_incremental(
-            cached_call_graph,
-            cached_dfg,
-            &changed_files,
-            &parsed,
-            None,
-        );
-        assert_eq!(snapshot(&partial), after, "{path}: partial");
-        let updated = tempfile::tempdir().unwrap();
-        save_cache(&partial, &hashes, false, updated.path()).unwrap();
-        let CacheResult::Hit(stored) = load_cache(&hashes, false, updated.path()) else {
-            panic!("{path}: expected a stored hit");
-        };
-        assert_eq!(snapshot(&stored), after, "{path}: stored");
-        let diff = DiffInput::parse_unified_diff(&format!(
-            "--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n"
-        ));
-        let scoped = CpgContext::build_scoped(&parsed, &diff, None);
-        let scope = scoped.scope.as_ref().expect("expected a scoped build");
-        assert!(
-            scope.scoped_files.contains("a.py") && scope.scoped_files.contains(path),
-            "{path}: {:?}",
-            scope.scoped_files
-        );
-        assert_eq!(snapshot(&scoped.cpg), after, "{path}: scoped");
+        assert_builds_agree(&sources(&initial), path, text, before, after, true);
     }
+}
+
+/// The edit of `path` seen by a cold, a stored, a partial and a diff-scoped build; `a.py`, which
+/// holds the call, does not change.
+fn assert_builds_agree(
+    original: &Sources,
+    path: &str,
+    text: &str,
+    before: Snapshot,
+    after: Snapshot,
+    caller_in_scope: bool,
+) {
+    let mut edited = original.clone();
+    edited.insert(path.to_owned(), text.to_owned());
+    let cache = tempfile::tempdir().unwrap();
+    let first = CodePropertyGraph::build(&parse(original));
+    assert_eq!(snapshot(&first), before, "{path}: before");
+    save_cache(&first, &compute_file_hashes(original), false, cache.path()).unwrap();
+
+    let hashes = compute_file_hashes(&edited);
+    let parsed = parse(&edited);
+    let cold = CodePropertyGraph::build(&parsed);
+    assert_eq!(snapshot(&cold), after, "{path}: cold");
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes, false, cache.path())
+    else {
+        panic!("{path}: expected a partial hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from([path.to_owned()]));
+    let partial = CodePropertyGraph::build_incremental(
+        cached_call_graph,
+        cached_dfg,
+        &changed_files,
+        &parsed,
+        None,
+    );
+    assert_eq!(snapshot(&partial), after, "{path}: partial");
+    let updated = tempfile::tempdir().unwrap();
+    save_cache(&partial, &hashes, false, updated.path()).unwrap();
+    let CacheResult::Hit(stored) = load_cache(&hashes, false, updated.path()) else {
+        panic!("{path}: expected a stored hit");
+    };
+    assert_eq!(snapshot(&stored), after, "{path}: stored");
+    let diff = DiffInput::parse_unified_diff(&format!(
+        "--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n"
+    ));
+    let scoped = CpgContext::build_scoped(&parsed, &diff, None);
+    let scope = scoped.scope.as_ref().expect("expected a scoped build");
+    assert!(
+        scope.scoped_files.contains("a.py") == caller_in_scope && scope.scoped_files.contains(path),
+        "{path}: {:?}",
+        scope.scoped_files
+    );
+    // A caller that the scope leaves out has no answer there at all.
+    let in_scope = if caller_in_scope { after } else { refused() };
+    assert_eq!(snapshot(&scoped.cpg), in_scope, "{path}: scoped");
 }
 
 fn write(root: &std::path::Path, sources: &Sources) {
@@ -215,5 +229,220 @@ fn python_super_call_refresh_follows_an_added_and_a_removed_subclass() {
         assert_eq!(snapshot(&index.cpg), expected, "{subclass:?}: refreshed");
         let cold = NavigationIndex::build(&repo);
         assert_eq!(snapshot(&cold.cpg), expected, "{subclass:?}: cold");
+    }
+}
+
+/// The files of one scenario: `a.py` holds the call, the rest is what the case needs.
+fn scenario(files: &[(&str, &str)]) -> Sources {
+    let mut sources: Sources = files
+        .iter()
+        .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+    for i in 0..10 {
+        sources.insert(format!("extra{i}.py"), "# out of scope\n".into());
+    }
+    sources
+}
+
+const ROOT: &str = "class Root:\n    def go(self, x):\n        return x\n";
+const PLAIN_LOG: &str = "class Log:\n    pass\n";
+
+fn method_on(header: &str, formal: &str) -> String {
+    format!("{header}\n    def go(self, {formal}):\n        return {formal}\n")
+}
+
+/// `class A(<bases>)` with the call, after the imports.
+fn a(imports: &str, bases: &str) -> String {
+    format!("{imports}class A({bases}):\n    def go(self, x):\n        super().go(x)\n")
+}
+
+/// `A(Log, Root)`.
+fn mixed() -> String {
+    a("from log import Log\nfrom root import Root\n", "Log, Root")
+}
+
+fn refused() -> Snapshot {
+    Snapshot::default()
+}
+
+#[test]
+fn python_super_order_edits_match_cold() {
+    let log_gets_it = method_on("class Log:", "y");
+    let left = method_on("from root import Root\nclass L(Root):", "l");
+    let right = method_on("from root import Root\nclass R(Root):", "r");
+    let mid = "from left import L\nfrom right import R\nclass Mid(L, R):\n    pass\n";
+    let swapped = "from left import L\nfrom right import R\nclass Mid(R, L):\n    pass\n";
+    let middle = "from log import Log\nfrom root import Root\nclass Middle(Log, Root):\n    pass\n";
+    let decorated = "from log import Log\nfrom root import Root\ndef register(c):\n    return c\n@register\nclass Middle(Log, Root):\n    pass\n";
+    let x = method_on("from root import Root\nclass X(Root):", "y");
+    let a_x = "from a import A\nfrom x import X\nclass AB(A, X):\n    pass\n";
+    let x_a = "from a import A\nfrom x import X\nclass AB(X, A):\n    pass\n";
+    let generic =
+        "from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Top(Generic[T]):\n    pass\n";
+    let getitem = "from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Top(Generic[T]):\n    def __class_getitem__(cls, item):\n        return cls\n";
+    let base = method_on("from top import Top, T\nclass Base(Top[T]):", "x");
+    let generic_a = a("from base import Base\n", "Base[int]");
+    // (a) the mixin before the base gets the method
+    let files = scenario(&[("root.py", ROOT), ("log.py", PLAIN_LOG), ("a.py", &mixed())]);
+    assert_builds_agree(
+        &files,
+        "log.py",
+        &log_gets_it,
+        certain("root.py", 2, "x"),
+        certain("log.py", 2, "y"),
+        true,
+    );
+    // (b) in another file `Mid(L, R)` becomes `Mid(R, L)`
+    let files = scenario(&[
+        ("root.py", ROOT),
+        ("left.py", &left),
+        ("right.py", &right),
+        ("mid.py", mid),
+        ("a.py", &a("from mid import Mid\n", "Mid")),
+    ]);
+    assert_builds_agree(
+        &files,
+        "mid.py",
+        swapped,
+        certain("left.py", 3, "l"),
+        certain("right.py", 3, "r"),
+        true,
+    );
+    // (c) a class of the way gets an unknown decorator, and loses it
+    let call = a("from middle import Middle\n", "Middle");
+    for (from, to, before, after) in [
+        (middle, decorated, certain("root.py", 2, "x"), refused()),
+        (decorated, middle, refused(), certain("root.py", 2, "x")),
+    ] {
+        let files = scenario(&[
+            ("root.py", ROOT),
+            ("log.py", PLAIN_LOG),
+            ("middle.py", from),
+            ("a.py", &call),
+        ]);
+        assert_builds_agree(&files, "middle.py", to, before, after, true);
+    }
+    // (d) `AB(A, X)` becomes `AB(X, A)`, where `X(Root)` binds the name, and back
+    let call = a("from root import Root\n", "Root");
+    for (from, to, before, after) in [
+        (a_x, x_a, refused(), certain("root.py", 2, "x")),
+        (x_a, a_x, certain("root.py", 2, "x"), refused()),
+    ] {
+        let files = scenario(&[
+            ("root.py", ROOT),
+            ("x.py", &x),
+            ("ab.py", from),
+            ("a.py", &call),
+        ]);
+        assert_builds_agree(&files, "ab.py", to, before, after, true);
+    }
+    // (e) a class above the holder gets `__class_getitem__`
+    let files = scenario(&[
+        ("top.py", generic),
+        ("base.py", &base),
+        ("a.py", &generic_a),
+    ]);
+    assert_builds_agree(
+        &files,
+        "top.py",
+        getitem,
+        certain("base.py", 3, "x"),
+        refused(),
+        true,
+    );
+}
+
+/// Edits whose changed file holds no class of the way. `A(Root)` is the call that one base per
+/// class already resolved; `A(Log, Root)` reads the method order.
+#[test]
+fn python_super_write_reexport_and_hierarchy_edits_match_cold() {
+    let patched = "import root\ndef other(self, y):\n    return y\nroot.Root.go = other\n";
+    for call in [a("from root import Root\n", "Root"), mixed()] {
+        // (f) a file without a class replaces the method. Known, on the base of this change as
+        // well: the diff-scoped build does not bring the caller in for such a write.
+        let files = scenario(&[
+            ("root.py", ROOT),
+            ("log.py", PLAIN_LOG),
+            ("patch.py", "import root\n"),
+            ("a.py", &call),
+        ]);
+        assert_builds_agree(
+            &files,
+            "patch.py",
+            patched,
+            certain("root.py", 2, "x"),
+            refused(),
+            false,
+        );
+    }
+    let two = method_on("class Base:", "z");
+    for call in [
+        a("from pkg import Base\n", "Base"),
+        a("from log import Log\nfrom pkg import Base\n", "Log, Base"),
+    ] {
+        // (g) the package file that re-exports the base names another class
+        let files = scenario(&[
+            ("pkg/__init__.py", "from .one import Base\n"),
+            ("pkg/one.py", &method_on("class Base:", "x")),
+            ("pkg/two.py", &two),
+            ("log.py", PLAIN_LOG),
+            ("a.py", &call),
+        ]);
+        assert_builds_agree(
+            &files,
+            "pkg/__init__.py",
+            "from .two import Base\n",
+            certain("pkg/one.py", 2, "x"),
+            certain("pkg/two.py", 2, "z"),
+            true,
+        );
+    }
+    let b = method_on("from root import Root\nclass B(Root):", "y");
+    for call in [a("from root import Root\n", "Root"), mixed()] {
+        // (h) the subclass that disagreed leaves the hierarchy. Known, on the base of this change
+        // as well: after the edit no link leads from `ab.py` to the caller, so the scope is without it.
+        let files = scenario(&[
+            ("root.py", ROOT),
+            ("log.py", PLAIN_LOG),
+            ("b.py", &b),
+            ("ab.py", DISAGREEING),
+            ("a.py", &call),
+        ]);
+        assert_builds_agree(
+            &files,
+            "ab.py",
+            "from b import B\nclass AB(B):\n    pass\n",
+            refused(),
+            certain("root.py", 2, "x"),
+            false,
+        );
+    }
+}
+
+#[test]
+fn python_super_call_refresh_follows_an_added_and_a_removed_base_file() {
+    let dir = tempfile::tempdir().unwrap();
+    // Without `log.py` the mixin is from outside and comes before the base.
+    write(
+        dir.path(),
+        &scenario(&[("root.py", ROOT), ("a.py", &mixed())]),
+    );
+    let repo = Arc::new(load_repo(dir.path()).unwrap());
+    let mut index = NavigationIndex::build(&repo);
+    assert_eq!(snapshot(&index.cpg), refused());
+    let changed = BTreeSet::from(["log.py".to_owned()]);
+    for (log, expected) in [
+        (Some(PLAIN_LOG), certain("root.py", 2, "x")),
+        (None, refused()),
+    ] {
+        match log {
+            Some(text) => std::fs::write(dir.path().join("log.py"), text).unwrap(),
+            None => std::fs::remove_file(dir.path().join("log.py")).unwrap(),
+        }
+        let repo = Arc::new(load_repo(dir.path()).unwrap());
+        index = NavigationIndex::build_incremental_from_previous(&index, &repo, &changed);
+        assert_eq!(snapshot(&index.cpg), expected, "{log:?}: refreshed");
+        let cold = NavigationIndex::build(&repo);
+        assert_eq!(snapshot(&cold.cpg), expected, "{log:?}: cold");
     }
 }
