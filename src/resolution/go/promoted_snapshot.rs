@@ -560,15 +560,7 @@ pub(crate) fn build(
         }
     }
 
-    omitted_profiles::extend(
-        &mut raw,
-        files,
-        type_declarations,
-        methods,
-        profiles,
-        &imports,
-        &aliases,
-    );
+    omitted_profiles::extend(&mut raw, files, type_declarations, methods, profiles);
     let mut snapshot = publish(&mut raw, structs, methods, profiles);
     snapshot.assertion_carrier_embeds = assertion_carriers::embeds(
         files,

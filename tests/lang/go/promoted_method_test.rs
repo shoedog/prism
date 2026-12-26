@@ -1107,11 +1107,6 @@ fn mixed_embed_kind_keeps_exact_for_other_selectors_and_deeper_embeds() {
             "r/r.go:3",
         ),
         (
-            "type Base struct { N func() int }\ntype Hook Base",
-            "Mid; q.Hook",
-            "r/r.go:3",
-        ),
-        (
             "type Hook func()\nfunc (Hook) M() int { return 2 }",
             "r.Leaf; Lower",
             "r/r.go:3",
@@ -1121,5 +1116,17 @@ fn mixed_embed_kind_keeps_exact_for_other_selectors_and_deeper_embeds() {
         for caller in ["written", "field", "Own"] {
             assert_promoted(&cg, "a/a.go", caller, "M", target);
         }
+    }
+}
+
+/// Known limit: the names of a type defined by another named type are not read, so the type is a
+/// doubt for every method behind it, here for `M` although `Base` only has `N`.
+#[test]
+fn mixed_embed_kind_defined_by_a_named_type_withholds() {
+    let with_x = "type Base struct { N func() int }\ntype Hook Base";
+    let cg = mixed_embed_kind("type Hook struct{}", with_x, "Mid; q.Hook");
+    for caller in ["written", "field", "Own"] {
+        let answer = answer(&cg, "a/a.go", caller, "M");
+        assert!(!answer.contains(" exact"), "{caller}: {answer}");
     }
 }

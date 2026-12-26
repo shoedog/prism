@@ -707,7 +707,7 @@ fn interface_methods(
     }
 }
 
-pub(super) fn reference_mode(
+fn reference_mode(
     profile_file: &str,
     target: &GoOwnerIdentity,
     profiles: &BTreeMap<String, GoBuildProfile>,
