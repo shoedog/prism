@@ -107,6 +107,8 @@ mod param_binding_matrix_tests;
 #[cfg(test)]
 mod parameter_slots_parity_tests;
 #[cfg(test)]
+pub(crate) mod props_alias_tests;
+#[cfg(test)]
 mod props_generated_tests;
 #[cfg(test)]
 mod props_matrix_tests;

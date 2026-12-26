@@ -378,3 +378,52 @@ fn a_context_round_certifies_an_alias_over_its_union() {
         "a competitor outside"
     );
 }
+
+/// #1256: the props edge of a certified alias element exists only when the round's own union
+/// holds the barrel and the target and no competitor stands outside it.
+#[test]
+fn a_context_round_binds_alias_props_over_its_union() {
+    use crate::cpg::props_alias_tests::{cross_edges, one, CARD, CONFIG};
+    const UNION: [&str; 3] = ["src/One.tsx", "src/ui/index.ts", "src/ui/Card.tsx"];
+    let user = one("import { Card } from \"@app/ui\";", "Card");
+    let edges = |extra: Option<(&'static str, &'static str)>, missing: &[&str]| {
+        let mut files = vec![
+            ("tsconfig.json", CONFIG),
+            ("src/app.ts", "export function run(){return 1;}"),
+            ("src/One.tsx", user.as_str()),
+            ("src/ui/index.ts", "export { Card } from './Card';"),
+            ("src/ui/Card.tsx", CARD),
+        ];
+        files.extend(extra);
+        let dir = write_repo(&files);
+        let all = load_repo(dir.path()).unwrap().files;
+        let captured = scope_graph_build_inputs(dir.path(), &without(&all, &UNION));
+        let union = without(&all, missing);
+        let rebased = rebase_scope_inputs(&captured, &union);
+        let cpg = crate::cpg::CodePropertyGraph::build_enriched_with_scope_graph_inputs(
+            &union,
+            None,
+            Some(&rebased),
+        );
+        cross_edges(&cpg)
+    };
+    let edge = "src/One.tsx:text@2 -> src/ui/Card.tsx:html@1".to_owned();
+    assert_eq!(edges(None, &[]), BTreeSet::from([edge]));
+    let none = BTreeSet::new();
+    assert_eq!(
+        edges(None, &["src/ui/Card.tsx"]),
+        none,
+        "without the target"
+    );
+    assert_eq!(
+        edges(None, &["src/ui/index.ts"]),
+        none,
+        "without the barrel"
+    );
+    let twin = Some(("src/ui/Card.js", "export const Card = () => null;"));
+    assert_eq!(
+        edges(twin, &["src/ui/Card.js"]),
+        none,
+        "a competitor outside"
+    );
+}

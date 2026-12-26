@@ -43,6 +43,7 @@ mod sarif_shape_test;
 mod sarif_test;
 mod schema_support;
 mod skills_test;
+mod taint_alias_props_test;
 mod taint_constructor_arguments_test;
 mod taint_context_cli_test;
 mod taint_context_output_test;

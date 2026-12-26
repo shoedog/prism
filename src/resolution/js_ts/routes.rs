@@ -69,7 +69,7 @@ mod alias_review_tests;
 #[cfg(test)]
 mod alias_round2_tests;
 #[cfg(test)]
-mod alias_tests;
+pub(crate) mod alias_tests;
 mod bundler;
 mod configs;
 #[cfg(test)]
