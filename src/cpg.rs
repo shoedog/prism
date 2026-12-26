@@ -105,6 +105,8 @@ mod param_binding_builtin_tests;
 #[cfg(test)]
 mod param_binding_matrix_tests;
 #[cfg(test)]
+mod parameter_property_tests;
+#[cfg(test)]
 mod parameter_slots_parity_tests;
 #[cfg(test)]
 mod props_generated_tests;

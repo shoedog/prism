@@ -103,3 +103,32 @@ fn write_between_reads_keeps_cutting() {
         bare,
     );
 }
+
+/// The exact-read rule covers the whole function, so a wrapper outside a call counts as well.
+#[test]
+fn wrapped_initializer_leaves_both_later_reads_exact() {
+    for value in ["x as string", "x!", "x satisfies string"] {
+        let source =
+            format!("{PAIR}function run(x: string) {{\n  let y = {value};\n  pair(y, y);\n}}\n");
+        let files = parse_files(super::Language::TypeScript, &[("a", &source)], "ts");
+        let cpg = CodePropertyGraph::build(&files);
+        let reads = reached(&cpg, &files, "x");
+        for parameter in ["a", "b"] {
+            assert!(
+                reads.iter().any(|(owner, name, _, is_use)| owner == "pair"
+                    && name == parameter
+                    && *is_use),
+                "{value}: {parameter}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wrapped_assignment_source_reads_the_parameter() {
+    let formal = H.len() + "function run(".len();
+    assert_eq!(
+        input_edges("let k;\n  pair(x, x);\n  k = x as string;", "k = "),
+        [(formal, super::FlowConfidence::Exact)],
+    );
+}

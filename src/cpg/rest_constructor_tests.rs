@@ -118,7 +118,7 @@ fn rest_constructor_supplied_sites_keep_end_to_end_prerequisites_visible() {
             "s2-4",
             "new Packet(label, count, text)",
             2,
-            vec![("count", "parts"), ("text", "parts")],
+            vec![("label", "tag"), ("count", "parts"), ("text", "parts")],
         ),
         (
             "s3-3",
@@ -260,7 +260,7 @@ fn rest_constructor_supplied_sites_keep_end_to_end_prerequisites_visible() {
 
             if id == "s2-4" {
                 let tag = source.find("tag:").unwrap();
-                assert!(!cpg.graph.node_indices().any(|index| cpg
+                assert!(cpg.graph.node_indices().any(|index| cpg
                     .to_var_location(index)
                     .is_some_and(|loc| loc.kind == VarAccessKind::Def && loc.start_byte == tag)));
             }
