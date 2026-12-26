@@ -431,6 +431,7 @@ mod stream;
 ///   edges and their flows change.
 /// - v260: Python constructor links to a proved inherited initializer (#1087).
 /// - v261: A TS/TSX identifier below erased type wrappers binds the parameter it is passed to (#1223).
+/// - v263: Zero-argument `super()` calls drop their own class and can reach the base method (#1087).
 /// - v264: TS/TSX constructor parameters with modifiers or decorators get parameter definitions (#1254);
 ///   data-flow edges change. Same layout.
 /// - v265: the props of a JSX element bind through a certified tsconfig alias (#1256); cached DataFlow changes.
