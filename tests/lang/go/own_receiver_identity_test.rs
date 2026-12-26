@@ -142,6 +142,34 @@ fn embedded_type_beside_an_unrelated_namesake() {
     }
 }
 
+/// `P` is declared by the embedded type; what that type embeds itself is outside the files.
+const GENERATOR_WITH_OUTSIDE_EMBED: &str = "package b\n\nimport \"bytes\"\n\ntype Generator struct{ bytes.Buffer }\nfunc (*Generator) P() {}\n";
+
+#[test]
+fn embedded_type_that_embeds_an_outside_type() {
+    for embed in ["*b.Generator", "b.Generator"] {
+        let a = generator(embed, "");
+        let cg = build_go(&[("a/a.go", &a), ("b/b.go", GENERATOR_WITH_OUTSIDE_EMBED)]);
+        assert_eq!(answer(&cg, "a/a.go", "P"), ["b/b.go:6 exact"]);
+    }
+}
+
+#[test]
+fn control_outside_type_beside_or_above_the_method() {
+    // An outside type at the depth of the method may declare it too.
+    let beside = generator("*b.Generator; *c.Outside", "").replace(
+        "import \"example/b\"",
+        "import (\n\"example/b\"\n\"outside/c\"\n)",
+    );
+    let cg = build_go(&[("a/a.go", &beside), ("b/b.go", EMBEDDED_GENERATOR)]);
+    assert_unknown_name(&cg, "a/a.go", "P");
+    // Two levels down, the outside type in between may declare it one level higher.
+    let a = generator("*b.Generator", "");
+    let two = "package b\n\nimport \"outside/c\"\n\ntype Generator struct { Low; c.Outside }\n\ntype Low struct{}\n\nfunc (Low) P() {}\n";
+    let cg = build_go(&[("a/a.go", &a), ("b/b.go", two)]);
+    assert_unknown_name(&cg, "a/a.go", "P");
+}
+
 #[test]
 fn control_field_shadows_or_conflicts_with_the_embedded_method() {
     for fields in ["*b.Generator; P func()", "*b.Generator; Other"] {

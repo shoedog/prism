@@ -8,8 +8,8 @@ use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::languages::Language;
 use crate::resolution::{
-    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ResolutionKind, ResolutionOutcome,
-    ResolvedCallee,
+    demoted, dir_of, exact, DropReason, GoOwnerIdentity, ReceiverRecovery, ResolutionKind,
+    ResolutionOutcome, ResolvedCallee,
 };
 
 impl CallGraph {
@@ -100,7 +100,10 @@ impl CallGraph {
         {
             return Some(found);
         }
-        match self.go_consult_receiver_promotion(identity, method, None) {
+        // This view of the snapshot also answers when a deeper embedded type is unread: the
+        // shallowest method wins, so only a type at the method's depth or above could hide it.
+        let recovery = Some(ReceiverRecovery::GoPromotedMethodResult);
+        match self.go_consult_receiver_promotion(identity, method, recovery) {
             GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
                 Some(exact([target], ResolutionKind::EmbeddedPromotion))
             }
