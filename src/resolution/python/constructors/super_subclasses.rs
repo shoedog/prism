@@ -4,10 +4,11 @@
 //! the order of its base. A class with several bases below `K` can put another class between `K`
 //! and its base. The links here over-approximate: a base that may be a class counts as that class.
 
-use super::bindings::{ancestors, children, descendants, Binding, Suite, Value};
+use super::bindings::{ancestors, children, Binding, Suite, Value};
 use super::routes::{import_path, Route};
 use super::super_targets::{may_bind, ClassKey};
 use super::Universe;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -30,6 +31,51 @@ struct Class<'a> {
     several: bool,
     /// Every base stands for at most one class.
     exact: bool,
+    bases_written: OnceCell<bool>,
+}
+
+fn class_definitions(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut cursor = root.walk();
+    let mut done = false;
+    std::iter::from_fn(move || {
+        while !done {
+            let node = cursor.node();
+            let kind = node.kind();
+            // These are the ancestors of a class statement in the Python grammar.
+            // Recovery can put a class under an expression or an ERROR node.
+            let descend = node.has_error()
+                || matches!(
+                    kind,
+                    "module"
+                        | "block"
+                        | "class_definition"
+                        | "decorated_definition"
+                        | "function_definition"
+                        | "if_statement"
+                        | "elif_clause"
+                        | "else_clause"
+                        | "for_statement"
+                        | "while_statement"
+                        | "with_statement"
+                        | "try_statement"
+                        | "except_clause"
+                        | "except_group_clause"
+                        | "finally_clause"
+                        | "match_statement"
+                        | "case_clause"
+                );
+            if !descend || !cursor.goto_first_child() {
+                while cursor.node() != root && !cursor.goto_next_sibling() {
+                    cursor.goto_parent();
+                }
+                done = cursor.node() == root;
+            }
+            if kind == "class_definition" {
+                return Some(node);
+            }
+        }
+        None
+    })
 }
 
 pub(super) struct Subclasses<'a> {
@@ -46,9 +92,7 @@ impl<'a> Subclasses<'a> {
         let mut classes = BTreeMap::new();
         let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (&path, module) in &universe.modules {
-            for node in descendants(module.file.tree.root_node())
-                .filter(|node| node.kind() == "class_definition")
-            {
+            for node in class_definitions(module.file.tree.root_node()) {
                 let mut bases = Bases::default();
                 let mut count = 0;
                 let expressions = node.child_by_field_name("superclasses");
@@ -71,6 +115,7 @@ impl<'a> Subclasses<'a> {
                         bases,
                         several: count > 1,
                         exact,
+                        bases_written: OnceCell::new(),
                     },
                 );
             }
@@ -155,12 +200,18 @@ impl<'a> Subclasses<'a> {
         let mut disagrees = false;
         for &subclass in below {
             read(&self.classes, subclass, dependencies);
+            let Some(class) = self.classes.get(&subclass) else {
+                continue;
+            };
             // Bases assigned at run time can be any.
-            disagrees |= self.name(subclass).is_some_and(|class| {
-                let writes = &self.universe.writes;
-                writes.method_slot(subclass.0, class, "__bases__")
+            disagrees |= *class.bases_written.get_or_init(|| {
+                self.name(subclass).is_some_and(|name| {
+                    self.universe
+                        .writes
+                        .method_slot(subclass.0, name, "__bases__")
+                })
             });
-            if !self.classes.get(&subclass).is_some_and(|c| c.several) {
+            if !class.several {
                 continue;
             }
             let mut pending = vec![subclass];
@@ -500,5 +551,59 @@ impl<'a> Bases<'a> {
         if !outside {
             self.unread.insert(last);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::ParsedFile;
+    use crate::languages::Language;
+    use crate::resolution::python::constructors::bindings::descendants;
+
+    #[test]
+    fn python_super_class_discovery_matches_unpruned_walk() {
+        let source = r#"
+if flag:
+    class If: pass
+elif flag2:
+    class Elif: pass
+else:
+    class Else: pass
+try:
+    class Try: pass
+except E:
+    class Except: pass
+finally:
+    class Finally: pass
+try:
+    pass
+except* E:
+    class ExceptGroup: pass
+with context:
+    class With: pass
+match value:
+    case 0:
+        class Match: pass
+for item in items:
+    class For: pass
+while flag:
+    class While: pass
+def outer():
+    def inner():
+        @decorate
+        class Nested:
+            class Inner: pass
+try:
+    class Recovered: pass
+"#;
+        let file = ParsedFile::parse("classes.py", source, Language::Python).unwrap();
+        let root = file.tree.root_node();
+        let expected: Vec<_> = descendants(root)
+            .filter(|node| node.kind() == "class_definition")
+            .collect();
+        assert_eq!(expected.len(), 14);
+        assert!(ancestors(*expected.last().unwrap()).any(|node| node.is_error()));
+        assert_eq!(class_definitions(root).collect::<Vec<_>>(), expected);
     }
 }

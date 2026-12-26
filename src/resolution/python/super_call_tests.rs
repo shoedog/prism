@@ -165,3 +165,37 @@ fn python_super_call_and_files_that_are_listed_but_not_loaded() {
     // Without a listing the import routes stay unproved: no certain target through them.
     assert_eq!(listed_targets(&sources, None), []);
 }
+
+#[test]
+fn python_super_subclass_base_writes_are_kept_per_class() {
+    let source = concat!(
+        "class Root:\n",
+        "    def go(self): pass\n",
+        "    def stop(self): pass\n",
+        "class Stable(Root):\n",
+        "    def run(self):\n",
+        "        super().go()\n",
+        "        super().stop()\n",
+        "class Patched(Root):\n",
+        "    def run(self):\n",
+        "        super().go()\n",
+        "        super().stop()\n",
+        "class StableChild(Stable): pass\n",
+        "class PatchedChild(Patched): pass\n",
+        "PatchedChild.__bases__ = (Patched,)\n",
+    );
+    let files = parse(&BTreeMap::from([("a.py".to_owned(), source.to_owned())]));
+    let graph = CallGraph::build(&files);
+    for name in ["go", "stop"] {
+        let sites = super_sites(&graph, &files, "a.py", name);
+        assert_eq!(sites.len(), 2);
+        for site in sites {
+            let proved = graph
+                .resolve_call_site_binding(site)
+                .resolved
+                .iter()
+                .any(|callee| callee.kind == ResolutionKind::PythonSuperCall);
+            assert_eq!(proved, site.caller.start_line == 5, "{name}:{}", site.line);
+        }
+    }
+}

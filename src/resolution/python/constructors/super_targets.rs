@@ -9,6 +9,7 @@ use super::class_methods::builtin_descriptor;
 use super::mutations::Changes;
 use super::reexports::Exports;
 use super::{FunctionId, Universe};
+use crate::ast::ParsedFile;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -81,20 +82,29 @@ fn base_class<'a>(
     Some((file, universe.modules.get(file)?.class(name)?))
 }
 
-fn read_slot<'a>(universe: &Universe<'a>, path: &str, class: Node<'a>, name: &str) -> Slot<'a> {
-    let module = &universe.modules[path];
+fn absent_from_body(file: &ParsedFile, body: Node<'_>, name: &str) -> bool {
+    // SlotReader matches raw source spellings, including deletes and shared declarations.
+    // An unread __slots__ can supply any name, and a damaged suite can taint all names.
+    let text = file.node_text(&body);
+    !body.has_error() && !text.contains(name) && !text.contains("__slots__")
+}
+
+fn read_slot<'a>(file: &'a ParsedFile, path: &str, class: Node<'a>, name: &str) -> Slot<'a> {
     let Some(body) = class.child_by_field_name("body") else {
         return Slot::Unknown;
     };
+    if absent_from_body(file, body, name) {
+        return Slot::Absent;
+    }
     let slot = SlotReader {
         path,
-        parsed: module.file,
+        parsed: file,
         name,
         inherited: &|_| None,
         accessors: Default::default(),
     }
     .read(class);
-    let suite = Suite::read(body, module.file);
+    let suite = Suite::read(body, file);
     if slot.listed || slot.unread_slots || suite.damaged(name) {
         return Slot::Unknown;
     }
@@ -124,6 +134,17 @@ pub(super) fn may_bind(universe: &Universe<'_>, path: &str, class: Node<'_>, nam
     let Some(body) = class.child_by_field_name("body") else {
         return true;
     };
+    let generated = name.starts_with("__")
+        && name.ends_with("__")
+        && class
+            .parent()
+            .is_some_and(|parent| parent.kind() == "decorated_definition");
+    if written || generated || class.has_error() {
+        return true;
+    }
+    if absent_from_body(module.file, body, name) {
+        return false;
+    }
     let slot = SlotReader {
         path,
         parsed: module.file,
@@ -132,18 +153,7 @@ pub(super) fn may_bind(universe: &Universe<'_>, path: &str, class: Node<'_>, nam
         accessors: Default::default(),
     }
     .read(class);
-    let generated = name.starts_with("__")
-        && name.ends_with("__")
-        && class
-            .parent()
-            .is_some_and(|parent| parent.kind() == "decorated_definition");
-    written
-        || generated
-        || class.has_error()
-        || slot.listed
-        || slot.unread_slots
-        || !(slot.objects.is_empty() && slot.maybe_unbound)
-        || Suite::read(body, module.file).damaged(name)
+    slot.listed || slot.unread_slots || !(slot.objects.is_empty() && slot.maybe_unbound)
 }
 
 fn shape(
@@ -216,7 +226,7 @@ pub(super) fn found<'a>(
         {
             return None;
         }
-        match read_slot(universe, file, base, name) {
+        match read_slot(module.file, file, base, name) {
             Slot::Absent => (path, class) = (file, base),
             Slot::Unknown => return None,
             Slot::Def(statement) => {
@@ -227,5 +237,46 @@ pub(super) fn found<'a>(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::languages::Language;
+
+    #[test]
+    fn python_super_slot_absence_preserves_uncertain_bindings() {
+        let mut failures = Vec::new();
+        for body in [
+            "__slots__ = ('speed',)",
+            "__slots__ = configured_slots",
+            r"__slots__ = ('\x73peed',)",
+            "del speed",
+            "pass\n    global @\n    pass",
+        ] {
+            let source = format!("class Base:\n    {body}\n");
+            let file = ParsedFile::parse("base.py", &source, Language::Python).unwrap();
+            let class = file.tree.root_node().named_child(0).unwrap();
+            if !matches!(read_slot(&file, "base.py", class, "speed"), Slot::Unknown) {
+                failures.push(body);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[test]
+    fn python_super_slot_uses_source_spelling() {
+        let source = "class Base:\n    def K(self): pass\n";
+        let file = ParsedFile::parse("base.py", source, Language::Python).unwrap();
+        let class = file.tree.root_node().named_child(0).unwrap();
+        assert!(matches!(
+            read_slot(&file, "base.py", class, "K"),
+            Slot::Absent
+        ));
+        assert!(matches!(
+            read_slot(&file, "base.py", class, "K"),
+            Slot::Def(_)
+        ));
     }
 }
