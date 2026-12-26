@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use tree_sitter::Node;
 
+mod exits;
+use exits::never_completes;
+
 pub(super) struct Facts<'a> {
     parsed: &'a ParsedFile,
     scopes: BTreeMap<usize, Scope<'a>>,
@@ -26,6 +29,7 @@ struct Scope<'a> {
 struct Transfers {
     labels: BTreeSet<usize>,
     exits: BTreeSet<(usize, usize)>,
+    break_targets: BTreeSet<usize>,
 }
 
 #[derive(Default)]
@@ -38,6 +42,7 @@ struct Writes {
 struct ReadRow {
     first: (usize, usize),
     later: BTreeSet<usize>,
+    mixed_origins: bool,
 }
 
 impl<'a> Facts<'a> {
@@ -55,15 +60,13 @@ impl<'a> Facts<'a> {
         name: &'a str,
         first: (usize, usize),
         actual: Node<'a>,
-    ) -> bool {
-        let Some(callable) = owner(actual) else {
-            return false;
-        };
+    ) -> Option<bool> {
+        let callable = owner(actual)?;
         let parsed = self.parsed;
         if callable.has_error()
             || parsed.language == Language::Python && parsed.python_file_hidden_hazard()
         {
-            return false;
+            return None;
         }
         // For a literal, captured names may be written outside the literal on the same row.
         let scope = if callable.kind() == "func_literal" {
@@ -90,7 +93,8 @@ impl<'a> Facts<'a> {
             )
         });
         rows.get(&(actual.start_position().row + 1))
-            .is_some_and(|row| row.first == first && row.later.contains(&actual.start_byte()))
+            .filter(|row| row.first == first && row.later.contains(&actual.start_byte()))
+            .map(|row| row.mixed_origins)
     }
 }
 
@@ -108,7 +112,7 @@ fn read_rows<'a>(
     let mut writes = Writes::default();
     let mut reads = BTreeMap::<_, Vec<_>>::new();
     for site in sites {
-        let read = !python || reads_name(site);
+        let mut read = !python || reads_name(site);
         let mut record = |statement: Node<'a>| {
             writes.sites.insert(site.start_byte());
             if recorded.insert(statement.id()) {
@@ -128,7 +132,13 @@ fn read_rows<'a>(
                 enclosing_statements(site.parent()).for_each(&mut record);
             }
             if crate::data_flow::is_plain_write_site(target) {
-                enclosing_statements(target.parent()).for_each(&mut record);
+                if go_entry_write(target) {
+                    // These writes run at entry to the body. An interval spanning
+                    // the header still sees the write, even on one physical row.
+                    read = false;
+                } else {
+                    enclosing_statements(target.parent()).for_each(&mut record);
+                }
                 if go_reassignment(target) {
                     if let Some(decl) = go_binding(go, name, site).decl {
                         writes.reassigned.insert(decl.start);
@@ -145,6 +155,9 @@ fn read_rows<'a>(
                 if let Some(decl) = go_binding(go, name, site).decl {
                     writes.escaped.insert(decl.start);
                 }
+            }
+            if !read {
+                writes.sites.insert(site.start_byte());
             }
         }
         if read {
@@ -187,15 +200,34 @@ fn read_row<'a>(
     let mut row = ReadRow {
         first: (first.start_byte(), first.end_byte()),
         later: BTreeSet::new(),
+        mixed_origins: false,
     };
     for &site in reads {
         if owner(site) != Some(callable) {
-            if literal && site.start_byte() > first.start_byte() {
+            if site.start_byte() > first.start_byte()
+                && (literal
+                    || !python
+                        && owner(site).is_some()
+                        && binding.as_ref().is_some_and(|prior: &GoBinding| {
+                            let other = go_binding(go, name, site);
+                            other.is_local() && other.decl != prior.decl
+                        }))
+            {
+                row.mixed_origins = true;
                 continue;
             }
             return None;
         }
         if python {
+            row.mixed_origins |= projected_target(site) != site
+                || ancestors(site.parent())
+                    .take_while(|n| *n != callable)
+                    .any(|n| {
+                        matches!(
+                            n.kind(),
+                            "list_comprehension" | "set_comprehension" | "dictionary_comprehension"
+                        )
+                    });
             if parsed.python_bound_between(site, callable, name)
                 || ancestors(site.parent())
                     .take_while(|n| *n != callable)
@@ -204,6 +236,7 @@ fn read_row<'a>(
                 return None;
             }
         } else {
+            row.mixed_origins |= crate::data_flow::is_storage_access(site);
             let current = go_binding(go, name, site);
             let decl = current.decl.as_ref()?.start;
             if !current.is_local()
@@ -218,17 +251,14 @@ fn read_row<'a>(
     }
     let first_entries: BTreeMap<_, _> = ancestors(Some(first))
         .take_while(|node| *node != callable)
-        .filter_map(|node| {
-            let parent = node.parent().filter(|parent| is_block(*parent))?;
-            Some((parent.id(), node.start_byte()))
-        })
+        .filter_map(|node| Some((node.parent()?.id(), node)))
         .collect();
     row.later.extend(
         rest.iter()
             .copied()
             .filter(|&site| {
                 owner(site) == Some(callable)
-                    && transfers.same_entry(first, site, &first_entries, &writes.sites)
+                    && transfers.same_entry(first, site, &first_entries, &writes.sites, python)
             })
             .map(|site| site.start_byte()),
     );
@@ -246,8 +276,9 @@ impl Transfers {
         &self,
         first: Node<'_>,
         later: Node<'_>,
-        first_entries: &BTreeMap<usize, usize>,
+        first_entries: &BTreeMap<usize, Node<'_>>,
         writes: &BTreeSet<usize>,
+        python: bool,
     ) -> bool {
         if self
             .labels
@@ -260,7 +291,8 @@ impl Transfers {
         let mut child = later;
         while let Some(parent) = child.parent() {
             if parent.byte_range().contains(&first.start_byte()) {
-                let span = if let Some(&start) = first_entries.get(&parent.id()) {
+                let entry = first_entries.get(&parent.id()).copied();
+                let span = if let Some(entry) = entry.filter(|_| is_block(parent)) {
                     if self
                         .exits
                         .range((parent.id(), first.end_byte())..=(parent.id(), child.start_byte()))
@@ -269,11 +301,20 @@ impl Transfers {
                     {
                         return false;
                     }
-                    start..child.end_byte()
+                    entry.start_byte()..child.end_byte()
                 } else if parent.kind() == "for_clause" {
                     // A Go post statement can observe writes by any iteration.
                     parent.parent().unwrap_or(parent).byte_range()
                 } else {
+                    if !python
+                        && exits::is_case(child)
+                        && entry.is_some_and(|case| {
+                            exits::is_case(case)
+                                && never_completes(case, &self.break_targets, false)
+                        })
+                    {
+                        return false;
+                    }
                     parent.byte_range()
                 };
                 return writes.range(span).next().is_none();
@@ -316,6 +357,7 @@ impl<'a> Scope<'a> {
             transfers: Transfers::default(),
         };
         let mut pending = vec![owner];
+        let mut go_exit_candidates = Vec::new();
         while let Some(node) = pending.pop() {
             match node.kind() {
                 "identifier" => {
@@ -328,12 +370,21 @@ impl<'a> Scope<'a> {
                 "labeled_statement" => {
                     scope.transfers.labels.insert(node.start_byte());
                 }
+                "break_statement" if parsed.language == Language::Go => {
+                    if let Some(target) = self::owner(node).and_then(|callable| {
+                        crate::cfg::go_jump_construct(node, callable, parsed, false)
+                    }) {
+                        scope.transfers.break_targets.insert(target.id());
+                    }
+                }
                 "return_statement"
                 | "raise_statement"
                 | "goto_statement"
                 | "break_statement"
                 | "continue_statement"
-                | "fallthrough_statement" => {
+                | "fallthrough_statement"
+                    if parsed.language == Language::Python =>
+                {
                     let block = ancestors(node.parent())
                         .find(|parent| parent.kind() != "labeled_statement");
                     if let Some(block) = block.filter(|node| is_block(*node)) {
@@ -344,8 +395,24 @@ impl<'a> Scope<'a> {
             }
             let mut cursor = node.walk();
             let children: Vec<_> = node.named_children(&mut cursor).collect();
+            if node.kind() == "statement_list" && parsed.language == Language::Go {
+                // Only an exit sharing a row with a successor can separate two
+                // same-row reads. Index each such statement once per owner.
+                go_exit_candidates.extend(children.windows(2).filter_map(|pair| {
+                    let statement = pair[0];
+                    (statement.end_position().row == pair[1].start_position().row)
+                        .then_some((node.id(), statement))
+                }));
+            }
             pending.extend(children.into_iter().rev());
         }
+        scope
+            .transfers
+            .exits
+            .extend(go_exit_candidates.into_iter().filter_map(|(block, stmt)| {
+                never_completes(stmt, &scope.transfers.break_targets, false)
+                    .then_some((block, stmt.end_byte()))
+            }));
         scope
     }
 }
@@ -356,13 +423,34 @@ fn statement_rows(parsed: &ParsedFile, node: Node<'_>) -> Option<RangeInclusive<
     let body = node.named_children(&mut cursor).find(|child| {
         matches!(
             child.kind(),
-            "block" | "expression_case" | "type_case" | "default_case" | "communication_case"
+            "block"
+                | "statement_list"
+                | "expression_case"
+                | "type_case"
+                | "default_case"
+                | "communication_case"
         )
     });
     let end = body
         .and_then(|body| body.prev_sibling())
         .map_or_else(|| node.end_byte(), |header| header.end_byte());
     (node.start_byte() < end).then(|| node.start_position().row + 1..=parsed.line_for_byte(end - 1))
+}
+
+fn go_entry_write(target: Node<'_>) -> bool {
+    let Some(parent) = target.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "parameter_declaration" | "variadic_parameter_declaration" => parent
+            .parent()
+            .and_then(|list| list.parent())
+            .is_some_and(|callable| callable.kind() == "func_literal"),
+        "expression_list" => parent
+            .parent()
+            .is_some_and(|stmt| stmt.kind() == "receive_statement"),
+        _ => false,
+    }
 }
 
 // The bare read inherits field contributions too. A direct projected write

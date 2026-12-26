@@ -29,6 +29,7 @@ type LineKey = (String, usize);
 type LineCache = RefCell<HashMap<usize, Vec<(String, Rc<Vec<Occurrence>>)>>>;
 /// Per def `(start, end, line)`, the plain-def verdict of each base name.
 type DefCache = RefCell<HashMap<(usize, usize, usize), Vec<(String, Option<PlainDef>)>>>;
+type LoneScopeCache = RefCell<HashMap<(usize, usize), Vec<(AccessPath, Option<(usize, usize)>)>>>;
 /// A plain def's declaration, its index, and whether it only declares the name (a function-literal
 /// formal or a named result: the entry value of a fresh variable, which writes no storage).
 type PlainDef = (usize, usize, bool);
@@ -47,8 +48,8 @@ pub(super) struct ScopeFacts<'a> {
     idents: OnceCell<HashMap<String, HashMap<usize, Vec<usize>>>>,
     /// Genuine defs by line, for same-line peers of a slice-B def (built on first use).
     defs_by_line: OnceCell<HashMap<usize, Vec<usize>>>,
-    /// Per slice-B def start, its scope when it has no same-line peer of its path.
-    lone_scope: RefCell<HashMap<usize, Option<(usize, usize)>>>,
+    /// Per slice-B def `(start, line, path)`, its scope when it has no same-line peer.
+    lone_scope: LoneScopeCache,
     /// Names with two or more declaration sites in the owner. A pair can only
     /// be dropped for such a name, so nothing else is ever built for others.
     multi: BTreeSet<&'a str>,
@@ -360,7 +361,13 @@ impl<'a> ScopeFacts<'a> {
         def_line: usize,
     ) -> Option<(usize, usize)> {
         let scope = self.slice_b.scope_of(def_start)?;
-        if let Some(known) = self.lone_scope.borrow().get(&def_start) {
+        let key = (def_start, def_line);
+        if let Some((_, known)) = self
+            .lone_scope
+            .borrow()
+            .get(&key)
+            .and_then(|paths| paths.iter().find(|(cached, _)| cached == path))
+        {
             return *known;
         }
         let by_line = self.defs_by_line.get_or_init(|| {
@@ -382,7 +389,11 @@ impl<'a> ScopeFacts<'a> {
             })
         });
         let found = lone.then_some(scope);
-        self.lone_scope.borrow_mut().insert(def_start, found);
+        self.lone_scope
+            .borrow_mut()
+            .entry(key)
+            .or_default()
+            .push((path.clone(), found));
         found
     }
 
@@ -449,9 +460,30 @@ impl<'a> ScopeFacts<'a> {
         use_line: usize,
         stats: &mut RdFileStats,
     ) -> bool {
+        self.keep_at(path, def_start, def_end, def_line, use_line, None, stats)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn keep_at(
+        &self,
+        path: &AccessPath,
+        def_start: usize,
+        def_end: usize,
+        def_line: usize,
+        use_line: usize,
+        read_byte: Option<usize>,
+        stats: &mut RdFileStats,
+    ) -> bool {
         // A formal or named result is visible only in its function's body: a use line whose
         // every occurrence of the name lies outside it reads another variable.
         if self.outside_declare_only_scope(path, def_start, def_line, use_line) {
+            stats.dfg_pruned_scope += 1;
+            return false;
+        }
+        if read_byte.is_some_and(|read| {
+            self.lone_declare_only_scope(path, def_start, def_line)
+                .is_some_and(|(start, end)| !(start..end).contains(&read))
+        }) {
             stats.dfg_pruned_scope += 1;
             return false;
         }
@@ -507,9 +539,13 @@ impl<'a> ScopeFacts<'a> {
                 .is_some_and(|ids| {
                     !ids.is_empty() && ids.iter().all(|n| n.start_byte() != def_start)
                 });
+        let mut reads = reads
+            .iter()
+            .filter(|o| read_byte.is_none_or(|byte| o.start == byte))
+            .peekable();
         let drop = declaring_only
-            || !reads.is_empty()
-                && reads.iter().all(|o| {
+            || reads.peek().is_some()
+                && reads.all(|o| {
                     (declare_only || !o.storage)
                         && matches!(&o.binding, BindingId::Declaration(other)
                         if !built.facts.def_reaches_declaration(def_index, *other)

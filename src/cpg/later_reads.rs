@@ -5,6 +5,7 @@ mod facts;
 use self::facts::{writes_pointer_receiver, Facts};
 use super::go_loop_cycles::GoLoopCycles;
 use super::var_index::VarIndex;
+use super::walk_proofs::syntax::ancestors;
 use super::walk_proofs::syntax::{args, receiver};
 use super::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, VarAccess};
 use crate::access_path::AccessPath;
@@ -19,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 type Graph = DiGraph<CpgNode, CpgEdge>;
+type IncomingDefinitions = Vec<(NodeIndex, super::FlowConfidence)>;
 type ByteReads = BTreeMap<usize, (usize, NodeIndex)>;
 
 fn supported(language: Language) -> bool {
@@ -45,13 +47,19 @@ impl CodePropertyGraph {
 #[derive(Default)]
 pub(super) struct Candidates<'a> {
     by_call: BTreeMap<(&'a str, usize, usize), ByteReads>,
-    nodes: BTreeMap<usize, (Read, NodeIndex)>,
+    nodes: BTreeMap<usize, Candidate<'a>>,
+}
+
+struct Candidate<'a> {
+    read: Read,
+    first: NodeIndex,
+    origin_check: Option<Node<'a>>,
 }
 
 impl<'a> Candidates<'a> {
     pub(super) fn collect(
         resolution: &GoSatisfierMemo<'a>,
-        files: &BTreeMap<String, ParsedFile>,
+        files: &'a BTreeMap<String, ParsedFile>,
         lookup: &VarIndex,
         graph: &mut Graph,
     ) -> Self {
@@ -155,11 +163,12 @@ impl<'a> Candidates<'a> {
                         continue;
                     };
                     let first_span = (*start_byte, *end_byte);
-                    if first_span.0 >= actual.start_byte()
-                        || !facts.stable(name, first_span, actual)
-                    {
+                    if first_span.0 >= actual.start_byte() {
                         continue;
                     }
+                    let Some(mixed_origins) = facts.stable(name, first_span, actual) else {
+                        continue;
+                    };
                     let mut read = graph[first].clone();
                     if let CpgNode::Variable {
                         start_byte,
@@ -173,13 +182,14 @@ impl<'a> Candidates<'a> {
                     let node = graph.add_node(read);
                     candidates.nodes.insert(
                         node.index(),
-                        (
-                            Read {
+                        Candidate {
+                            read: Read {
                                 site: site.clone(),
                                 slot,
                             },
                             first,
-                        ),
+                            origin_check: mixed_origins.then_some(actual),
+                        },
                     );
                     candidates
                         .by_call
@@ -244,30 +254,99 @@ impl<'a> Candidates<'a> {
             .collect()
     }
 
+    fn mixed_definitions(
+        &self,
+        graph: &Graph,
+        files: &'a BTreeMap<String, ParsedFile>,
+    ) -> BTreeMap<usize, IncomingDefinitions> {
+        let mut owners = BTreeMap::new();
+        for (&index, candidate) in &self.nodes {
+            let Some(actual) = candidate.origin_check else {
+                continue;
+            };
+            let caller = &candidate.read.site.caller;
+            let parsed = &files[&caller.file];
+            let owner = ancestors(actual.parent()).find(|node| {
+                node.start_position().row + 1 == caller.start_line
+                    && parsed.dfg_owner_name(node).as_deref() == Some(caller.name.as_str())
+            });
+            if let Some(owner) = owner {
+                owners
+                    .entry((caller.file.as_str(), owner.id()))
+                    .or_insert_with(|| (owner, Vec::new()))
+                    .1
+                    .push((index, actual));
+            }
+        }
+        let mut filtered = BTreeMap::new();
+        for ((file, _), (owner, reads)) in owners {
+            let mut reads: Vec<_> = reads
+                .into_iter()
+                .filter_map(|(index, actual)| {
+                    let incoming = incoming_definitions(graph, self.nodes[&index].first);
+                    (!incoming.is_empty()).then_some((index, actual, incoming))
+                })
+                .collect();
+            let Some((first, ..)) = reads.first() else {
+                continue;
+            };
+            let caller = &self.nodes[first].read.site.caller;
+            crate::data_flow::retain_read_definitions(
+                &files[file],
+                owner,
+                reads
+                    .iter_mut()
+                    .map(|(_, actual, incoming)| (*actual, incoming)),
+                |(def, _)| match &graph[*def] {
+                    CpgNode::Variable {
+                        file,
+                        function,
+                        function_start_line,
+                        path,
+                        line,
+                        start_byte,
+                        end_byte,
+                        access: VarAccess::Def,
+                        ..
+                    } if *file == caller.file
+                        && *function == caller.name
+                        && *function_start_line == caller.start_line =>
+                    {
+                        Some((path, *start_byte, *end_byte, *line))
+                    }
+                    _ => None,
+                },
+            );
+            filtered.extend(
+                reads
+                    .into_iter()
+                    .map(|(index, _, incoming)| (index, incoming)),
+            );
+        }
+        filtered
+    }
+
     pub(super) fn publish(
         self,
         graph: &mut Graph,
-        files: &BTreeMap<String, ParsedFile>,
+        files: &'a BTreeMap<String, ParsedFile>,
         stats: &mut DfgLabelStats,
     ) -> BTreeMap<usize, Read> {
+        // The representative is always an ordinary Use. Publication adds edges only to
+        // candidates, so its incoming edges can be filtered before mutating the graph.
+        let mut mixed = self.mixed_definitions(graph, files);
         let mut cycles = GoLoopCycles::default();
         self.nodes
             .into_iter()
-            .map(|(index, (read, first))| {
+            .map(|(index, Candidate { read, first, .. })| {
                 let node = NodeIndex::new(index);
                 if graph
                     .edges(node)
                     .any(|edge| matches!(edge.weight(), CpgEdge::DataFlow(_)))
                 {
-                    let incoming: Vec<_> = graph
-                        .edges_directed(first, Incoming)
-                        .filter_map(|edge| {
-                            let CpgEdge::DataFlow(label) = *edge.weight() else {
-                                return None;
-                            };
-                            Some((edge.source(), label))
-                        })
-                        .collect();
+                    let incoming = mixed
+                        .remove(&index)
+                        .unwrap_or_else(|| incoming_definitions(graph, first));
                     for (def, label) in incoming {
                         stats.record_label(label);
                         if label.is_exact() && loop_carried(graph, files, &mut cycles, def, first) {
@@ -280,6 +359,18 @@ impl<'a> Candidates<'a> {
             })
             .collect()
     }
+}
+
+fn incoming_definitions(graph: &Graph, first: NodeIndex) -> IncomingDefinitions {
+    graph
+        .edges_directed(first, Incoming)
+        .filter_map(|edge| {
+            let CpgEdge::DataFlow(label) = *edge.weight() else {
+                return None;
+            };
+            Some((edge.source(), label))
+        })
+        .collect()
 }
 
 // A copied local edge has the same owner and line pair as its representative.

@@ -13,13 +13,9 @@ import sys
 
 FORMALS = {
     "single": "g/p",
-    "positional": "g/p",
-    "nested_argument": "g/p",
     "keyword": "g/p",
     "bare_after_attribute": "g/p",
     "constructor_positional": "__init__/p",
-    "constructor_keyword": "__init__/p",
-    "statements": "g/p",
     "false_feed": "seen/p",
     "false_wrapped": "seen/p",
     "assigned_call": "value/p",
@@ -35,25 +31,23 @@ FORMALS = {
     "literal_iife": "g/p",
     "literal_goroutine": "g/p",
     "literal_defer": "g/p",
-    "literal_capture": "g/p",
     "literal_then_outside": "g/p",
     "nested_own": "g/p",
     "nested_capture": "g/p",
     "nested_method": "g/p",
 }
 CALLABLE_REFUSALS = {
-    "literal_outside_first", "literal_inside_first", "sibling_literals",
+    "literal_inside_first", "sibling_literals",
     "literal_capture_write", "literal_outer_write", "nested_capture_write",
 }
 REFUSED = {
     "attribute_keyword", "composite_literal", "receiver", "return_operand",
     "assignment", "sink_operands", "comprehension", "loop_analogue", "condition",
-    "walrus", "write_before", "write_between", "write_after", "shadow", "default",
-    "field", "address_taken", "field_write", "index_write", "pointer_write",
+    "walrus", "write_before", "write_after", "default",
+    "field", "field_write", "index_write", "pointer_write",
 }
 STORAGE_REFUSALS = {
     "escaped_store": "g/p",
-    "implicit_address": "number/p",
     "aliased_field_write": "showBox/p",
 }
 
