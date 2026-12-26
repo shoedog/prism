@@ -182,7 +182,7 @@ cargo fmt --all --check  # Check formatting of every workspace crate (must pass 
 cargo run -- --help  # Show CLI usage
 cargo run -- --list-algorithms  # List all 30 algorithms
 cargo build -p prism-mcp --bin prism-mcp    # Build the MCP stdio server
-cargo test --workspace                      # Run tests for all four workspace crates
+cargo test --workspace --exclude prism-boundary  # Run tests with the shipped features (CI tests prism-boundary apart)
 ```
 
 ## Code Organization

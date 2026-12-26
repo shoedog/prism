@@ -450,7 +450,9 @@ fn a_go_mod_no_import_path_can_reach_does_not_doubt_the_repository() {
             "{dir}, review"
         );
     }
-    let temp = repo(&[("bad/go.mod", "go 1.22\n")]);
+    let temp = repo(&[("cut/go.mod", "go 1.22\n")]);
+    assert_eq!(full(temp.path()), EXACT, "one that only cuts itself out");
+    let temp = repo(&[("bad/go.mod", "module a.test/x\nmodule a.test/y\n")]);
     assert_eq!(full(temp.path()), NAMEONLY, "control: a reachable one");
 }
 

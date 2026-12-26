@@ -1,6 +1,7 @@
 //! The `go.mod` boundaries of a repository and the import paths they give (#1088).
 
 use super::{base_of, dir_of, excluded_segment, module_path_of_go_mod, GoReach};
+use crate::call_graph::go::go_mod::{tokenize, Token};
 use crate::manifest_snapshot::{ManifestSnapshot, ManifestSnapshotEntry};
 use crate::repo_loader::GoHides;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,8 +13,9 @@ use std::path::{Component, Path};
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GoModules {
     pub(super) modules: BTreeMap<String, Option<String>>,
-    /// `go.mod` files that gave no module path, but for those under `vendor` or `testdata`:
-    /// no plain import path reaches a package of theirs.
+    /// `go.mod` files that gave no module path and may still name a package some import
+    /// reaches. Not counted: those under `vendor` or `testdata`, whose packages no plain
+    /// import path reaches, and those that only cut out their directory (`cuts_out_only`).
     pub(super) unread: usize,
 }
 
@@ -59,7 +61,65 @@ fn join(head: &str, tail: &str) -> String {
     }
 }
 
+/// The words of a `go.mod` or `go.work`; `None` for a file that is not read.
+fn words(entry: &ManifestSnapshotEntry) -> Option<Vec<String>> {
+    let ManifestSnapshotEntry::Regular { bytes, .. } = entry else {
+        return None;
+    };
+    let tokens = tokenize(std::str::from_utf8(bytes).ok()?)?;
+    let words = tokens.into_iter().filter_map(|token| match token {
+        Token::Word(word) => Some(word),
+        _ => None,
+    });
+    Some(words.collect())
+}
+
+/// Whether `word`, read as a path from `from`, may be the directory `dir`. A path that leaves
+/// the repository or starts at the file system's root is compared by its last name.
+fn may_name(word: &str, from: &str, dir: &str) -> bool {
+    let mut at: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    let mut inside = !Path::new(word).is_absolute();
+    for part in word.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => inside &= at.pop().is_some(),
+            name => at.push(name),
+        }
+    }
+    if inside {
+        at.join("/") == dir
+    } else {
+        at.last() == Some(&base_of(dir))
+    }
+}
+
 impl GoModules {
+    /// Whether the `go.mod` at `path`, which gave no module path, does nothing but take its
+    /// directory out of the module above it: it is read and has no `module` word (hugo has an
+    /// empty one), a module with a path is above it, and no `go.mod` or `go.work` of the
+    /// repository holds a word that may name the directory. Go reads such a directory only
+    /// through a `replace` or a `use`; every other package keeps its import path.
+    fn cuts_out_only(&self, path: &str, snapshot: &ManifestSnapshot) -> bool {
+        let Some(dir) = go_mod_dir(path).filter(|dir| !dir.is_empty()) else {
+            return false;
+        };
+        let own = snapshot.get(path).and_then(words);
+        if own.is_none_or(|own| own.iter().any(|word| word == "module"))
+            || self.split(dir_of(&dir)).0.is_none()
+        {
+            return false;
+        }
+        let of_go = |path: &str| matches!(base_of(path), "go.mod" | "go.work");
+        !snapshot.unread().iter().any(|path| of_go(path))
+            && snapshot
+                .entries()
+                .filter(|(path, _)| of_go(path))
+                .all(|(path, entry)| {
+                    words(entry)
+                        .is_some_and(|all| !all.iter().any(|w| may_name(w, dir_of(path), &dir)))
+                })
+    }
+
     /// Reads the snapshot's `go.mod` files; `unread` names more of them that could not be read.
     pub(crate) fn read(snapshot: &ManifestSnapshot, unread: &BTreeSet<String>) -> Self {
         let mut modules: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -90,10 +150,10 @@ impl GoModules {
             let beside = modules.get(&join(&dir, "cmd")).cloned().flatten();
             modules.insert(dir, Some(import_prefix("std".to_string(), || beside)));
         }
-        Self {
-            modules,
-            unread: unread.len(),
-        }
+        let mut out = Self { modules, unread: 0 };
+        let counted = |path: &&&String| !out.cuts_out_only(path, snapshot);
+        out.unread = unread.iter().filter(counted).count();
+        out
     }
 
     /// The nearest boundary at or above `at` (`""` is the repository root), if any.
