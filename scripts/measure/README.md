@@ -887,18 +887,21 @@ the memory guard with an 8 GiB limit. On macOS, the default clang `-isysroot` co
             "defines": ["_GNU_SOURCE", "NAME=VALUE"], "overlay": "generated"}]}
 ```
 
-`file` and `include_dirs` are relative to `--repo`; the order of `include_dirs` is the search
-order. `overlay` is a directory for missing generated headers, relative to the units file and
-searched last. An optional unit `sysroot` directory, absolute or relative to the units file,
-sets that unit's `-isysroot` in place of the default.
+`file` is relative to `--repo` and must resolve inside it. `include_dirs` are searched in order.
+`overlay` is a directory for missing generated headers and is searched last. Relative
+`include_dirs` are based at `--repo`. Relative `overlay` and optional `sysroot` paths are based
+at the resolved units file. A unit's `sysroot` supplies its `-isysroot` in place of the default.
 
 **Verdicts**, one row per site and target. In one compile run the first line that applies decides:
 
 | verdict | reason | when |
 |---|---|---|
 | `NOT_SEEN` | | the run did not read the site (another file, or a skipped `#if` block) |
-| `RIGHT` | | a call at the site reaches the target's definition (file, name and lines) |
-| `UNJUDGED` | `longer_call_reaches_target` | no call matches the site's span, but a longer call at the same start reaches the target |
+| `UNJUDGED` | `inclusions_differ` | the unit read the file more than once and calls at the site name different functions |
+| `RIGHT` | | a call at the site names the target's definition (file, name and lines) |
+| `UNJUDGED` | `uncertain_external_linkage` | a called declaration or candidate definition has weak linkage, an assembler label, an alias, or a non-static inline body without `extern` |
+| `UNJUDGED` | `longer_call_reaches_target` | a longer call at the same start can name the target |
+| `UNJUDGED` | `longer_call_unresolved` | a longer call at the same start goes through a pointer or has no known definition |
 | `UNJUDGED` | `no_call_read` | no call was read there, and the run has errors or no macro stands there |
 | `UNJUDGED` | `callee_without_definition` | a called function has no definition in the read files, or the call goes through a pointer |
 | `UNJUDGED` | `several_definitions` | the target is one of several external definitions the call can mean |
@@ -910,17 +913,18 @@ A `no_call_read` result from a run with errors is dropped when any other result 
 Deciding runs that differ give `UNJUDGED` `runs_differ`. A row is `clean` if a run without
 errors saw its site, else `dirty`.
 
-An external function is matched to its definition by the run's own definition first, else by the
-only external definition of the name, else by the definition whose run saw a declaration that the
-calling run saw too. An undefined `__builtin_` call beside another call is ignored if its name
-cannot name the target. At a macro site, once any run reads the target's definition, any undefined
-function callee can be ignored if its name differs from the target name and every compiled name
-seen for that definition. Indirect calls through pointers still cause abstention.
+For ordinary external linkage, the judge uses the run's own definition, the only external
+definition of the name, or definitions whose run saw a declaration that the calling run saw
+too. An undefined `__builtin_` call beside another call can be incidental. At a macro site
+whose target definition was read, other undefined callees can also be incidental. The target
+name and its compiled names are candidates, including the forms `__builtin_X`,
+`__builtin___X_chk` and `__X_chk` for a name `X`.
 
 A synthetic record that resolves a call through a pointer (`origin` `indirect`) also gets `store`:
 the record and field the compiler read, and whether the target is the `only` function seen stored
-there, one `among_others`, `only_function_other_values`, or `not_seen`. Stores are `=`
-assignments and initializers of function pointer fields.
+there, one `among_others`, `only_function_other_values`, or `not_seen`. The status is
+`fields_differ` when more than one field was observed, or `no_field_call` when none was.
+Stores are `=` assignments and initializers of function pointer fields.
 
 **Outputs:** `verdicts.jsonl`; `transitions.jsonl` with `--base` (site, old and new target, grade
 and verdict where the targets or grades differ; `--base` and `--run` need one corpus input);
@@ -940,6 +944,15 @@ report a site of the second, skipped pass as `NOT_SEEN` when no call or macro is
 range designator on an array of arrays is read as a further dimension: the field credited is the
 same, but where the list goes on after it can be off. Like clang, the judge reads nothing of an
 initializer list after its first excess element (gcc does).
+
+- Verdicts grade which function the written call names in this configuration, including dead branches, `sizeof`, and unselected `_Generic` and `__builtin_choose_expr` arms.
+- `#define f ns_f` can yield `WRONG` when the units omit the renamed definition.
+- Calls whose first token comes from a macro argument can miss the macro site.
+- Initializers for non-first union members can give incomplete field-store evidence.
+- `--base` lists target and confidence changes. A verdict change alone does not produce a row.
+- `include_dirs` may be absolute. The receipt leaves out the bytes of headers outside the repository.
+- `c-calls-receipt.json` marks completion.
+- Records at one place are joined by span and origin, with `exact` winning for duplicate targets.
 
 Parse tests skip without libclang; verdict tests use the saved records in `fixtures/c_calls/`.
 After changing a fixture or what a record holds, run `python3 -m measure.tests.c_calls_fixtures`.

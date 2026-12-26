@@ -19,10 +19,13 @@ UNEXPOSED_EXPR, DECL_REF, MEMBER_REF_EXPR, CALL = 100, 101, 102, 103
 INTEGER, STRING, PAREN, UNARY, SUBSCRIPT, BINARY = 106, 109, 111, 112, 113, 114
 CONDITIONAL, CSTYLE_CAST, COMPOUND_LITERAL, INIT_LIST = 116, 117, 118, 119
 MACRO_DEFINITION, MACRO_EXPANSION, INCLUSION = 501, 502, 503
+ASM_LABEL = 407  # CXCursor_AsmLabelAttr
 # CXTypeKind
 VOID, POINTER, RECORD, FUNCTION_NOPROTO, FUNCTION_PROTO = 2, 101, 105, 110, 111
 CONSTANT_ARRAY, INCOMPLETE_ARRAY = 112, 114
 INTERNAL_LINKAGE = 2
+EXTERN = 2  # CX_SC_Extern
+TERSE_OUTPUT = 17  # CXPrintingPolicy_TerseOutput
 ASSIGN = 22  # CXBinaryOperator_Assign
 PARSE_OPTIONS = 0x01 | 0x200  # DetailedPreprocessingRecord | KeepGoing
 
@@ -82,7 +85,6 @@ FUNCTIONS = {
     "clang_getRangeStart": (Location, [Range]),
     "clang_getRangeEnd": (Location, [Range]),
     "clang_getFileLocation": (None, _OUT),
-    "clang_Location_isInSystemHeader": (_I, [Location]),
     "clang_getFileName": (CXString, [_P]),
     "clang_getCursorType": (Type, [Cursor]),
     "clang_getCanonicalType": (Type, [Type]),
@@ -98,6 +100,13 @@ FUNCTIONS = {
     "clang_isCursorDefinition": (_U, [Cursor]),
     "clang_Cursor_isNull": (_I, [Cursor]),
     "clang_getCursorLinkage": (_I, [Cursor]),
+    "clang_Cursor_getStorageClass": (_I, [Cursor]),
+    "clang_Cursor_isFunctionInlined": (_U, [Cursor]),
+    "clang_Cursor_hasAttrs": (_U, [Cursor]),
+    "clang_getCursorPrintingPolicy": (_P, [Cursor]),
+    "clang_PrintingPolicy_setProperty": (None, [_P, _I, _U]),
+    "clang_getCursorPrettyPrinted": (CXString, [Cursor, _P]),
+    "clang_PrintingPolicy_dispose": (None, [_P]),
     "clang_getCursorBinaryOperatorKind": (_I, [Cursor]),
     "clang_Cursor_getNumArguments": (_I, [Cursor]),
     "clang_Cursor_getArgument": (Cursor, [Cursor, _U]),
@@ -193,6 +202,14 @@ class Clang:
 
     def spelling(self, cursor):
         return self.text(self.lib.clang_getCursorSpelling(cursor))
+
+    def declaration_text(self, cursor):
+        policy = self.lib.clang_getCursorPrintingPolicy(cursor)
+        try:
+            self.lib.clang_PrintingPolicy_setProperty(policy, TERSE_OUTPUT, 1)
+            return self.text(self.lib.clang_getCursorPrettyPrinted(cursor, policy))
+        finally:
+            self.lib.clang_PrintingPolicy_dispose(policy)
 
     def place(self, location):
         """(file name or None, byte offset, line) in the source text: a macro argument's token

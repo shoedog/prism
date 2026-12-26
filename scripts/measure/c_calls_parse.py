@@ -5,6 +5,7 @@ or fetched: libclang reads the file and what it includes."""
 
 from __future__ import annotations
 
+from collections import Counter
 import ctypes as ct
 import gzip
 import hashlib
@@ -15,14 +16,16 @@ import re
 import sys
 
 from .c_calls_clang import (
-    ASSIGN, BINARY, CALL, COMPOUND_LITERAL, CONDITIONAL, CONSTANT_ARRAY, CSTYLE_CAST, DECL_REF,
-    FUNCTION_DECL, FUNCTION_NOPROTO, FUNCTION_PROTO, INCLUSION, INCLUSIONS, INCOMPLETE_ARRAY,
-    INIT_LIST, INTEGER, INTERNAL_LINKAGE, MACRO_DEFINITION, MACRO_EXPANSION, MEMBER_REF,
-    MEMBER_REF_EXPR,
-    PAREN, PARSE_OPTIONS, POINTER, RECORD, STRING, SUBSCRIPT, TYPE_REF, UNARY, UNEXPOSED_EXPR,
-    UNION_DECL, VOID, Clang, ClangUnavailable)
+    ASM_LABEL, ASSIGN, BINARY, CALL, COMPOUND_LITERAL, CONDITIONAL, CONSTANT_ARRAY, CSTYLE_CAST,
+    DECL_REF, EXTERN, FUNCTION_DECL, FUNCTION_NOPROTO, FUNCTION_PROTO, INCLUSION, INCLUSIONS,
+    INCOMPLETE_ARRAY, INIT_LIST, INTEGER, INTERNAL_LINKAGE, MACRO_DEFINITION, MACRO_EXPANSION,
+    MEMBER_REF, MEMBER_REF_EXPR, PAREN, PARSE_OPTIONS, POINTER, RECORD, STRING, SUBSCRIPT,
+    TYPE_REF, UNARY, UNEXPOSED_EXPR, UNION_DECL, VOID, Clang, ClangUnavailable)
 
 IDENTIFIER = re.compile(rb"[A-Za-z_$][A-Za-z0-9_$]*")
+LINKAGE_ATTRIBUTE = re.compile(r"__attribute__\(\((weak|weak_import|weakref|alias)\b")
+WEAK_PRAGMA = re.compile(rb"(?m)(?:^[ \t]*#[ \t]*pragma[ \t]+|_Pragma[ \t]*\([ \t]*\")"
+                        rb"weak[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)")
 ARRAYS = (CONSTANT_ARRAY, INCOMPLETE_ARRAY)
 _P = ct.c_void_p
 
@@ -73,8 +76,16 @@ def skip_blanks(data, position):
             close = data.find(b"*/", position + 2)
             position = len(data) if close < 0 else close + 2
         elif data.startswith(b"//", position):
-            close = data.find(b"\n", position)
-            position = len(data) if close < 0 else close
+            for _ in range(3):
+                close = data.find(b"\n", position)
+                if close < 0:
+                    return len(data)
+                if not data.endswith((b"\\", b"\\\r"), position, close):
+                    position = close
+                    break
+                position = close + 1
+            else:
+                return len(data)  # Leave origins unavailable for a longer continued comment.
         else:
             break
     return position
@@ -103,6 +114,7 @@ class Parse:
         self.paths, self.sources = {}, {}
         self.calls, self.stores, self.definitions, self.declarations = [], [], {}, {}
         self.macros, self.includes = [], []
+        self.weak_pragmas, self.uncertain_declarations = set(), set()
 
     def relative(self, name):
         """Repository files by their relative path, everything else by its absolute one."""
@@ -147,14 +159,21 @@ class Parse:
             if code or not unit.value:
                 raise RuntimeError(f"libclang could not parse {self.unit['file']} (error {code})")
             errors, diagnostics = self.diagnostics(unit)
+            read, repeated = self.read_files(unit, main)
+            self.weak_pragmas = {os.fsdecode(name) for path in read
+                                 for name in WEAK_PRAGMA.findall(self.source(path))}
             self.walk(unit)
-            read = self.read_files(unit, main)
-            return dict(unit=self.unit, errors=errors, diagnostics=diagnostics, read=read,
-                        skipped=self.skipped(unit), includes=self.includes, macros=self.macros,
-                        calls=self.calls, definitions=list(self.definitions.values()),
-                        declarations={name: sorted(map(list, places)) for name, places
-                                      in sorted(self.declarations.items())},
-                        stores=self.stores)
+            record = dict(unit=self.unit, errors=errors, diagnostics=diagnostics, read=read,
+                          skipped=self.skipped(unit), includes=self.includes, macros=self.macros,
+                          calls=self.calls, definitions=list(self.definitions.values()),
+                          declarations={name: sorted(map(list, places)) for name, places
+                                        in sorted(self.declarations.items())},
+                          stores=self.stores)
+            if repeated:
+                record["repeated"] = repeated
+            if self.uncertain_declarations:
+                record["uncertain_declarations"] = sorted(self.uncertain_declarations)
+            return record
         finally:
             if unit.value:
                 self.lib.clang_disposeTranslationUnit(unit)
@@ -173,17 +192,20 @@ class Parse:
         return len(errors), errors[:200]
 
     def read_files(self, unit, main):
-        """{relative path: sha256} of the repository files that this run read."""
-        names = [main]
+        """The digests of files read below the repo, and the paths read more than once."""
+        counts = Counter([self.relative(main)])
 
-        def visit(file, _stack, _length, _data):
-            names.append(self.clang.text(self.lib.clang_getFileName(file)))
+        def visit(file, _stack, depth, _data):
+            if depth:  # The main file is already counted.
+                path = self.relative(self.clang.text(self.lib.clang_getFileName(file)))
+                if path and not os.path.isabs(path):
+                    counts[path] += 1
 
         callback = INCLUSIONS(visit)
         self.lib.clang_getInclusions(unit, callback, None)
-        files = {self.relative(name) for name in names}
-        return {path: hashlib.sha256(self.source(path)).hexdigest()
-                for path in sorted(files) if not os.path.isabs(path)}
+        return ({path: hashlib.sha256(self.source(path)).hexdigest() for path in sorted(counts)
+                 if not os.path.isabs(path)},
+                sorted(path for path, count in counts.items() if count > 1))
 
     def skipped(self, unit):
         """{file: [[start, end]]}: the lines that the preprocessor left out."""
@@ -202,13 +224,15 @@ class Parse:
     def walk(self, unit):
         stack = []
         for cursor in self.clang.children(self.lib.clang_getTranslationUnitCursor(unit)):
-            location = self.lib.clang_getCursorLocation(cursor)
             if cursor.kind == MACRO_DEFINITION:
                 continue
             if cursor.kind in (MACRO_EXPANSION, INCLUSION):
                 self.preprocessing(cursor)
-            elif not self.lib.clang_Location_isInSystemHeader(location):
-                stack.append((cursor, False))
+            else:
+                file, _, _ = self.clang.place(self.lib.clang_getCursorLocation(cursor))
+                path = self.relative(file)
+                if path and not os.path.isabs(path):
+                    stack.append((cursor, False))
         stack.reverse()
         while stack:
             cursor, initialized = stack.pop()
@@ -246,7 +270,7 @@ class Parse:
         self.macros.append(dict(file=path, offset=start, name=self.clang.spelling(cursor),
                                 definition=definition))
 
-    def function_place(self, cursor):
+    def function_place(self, cursor, uncertain):
         """Where a function definition stands, or None."""
         name, offset, line = self.clang.place(self.lib.clang_getCursorLocation(cursor))
         (_, _, first), (_, _, last) = self.clang.extent(cursor)
@@ -255,13 +279,33 @@ class Parse:
             return None
         written = IDENTIFIER.match(self.source(path), offset)
         spelled = self.clang.spelling(cursor)
-        return dict(name=spelled, source_name=os.fsdecode(written[0]) if written else spelled,
-                    file=path, line=line, start_line=first, end_line=last,
-                    linkage=self.linkage(cursor))
+        place = dict(name=spelled, source_name=os.fsdecode(written[0]) if written else spelled,
+                     file=path, line=line, start_line=first, end_line=last,
+                     linkage=self.linkage(cursor))
+        if uncertain:
+            place["uncertain_linkage"] = True
+        return place
 
     def linkage(self, cursor):
         internal = self.lib.clang_getCursorLinkage(cursor) == INTERNAL_LINKAGE
         return "internal" if internal else "external"
+
+    def external_binding(self, cursor, defined=False):
+        if self.linkage(cursor) != "external":
+            return None
+        if self.lib.clang_Cursor_hasAttrs(cursor):
+            if any(child.kind == ASM_LABEL for child in self.clang.children(cursor)):
+                return "asm"
+            # Weak and alias attributes have unexposed cursors with empty spelling.
+            if match := LINKAGE_ATTRIBUTE.search(self.clang.declaration_text(cursor)):
+                return match[1]
+            # The implicit weak attribute from a pragma is hidden by libclang.
+            if self.clang.spelling(cursor) in self.weak_pragmas:
+                return "weak"
+        if (defined and self.lib.clang_Cursor_isFunctionInlined(cursor)
+                and self.lib.clang_Cursor_getStorageClass(cursor) != EXTERN):
+            return "inline"
+        return None
 
     def declaration(self, cursor):
         name = self.clang.spelling(cursor)
@@ -269,8 +313,12 @@ class Parse:
         if file is None:
             return
         self.declarations.setdefault(name, set()).add((self.relative(file), offset))
-        if self.lib.clang_isCursorDefinition(cursor):
-            place = self.function_place(cursor)
+        defined = self.lib.clang_isCursorDefinition(cursor)
+        binding = self.external_binding(cursor, defined)
+        if binding:
+            self.uncertain_declarations.add(name)
+        if defined or binding == "alias":
+            place = self.function_place(cursor, binding)
             if place:
                 self.definitions[place["file"], place["line"], name] = place
 
@@ -279,9 +327,12 @@ class Parse:
         definition = self.lib.clang_getCursorDefinition(declaration)
         place = None
         if not self.lib.clang_Cursor_isNull(definition) and definition.kind == FUNCTION_DECL:
-            place = self.function_place(definition)
-        return dict(kind="function", name=self.clang.spelling(declaration),
-                    linkage=self.linkage(declaration), definition=place)
+            place = self.function_place(definition, self.external_binding(definition, True))
+        function = dict(kind="function", name=self.clang.spelling(declaration),
+                        linkage=self.linkage(declaration), definition=place)
+        if self.external_binding(declaration):
+            function["uncertain_linkage"] = True
+        return function
 
     def strip(self, cursor, address=False):
         """The expression below parentheses, casts and implicit conversions; with `address`,

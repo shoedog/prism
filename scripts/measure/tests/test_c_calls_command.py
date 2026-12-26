@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 
+from ..inputs import sha256_file
 from .c_calls_fixtures import Case, libclang, target, write_jsonl
 from .helpers import DEFAULT_VERSION, REPO, Workbench, executable, write_tree
 
@@ -167,6 +168,31 @@ else:
         result = self.oracle(head, "--base", base)
         self.assert_exit(result, 2)
         self.assertIn("--base and --run differ", result.stderr)
+
+    def test_linked_units_use_the_target_parent_and_refuse_main_file_escapes(self):
+        libclang()
+        head = self.measured("head", self.sites("g", 4), "--sites")
+        units = self.work / "config" / "units.json"
+        write_tree(units.parent, {"ov/pick.h": "#define PICK 1\n"})
+        write_tree(self.source, {"check.c": "#include <pick.h>\n#if PICK != 1\n"
+                                            "#error wrong overlay\n#endif\n"})
+        contents = json.dumps({"units": [{"file": "check.c", "overlay": "ov"}]})
+        units.write_text(contents, encoding="utf-8")
+        linked = self.work / "linked.json"
+        linked.symlink_to(units)
+        self.assert_exit(self.oracle(head, units=linked, fixture_guard=True), 0)
+        totals, = self.rows("totals.json")
+        self.assertEqual(totals["units"], {"clean": 1, "with_errors": 0})
+        receipt, = self.rows("c-calls-receipt.json")
+        self.assertEqual(receipt["inputs"]["units_sha256"], sha256_file(units))
+
+        outside = self.work / "outside.c"
+        outside.write_text("int outside;\n", encoding="utf-8")
+        (self.source / "linked.c").symlink_to(outside)
+        units.write_text(json.dumps({"units": [{"file": "linked.c"}]}), encoding="utf-8")
+        refusal = self.oracle(head, units=linked, out="refused", fixture_guard=True)
+        self.assert_exit(refusal, 2)
+        self.assertIn("linked.c is not a file below --repo", refusal.stderr)
 
     def test_refused_inputs(self):
         libclang()

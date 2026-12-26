@@ -56,6 +56,7 @@ class Definitions:
 
     def __init__(self):
         self.external, self.named = {}, {}
+        self.uncertain = set()
 
     def add(self, record):
         declared = {name: {tuple(place) for place in places}
@@ -65,6 +66,8 @@ class Definitions:
             for name in {definition["name"], definition["source_name"]}:
                 self.named.setdefault((definition["file"], name), {})[key] = definition
             if definition["linkage"] == "external":
+                if definition.get("uncertain_linkage"):
+                    self.uncertain.add(definition["name"])
                 entry = self.external.setdefault(definition["name"], {}).setdefault(
                     key, (definition, set()))
                 entry[1].update(declared.get(definition["name"], ()))
@@ -75,8 +78,7 @@ class Definitions:
                 if is_definition_of(definition, target)}
 
     def of(self, function, declared):
-        """The definitions that the called `function` can be. One run's own definition settles it;
-        among several external ones, those whose run saw a declaration that this run saw too."""
+        """Look up definitions, preferring the run's own or a shared declaration."""
         if function["definition"] is not None:
             return [function["definition"]]
         if function["linkage"] != "external":
@@ -87,6 +89,13 @@ class Definitions:
             entries = [entry for entry in entries if entry[1] & here] or entries
         return [definition for definition, _ in entries]
 
+    def uncertain_linkage(self, function, run):
+        return function["linkage"] == "external" and (
+            function.get("uncertain_linkage")
+            or (function["definition"] or {}).get("uncertain_linkage")
+            or function["name"] in run.uncertain_declarations
+            or function["name"] in self.uncertain)
+
 
 class Run:
     """One record, indexed by place."""
@@ -96,6 +105,8 @@ class Run:
         self.read = record["read"]
         self.skipped = record["skipped"]
         self.declarations = record["declarations"]
+        self.uncertain_declarations = set(record.get("uncertain_declarations", ()))
+        self.repeated = set(record.get("repeated", ()))
         self.calls, self.macros = {}, {}
         for call in record["calls"]:
             self.calls.setdefault((call["file"], call["start"]), []).append(call)
@@ -122,25 +133,32 @@ class Run:
                        for start, end in self.skipped.get(site["file"], ()))
 
 
+def callees_differ(calls):
+    identities = set()
+    for call in calls:
+        callee = call["callee"]
+        if callee["kind"] == "function":
+            definition = callee["definition"] or {}
+            identities.add((callee["name"], callee["linkage"],
+                            definition.get("file"), definition.get("line")))
+    return len(identities) > 1
+
+
 def judge_run(site, target, run, definitions):
     """(verdict, reason) of one run that saw the site."""
     calls = run.at(site)
     macro = run.macro_at(site)
-    if not calls:
-        for call in run.starting_at(site):
-            callee = call["callee"]
-            if call["end"] > site["end"] and callee["kind"] == "function":
-                found = definitions.of(callee, run.declarations)
-                if any(is_definition_of(definition, target) for definition in found):
-                    return UNJUDGED, "longer_call_reaches_target"
-        if run.errors or not macro:
-            return UNJUDGED, "no_call_read"
-    pointer, several = False, False
+    if site["file"] in run.repeated and callees_differ(calls):
+        return UNJUDGED, "inclusions_differ"
+    pointer = several = uncertain = False
     undefined = set()
     for call in calls:
         callee = call["callee"]
         if callee["kind"] != "function":
             pointer = True
+            continue
+        if definitions.uncertain_linkage(callee, run):
+            uncertain = True
             continue
         found = definitions.of(callee, run.declarations)
         matches = any(is_definition_of(definition, target) for definition in found)
@@ -149,9 +167,28 @@ def judge_run(site, target, run, definitions):
         several |= matches
         if not found:
             undefined.add(callee["name"])
+    if uncertain:
+        return UNJUDGED, "uncertain_external_linkage"
+    for call in run.starting_at(site):
+        if call["end"] <= site["end"]:
+            continue
+        callee = call["callee"]
+        if callee["kind"] != "function":
+            return UNJUDGED, "longer_call_unresolved"
+        if definitions.uncertain_linkage(callee, run):
+            return UNJUDGED, "uncertain_external_linkage"
+        found = definitions.of(callee, run.declarations)
+        if not found:
+            return UNJUDGED, "longer_call_unresolved"
+        if any(is_definition_of(definition, target) for definition in found):
+            return UNJUDGED, "longer_call_reaches_target"
+    if not calls and (run.errors or not macro):
+        return UNJUDGED, "no_call_read"
     compiled = definitions.compiled_names(target)
     for name in undefined:
-        could_be_target = name == target["name"] or name in compiled
+        could_be_target = any(name in (symbol, f"__builtin_{symbol}",
+                                      f"__builtin___{symbol}_chk", f"__{symbol}_chk")
+                              for symbol in compiled | {target["name"]})
         incidental = (macro and compiled) or (len(calls) > 1 and name.startswith("__builtin_"))
         if could_be_target or not incidental:
             return UNJUDGED, "callee_without_definition"
@@ -195,9 +232,9 @@ class Stores:
     def key(record, field):
         return record["file"], record["line"], record["name"], field
 
-    def status(self, record, field, target, definitions):
+    def status(self, key, target, definitions):
         stored = others = unknown = False
-        for value, declarations in self.fields.get(self.key(record, field), ()):
+        for value, declarations in self.fields.get(key, ()):
             if value is None:
                 unknown = True
                 continue
@@ -240,8 +277,10 @@ class Judge:
             return
         if site["origin"] == "indirect":
             for call in run.at(site):
-                if call["callee"].get("field"):
-                    self.fields.setdefault(number, call["callee"])
+                callee = call["callee"]
+                if callee.get("field"):
+                    self.fields.setdefault(number, set()).add(
+                        Stores.key(callee["record"], callee["field"]))
         for index, entry in enumerate(site["targets"]):
             verdict, reason = judge_run(site, entry["target"], run, self.definitions)
             self.results.setdefault((number, index), []).append(
@@ -262,11 +301,14 @@ class Judge:
         return rows
 
     def store(self, number, target):
-        call = self.fields.get(number)
-        if call is None:
+        fields = self.fields.get(number)
+        if not fields:
             return dict(record=None, field=None, status="no_field_call")
-        status = self.stores.status(call["record"], call["field"], target, self.definitions)
-        return dict(record=call["record"]["name"], field=call["field"], status=status)
+        if len(fields) > 1:
+            return dict(record=None, field=None, status="fields_differ")
+        key, = fields
+        return dict(record=key[2], field=key[3],
+                    status=self.stores.status(key, target, self.definitions))
 
 
 def judge_sites(sites, records):

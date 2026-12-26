@@ -10,7 +10,7 @@ from unittest.mock import patch
 from .. import c_calls
 from ..c_calls_clang import Clang, ClangUnavailable
 from ..c_calls_parse import call_arguments, parse_unit
-from .c_calls_fixtures import Case, libclang, outcome, saved_units, target
+from .c_calls_fixtures import Case, libclang, only, outcome, saved_units, target
 from .helpers import write_tree
 
 
@@ -137,7 +137,30 @@ int run(void) { return FUNC(add)(1); }
         self.assertEqual(outcome(other, records), ("WRONG", None))
         self.assertEqual(outcome(short, records), ("UNJUDGED", "longer_call_reaches_target"))
 
-    def test_fortified_strcpy_with_two_builtins_does_not_call_strcpy(self):
+    def test_external_linkage_can_leave_the_definition_unsettled(self):
+        for declaration, definition, expected in (
+                ("", "__attribute__((weak)) int f(void) { return 1; }", "UNJUDGED"),
+                ("__attribute__((weak)) int f(void);", "int f(void) { return 1; }", "UNJUDGED"),
+                ("__attribute__((weak)) int f(void);\nint f(void);",
+                 "int f(void) { return 1; }", "UNJUDGED"),
+                ("#pragma weak f\nint f(void);", "int f(void) { return 1; }", "UNJUDGED"),
+                ('int f(void) __asm__("actual");', "int f(void) { return 1; }", "UNJUDGED"),
+                ("int f(void);", "inline int f(void) { return 1; }", "UNJUDGED"),
+                ("int f(void);", "extern inline int f(void) { return 1; }", "RIGHT"),
+                ("", "static inline int f(void) { return 1; }", "RIGHT")):
+            with self.subTest(declaration=declaration, definition=definition):
+                local = not declaration
+                case, records = self.program({
+                    "use.c": (definition if local else declaration) +
+                    "\nint run(void) { return f(); }\n",
+                    "def.c": definition,
+                }, dict(file="use.c"), *([] if local else [dict(file="def.c")]))
+                self.assertFalse(any(record["errors"] for record in records), records)
+                site = case.site("use.c", "f()", target("use.c" if local else "def.c", "f", 1))
+                reason = "uncertain_external_linkage" if expected == "UNJUDGED" else None
+                self.assertEqual(outcome(site, records), (expected, reason))
+
+    def test_fortified_strcpy_can_lower_to_strcpy(self):
         case, records = self.program({"use.c": """\
 char *strcpy(char *d, const char *s) { char *p = d; while ((*d++ = *s++)) {} return p; }
 #define strcpy(d, s) __builtin___strcpy_chk(d, s, __builtin_object_size(d, 0))
@@ -150,7 +173,82 @@ char *run(char *d, const char *s) { return strcpy(d, s); }
         self.assertCountEqual([c["callee"]["name"] for c in records[0]["calls"]
                                if c["start"] == start and c["end"] in (start, end)],
                               ["__builtin___strcpy_chk", "__builtin_object_size"])
-        self.assertEqual(outcome(site, records), ("WRONG", None))
+        self.assertEqual(outcome(site, records), ("UNJUDGED", "callee_without_definition"))
+
+    def test_repository_system_header_is_walked(self):
+        case, records = self.program({
+            "use.c": 'int f(void) { return 7; }\n#include "body.h"\n',
+            "body.h": "#pragma GCC system_header\n#define f() f()\n"
+                      "static inline int helper(void) { return f(); }\n",
+        }, dict(file="use.c"))
+        site = case.site("body.h", "f()", target("use.c", "f", 1), nth=2)
+        self.assertEqual(outcome(site, records), ("RIGHT", None))
+
+    def test_longer_call_with_unknown_callee_blocks_wrong(self):
+        for expansion in ("fp", "missing", "(side(), fp)"):
+            with self.subTest(expansion=expansion):
+                case, records = self.program({"use.c": f"""\
+static int f(int x) {{ return x; }}
+static int (*fp)(int) = f;
+static int side(void) {{ return 0; }}
+int missing(int);
+#define WRAP(x) {expansion}
+int run(void) {{ return WRAP(0)(2); }}
+"""}, dict(file="use.c"))
+                self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+                site = case.site("use.c", "WRAP(0)", target("use.c", "f", 1))
+                self.assertEqual(outcome(site, records), ("UNJUDGED", "longer_call_unresolved"))
+
+    def test_repeated_header_calls_that_disagree_abstain(self):
+        for second in ("f", "g"):
+            with self.subTest(second=second):
+                case, records = self.program({
+                    "use.c": f"""\
+int f(void) {{ return 1; }}
+int g(void) {{ return 2; }}
+#define NAME first
+#include "body.h"
+#undef NAME
+#define NAME second
+#define f {second}
+#include "body.h"
+""",
+                    "body.h": "static int NAME(void) { return f(); }\n",
+                }, dict(file="use.c"))
+                self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+                site = case.site("body.h", "f()", target("use.c", "f", 1))
+                expected = ("RIGHT", None) if second == "f" else ("UNJUDGED", "inclusions_differ")
+                self.assertEqual(outcome(site, records), expected)
+
+    def test_field_store_status_reports_disagreement_in_either_order(self):
+        case, records = self.program({"use.c": """\
+static int f(void) { return 1; }
+struct A { int (*cb)(void); };
+struct B { int (*cb)(void); };
+#ifndef T
+#define T A
+#endif
+static const struct T table = { .cb = f };
+int run(void) { return table.cb(); }
+"""}, dict(file="use.c"), dict(file="use.c", defines=["T=B"]))
+        site = case.site("use.c", "table.cb()", target("use.c", "f", 1),
+                         origin="IndirectResolution")
+        self.assertEqual(only([site], records[:1])["store"]["status"], "only")
+        for order in (records, records[::-1]):
+            self.assertEqual(only([site], order)["store"],
+                             dict(record=None, field=None, status="fields_differ"))
+
+    def test_argument_origins_skip_continued_line_comments(self):
+        for continued, expected in ((1, [0, 1]), (2, [0, 1]), (3, [None, None])):
+            with self.subTest(continued=continued):
+                comment = ", ( still comment \\\n" * continued + ", ) still comment\n"
+                _, records = self.program({"use.c":
+                    "static int f(int a, int b) { return a + b; }\n"
+                    "int run(void) { return f(1 // " + comment + ", 2); }\n",
+                }, dict(file="use.c"))
+                self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+                call, = records[0]["calls"]
+                self.assertEqual(call["args"], expected)
 
     def comparable(self, records):
         """Messages differ between libclang versions; everything else is what the tests rest on."""

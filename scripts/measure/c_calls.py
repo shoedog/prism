@@ -45,8 +45,8 @@ def register(actions):
 
 
 def load_units(path, repo):
-    """One compile run per unit. `file` and `include_dirs` are relative to the repository;
-    `overlay` and `sysroot` are relative to the units file."""
+    """One compile run per unit. Relative paths are from the repo for `file` and
+    `include_dirs`, or from the resolved units file for `overlay` and `sysroot`."""
     data = json_object(path.read_bytes())
     if not isinstance(data, dict) or set(data) != {"units"} or not isinstance(data["units"], list) \
             or not data["units"]:
@@ -63,7 +63,9 @@ def load_units(path, repo):
         if extra:
             raise ValueError(f"units: unknown member {sorted(extra)[0]!r} in {unit['file']}")
         name = PurePosixPath(unit["file"])
-        if name.is_absolute() or ".." in name.parts or not (repo / name).is_file():
+        main = (repo / name).resolve()
+        if (name.is_absolute() or ".." in name.parts or repo not in main.parents
+                or not main.is_file()):
             raise ValueError(f"units: {unit['file']} is not a file below --repo")
         for member in ("include_dirs", "defines"):
             if not strings(unit.get(member, [])):
@@ -146,7 +148,8 @@ def report(totals):
 
 def judge(args, entries, stage, clang, gate):
     repo = args.repo.resolve()
-    units = load_units(args.units, repo)
+    units_path = args.units.resolve(strict=True)
+    units = load_units(units_path, repo)
     runs = dict(head=admit_run(args.run, entries))
     if args.base:
         runs["base"] = admit_run(args.base, entries)
@@ -156,7 +159,7 @@ def judge(args, entries, stage, clang, gate):
     parsed = stage / "parse.jsonl.gz"
     sdkroot = discover_sdkroot()
     parse_units(dict(libclang=clang.info["path"], repo=str(repo), units=units,
-                     base=str(args.units.resolve().parent), out=str(parsed), sdkroot=sdkroot), stage)
+                     base=str(units_path.parent), out=str(parsed), sdkroot=sdkroot), stage)
 
     def records():
         return jsonl_objects(parsed)
@@ -198,7 +201,7 @@ def judge(args, entries, stage, clang, gate):
         schema=SCHEMA, libclang=clang.info, python=platform.python_version(),
         kit_commit=git(SCRIPTS, "rev-parse", "HEAD").decode("ascii").strip(),
         kit_dirty=kit_dirty(), gate_sha256=gate[0], gate_step_id=gate[1],
-        inputs=dict(repo=str(repo), units_sha256=sha256_file(args.units),
+        inputs=dict(repo=str(repo), units_sha256=sha256_file(units_path),
                     files_not_in_run=outside,
                     runs=[dict(arm=arm, receipt_sha256=run[1], binary=run[0]["binary"]["sha256"])
                           for arm, run in runs.items()]),
