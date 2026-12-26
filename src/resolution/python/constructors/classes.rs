@@ -345,36 +345,18 @@ fn method_order<'a>(
     class: &Parent<'a>,
     orders: &mut BTreeMap<ClassKey<'a>, Vec<Parent<'a>>>,
 ) -> Option<Vec<Parent<'a>>> {
-    let mut order = vec![class.clone()];
     let Parent::Class(key) = class else {
-        return Some(order);
+        return Some(vec![class.clone()]);
     };
     if let Some(order) = orders.get(key) {
         return Some(order.clone());
     }
     let (_, parents) = &lineage.classes[key];
-    let mut sequences = parents
+    let sequences = parents
         .iter()
-        .map(|parent| method_order(lineage, parent, orders).map(Vec::into_iter))
+        .map(|parent| method_order(lineage, parent, orders))
         .collect::<Option<Vec<_>>>()?;
-    sequences.push(parents.clone().into_iter());
-    while sequences.iter().any(|seq| seq.len() != 0) {
-        let next = sequences
-            .iter()
-            .filter_map(|seq| seq.as_slice().first())
-            .find(|head| {
-                !sequences
-                    .iter()
-                    .any(|seq| seq.as_slice().iter().skip(1).any(|item| item == *head))
-            })?
-            .clone();
-        order.push(next.clone());
-        for seq in &mut sequences {
-            if seq.as_slice().first() == Some(&next) {
-                seq.next();
-            }
-        }
-    }
+    let order = super::class_order::merge(class.clone(), sequences, parents.clone())?;
     orders.insert(*key, order.clone());
     Some(order)
 }
