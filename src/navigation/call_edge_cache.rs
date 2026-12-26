@@ -160,8 +160,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v122: Go calls on an element of a written slice, array or map are typed (#1180, CPG v270).
 // v124: `new C()` in JS/TS links to the class's own constructor (#892, CPG v272).
 // v125: Go methods promoted from embedded types are decided by identity (#1257, CPG v273).
+// v126: a promoted Go method on a field of the own receiver is proved (#1257, CPG v275).
 // v128: a Go go.mod without a module line no longer clouds the repository (#1180, CPG v278).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 125;
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 126;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -799,7 +800,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 125);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 126);
     }
 
     #[test]

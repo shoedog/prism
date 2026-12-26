@@ -520,6 +520,9 @@ a field written in that struct itself, its type read in the file that declares i
 either a directly declared method that the caller sees or a named interface whose satisfiers are
 found as for a parameter of that type. The interface route requires at least one visible target that
 admits the arguments. An empty set keeps the earlier answer and counts `receiver_base_interface`.
+The last type can also supply a method promoted from an embedded type (#1257), when the one promotion
+decision below, asked with no older answer and every condition of a new certain target, names one
+`Exact` target and the type declares no method or field of that name in any build or test file.
 Every declaration used, including the last type and any intervening alias or defined interface,
 must be the only one of its name in any build. The declaration must be in a file without a build
 constraint or every file of its directory must have been read.
