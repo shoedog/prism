@@ -1,0 +1,167 @@
+//! Calls through zero-argument `super()` (#1087, #1185).
+//!
+//! Every program of `super_call_cases.json` was run with Python 3.13; `ran` is what the calling
+//! method entered, `super` the certain target and `targets` the whole candidate list.
+
+use crate::ast::ParsedFile;
+use crate::call_graph::{CallGraph, CallSite, ScopeGraphBuildInputs};
+use crate::languages::Language;
+use crate::resolution::{ResolutionConfidence, ResolutionKind};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+struct Case {
+    files: BTreeMap<String, String>,
+    caller: (String, usize),
+    call: String,
+    ran: Vec<(String, usize)>,
+    #[serde(rename = "super")]
+    certain: Option<(String, usize)>,
+    skip: Option<usize>,
+    targets: Vec<(String, usize)>,
+}
+
+fn parse(files: &BTreeMap<String, String>) -> BTreeMap<String, ParsedFile> {
+    files
+        .iter()
+        .map(|(path, source)| {
+            (
+                path.clone(),
+                ParsedFile::parse(path, source, Language::Python).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn super_sites<'a>(
+    graph: &'a CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    file: &str,
+    name: &str,
+) -> Vec<&'a CallSite> {
+    graph
+        .calls
+        .values()
+        .flatten()
+        .filter(|site| {
+            site.caller.file == file
+                && site.callee_name == name
+                && files[file].source[site.start_byte..site.end_byte].starts_with("super(")
+        })
+        .collect()
+}
+
+#[test]
+fn python_super_call_table() {
+    let cases: BTreeMap<String, Case> =
+        serde_json::from_str(include_str!("super_call_cases.json")).unwrap();
+    let mut failures = Vec::new();
+    for (name, case) in cases {
+        let files = parse(&case.files);
+        let graph = CallGraph::build(&files);
+        let sites = super_sites(&graph, &files, &case.caller.0, &case.call);
+        // A nested `def` also lists its calls under the functions around it.
+        let direct = sites
+            .iter()
+            .filter(|s| s.caller.start_line == case.caller.1);
+        assert_eq!(direct.count(), 2, "{name}");
+        // A certain target is one that ran; only the pinned limits disagree with Python.
+        if let Some(target) = &case.certain {
+            assert_eq!(case.ran, std::slice::from_ref(target), "{name}");
+        }
+        for site in sites {
+            let outcome = graph.resolve_call_site_binding(site);
+            let mut listed: Vec<_> = outcome
+                .resolved
+                .iter()
+                .map(|r| (r.target.file.clone(), r.target.start_line))
+                .collect();
+            listed.sort();
+            let certain = outcome.resolved.iter().all(|r| {
+                r.confidence == ResolutionConfidence::Exact
+                    && r.kind == ResolutionKind::PythonSuperCall
+                    && graph.python_super_offset(site, r.target) == case.skip
+                    && graph.python_class_method_offset(site, r.target) == case.skip
+            });
+            let unproven = outcome.resolved.iter().all(|r| {
+                r.kind != ResolutionKind::PythonSuperCall
+                    && graph.python_super_offset(site, r.target).is_none()
+                    && graph.python_class_method_offset(site, r.target).is_none()
+            });
+            let ok = listed == case.targets
+                && if case.certain.is_some() {
+                    certain
+                } else {
+                    unproven
+                };
+            if !ok {
+                failures.push(format!(
+                    "{name}:{}: {listed:?} != {:?} ({:?})",
+                    site.line,
+                    case.targets,
+                    outcome
+                        .resolved
+                        .iter()
+                        .map(|r| (r.confidence, r.kind.as_str()))
+                        .collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The targets of the two `super()` calls of `a.py` when `listed` is the repository.
+fn listed_targets(
+    sources: &BTreeMap<String, String>,
+    listed: Option<&[&str]>,
+) -> Vec<(String, usize)> {
+    let files = parse(sources);
+    let mut inputs = ScopeGraphBuildInputs::from_files_convention(&files);
+    inputs.repo_root = "/listed-fixture".into();
+    inputs.python_source_paths = listed.map(|extra| {
+        sources
+            .keys()
+            .cloned()
+            .chain(extra.iter().map(|path| (*path).to_owned()))
+            .collect::<BTreeSet<_>>()
+            .into()
+    });
+    let graph = CallGraph::build_with_scope_graph_inputs(&files, Some(&inputs));
+    let sites = super_sites(&graph, &files, "a.py", "go");
+    assert_eq!(sites.len(), 2);
+    let targets: BTreeSet<_> = sites
+        .iter()
+        .flat_map(|site| graph.resolve_call_site_binding(site).resolved)
+        .map(|r| (r.target.file.clone(), r.target.start_line))
+        .collect();
+    targets.into_iter().collect()
+}
+
+#[test]
+fn python_super_call_and_files_that_are_listed_but_not_loaded() {
+    let mut sources = BTreeMap::from([
+        (
+            "root.py".to_owned(),
+            "class Root:\n    def go(self, x):\n        return x\n".to_owned(),
+        ),
+        (
+            "a.py".to_owned(),
+            "from root import Root\nclass A(Root):\n    def go(self, x):\n        super().go(x)\n        super().go(x=x)\n".to_owned(),
+        ),
+    ]);
+    let root = vec![("root.py".to_owned(), 2)];
+    // The mere existence of an unread file withholds nothing.
+    assert_eq!(listed_targets(&sources, Some(&["elsewhere.py"])), root);
+    // A loaded subclass with several bases, one of them in a file that is listed and not loaded.
+    sources.insert(
+        "ab.py".to_owned(),
+        "from a import A\nfrom b import B\nclass AB(A, B):\n    pass\n".to_owned(),
+    );
+    assert_eq!(listed_targets(&sources, Some(&["b.py"])), []);
+    // Outside the repository, the same base does not withhold.
+    assert_eq!(listed_targets(&sources, Some(&[])), root);
+    // Without a listing the import routes stay unproved: no certain target through them.
+    assert_eq!(listed_targets(&sources, None), []);
+}

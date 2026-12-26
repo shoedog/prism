@@ -18,6 +18,7 @@ mod mutations;
 mod reexports;
 mod routes;
 mod stdlib;
+mod super_calls;
 
 use bindings::{ancestors, children, Binding, Suite, Value};
 use routes::{import_path, route, Route};

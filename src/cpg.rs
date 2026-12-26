@@ -156,6 +156,10 @@ mod python_constructor_argument_tests;
 #[cfg(test)]
 mod python_keyword_argument_tests;
 mod python_keyword_arguments;
+#[cfg(test)]
+mod python_super_call_build_tests;
+#[cfg(test)]
+mod python_super_call_tests;
 pub(crate) mod s1_trace;
 #[cfg(test)]
 mod s1_trace_tests;
