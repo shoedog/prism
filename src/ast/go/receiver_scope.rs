@@ -177,7 +177,11 @@ impl ParsedFile {
             while let Some(scope) = parent {
                 if matches!(
                     scope.kind(),
-                    "block" | "expression_case" | "type_case" | "communication_case"
+                    "block"
+                        | "expression_case"
+                        | "type_case"
+                        | "communication_case"
+                        | "default_case"
                 ) {
                     return scope.start_byte() <= call_start_byte
                         && call_start_byte < scope.end_byte();

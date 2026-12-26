@@ -26,6 +26,9 @@ impl CallGraph {
         GoPartitionEvidence,
         Option<GoReceiverPrereqDrop>,
     )> {
+        if let Some(element) = self.go_collection_receiver(ctx, facts, site, var_local) {
+            return Some((element, Default::default(), None));
+        }
         let withheld = match self.go_receiver_base(ctx, facts, site) {
             GoReceiverBase::Proven(proven) => return Some((proven, Default::default(), None)),
             GoReceiverBase::Withheld(line) => Some(GoReceiverPrereqDrop::ReceiverBase(line)),
@@ -152,17 +155,16 @@ pub(crate) fn receiver_type_shadowed(
 ) -> bool {
     classification.proof_shadowed
         || classification.recovered.as_ref().is_some_and(|recovered| {
-            // Assertion types were bound at the initializer, before any
-            // intervening caller-scope declaration could shadow the spelling.
-            recovered.recovery != crate::resolution::ReceiverRecovery::TypeAssertion
-                && files.get(&site.caller.file).is_some_and(|parsed| {
-                    crate::anon_owner::node_for_id(parsed, &site.caller).is_some_and(|function| {
-                        parsed.go_local_type_shadows(
-                            &function,
-                            &recovered.static_type,
-                            site.start_byte,
-                        )
-                    })
+            // Assertion and element types were bound where they are written, so
+            // a caller-scope declaration of the same spelling does not shadow them.
+            !matches!(
+                recovered.recovery,
+                crate::resolution::ReceiverRecovery::TypeAssertion
+                    | crate::resolution::ReceiverRecovery::SliceElem
+            ) && files.get(&site.caller.file).is_some_and(|parsed| {
+                crate::anon_owner::node_for_id(parsed, &site.caller).is_some_and(|function| {
+                    parsed.go_local_type_shadows(&function, &recovered.static_type, site.start_byte)
                 })
+            })
         })
 }
