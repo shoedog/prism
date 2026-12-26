@@ -3,7 +3,7 @@
 //! `v, ok := m[k]` or `for _, v := range xs`).
 
 use super::asserted_operand::{carried_operand, unparenthesized};
-use super::method_result_receiver::covered_owner;
+use super::method_result_receiver::{covered_owner, written_owner};
 use super::receiver_declaration::typed;
 use super::receiver_index::{
     decompose_go_selector_chain, screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts,
@@ -29,7 +29,8 @@ pub(super) struct GoElementType {
     pub(super) written: String,
     #[allow(dead_code)]
     pub(super) file: String,
-    /// The byte of the declaration whose scope reads the name.
+    /// The byte of the declaration whose scope reads the name; `None` for a struct field, whose
+    /// type is read in the file block.
     #[allow(dead_code)]
     pub(super) scope: Option<usize>,
     pub(super) owner: GoOwnerIdentity,
@@ -78,6 +79,35 @@ pub(super) fn field_element_owner(
         .go_walk_written_fields(ctx, facts, holder, hops, Some(project))
         .ok()?;
     carried_operand(ctx, facts, element)
+}
+
+/// The element of the collection in field `name` of the struct `holder`.
+fn field_element(
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'_>,
+    holder: GoOwnerIdentity,
+    name: &String,
+) -> Option<GoElementType> {
+    let owner = field_element_owner(ctx, facts, holder.clone(), std::slice::from_ref(name))?;
+    let file = facts
+        .declaration_kinds
+        .get(&holder)?
+        .declaring_file
+        .as_deref()?;
+    let raw = facts
+        .field_types
+        .get(&holder)?
+        .iter()
+        .find(|declaration| declaration.defining_file == file)?
+        .fields
+        .get(name)?;
+    Some(GoElementType {
+        written: collection_element(facts, raw)?.to_owned(),
+        file: file.to_owned(),
+        scope: None,
+        owner,
+        map: is_map(raw),
+    })
 }
 
 /// A collection written as a name or as one or two fields of a name.
@@ -185,7 +215,7 @@ fn written_type<'a>(
 }
 
 /// The element of `collection` for an ordinary call: a parameter or a `var` with a written
-/// type.
+/// type, or written fields of the method's receiver, of such a parameter or of such a `var`.
 fn admitted_element(
     ctx: &GoReceiverCtx<'_>,
     facts: &GoReceiverFacts<'_>,
@@ -193,11 +223,29 @@ fn admitted_element(
     var_local: bool,
 ) -> Option<GoElementType> {
     let parsed = ctx.parsed;
-    let base = unparenthesized(collection).filter(|node| node.kind() == "identifier")?;
+    let (base, hops) = collection_path(parsed, unparenthesized(collection)?)?;
     let binding = binding_at(parsed, parsed.node_text(&base), base.start_byte());
     let at = binding.decl?.start;
-    let (raw, recovery) = written_type(parsed, at, &binding.kind, var_local)?;
-    local_element(ctx, facts, raw, recovery, at)
+    let Some((last, prefix)) = hops.split_last() else {
+        let (raw, recovery) = written_type(parsed, at, &binding.kind, var_local)?;
+        return local_element(ctx, facts, raw, recovery, at);
+    };
+    let graph = facts.satisfiers.graph();
+    let mut holder = if binding.kind == GoBindingKind::Receiver {
+        graph.go_header_receiver_owner(ctx, base, facts)?
+    } else {
+        written_type(parsed, at, &binding.kind, var_local)?;
+        written_owner(ctx, facts, at, var_local)?
+    };
+    // Every struct on the way has a readable package and one owner in the caller's builds.
+    for hop in prefix {
+        covered_owner(facts, ctx.caller_file, &holder).then_some(())?;
+        holder = graph
+            .go_walk_written_fields(ctx, facts, holder, std::slice::from_ref(hop), None)
+            .ok()?;
+    }
+    covered_owner(facts, ctx.caller_file, &holder).then_some(())?;
+    field_element(ctx, facts, holder, last)
 }
 
 impl CallGraph {

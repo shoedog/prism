@@ -654,3 +654,209 @@ fn var_local_switched_off() {
     let p = Program { source, graph };
     all(&p, &[DECOY], &[("f", "ms[0].Run()"), ("f", "m.Run()")]);
 }
+
+// Collections in fields: red on the base of the slice.
+
+/// `S` has a slice and a map of `M`; `Outer` holds one by value and one by pointer.
+const STRUCTS: &str = "type S struct {\n\tms     []M\n\tbyName map[string]M\n}\ntype Outer struct {\n\tin S\n\tp  *S\n}\n\n";
+
+#[test]
+fn receiver_field_and_two_fields() {
+    let p = program(&format!(
+        "{STRUCTS}{}",
+        "func (s *S) a() { s.ms[0].Run() }\n\
+         func (s S) b() {\n\tfor _, m := range s.ms {\n\t\tm.Run()\n\t}\n}\n\
+         func (s *S) c() {\n\tfunc() {\n\t\ts.ms[0].Run()\n\t}()\n}\n\
+         func d(s *S) {\n\tm := s.byName[\"x\"]\n\tm.Run()\n}\n\
+         func e() {\n\tvar s S\n\tif m, ok := s.byName[\"x\"]; ok {\n\t\tm.Run()\n\t}\n}\n\
+         func (o *Outer) f() { o.in.ms[0].Run() }\n\
+         func g(o *Outer) {\n\tfor _, m := range o.p.ms {\n\t\tm.Run()\n\t}\n}\n\
+         func h() {\n\tvar o Outer\n\tm := o.in.ms[0]\n\tm.Run()\n}\n"
+    ));
+    for (marker, call) in [
+        (") a(", "s.ms[0].Run()"),
+        (") b(", "m.Run()"),
+        (") c(", "s.ms[0].Run()"),
+        ("func d(", "m.Run()"),
+        ("func e(", "m.Run()"),
+        (") f(", "o.in.ms[0].Run()"),
+        ("func g(", "m.Run()"),
+        ("func h(", "m.Run()"),
+    ] {
+        assert_eq!(p.ask(marker, call), [T_RUN], "{call} after {marker}");
+    }
+}
+
+/// The struct is declared in a file where `api` is one package, the call is in a file where it
+/// is another one.
+#[test]
+fn field_element_is_read_where_the_struct_is_declared() {
+    let p = program_of(
+        "package p\n\nimport \"example/other/api\"\n\ntype Decoy struct{}\n\nfunc (Decoy) Run() {}\n\n\
+         var _ api.M\n\n\
+         func f(s S) { s.ms[0].Run() }\n\
+         func g(s S) {\n\tfor _, m := range s.ms {\n\t\tm.Run()\n\t}\n}\n"
+            .to_string(),
+        &[
+            (
+                "s.go",
+                "package p\n\nimport \"example/api\"\n\ntype S struct{ ms []api.M }\n",
+            ),
+            (
+                "api/api.go",
+                "package api\n\ntype M interface{ Run(); Mine() }\n",
+            ),
+            (
+                "other/api/api.go",
+                "package api\n\ntype M interface{ Run(); Other() }\ntype U struct{}\n\n\
+                 func (U) Run()   {}\nfunc (U) Other() {}\n",
+            ),
+        ],
+    );
+    all(&p, &[T_RUN], &[("f", "s.ms[0].Run()"), ("g", "m.Run()")]);
+}
+
+#[test]
+fn field_of_a_struct_of_another_package() {
+    let p = program_of(
+        "package p\n\nimport \"example/store\"\n\ntype Decoy struct{}\n\nfunc (Decoy) Run() {}\n\n\
+         func f(s *store.S) { s.Ms[0].Run() }\n"
+            .to_string(),
+        &[(
+            "store/store.go",
+            "package store\n\ntype M interface{ Run(); Stored() }\ntype U struct{}\n\n\
+             func (U) Run()    {}\nfunc (U) Stored() {}\n\ntype S struct{ Ms []M }\n",
+        )],
+    );
+    assert_eq!(
+        p.ask("func f(", "s.Ms[0].Run()"),
+        ["store/store.go:6 exact"]
+    );
+}
+
+// Collections in fields: the same before and after.
+
+#[test]
+fn promoted_field_and_three_fields() {
+    let p = program(
+        "type Inner struct{ ms []M }\ntype S struct{ Inner }\n\
+         type A struct{ b B }\ntype B struct{ c Inner }\n\n\
+         func f(s S) { s.ms[0].Run() }\n\
+         func g(a A) { a.b.c.ms[0].Run() }\n",
+    );
+    all(
+        &p,
+        &[DECOY],
+        &[("f", "s.ms[0].Run()"), ("g", "a.b.c.ms[0].Run()")],
+    );
+}
+
+/// The `M` of the generic struct is its type parameter, not the interface `M`.
+#[test]
+fn generic_owner_of_a_field() {
+    let p = program(
+        "type G[M interface{ Run() }] struct{ ms []M }\ntype H struct{ g G[Decoy] }\n\
+         type I = G[Decoy]\n\n\
+         func (x *G[M]) a() { x.ms[0].Run() }\n\
+         func b(x G[Decoy]) { x.ms[0].Run() }\n\
+         func c(h H) { h.g.ms[0].Run() }\n\
+         func d(x I) { x.ms[0].Run() }\n\
+         func e() {\n\tvar x G[Decoy]\n\tfor _, m := range x.ms {\n\t\tm.Run()\n\t}\n}\n\
+         func f(h H) {\n\tm := h.g.ms[0]\n\tm.Run()\n}\n",
+    );
+    for (marker, call) in [
+        (") a(", "x.ms[0].Run()"),
+        ("func b(", "x.ms[0].Run()"),
+        ("func c(", "h.g.ms[0].Run()"),
+        ("func d(", "x.ms[0].Run()"),
+        ("func e(", "m.Run()"),
+        ("func f(", "m.Run()"),
+    ] {
+        assert_eq!(p.ask(marker, call), [DECOY], "{call} after {marker}");
+    }
+}
+
+#[test]
+fn field_of_a_base_without_a_written_type() {
+    let p = program(
+        "type S struct{ ms []M }\n\nvar global S\n\nfunc build() S { return S{} }\n\n\
+         func a() {\n\ts := &S{}\n\ts.ms[0].Run()\n}\n\
+         func b() {\n\tvar s = S{}\n\ts.ms[0].Run()\n}\n\
+         func c() {\n\ts := build()\n\ts.ms[0].Run()\n}\n\
+         func d() { global.ms[0].Run() }\n\
+         func e() (s S) {\n\ts.ms[0].Run()\n\treturn\n}\n",
+    );
+    let calls = ["a", "b", "c"].map(|f| (f, "s.ms[0].Run()"));
+    all(&p, &[DECOY], &calls);
+    all(
+        &p,
+        &[DECOY],
+        &[("d", "global.ms[0].Run()"), ("e", "s.ms[0].Run()")],
+    );
+}
+
+#[test]
+fn field_with_another_written_type() {
+    let p = program(
+        "type Ms []M\ntype S struct {\n\tnamed Ms\n\tarr   *[2]M\n\tdeep  [][]M\n\tcs    []T\n\tps    []*T\n}\n\n\
+         func a(s S) { s.named[0].Run() }\n\
+         func b(s S) { s.arr[0].Run() }\n\
+         func c(s S) { s.deep[0][0].Run() }\n\
+         func d(s S) { s.cs[0].Run() }\n\
+         func e(s S) { s.ps[0].Run() }\n",
+    );
+    all(
+        &p,
+        &[DECOY],
+        &[
+            ("a", "s.named[0].Run()"),
+            ("b", "s.arr[0].Run()"),
+            ("c", "s.deep[0][0].Run()"),
+            ("d", "s.cs[0].Run()"),
+            ("e", "s.ps[0].Run()"),
+        ],
+    );
+}
+
+/// A struct or an element interface that has another declaration for another build, or that
+/// the caller's builds do not all see.
+#[test]
+fn field_declared_per_build() {
+    let linux = |body: &str| format!("//go:build linux\n\npackage p\n\n{body}\n");
+    let windows = |body: &str| format!("//go:build windows\n\npackage p\n\n{body}\n");
+    let (s_linux, s_windows) = (
+        linux("type Twice struct{ ms []M }"),
+        windows("type Twice struct{ ms []T }"),
+    );
+    let (n_linux, n_windows) = (
+        linux("type N interface{ Run(); Mine() }"),
+        windows("type N interface{ Run() }"),
+    );
+    let once = linux("type Once struct{ ms []M }");
+    let p = program_of(
+        format!(
+            "{HEAD}type S struct{{ ns []N }}\n\n\
+             func a(s Twice) {{ s.ms[0].Run() }}\n\
+             func b(s S) {{ s.ns[0].Run() }}\n\
+             func c(s Once) {{ s.ms[0].Run() }}\n\
+             func d(ns []N) {{ ns[0].Run() }}\n"
+        ),
+        &[
+            ("s_linux.go", &s_linux),
+            ("s_windows.go", &s_windows),
+            ("n_linux.go", &n_linux),
+            ("n_windows.go", &n_windows),
+            ("once.go", &once),
+        ],
+    );
+    all(
+        &p,
+        &[DECOY],
+        &[
+            ("a", "s.ms[0].Run()"),
+            ("b", "s.ns[0].Run()"),
+            ("c", "s.ms[0].Run()"),
+            ("d", "ns[0].Run()"),
+        ],
+    );
+}
