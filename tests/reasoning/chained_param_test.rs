@@ -228,12 +228,26 @@ fn caller(src: i32) {
     go_own_method_chain, "m.go", go("func get(p T) {\n\tx := p.Open(1).Close() // @K\n\tuse(x)\n}"), NotReached;
     /// Main: NotReached.
     python_fields_only, "m.py", py("def get(p):\n    return q.filter(p.name).first()  # @K"), NotReached;
+    /// Two comparisons in one: no builder makes an object of that. Main: NotReached.
+    python_chained_comparison, "m.py",
+        "def c(src, q):\n    d = src  # @S\n    v = (\n        q.check(\n            0 <= q.level <= d\n        )\n        .first()\n    )\n    use(v)  # @K\n", NotReached;
+    /// One comparison there. Main: NotReached.
+    python_one_comparison, "m.py",
+        "def c(src, q):\n    d = src  # @S\n    v = (\n        q.check(\n            q.level <= d\n        )\n        .first()\n    )\n    use(v)  # @K\n", Reached;
     /// Main: NotReached.
     python_own_method_chain, "m.py", py("def get(p):\n    return p.strip().lower()  # @K"), NotReached;
     /// Main: NotReached.
     c_cast_field, "m.c", c("int get(void *p) {\n  return ((struct s *)p)->n; // @K\n}"), NotReached;
     /// Main: NotReached.
     rust_fields_only, "m.rs", rust("fn get(p: T) {\n    db.query(p.name).first(); // @K\n}"), NotReached;
+    /// Known limit: a returned field counts as made from the whole call, as `v = row(p);
+    /// return v.label` does on main. Main: NotReached.
+    limit_python_returned_constant_field, "m.py",
+        "class Row:\n    def __init__(self, payload, label):\n        self.payload = payload\n        self.label = label\n\n\ndef row(p):\n    return Row(p, 'constant')\n\n\ndef get(p):\n    return row(p).label\n\n\ndef c(src):\n    d = src  # @S\n    v = get(d)\n    use(v)  # @K\n", Reached;
+    /// Known limit: the parameter of a lambda has the name of the outer one, as without the
+    /// `.value` on main. Main: NotReached.
+    limit_python_shadowing_lambda, "m.py",
+        py("def get(p):\n    out = box(lambda p: p).value\n    print(out)  # @K"), Reached;
     /// The parameter stands in another function's chain. Main: NotReached.
     go_other_argument, "m.go", go("func get(p T) {\n\tdb.QueryRow(p).Scan(&x)\n\tuse(other) // @K\n}"), NotReached;
 }
