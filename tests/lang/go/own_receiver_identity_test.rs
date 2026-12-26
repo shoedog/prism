@@ -462,7 +462,8 @@ fn promotion_without_a_snapshot_proof_needs_no_namesake() {
     let cg = build_go(&[("a/a.go", a)]);
     assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 exact"]);
     let cg = build_go(&[("a/a.go", a), ("b/b.go", "package b\n\ntype P int\n")]);
-    assert_unknown_name(&cg, "a/a.go", "Solo");
+    // Beside a namesake the unread `bytes.Buffer` prevents a proof; the target stays possible.
+    assert_eq!(answer(&cg, "a/a.go", "Solo"), ["a/a.go:7 nameonly"]);
 }
 
 /// The declaration of `a.P` is not loaded, so the only promotion by the bare name is the

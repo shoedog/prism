@@ -45,10 +45,7 @@ impl CallGraph {
             .iter()
             .filter(|d| d.method_name == name)
             .filter(|d| go_reads(base_of(&d.defining_file)) || !go_reads(base_of(&caller.file)))
-            .filter(|d| {
-                let defining = self.go_file_profiles.get(&d.defining_file);
-                caller_profile.is_test_file || !defining.is_some_and(|p| p.is_test_file)
-            })
+            .filter(|d| caller_profile.is_test_file || !d.defining_file.ends_with("_test.go"))
             .collect();
         let resolved = match own.as_slice() {
             [] => {
@@ -89,7 +86,7 @@ impl CallGraph {
     }
 
     /// Preserve existing Go promotions without a namesake. Otherwise use the snapshot for
-    /// an exact answer, keeping same-package private promotions as guesses if needed.
+    /// an exact answer, keeping promotions of the caller's package as guesses if needed.
     fn go_own_receiver_promotion<'a>(
         &'a self,
         identity: &GoOwnerIdentity,
@@ -126,16 +123,17 @@ impl CallGraph {
             GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
                 Some(exact([target], ResolutionKind::EmbeddedPromotion))
             }
-            _ if private => {
+            // No proof, for example beside an embedded type that is not loaded.
+            _ => {
                 let candidates = demoted(
                     found.iter().filter_map(|c| {
-                        (c.kind == ResolutionKind::EmbeddedPromotion).then_some(c.target)
+                        (c.kind == ResolutionKind::EmbeddedPromotion && local_file(&c.target.file))
+                            .then_some(c.target)
                     }),
                     ResolutionKind::EmbeddedPromotion,
                 );
                 (!candidates.is_empty()).then_some(candidates)
             }
-            _ => None,
         }
     }
 }
