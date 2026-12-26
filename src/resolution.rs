@@ -1914,6 +1914,9 @@ impl CallGraph {
 
         match site.qualifier.as_deref() {
             Some(q) if self.is_self_qualifier(site, q) => {
+                if let Some(outcome) = self.go_own_receiver(site) {
+                    return outcome;
+                }
                 if let Some(owner) = self.method_owners.get(caller) {
                     let narrow = matches!(
                         crate::languages::Language::from_path(&caller.file),

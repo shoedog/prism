@@ -970,7 +970,7 @@ so adding a new language provider never invalidates the cache.
 diff-review CPG cache: it's opt-in and covers only the files referenced in
 the *current diff*, so it's effectively per-diff/per-MR — a different diff
 touching different files misses and triggers a full rebuild. `prism nav`
-(whole-repo navigation) uses a separate cache (call edges at v118): a prism-owned,
+(whole-repo navigation) uses a separate cache (call edges at v120): a prism-owned,
 per-repo store under `dirs::cache_dir()/prism/nav/<hash(canonical repo
 root)>/`, gated by `nav`'s own `--cache-dir`/`--no-cache` (see [`prism
 nav`](#prism-nav--the-same-navigation-no-mcp-client-needed)). The two never
