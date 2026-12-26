@@ -10,8 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Line 5 is the tainted value; the two calls are on elements of the field. A review reads a
-/// package's directory whole when one of its files has an import by the package's name.
+/// Line 5 is the tainted value; the two calls are on elements of the field.
 const USE: &str = "package p\nimport \"strings\"\nvar _ = strings.ToUpper\nfunc f(s S) {\n\tx := \"tainted\"\n\ts.ms[0].Run(x)\n}\n\
 func g(s S) {\n\tfor _, m := range s.ms {\n\t\tm.Run(\"g\")\n\t}\n}\n\
 type Decoy struct{}\nfunc (Decoy) Run(v string) {\n\tprintln(v)\n}\n";
@@ -227,6 +226,43 @@ fn cached_navigation_builds_equal_cold_builds() {
                     queries::callees(&cached, Some(function), Some("use.go"), None, 1).unwrap(),
                     queries::callees(&cold, Some(function), Some("use.go"), None, 1).unwrap(),
                     "{step}"
+                );
+            }
+        }
+    }
+}
+
+/// A review of a package without an import: the element and the plain variable of one interface
+/// type give the same certain target, as in a full load.
+#[test]
+fn a_review_of_a_file_without_an_import_answers_like_a_full_load() {
+    let source = "package p\ntype M interface {\n\tRun(string)\n\tMine()\n}\ntype T struct{}\nfunc (T) Run(v string) {\n\tprintln(v)\n}\nfunc (T) Mine() {}\n\
+                  func f(ms []M) { ms[0].Run(\"f\") }\nfunc g(m M) { m.Run(\"g\") }\n";
+    let repo = tempfile::tempdir().unwrap();
+    let files = BTreeMap::from([
+        ("go.mod", "module example\n\ngo 1.22\n".to_string()),
+        ("use.go", source.to_string()),
+    ]);
+    write(repo.path(), &files);
+    let full = load_repo(repo.path()).unwrap();
+    let full =
+        CallGraph::build_with_scope_graph_inputs(&full.files, full.scope_graph_inputs.as_ref());
+    let diff = serde_json::json!({ "files": [
+        {"file_path": "use.go", "modify_type": "Modified", "diff_lines": [11]}
+    ]})
+    .to_string();
+    for scoped in [false, true] {
+        let mut options = ReviewOptions::new(repo.path());
+        options.no_cache = true;
+        options.scoped_cpg = scoped;
+        let inputs = load_review_inputs(&options, &diff).unwrap();
+        let built = build_context(&inputs, &options).unwrap();
+        for graph in [&full, &built.ctx.cpg.call_graph] {
+            for (line, (fields, targets)) in element_calls(graph) {
+                assert_eq!(
+                    targets,
+                    ["use.go:7 exact"],
+                    "line {line}, scoped {scoped}: {fields}"
                 );
             }
         }
