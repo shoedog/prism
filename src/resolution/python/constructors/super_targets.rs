@@ -110,7 +110,7 @@ fn sole_base(class: Node<'_>) -> Option<Node<'_>> {
 
 /// The name of the class that a base expression `B` or `B[..]` stands for, and whether it is
 /// subscripted.
-fn named_class(mut base: Node<'_>) -> Option<(Node<'_>, bool)> {
+pub(super) fn named_class(mut base: Node<'_>) -> Option<(Node<'_>, bool)> {
     let mut subscripted = false;
     while base.kind() == "subscript" {
         base = base.child_by_field_name("value")?;
@@ -409,8 +409,7 @@ impl<'a> Way<'_, 'a> {
             // A class before the holder must not get the name from a decorator either, nor
             // from `Protocol`.
             Slot::Absent
-                if decorated == Effect::Nothing
-                    && !(name.starts_with("__") && self.subclasses.names_protocol(key)) =>
+                if decorated == Effect::Nothing && !self.subclasses.protocol_binds(key, name) =>
             {
                 Some(None)
             }

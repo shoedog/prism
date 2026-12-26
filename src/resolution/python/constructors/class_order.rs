@@ -4,7 +4,6 @@
 //! name from outside the repository, and nothing unread. A class from outside is a leaf, compared
 //! by module and name. The order of a class is read once.
 
-use super::bindings::children;
 use super::super_subclasses::{Bases, Subclasses};
 use super::super_targets::ClassKey;
 use std::collections::BTreeSet;
@@ -19,22 +18,16 @@ pub(super) enum Entry<'a> {
     Outside(String, String),
 }
 
-/// `typing.Generic` and `abc.ABC` define nothing that a `super()` call asks for, but for the two
-/// hooks of `Generic`.
-fn defines_little(entry: &Entry<'_>) -> bool {
-    matches!(entry, Entry::Outside(module, name)
-        if matches!((module.as_str(), name.as_str()), ("typing", "Generic") | ("abc", "ABC")))
-}
-
 impl Entry<'_> {
     /// Whether the lookup of `name` can go past this class from outside, which stands in `order`
-    /// before the holder. `Protocol` cannot: it writes an `__init__` into its subclasses.
+    /// before the holder.
     pub(super) fn passes(&self, order: &[Entry<'_>], name: &str) -> bool {
-        defines_little(self)
-            && !matches!(name, "__init_subclass__" | "__class_getitem__")
-            && order
-                .iter()
-                .all(|entry| matches!(entry, Entry::Class(_)) || defines_little(entry))
+        matches!(self, Entry::Outside(module, member)
+            if outside_binds(module, member, name) == Some(false))
+            && order.iter().all(|entry| match entry {
+                Entry::Class(_) => true,
+                Entry::Outside(module, member) => outside_binds(module, member, name).is_some(),
+            })
     }
 
     /// `typing.Generic`, or `Protocol`, which is below it.
@@ -45,6 +38,65 @@ impl Entry<'_> {
     }
 }
 
+pub(super) fn outside_binds(module: &str, member: &str, name: &str) -> Option<bool> {
+    let generic = matches!(
+        name,
+        "__init_subclass__" | "__class_getitem__" | "__doc__" | "__module__"
+    );
+    let abc = matches!(
+        name,
+        "__slots__"
+            | "__abstractmethods__"
+            | "_abc_impl"
+            | "__doc__"
+            | "__module__"
+            | "__firstlineno__"
+            | "__static_attributes__"
+    );
+    match (module, member) {
+        ("typing", "Generic") => Some(generic),
+        ("abc", "ABC") => Some(abc),
+        ("typing" | "typing_extensions", "Protocol") => Some(
+            generic
+                || abc
+                || matches!(
+                    name,
+                    "_is_protocol"
+                        | "_is_runtime_protocol"
+                        | "__parameters__"
+                        | "__protocol_attrs__"
+                ),
+        ),
+        _ => None,
+    }
+}
+
+// Python 3.13 Lib/typing.py: Generic's subclass hook, Protocol.__init_subclass__,
+// _ProtocolMeta and runtime_checkable add slots alongside the usual type metadata.
+pub(super) fn protocol_slot(name: &str) -> bool {
+    matches!(
+        name,
+        "__init__"
+            | "__subclasshook__"
+            | "_is_protocol"
+            | "_is_runtime_protocol"
+            | "__parameters__"
+            | "__orig_bases__"
+            | "__protocol_attrs__"
+            | "__non_callable_proto_members__"
+            | "__abstractmethods__"
+            | "_abc_impl"
+            | "__dict__"
+            | "__weakref__"
+            | "__annotations__"
+            | "__doc__"
+            | "__module__"
+            | "__firstlineno__"
+            | "__static_attributes__"
+            | "__type_params__"
+    )
+}
+
 /// One base of a class statement.
 pub(super) struct Direct<'a> {
     pub(super) node: Node<'a>,
@@ -52,7 +104,8 @@ pub(super) struct Direct<'a> {
     pub(super) read: Option<Entry<'a>>,
     /// Every class it may stand for.
     pub(super) classes: Vec<ClassKey<'a>>,
-    subscripted: bool,
+    pub(super) subscripted: bool,
+    pub(super) unread: bool,
 }
 
 impl<'a> Direct<'a> {
@@ -75,15 +128,13 @@ impl<'a> Direct<'a> {
             }
             _ => None,
         };
-        let mut expression = Some(node);
-        while let Some(inner) = expression.filter(|e| e.kind() == "parenthesized_expression") {
-            expression = children(inner).next();
-        }
         Self {
             node,
             read,
             classes: bases.classes.iter().copied().collect(),
-            subscripted: expression.is_some_and(|e| e.kind() == "subscript"),
+            subscripted: bases.subscripted,
+            unread: !bases.unread.is_empty()
+                || bases.classes.is_empty() && bases.outside.is_empty(),
         }
     }
 }
@@ -92,8 +143,17 @@ impl<'a> Direct<'a> {
 pub(super) struct Order<'a> {
     /// `None` when a base is unread or no order keeps them all.
     pub(super) entries: Option<Vec<Entry<'a>>>,
+    /// Failure in this class's own bases or in their C3 merge. A missing parent order is
+    /// checked at that parent, since the holder can end the lookup before its bases matter.
+    pub(super) refusal: Option<OrderRefusal>,
     /// The files of every class in it and above it, also when it could not be built.
     pub(super) files: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderRefusal {
+    Unproved,
+    Cycle,
 }
 
 impl<'a> Subclasses<'a> {
@@ -101,15 +161,23 @@ impl<'a> Subclasses<'a> {
         if let Some(order) = self.orders.get(&class) {
             return order.clone();
         }
-        let files = self.files_above(class);
+        let mut files = self.files_above(class);
         // A class that stands above itself has no order.
         let cycle = Order {
             entries: None,
+            refusal: Some(OrderRefusal::Cycle),
             files: files.clone(),
         };
         self.orders.insert(class, Rc::new(cycle));
-        let entries = self.entries(class, &mut BTreeSet::new());
-        let order = Rc::new(Order { entries, files });
+        let (entries, refusal) = match self.entries(class, &mut files) {
+            Ok(entries) => (entries, None),
+            Err(reason) => (None, Some(reason)),
+        };
+        let order = Rc::new(Order {
+            entries,
+            refusal,
+            files,
+        });
         self.orders.insert(class, order.clone());
         order
     }
@@ -118,23 +186,26 @@ impl<'a> Subclasses<'a> {
         &mut self,
         class: ClassKey<'a>,
         files: &mut BTreeSet<String>,
-    ) -> Option<Vec<Entry<'a>>> {
-        let found = self.classes.get(&class)?;
-        let name = found.node.child_by_field_name("name")?;
-        let name = self.universe.modules[class.0].file.node_text(&name);
-        // A write can put another object under the name.
-        if found.node.has_error() || self.universe.writes.rebound(class.0, name) {
-            return None;
+    ) -> Result<Option<Vec<Entry<'a>>>, OrderRefusal> {
+        if self.unproved_class(class) {
+            return Err(OrderRefusal::Unproved);
         }
-        let direct = found.direct.clone();
+        let direct = self.classes[&class].direct.clone();
+        let mut alternatives = false;
         let mut parents = Vec::new();
         for (at, base) in direct.iter().enumerate() {
-            let entry = base.read.clone()?;
+            if self.unproved_base(base, files) {
+                return Err(OrderRefusal::Unproved);
+            }
+            let Some(entry) = base.read.clone() else {
+                alternatives = true;
+                continue;
+            };
             match &entry {
                 // Every class ends in `object`: before another base Python refuses it.
                 Entry::Outside(module, name) if (&**module, &**name) == ("builtins", "object") => {
                     if at + 1 < direct.len() {
-                        return None;
+                        return Err(OrderRefusal::Unproved);
                     }
                     continue;
                 }
@@ -146,21 +217,38 @@ impl<'a> Subclasses<'a> {
                 {
                     continue;
                 }
-                Entry::Class(key) if base.subscripted && self.binds_class_getitem(*key, files) => {
-                    return None;
-                }
                 _ => {}
             }
             parents.push(entry);
         }
-        let sequences = parents
-            .iter()
-            .map(|parent| match parent {
-                Entry::Class(key) => self.order(*key).entries.clone(),
-                outside => Some(vec![outside.clone()]),
-            })
-            .collect::<Option<Vec<_>>>()?;
+        if alternatives {
+            return Ok(None);
+        }
+        let mut sequences = Vec::new();
+        let mut missing = false;
+        for parent in &parents {
+            match parent {
+                Entry::Class(key) => {
+                    let order = self.order(*key);
+                    files.extend(order.files.iter().cloned());
+                    if order.refusal == Some(OrderRefusal::Cycle) {
+                        return Err(OrderRefusal::Cycle);
+                    }
+                    if let Some(entries) = &order.entries {
+                        sequences.push(entries.clone());
+                    } else {
+                        missing = true;
+                    }
+                }
+                outside => sequences.push(vec![outside.clone()]),
+            }
+        }
+        if missing {
+            return Ok(None);
+        }
         merge(Entry::Class(class), sequences, parents)
+            .map(Some)
+            .ok_or(OrderRefusal::Unproved)
     }
 
     /// One of `later` is a subscripted class of the repository below `Generic`, whose alias is
@@ -175,8 +263,8 @@ impl<'a> Subclasses<'a> {
                     order
                         .iter()
                         .find(|entry| {
-                            matches!(entry, Entry::Outside(..))
-                                && (entry.is_generic() || !defines_little(entry))
+                            matches!(entry, Entry::Outside(module, name)
+                                if (module.as_str(), name.as_str()) != ("abc", "ABC"))
                         })
                         .is_some_and(Entry::is_generic)
                 })

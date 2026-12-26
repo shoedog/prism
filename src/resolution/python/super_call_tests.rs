@@ -67,7 +67,11 @@ fn python_super_call_table() {
             .filter(|s| s.caller.start_line == case.caller.1);
         assert_eq!(direct.count(), 2, "{name}");
         // A certain target is one that ran; only the pinned limits disagree with Python.
-        if let Some(target) = &case.certain {
+        if let Some(target) = case
+            .certain
+            .as_ref()
+            .filter(|_| !name.starts_with("limit_"))
+        {
             assert_eq!(case.ran, std::slice::from_ref(target), "{name}");
         }
         for site in sites {
@@ -234,6 +238,66 @@ fn python_super_new_reads_files_above_the_holder() {
         scope.contains("app.py") && scope.contains("media.py") && targets.is_empty(),
         "scope for top.py: {scope:?}, targets with top.py unread: {targets:?}"
     );
+}
+
+#[test]
+fn python_super_scopes_decorator_dependencies() {
+    let decorator = "django/utils/deconstruct.py";
+    for (base, use_base, expected_files) in [
+        // C3 reads B[int] even though the holder comes before B.
+        ("Generic[T]", "B[int]", &["a.py", "c.py"][..]),
+        // Both proofs examine B before the holder. The second one hits the binds cache.
+        ("Root", "B", &["a.py", "c.py"][..]),
+    ] {
+        let caller = "from root import Root\nclass K(Root):\n    def go(self):\n        return super().go()\n";
+        let subclass = |caller| {
+            format!("from {caller} import K\nfrom b import B\nclass Down(K, {use_base}): pass\n")
+        };
+        let sources = [
+            ("django/__init__.py", String::new()),
+            ("django/utils/__init__.py", String::new()),
+            (decorator, "def deconstructible(cls): return cls\n".to_owned()),
+            ("root.py", "class Root:\n    def go(self): return 'root'\n".to_owned()),
+            ("a.py", caller.to_owned()),
+            ("c.py", caller.to_owned()),
+            ("d.py", subclass("a")),
+            ("e.py", subclass("c")),
+            ("control.py", caller.to_owned()),
+            ("b.py", format!("from typing import Generic, TypeVar\nfrom django.utils.deconstruct import deconstructible\nfrom root import Root\nT = TypeVar('T')\n@deconstructible\nclass B({base}): pass\n")),
+        ];
+        let files = parse(
+            &sources
+                .into_iter()
+                .map(|(file, source)| (file.to_owned(), source))
+                .collect(),
+        );
+        let graph = CallGraph::build(&files);
+        for caller in expected_files.iter().copied().chain(["control.py"]) {
+            let sites = super_sites(&graph, &files, caller, "go");
+            assert_eq!(sites.len(), 1);
+            let targets = graph.resolve_call_site_binding(sites[0]).resolved;
+            assert_eq!(targets.len(), 1, "{base}: {caller}");
+            assert_eq!(
+                targets[0].kind,
+                ResolutionKind::PythonSuperCall,
+                "{base}: {caller}"
+            );
+        }
+        let mut skeleton = CallGraph::build_skeleton(&files);
+        skeleton.prepare_python_constructor_scope(&files, None);
+        let changed = BTreeSet::from([decorator.to_owned()]);
+        let mut scope = changed.clone();
+        skeleton.extend_python_class_scope(&mut scope, &changed);
+        assert_eq!(
+            scope,
+            [decorator, "root.py"]
+                .into_iter()
+                .chain(expected_files.iter().copied())
+                .map(str::to_owned)
+                .collect(),
+            "{base}"
+        );
+    }
 }
 
 /// Known limits, pinned as they are: the certain target is not what Python 3.13 runs.

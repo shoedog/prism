@@ -137,6 +137,41 @@ impl Universe<'_> {
             .then_some((child, true))
     }
 
+    /// `from package import submodule` where only the star imports of the package's
+    /// `__init__` leave a doubt: every star names a file, and none of them binds the name.
+    pub(super) fn stars_leave_out(&self, package: &str, submodule: &str) -> bool {
+        let mut pending = vec![format!("{}/__init__.py", package.replace('.', "/"))];
+        let mut seen = BTreeSet::new();
+        while let Some(file) = pending.pop() {
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            let Some(facts) = self.modules.get(file.as_str()) else {
+                return false;
+            };
+            if !facts.normalized_names
+                || facts.suite.damaged(submodule)
+                || facts.globals.contains(submodule)
+                || self.writes.rebound(&file, submodule)
+                || facts.suite.names.contains_key("__getattr__")
+                || facts.suite.names.contains_key(submodule)
+            {
+                return false;
+            }
+            for star in &facts.suite.stars {
+                let from = star.child_by_field_name("module_name");
+                let source = from
+                    .and_then(|from| import_path(&file, facts.file.node_text(&from)))
+                    .map(|source| self.import_route(&source));
+                let Some(Route::File(source)) = source else {
+                    return false;
+                };
+                pending.push(source);
+            }
+        }
+        true
+    }
+
     fn constructor_hop(&self, package: &str, submodule: &str) -> Option<(String, bool)> {
         let (child, declared) = self.package_hop(package, submodule)?;
         let init = format!("{}/__init__.py", package.replace('.', "/"));
