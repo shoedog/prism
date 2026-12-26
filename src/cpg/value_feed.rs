@@ -90,8 +90,9 @@ impl CodePropertyGraph {
     }
 }
 
-/// Whether a graph read from the cache has the edges (they are its last ones).
+/// Whether a graph read from the cache has value feeds.
 pub(super) fn has_value_feeds(graph: &DiGraph<CpgNode, CpgEdge>) -> bool {
+    // Assembly usually appends these last, so search from the end.
     let feed = |edge: &Edge<CpgEdge>| matches!(edge.weight, CpgEdge::ValueFeed(_));
     graph.raw_edges().iter().rev().any(feed)
 }

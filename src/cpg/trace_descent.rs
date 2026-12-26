@@ -113,7 +113,7 @@ impl CodePropertyGraph {
         if rel != Relation::DataFlow {
             return false;
         }
-        if self.constructor_argument(from, to).is_some() {
+        if self.constructor_argument(from, to).is_some() || self.is_later_argument_read(from) {
             return true;
         }
         let CpgNode::Variable {
@@ -349,6 +349,9 @@ impl CodePropertyGraph {
     ) -> Result<&CallSite, LossReason> {
         if let Some(binding) = self.constructor_argument(from, to) {
             return Ok(&binding.site);
+        }
+        if let Some(read) = self.later_read(from) {
+            return Ok(&read.site);
         }
         let CpgNode::Variable {
             function: target, ..

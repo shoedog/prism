@@ -175,12 +175,26 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v251) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v252) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
-provenance, and direct call result bindings.
+provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
+
+Python and Go later bare arguments (#1232) reuse the first graph read's incoming definitions
+when both reads share an execution scope and binding, the common syntax or intervening
+statements cannot write that binding or its projected storage, and any loop separating
+the reads is free of such writes throughout. Labels and unconditional block exits between
+the reads prevent reuse, as do delayed evaluation across scopes, overlapping write statements,
+and bindings exposed to writes by address-taking, capture, or Python `global`/`nonlocal`.
+
+Each added Use
+carries the physical call span and argument slot. Argument edges use the existing positional,
+keyword and constructor binders. Line indexes, assignment propagation, and return input assembly
+read the ordinary Use projection. The added Use remains available in the physical crossing witness.
+Published edges, including copied local edges, contribute
+to the DFG label and loop-carried counters.
 
 Python class calls with an Exact `python_constructor_call` link can feed fixed positional
 parameters of the selected initializer. The binder reserves parameter zero for the instance,
@@ -233,8 +247,8 @@ valid edge. A proved instance store `c.g = other` can also suppress the edge for
 writes, custom attribute lookup and runtime replacement by decorators or descriptors
 are outside that proof.
 
-Known limit (#1232). A second read of a variable on a line has no node. `g(x, p=x)` feeds only
-the first parameter, as `g(x, x)` does.
+The later-read rule above allows `g(x, p=x)` and `g(x, x)` to feed both
+parameters when their two reads satisfy the scope and write checks (#1232).
 
 The keyword edges arrive after the assignment return pass. If `g` returns a constant,
 `y = g(p=x)` keeps its caller-side assignment shortcut from `x` to `y`.

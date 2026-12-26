@@ -227,8 +227,26 @@ impl CodePropertyGraph {
         if relation == Relation::CallDescent {
             if let Some(binding) = self.constructor_argument(from, to) {
                 return Some(SiteEvidence {
-                    location: binding.argument_site(),
+                    location: self.later_read(from).map_or_else(
+                        || binding.argument_site(),
+                        |read| binding.crossing_site(Some(read.slot)),
+                    ),
                     grades: vec![ResolutionConfidence::Exact],
+                });
+            }
+            if let Some(read) = self.later_read(from) {
+                return Some(SiteEvidence {
+                    location: CrossingSite {
+                        start_byte: read.site.start_byte,
+                        end_byte: read.site.end_byte,
+                        slot: Some(read.slot),
+                    },
+                    grades: self
+                        .call_graph
+                        .resolve_call_site_binding_targets(&read.site)
+                        .into_iter()
+                        .map(|entry| entry.confidence)
+                        .collect(),
                 });
             }
         }
@@ -505,7 +523,7 @@ impl CodePropertyGraph {
                 function,
                 function_start_line,
                 ..
-            } => {
+            } if !self.is_later_argument_read(node) => {
                 if let Some(at) = self.location_index.get(&(file.clone(), *line)) {
                     let mut same: Vec<NodeIndex> = at
                         .iter()

@@ -852,7 +852,7 @@ fn test_self_call_param_stays_boundary() {
 }
 
 #[test]
-fn test_two_same_line_same_name_calls_do_not_descend() {
+fn test_later_same_line_same_name_call_descends_at_its_own_site() {
     let src = r#"def g(p):
     sink(p)
 
@@ -863,29 +863,20 @@ def f():
     let cpg = build_python_cpg(src);
     let trace = cpg.taint_trace(&[("test.py".to_string(), 5usize)]);
 
-    let g_param = cpg
-        .nodes_at("test.py", 1)
-        .into_iter()
-        .find(|&n| {
-            cpg.to_var_location(n)
-                .is_some_and(|l| l.path.to_string() == "p")
-        })
-        .expect("callee parameter");
-
-    let _root = cpg
-        .nodes_at("test.py", 5)
-        .into_iter()
-        .find(|&n| {
-            cpg.to_var_location(n)
-                .is_some_and(|l| l.path.to_string() == "user")
-        })
-        .expect("root");
-
-    assert!(!trace.in_frontier(g_param));
-    assert!(trace
-        .boundary
-        .iter()
-        .any(|be| be.to == g_param && be.kind == BoundaryKind::CrossFunction));
+    let find_def = |name| {
+        cpg.all_defs_of("test.py", name)
+            .iter()
+            .find_map(|loc| cpg.var_node_for_location(loc))
+            .expect("definition")
+    };
+    let g_param = find_def("p");
+    let root = find_def("user");
+    let (actual, relation) = trace.parents_by_root[&(root, g_param)];
+    assert!(cpg.is_later_argument_read(actual));
+    assert_eq!(relation, Relation::CallDescent);
+    assert!(trace.boundary.iter().any(|be| be.to == g_param
+        && be.kind == BoundaryKind::CrossFunction
+        && !cpg.is_later_argument_read(be.from)));
 }
 
 #[test]

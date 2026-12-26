@@ -1,7 +1,7 @@
 [
 ["mixed arguments on separate lines", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(\n        x,\n        p=x,\n    )\n\nprint(run(9))\n"}, ["a", "p"], [true, true], "(9, 9, 0)"],
 ["all positional on separate lines", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(\n        x,\n        x,\n    )\n\nprint(run(9))\n"}, ["a", "p"], [true, true], "(9, 9, 0)"],
-["#1232: later keyword on the same line", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(x, p=x)\n\nprint(run(9))\n"}, ["a", "p"], [true, false], "(9, 9, 0)"],
-["#1232: later positional on the same line", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(x, x)\n\nprint(run(9))\n"}, ["a", "p"], [true, false], "(9, 9, 0)"],
-["#1232: first keyword on the same line arrives", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(p=x, q=x)\n\nprint(run(9))\n"}, ["p", "q"], [true, false], "(0, 9, 9)"]
+["#1232: later keyword on the same line", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(x, p=x)\n\nprint(run(9))\n"}, ["a", "p"], [true, true], "(9, 9, 0)"],
+["#1232: later positional on the same line", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(x, x)\n\nprint(run(9))\n"}, ["a", "p"], [true, true], "(9, 9, 0)"],
+["#1232: first keyword on the same line arrives", {"app.py": "def g(a=0, p=0, q=0):\n    return a, p, q\n\ndef run(x):\n    return g(p=x, q=x)\n\nprint(run(9))\n"}, ["p", "q"], [true, true], "(0, 9, 9)"]
 ]

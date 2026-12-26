@@ -453,12 +453,9 @@ fn l05_first_actual_has_its_own_emission() {
         },
         |cpg, view, from, to| {
             assert_eq!(byte_span(cpg.node(from)), (74, 78));
-            assert!(
-                !cpg.graph
-                    .node_indices()
-                    .any(|node| byte_span(cpg.node(node)) == (83, 87)),
-                "unexpected second-site occurrence"
-            );
+            let later = occurrence(cpg, 83, VarAccess::Use);
+            assert!(cpg.is_later_argument_read(later));
+            assert_eq!(cpg.binding_site(later, to).unwrap().start_byte, 81);
             for rule in ["i", "ii"] {
                 assert_eq!(
                     prove(rule, cpg, view, from, to),

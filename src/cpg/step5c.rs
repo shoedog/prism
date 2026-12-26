@@ -30,6 +30,7 @@ impl CodePropertyGraph {
             return Self::assemble_step5c_return_flow_reference(
                 go_satisfiers.graph(),
                 var_index,
+                hidden,
                 func_index,
                 graph,
                 location_index,

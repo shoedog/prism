@@ -126,6 +126,11 @@
         6,
         "t",
         "p"
+      ],
+      [
+        6,
+        "t",
+        "q"
       ]
     ],
     "result": false
@@ -138,6 +143,11 @@
         6,
         "t",
         "p"
+      ],
+      [
+        6,
+        "t",
+        "q"
       ]
     ],
     "result": false
@@ -145,7 +155,13 @@
   {
     "id": "earlier same-line use",
     "source": "events = []\nclass C:\n    def __init__(self, p):\n        events.append(p)\ndef run(t, safe, spread, kw):\n    x = t; C(t)\nrun('token', 'safe', (), {})\nassert events == ['token'], events\n",
-    "bindings": [],
+    "bindings": [
+      [
+        6,
+        "t",
+        "p"
+      ]
+    ],
     "result": false
   },
   {

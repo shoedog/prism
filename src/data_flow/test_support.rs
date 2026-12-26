@@ -164,3 +164,21 @@ pub(crate) fn step4_graph(
     }
     parts::graph(p)
 }
+
+#[cfg(test)]
+pub(crate) fn with_labeled_edges(
+    dfg: &DataFlowGraph,
+    edges: impl IntoIterator<Item = (super::FlowEdge, crate::cpg::FlowConfidence)>,
+) -> DataFlowGraph {
+    let mut input = parts::snapshot(dfg);
+    input.adjacency = None;
+    for (edge, label) in edges {
+        input
+            .labels
+            .insert((edge.from.clone(), edge.to.clone()), label);
+        if !input.edges.contains(&edge) {
+            input.edges.push(edge);
+        }
+    }
+    parts::graph(input)
+}

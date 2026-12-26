@@ -97,10 +97,12 @@ fn frontier_mode(
     let mut notes = BTreeSet::new();
     let mut items = Vec::new();
     for node in trace.frontier() {
-        let graph_node = node_to_graph_node(&session.index.cpg, node);
-        let Some((source, depth, go_return)) = nearest_source(trace, sources, node) else {
+        let Some((source, depth, go_return)) =
+            visible_frontier_source(&session.index.cpg, trace, sources, node)
+        else {
             continue;
         };
+        let graph_node = node_to_graph_node(&session.index.cpg, node);
         if let Some(hop) = go_return {
             notes.insert(&trace.go_return_hops[&hop]);
             marked_lines.insert((
@@ -384,7 +386,13 @@ fn witness_mode(
             reachability,
             per_sink,
             source_count: sources.len(),
-            frontier_count: trace.frontier().len(),
+            frontier_count: trace
+                .frontier()
+                .into_iter()
+                .filter(|&node| {
+                    visible_frontier_source(&session.index.cpg, trace, sources, node).is_some()
+                })
+                .count(),
             sinks_omitted: 0,
         }),
     })
@@ -433,11 +441,15 @@ fn go_return_lines(lines: &BTreeSet<(String, usize)>) -> Option<Warning> {
     })
 }
 
-fn nearest_source<'a>(
+fn visible_frontier_source<'a>(
+    cpg: &crate::cpg::CodePropertyGraph,
     trace: &Trace,
     sources: &'a [ConcreteSeed],
     node: NodeIndex,
 ) -> Option<(&'a ConcreteSeed, usize, Option<(NodeIndex, NodeIndex)>)> {
+    if cpg.is_later_argument_read(node) {
+        return None;
+    }
     sources
         .iter()
         .filter(|source| {

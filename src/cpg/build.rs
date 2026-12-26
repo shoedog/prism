@@ -401,6 +401,7 @@ pub struct CodePropertyGraph {
     pub return_flow_stats: ReturnFlowStats,
     pub(crate) go_return_sites: super::go_returns::GoReturnSites,
     pub(super) go_return_index: std::sync::OnceLock<super::go_returns::ReturnIndex>,
+    pub(crate) later_reads: BTreeMap<usize, super::later_reads::Read>,
     pub(crate) constructor_arguments: python_constructor_arguments::Bindings,
     pub(crate) direct_results: super::direct_results::DirectResults,
 
@@ -561,6 +562,7 @@ impl CodePropertyGraph {
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
+            later_reads: Default::default(),
             constructor_arguments: Default::default(),
             direct_results: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
@@ -584,6 +586,7 @@ impl CodePropertyGraph {
             return_flow_stats: ReturnFlowStats::default(),
             go_return_sites: Default::default(),
             go_return_index: Default::default(),
+            later_reads: Default::default(),
             constructor_arguments: Default::default(),
             direct_results: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
@@ -1189,7 +1192,7 @@ impl CodePropertyGraph {
         profile.next("cpg.step4");
         let mut dfg_label_stats =
             Self::assemble_step4(&mut dfg, files, &var_index, &exact_var_index, &mut graph);
-        let hidden_nodes = hidden.node_set();
+        let mut hidden_nodes = hidden.node_set();
         let detached = hidden.detach(&mut var_index, &mut exact_var_index);
         let lookup: &VarIndex = &detached;
         let exact_lookup = &exact_var_index;
@@ -1211,6 +1214,9 @@ impl CodePropertyGraph {
         if let Some(observer) = &props_observer {
             observer.pre_binding(&graph, lookup, exact_lookup);
         }
+        let mut later =
+            super::later_reads::Candidates::collect(&go_satisfiers, files, lookup, &mut graph);
+        let mut later_flows = Vec::new();
         let mut argument_seeds = Vec::new();
         let mut bare_literal_edges = BTreeSet::new();
         for flow in Self::collect_step5b_edges_with_exact(
@@ -1219,6 +1225,7 @@ impl CodePropertyGraph {
             exact_lookup,
             &graph,
             files,
+            &later,
         )
         .into_flows(
             &mut dfg_label_stats,
@@ -1234,6 +1241,10 @@ impl CodePropertyGraph {
                 );
             }
             let (from, to, w) = flow.edge;
+            if later.contains(from) {
+                later_flows.push((from, to, w));
+                continue;
+            }
             if flow.cross_file_free_single_exact {
                 argument_seeds.push(from);
             }
@@ -1246,10 +1257,27 @@ impl CodePropertyGraph {
             }
         }
 
-        let constructor_arguments =
-            python_constructor_arguments::collect(&cg, files, lookup, exact_lookup, &graph);
-        let keyword_arguments =
-            super::python_keyword_arguments::collect(&cg, files, lookup, exact_lookup, &graph);
+        let mut constructor_arguments =
+            python_constructor_arguments::collect(&cg, files, lookup, exact_lookup, &graph, &later);
+        let keyword_arguments = super::python_keyword_arguments::collect(
+            &cg,
+            files,
+            lookup,
+            exact_lookup,
+            &graph,
+            &later,
+        )
+        .finish();
+        let bound = later_flows
+            .iter()
+            .map(|(from, _, _)| from.index())
+            .chain(constructor_arguments.source_indices())
+            .chain(keyword_arguments.keys().map(|&(from, _)| from))
+            .filter(|&index| later.contains(NodeIndex::new(index)))
+            .collect();
+        let remap = later.retain_bound(&mut graph, &bound);
+        hidden_nodes.extend(later.indices());
+        constructor_arguments.remap_sources(&remap);
         // Nothing reads the build-local exact index after argument collection.
         drop(exact_var_index);
 
@@ -1268,6 +1296,7 @@ impl CodePropertyGraph {
         constructor_arguments.insert_edges(&mut graph, &mut dfg_label_stats);
         super::python_keyword_arguments::insert_edges(
             keyword_arguments,
+            &remap,
             &mut graph,
             &mut dfg_label_stats,
         );
@@ -1422,6 +1451,14 @@ impl CodePropertyGraph {
             });
         }
 
+        for (from, to, edge) in later_flows {
+            let from = NodeIndex::new(remap[&from.index()]);
+            if let CpgEdge::DataFlow(label) = edge {
+                dfg_label_stats.record_label(label);
+            }
+            graph.add_edge(from, to, edge);
+        }
+        let later_reads = later.publish(&mut graph, files, &mut dfg_label_stats);
         let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
         profile.next("cpg.direct_results");
         let direct_results =
@@ -1446,6 +1483,7 @@ impl CodePropertyGraph {
             go_return_index: Default::default(),
             constructor_arguments,
             direct_results,
+            later_reads,
             dfg_label_stats,
             value_feeds,
         };
@@ -1621,6 +1659,7 @@ impl CodePropertyGraph {
             &exact_var_index,
             graph,
             files,
+            &Default::default(),
         )
         .flows
         .into_iter()
@@ -1634,6 +1673,7 @@ impl CodePropertyGraph {
         exact_var_index: &ExactVarIndex,
         graph: &DiGraph<CpgNode, CpgEdge>,
         files: &BTreeMap<String, ParsedFile>,
+        later: &super::later_reads::Candidates<'_>,
     ) -> props_binding::Step5bOutput {
         use rayon::prelude::*;
         let cg = go_satisfiers.graph();
@@ -1641,7 +1681,7 @@ impl CodePropertyGraph {
         go_satisfiers.set_phase(1);
         #[cfg(test)]
         if callee_legacy::enabled() {
-            return callee_legacy::collect(cg, var_index, exact_var_index, graph, files);
+            return callee_legacy::collect(cg, var_index, exact_var_index, graph, files, later);
         }
         #[cfg(test)]
         if step5b_reference::enabled() {
@@ -1651,6 +1691,7 @@ impl CodePropertyGraph {
                 exact_var_index,
                 graph,
                 files,
+                later,
             );
         }
         let shared_params = ParamCache::new(files);
@@ -1670,6 +1711,7 @@ impl CodePropertyGraph {
                     graph,
                     &shared_params,
                     spread_args::for_call,
+                    later,
                 )
             })
             .collect::<Vec<_>>()
@@ -1704,6 +1746,7 @@ impl CodePropertyGraph {
             graph,
             &ParamCache::new(files),
             spread_args::for_call,
+            &Default::default(),
         )
         .flows
         .into_iter()
@@ -1723,6 +1766,7 @@ impl CodePropertyGraph {
             &ParsedFile,
             &CallSite,
         ) -> (Vec<spread_args::Argument>, spread_args::Offsets),
+        later: &super::later_reads::Candidates<'_>,
     ) -> props_binding::Step5bOutput {
         let files = shared_params.files;
         let mut output = props_binding::Step5bOutput::default();
@@ -1851,7 +1895,7 @@ impl CodePropertyGraph {
                     }) else {
                         continue;
                     };
-                    let arg_idxs = Self::argument_nodes(
+                    let mut arg_idxs = Self::argument_nodes(
                         caller_id,
                         caller_parsed,
                         arg_text,
@@ -1860,6 +1904,9 @@ impl CodePropertyGraph {
                         exact_var_index,
                         graph,
                     );
+                    if arg_idxs.is_empty() {
+                        arg_idxs.extend(later.lookup(site, arg_span));
+                    }
                     if let Some(to) = param_target.resolve(var_index, graph) {
                         for from in arg_idxs {
                             if super::s1_trace::enabled() {
@@ -1902,119 +1949,6 @@ impl CodePropertyGraph {
             }
         }
         output
-    }
-
-    /// Select the caller variable occurrence for one call argument. JavaScript,
-    /// TypeScript, and TSX use byte-distinct occurrences; other languages retain
-    /// the legacy first-wins line key. A zero or multi-match is ambiguous and
-    /// fails closed.
-    #[cfg(test)]
-    pub(super) fn argument_var_node_in_span(
-        caller_id: &FunctionId,
-        caller_parsed: &ParsedFile,
-        arg_path: &AccessPath,
-        arg_span: &std::ops::Range<usize>,
-        var_index: &VarIndex,
-        graph: &DiGraph<CpgNode, CpgEdge>,
-    ) -> Option<NodeIndex> {
-        let exact_var_index = Self::exact_var_index_from_graph(graph);
-        Self::argument_var_node_in_span_with_exact(
-            caller_id,
-            caller_parsed,
-            arg_path,
-            arg_span,
-            var_index,
-            &exact_var_index,
-            graph,
-        )
-    }
-
-    pub(super) fn argument_var_node_in_span_with_exact(
-        caller_id: &FunctionId,
-        caller_parsed: &ParsedFile,
-        arg_path: &AccessPath,
-        arg_span: &std::ops::Range<usize>,
-        var_index: &VarIndex,
-        exact_var_index: &ExactVarIndex,
-        graph: &DiGraph<CpgNode, CpgEdge>,
-    ) -> Option<NodeIndex> {
-        if arg_span.start >= arg_span.end {
-            return None;
-        }
-        let first_line = caller_parsed.line_for_byte(arg_span.start);
-        let last_line = caller_parsed.line_for_byte(arg_span.end - 1);
-        let contains_arg_occurrence = |idx: NodeIndex| {
-            matches!(
-                &graph[idx],
-                CpgNode::Variable {
-                    start_byte,
-                    end_byte,
-                    ..
-                } if arg_span.start <= *start_byte && *end_byte <= arg_span.end
-            )
-        };
-        if matches!(
-            caller_parsed.language,
-            crate::languages::Language::JavaScript
-                | crate::languages::Language::TypeScript
-                | crate::languages::Language::Tsx
-        ) {
-            let candidates_for_access = |access| {
-                let mut candidates = BTreeSet::new();
-                for line in first_line..=last_line {
-                    let key = (
-                        caller_id.file.clone(),
-                        caller_id.name.clone(),
-                        caller_id.start_line,
-                        line,
-                        arg_path.clone(),
-                        access,
-                    );
-                    for idx in Self::validated_exact_nodes(exact_var_index, &key, graph) {
-                        if contains_arg_occurrence(idx) {
-                            candidates.insert(idx);
-                        }
-                    }
-                }
-                candidates
-            };
-            let uses = candidates_for_access(VarAccess::Use);
-            if !uses.is_empty() {
-                return (uses.len() == 1).then(|| *uses.first().unwrap());
-            }
-            let defs = candidates_for_access(VarAccess::Def);
-            return (defs.len() == 1).then(|| *defs.first().unwrap());
-        }
-
-        let mut candidates = Vec::new();
-        for line in first_line..=last_line {
-            let key = |access| {
-                (
-                    caller_id.file.clone(),
-                    caller_id.name.clone(),
-                    caller_id.start_line,
-                    line,
-                    arg_path.clone(),
-                    access,
-                )
-            };
-            let candidate = var_index
-                .get(graph, &key(VarAccess::Use))
-                .filter(|&idx| contains_arg_occurrence(idx))
-                .or_else(|| {
-                    var_index
-                        .get(graph, &key(VarAccess::Def))
-                        .filter(|&idx| contains_arg_occurrence(idx))
-                });
-            if let Some(idx) = candidate {
-                candidates.push(idx);
-            }
-        }
-        if candidates.len() == 1 {
-            Some(candidates[0])
-        } else {
-            None
-        }
     }
 
     /// Step 8: statement->statement ControlFlow edges. Parallel collect over

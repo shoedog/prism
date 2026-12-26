@@ -21,12 +21,13 @@ pub(super) fn collect(
     exact: &ExactVarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
     files: &BTreeMap<String, ParsedFile>,
+    later: &crate::cpg::later_reads::Candidates<'_>,
 ) -> props_binding::Step5bOutput {
     cg.calls.iter().fold(
         props_binding::Step5bOutput::default(),
         |mut output, (caller, sites)| {
             output.merge(CodePropertyGraph::step5b_caller_legacy(
-                caller, sites, cg, index, exact, graph, files,
+                caller, sites, cg, index, exact, graph, files, later,
             ));
             output
         },
@@ -41,6 +42,7 @@ impl CodePropertyGraph {
         exact_var_index: &ExactVarIndex,
         graph: &DiGraph<CpgNode, CpgEdge>,
         files: &BTreeMap<String, ParsedFile>,
+        later: &crate::cpg::later_reads::Candidates<'_>,
     ) -> props_binding::Step5bOutput {
         let mut output = props_binding::Step5bOutput::default();
         let Some(caller_parsed) = files.get(&caller_id.file) else {
@@ -190,7 +192,7 @@ impl CodePropertyGraph {
                     // field path AND the base) so both field-rooted and whole-object taint cross
                     // the boundary. prism's DFG does not propagate base taint into field nodes, so
                     // binding only the field would drop object-level taint the base edge carries.
-                    let arg_idxs: Vec<NodeIndex> = arg_paths
+                    let mut arg_idxs: Vec<NodeIndex> = arg_paths
                         .into_iter()
                         .filter_map(|arg_path| {
                             Self::argument_var_node_in_span_with_exact(
@@ -204,6 +206,9 @@ impl CodePropertyGraph {
                             )
                         })
                         .collect();
+                    if arg_idxs.is_empty() {
+                        arg_idxs.extend(later.lookup(site, arg_span));
+                    }
                     for from in arg_idxs {
                         output.flows.push(PendingArgumentFlow {
                             edge: (

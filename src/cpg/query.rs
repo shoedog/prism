@@ -837,6 +837,9 @@ impl CodePropertyGraph {
                 ..
             } = &self.graph[node]
             {
+                if self.is_later_argument_read(node) {
+                    continue;
+                }
                 if let Some(nodes_at) = self.location_index.get(&(file.clone(), *line)) {
                     for &other in nodes_at {
                         if let CpgNode::Variable {
@@ -897,6 +900,7 @@ impl CodePropertyGraph {
         let reachable = visited
             .iter()
             .copied()
+            .filter(|&idx| !self.is_later_argument_read(idx))
             .filter_map(|idx| self.to_var_location(idx))
             .collect();
         (reachable, labels, evidence)
@@ -977,7 +981,9 @@ impl CodePropertyGraph {
         seen.remove(&start);
         let seeds: BTreeSet<NodeIndex> = seen
             .into_iter()
-            .filter(|&idx| !self.node_is_projection_only_def(idx))
+            .filter(|&idx| {
+                !self.is_later_argument_read(idx) && !self.node_is_projection_only_def(idx)
+            })
             .collect();
         let to_locs = |set: BTreeSet<NodeIndex>| -> BTreeSet<VarLocation> {
             set.into_iter()
