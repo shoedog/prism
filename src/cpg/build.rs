@@ -1929,8 +1929,13 @@ impl CodePropertyGraph {
                         arg_idxs.extend(later.lookup(site, arg_span));
                     }
                     if param_target.field_only {
-                        let one = exact_singleton;
-                        go_field_only::admit(&mut arg_idxs, &inputs, one, arg_span, later);
+                        go_field_only::admit(
+                            &mut arg_idxs,
+                            &inputs,
+                            exact_singleton,
+                            arg_span,
+                            later,
+                        );
                     }
                     if let Some(to) = param_target.resolve(var_index, graph) {
                         for from in arg_idxs {
