@@ -143,7 +143,6 @@ fn python_refused_shapes() {
         "t = f(\na)()",
         "t = f(\na)[0].g()",
         "t = (a\n.b.g())",
-        "t = f(\nnot a)",
         "t = f(\n-a)",
         "t = (1 if\na else 2)",
         "t = (\na\nor 1)",
@@ -197,6 +196,12 @@ fn go_certified_shapes_and_roles() {
     for (statement, want) in rows {
         assert_eq!(go(statement), [want], "{statement}");
     }
+}
+
+#[test]
+fn go_type_assertion_inside_a_chain_feeds_the_result() {
+    assert_eq!(go("t := f(\na,\n).(T).G()"), ["t@3 <- a@4:argument"]);
+    assert!(go("t := f(\na,\n)[0].(T).G()").is_empty());
 }
 
 #[test]

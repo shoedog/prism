@@ -111,11 +111,15 @@ pub(super) fn call_below<'a>(
     let mut at = node;
     while at.kind() == chain {
         at = at.child_by_field_name(object)?;
-        while matches!(at.kind(), "parenthesized_expression" | "await") {
-            let [inner] = operands(at)[..] else {
-                return None;
+        loop {
+            at = match at.kind() {
+                "type_assertion_expression" => at.child_by_field_name("operand")?,
+                "parenthesized_expression" | "await" => match operands(at)[..] {
+                    [inner] => inner,
+                    _ => return None,
+                },
+                _ => break,
             };
-            at = inner;
         }
     }
     (node.kind() == chain && at.kind() == call).then_some((at, Some(ValueFeedRole::Argument)))

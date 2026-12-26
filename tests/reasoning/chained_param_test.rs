@@ -44,8 +44,7 @@ macro_rules! rows {
 }
 
 rows! {
-    /// A query over several lines inside `with`. Main: NotReached; before the condition counted, the
-    /// parameter's definition would have ended the walk of a caller here.
+    /// A query over several lines inside `with`. Main: Reached via the caller's shortcut.
     python_query_condition_in_a_with, "m.py",
         py_back("with s() as c:\n        row = list(\n            c.execute(\n                sel(1).where(T.id == p)\n            ).all()\n        )\n    return row"), Reached;
     /// The same with a plain call. Main: NotReached.
@@ -93,13 +92,112 @@ rows! {
         go_back("row := db.\n\t\tFind(p).\n\t\tFirst()\n\treturn row"), Reached;
     python_back_whole, "m.py", py_back("return q.filter(p).first()"), Reached;
     python_back_field, "m.py", py_back("return wrap(p).x.y"), Reached;
-    python_back_awaited_field, "m.py", py_back("return (await wrap(p)).x"), Reached;
+    python_back_awaited_field, "m.py", r#"from types import SimpleNamespace
+
+async def wrap(p):
+    return SimpleNamespace(x=p)
+
+async def get(p):
+    return (await wrap(p)).x
+
+async def c(src):
+    d = src  # @S
+    pending = get(d)
+    v = await pending
+    print(v)  # @K
+"#, Reached;
     python_back_through_a_wrapped_chain, "m.py",
         py_back("row = (\n        q.filter(p)\n        .first()\n    )\n    return row"), Reached;
     /// Main: NotReached (JS/TS followed the call before).
     js_back_field, "m.js", js_back("return wrap(p).x;"), Reached;
     /// Main: Reached. `p.Name` is a path, which the `return` reads as before.
     go_back_own_field, "m.go", go_back("return p.Name"), Reached;
+
+    // A formal introduced by the chain rule cannot cut the caller's existing route.
+    go_shortcut_json_decoder, "m.go", r#"package main
+import ("encoding/json"; "fmt"; "strings")
+func get(p string) string {
+    var out string
+    if err := json.NewDecoder(strings.NewReader(p)).Decode(&out); err != nil {
+        panic(err)
+    }
+    return out
+}
+func main() {
+    src := `"sentinel"` // @S
+    v := get(src)
+    fmt.Println(v) // @K
+}
+"#, Reached;
+    go_shortcut_multi_assignment, "m.go", r#"package main
+import ("bufio"; "fmt"; "strings")
+func get(p string) string {
+    row, err := bufio.NewReader(
+        strings.NewReader(p),
+    ).ReadString('\n')
+    if err != nil {
+        return ""
+    }
+    return row
+}
+func c(src string) {
+    d := src // @S
+    v := get(d)
+    fmt.Println(v) // @K
+}
+"#, Reached;
+    python_shortcut_starred, "m.py",
+        py_back("row = (\n        '{}'.format(*p)\n        .strip()\n    )\n    return row"), Reached;
+    python_shortcut_for_chain, "m.py",
+        py_back("for row in (\n        os.path.basename(p)\n        .split(',')\n    ):\n        return row\n    return None"), Reached;
+    python_shortcut_keyword_comparison, "m.py",
+        py_back("row = q.filter(\n        cond=(Row.id == p)\n    ).first()\n    return row"), Reached;
+    python_shortcut_parenthesized_attribute, "m.py",
+        py_back("row = q.filter(\n        (Row.id) == p\n    ).first()\n    return row"), Reached;
+    c_shortcut_multiline_field, "m.c", r#"struct Row { int n; };
+struct Row *find(int);
+int get(int p) {
+    int n = find(
+        p
+    )->n;
+    return n;
+}
+void c(int src) {
+    int d = src; // @S
+    int v = get(d);
+    use(v); // @K
+}
+"#, Reached;
+    cpp_shortcut_multiline_field, "m.cpp", r#"struct Row { int n; };
+Row find(int);
+int get(int p) {
+    int n = find(
+        p
+    ).n;
+    return n;
+}
+void c(int src) {
+    int d = src; // @S
+    int v = get(d);
+    use(v); // @K
+}
+"#, Reached;
+    rust_shortcut_multiline_field, "m.rs", r#"struct Row { x: i32 }
+fn boxed(p: i32) -> Row { Row { x: p } }
+fn get(p: i32) -> i32 {
+    let v = boxed(
+        p
+    ).x;
+    v
+}
+fn caller(src: i32) {
+    let d = src; // @S
+    let v = get(d);
+    use_val(v); // @K
+}
+"#, Reached;
+    python_ordinary_bare_read_still_suppresses, "m.py",
+        py_back("note(p)\n    q.filter(p).first()\n    value = 'constant'\n    return value"), NotReached;
 
     // ---- Known limits: a read below a field access outside call arguments ----------------------
 

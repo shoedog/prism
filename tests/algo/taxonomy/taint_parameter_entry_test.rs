@@ -462,7 +462,7 @@ fn known_limit_a_java_formal_stays_silent() {
 }
 
 #[test]
-fn red_formal_inside_a_chained_call() {
+fn formal_inside_a_chained_call_reaches_the_sink() {
     python(
         "def run(cmd):\n    x = 1\n    return os.popen(cmd).read()  # SINK\n",
         "def run",

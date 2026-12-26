@@ -494,7 +494,7 @@ fn projection_only_def_predicate_separates_member_only_bare_and_local_defs() {
 }
 
 #[test]
-fn a_call_below_a_member_reads_the_formal_bare_in_every_language() {
+fn a_call_below_a_member_reads_the_formal_bare_in_python_go_c_cpp_and_rust() {
     // #1285: the base of a field access is searched for bare reads, as in JS/TS.
     for (language, file, source) in [
         (
@@ -506,6 +506,21 @@ fn a_call_below_a_member_reads_the_formal_bare_in_every_language() {
             Language::Go,
             "m.go",
             "package m\nfunc h(p T) int {\n\treturn wrap(p).x\n}\n",
+        ),
+        (
+            Language::C,
+            "m.c",
+            "int h(int p) {\n    return wrap(p)->x;\n}\n",
+        ),
+        (
+            Language::Cpp,
+            "m.cpp",
+            "int h(int p) {\n    return wrap(p).x;\n}\n",
+        ),
+        (
+            Language::Rust,
+            "m.rs",
+            "fn h(p: i32) -> i32 {\n    wrap(p).x\n}\n",
         ),
     ] {
         let parsed = crate::ast::ParsedFile::parse(file, source, language).unwrap();
