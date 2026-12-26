@@ -7,6 +7,7 @@ Usage, from the repository root: check_file_sizes.py EVENT BEFORE
 Exit 0: fine. 1: a file or the list breaks a rule. 2: the base to compare with is missing.
 """
 
+import math
 import os
 import subprocess
 import sys
@@ -49,7 +50,7 @@ def find_base(event, before):
             print('::error::HEAD^2 is missing: check out the merge of the pull request, depth 2.')
             sys.exit(2)
         return 'HEAD^1'
-    if not before.strip('0'):
+    if before == '0' * 40:
         return None
     if git('cat-file', '-e', before + '^{commit}') is None:
         if git('fetch', '--quiet', '--depth=1', 'origin', before) is None:
@@ -83,8 +84,8 @@ def compare(ceilings, sizes, base):
     for path, ceiling in sorted(ceilings.items()):
         text = git('show', f'{base}:{path}')
         size = 0 if text is None else weigh(text)[3]
-        if size > CEILING and ceiling >= size + 60:
-            yield f'{path}: ceiling {ceiling} is too high for {size:.1f} weighted lines plus 50.'
+        if size > CEILING and ceiling > math.ceil((size + 50) / 10) * 10:
+            yield f'{path}: ceiling {ceiling} is above {size:.1f} weighted lines plus 50, rounded up to 10.'
         elif size <= CEILING:
             yield (f'{path}: listed with ceiling {ceiling} ({sizes.get(path, 0):.1f} weighted '
                    f'lines), but it was not over {CEILING} in the base. {SPLIT}')

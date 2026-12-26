@@ -121,9 +121,9 @@ class CheckFileSizesTest(Repo):
         out = self.fails('small.py', '2100', '2150')
         self.assertNotIn('big.py', out)
         self.branch('high', 'good~1')
-        self.commit(ceilings={'big.py': 2160})
+        self.commit(ceilings={'big.py': 2151})
         self.pull_request('high', 'good~1')
-        self.fails('big.py', '2160', 'too high')
+        self.fails('big.py', '2151', 'rounded up')
 
     def test_links_are_not_files(self):
         self.commit({'big.py': code(2100), 'docs/long.py': code(2001)}, ceilings={'big.py': 2150})
@@ -219,14 +219,14 @@ class CheckFileSizesTest(Repo):
 
     def test_push_whose_tip_before_cannot_be_fetched_is_an_error(self):
         self.commit(ceilings={})
-        status, out = self.check(event='push', before='1' * 40)
-        self.assertEqual(status, 2, out)
-        self.assertIn('cannot be fetched', out)
+        for before in ('1' * 40, ''):
+            status, out = self.check(event='push', before=before)
+            self.assertEqual(status, 2, out)
+            self.assertIn('cannot be fetched', out)
 
     def test_push_of_a_new_branch_checks_sizes_only(self):
         self.commit({'big.py': code(2100)}, ceilings={'big.py': 2150})
-        for before in ('0' * 40, ''):
-            self.assertIn('sizes only', self.passes(event='push', before=before))
+        self.assertIn('sizes only', self.passes(event='push', before='0' * 40))
         self.commit({'big.py': code(2151)})
         self.fails('big.py', '2151', '2150', 'sizes only', event='push', before='0' * 40)
 
