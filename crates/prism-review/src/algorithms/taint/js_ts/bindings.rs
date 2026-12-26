@@ -512,6 +512,31 @@ fn js_ts_assignment_imports_allowed_binding(
     }
 }
 
+/// `import` statements and `variable_declarator` nodes that may bind a name of a module.
+type ModuleCandidates<'a> = (Vec<Node<'a>>, Vec<Node<'a>>);
+
+#[cfg(test)]
+thread_local! {
+    static OLD_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Every candidate of the file: the `import` statements directly under the root and every
+/// `variable_declarator`. It walks the whole tree.
+fn old_module_candidates(parsed: &ParsedFile) -> ModuleCandidates<'_> {
+    #[cfg(test)]
+    OLD_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    let imports = root
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() == "import_statement")
+        .collect();
+    let mut declarators = Vec::new();
+    collect_js_ts_assignment_like_nodes(root, parsed, &mut declarators);
+    declarators.retain(|node| node.kind() == "variable_declarator");
+    (imports, declarators)
+}
+
 fn js_ts_imported_member_binding_visible_at_call(
     parsed: &ParsedFile,
     call: &Node<'_>,
@@ -519,34 +544,23 @@ fn js_ts_imported_member_binding_visible_at_call(
     module_name: &str,
     imported_member: &str,
 ) -> bool {
-    let root = parsed.tree.root_node();
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        if child.kind() == "import_statement"
-            && js_ts_import_statement_binds_member(
-                parsed,
-                &child,
-                local_name,
-                module_name,
-                imported_member,
-            )
-        {
-            return true;
-        }
-    }
-
-    let mut declarations = Vec::new();
-    collect_js_ts_assignment_like_nodes(root, parsed, &mut declarations);
-    declarations.iter().any(|decl| {
-        decl.kind() == "variable_declarator"
-            && js_ts_require_declarator_binds_member(
-                parsed,
-                decl,
-                local_name,
-                module_name,
-                imported_member,
-            )
-            && js_ts_import_declarator_visible_at_call(parsed, call, decl)
+    let (imports, declarators) = old_module_candidates(parsed);
+    imports.iter().any(|import| {
+        js_ts_import_statement_binds_member(
+            parsed,
+            import,
+            local_name,
+            module_name,
+            imported_member,
+        )
+    }) || declarators.iter().any(|decl| {
+        js_ts_require_declarator_binds_member(
+            parsed,
+            decl,
+            local_name,
+            module_name,
+            imported_member,
+        ) && js_ts_import_declarator_visible_at_call(parsed, call, decl)
     })
 }
 
@@ -564,23 +578,14 @@ fn js_ts_module_binding_visible_at_call(
     local_name: &str,
     module_name: &str,
 ) -> bool {
-    let root = parsed.tree.root_node();
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
-        if child.kind() == "import_statement"
-            && js_ts_import_statement_binds_module(parsed, &child, local_name, module_name)
-        {
-            return true;
-        }
-    }
-
-    let mut declarations = Vec::new();
-    collect_js_ts_assignment_like_nodes(root, parsed, &mut declarations);
-    declarations.iter().any(|decl| {
-        decl.kind() == "variable_declarator"
-            && js_ts_require_declarator_binds_module(parsed, decl, local_name, module_name)
-            && js_ts_assignment_visible_before_context(parsed, call, decl)
-    })
+    let (imports, declarators) = old_module_candidates(parsed);
+    imports
+        .iter()
+        .any(|import| js_ts_import_statement_binds_module(parsed, import, local_name, module_name))
+        || declarators.iter().any(|decl| {
+            js_ts_require_declarator_binds_module(parsed, decl, local_name, module_name)
+                && js_ts_assignment_visible_before_context(parsed, call, decl)
+        })
 }
 
 pub(super) fn js_ts_assignment_visible_before_context(
