@@ -147,3 +147,56 @@ fn a_decorator_on_the_class_or_its_export_counts() {
     assert!(decorated("export @d class A {}"));
     assert!(!decorated("export class A { @d m() {} }"));
 }
+
+#[test]
+fn a_site_that_typescript_removes_has_no_caller() {
+    let key = "{[new C().k]: v}: {k: number}";
+    for source in [
+        format!("function f({key}): void;\nfunction f(o: any) {{}}"),
+        format!("export function f({key}): void;\nexport function f(o: any) {{}}"),
+        format!("namespace N {{ function f({key}): void; function f(o: any) {{}} }}"),
+        format!("declare function f({key}): void;"),
+        format!("export declare function f({key}): void;"),
+        format!("declare namespace N {{ function f({key}): void; }}"),
+        format!("declare global {{ function f({key}): void; }}"),
+        format!("declare module 'm' {{ function f({key}): void; }}"),
+        format!("interface I {{ ({key}): void }}"),
+        format!("interface I {{ new ({key}): I }}"),
+        format!("interface I {{ m({key}): void }}"),
+        format!("type T = {{ ({key}): void }};"),
+        format!("type T = {{ new ({key}): T }};"),
+        format!("type T = {{ m({key}): void }};"),
+        format!("type T = <U>({key}) => U;"),
+        format!("type T = new ({key}) => C;"),
+        format!("type T = abstract new ({key}) => C;"),
+        format!("let f: ({key}) => void;"),
+        "interface I { [new C().k]: number }".to_string(),
+        "interface I { [new C().k](): void }".to_string(),
+        "interface I { get [new C().k](): number }".to_string(),
+        "type T = { set [new C().k](v: number) };".to_string(),
+    ] {
+        assert_eq!(callers(&source), [Err("no_caller")], "{source}");
+    }
+}
+
+#[test]
+fn the_same_sites_in_code_that_runs_keep_their_caller() {
+    for (source, want) in [
+        ("function f({[new C().k]: v}: {k: number}): void {}", 1),
+        (
+            "function f(o: any): void;\nfunction f({[new C().k]: v}: any) {}",
+            2,
+        ),
+        (
+            "namespace N { export function f({[new C().k]: v}: any) {} }",
+            1,
+        ),
+        ("const f = ({[new C().k]: v}: any): void => {};", 1),
+        ("const {[new C().k]: v} = o as {k: number};", 0),
+        ("const o: {k: number} = {[new C().k]: 1};", 0),
+        ("const c = new C() as unknown as I;", 0),
+        ("const c = <I>new C();", 0),
+    ] {
+        assert_eq!(callers(source), [Ok(want)], "{source}");
+    }
+}

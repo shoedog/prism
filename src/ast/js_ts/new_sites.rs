@@ -117,6 +117,9 @@ impl ParsedFile {
     /// The node that owns a site: the nearest callable, or the program. A callback without a
     /// name inside a class belongs to the nearest named callable around it.
     pub(crate) fn js_ts_new_caller<'a>(&'a self, site: Node<'a>) -> Result<Node<'a>, NewRefusal> {
+        if self.js_ts_leaves_no_code(site) {
+            return Err(NewRefusal::NoCaller);
+        }
         let callable = match self.js_ts_around(site) {
             Around::Callable(callable) => callable,
             Around::ClassBody(_) => return Err(NewRefusal::NoCaller),
@@ -137,6 +140,29 @@ impl ParsedFile {
                 Around::Module => return Ok(callable),
             }
         }
+    }
+
+    /// Whether the site lies in a type, in a signature without a body
+    /// (`function f({[new C().k]: v}: T): U;`) or in a `declare`: TypeScript removes these.
+    fn js_ts_leaves_no_code(&self, site: Node<'_>) -> bool {
+        self.language.is_in_erased_type_context(site)
+            || std::iter::successors(site.parent(), |n| n.parent()).any(|n| {
+                matches!(
+                    n.kind(),
+                    "function_signature"
+                        | "method_signature"
+                        | "abstract_method_signature"
+                        | "call_signature"
+                        | "construct_signature"
+                        | "property_signature"
+                        | "index_signature"
+                        | "function_type"
+                        | "constructor_type"
+                        | "object_type"
+                        | "interface_declaration"
+                        | "ambient_declaration"
+                )
+            })
     }
 
     /// The first callable or class body around `from`. A method's computed name and its
