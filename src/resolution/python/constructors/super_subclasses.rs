@@ -4,7 +4,7 @@
 //! the order of its base. A class with several bases below `K` can put another class between `K`
 //! and its base. The links here over-approximate: a base that may be a class counts as that class.
 
-use super::bindings::{ancestors, children, descendants, Suite, Value};
+use super::bindings::{ancestors, children, descendants, Binding, Suite, Value};
 use super::routes::{import_path, Route};
 use super::super_targets::{may_bind, ClassKey};
 use super::Universe;
@@ -20,6 +20,8 @@ struct Bases<'a> {
     /// The files read on the way.
     files: BTreeSet<String>,
     seen: BTreeSet<(&'a str, &'a str, Vec<&'a str>)>,
+    /// The alias assignments being followed: file and start byte.
+    aliases: BTreeSet<(&'a str, usize)>,
 }
 
 struct Class<'a> {
@@ -183,6 +185,20 @@ impl<'a> Subclasses<'a> {
     }
 }
 
+/// The names of `a.b.c`; `None` when a part is anything but a name.
+fn dotted_parts(text: &str) -> Option<Vec<&str>> {
+    let parts: Vec<_> = text.split('.').map(str::trim).collect();
+    parts
+        .iter()
+        .all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
+        })
+        .then_some(parts)
+}
+
 /// The files that say what stands above the class `key`.
 fn read(
     classes: &BTreeMap<ClassKey<'_>, Class<'_>>,
@@ -212,20 +228,14 @@ impl<'a> Bases<'a> {
         }
         match node.kind() {
             "identifier" => self.dotted(universe, path, class, &[file.node_text(&node)]),
-            "attribute" => {
-                let parts: Vec<_> = file.node_text(&node).split('.').map(str::trim).collect();
-                let plain = parts.iter().all(|part| {
-                    part.chars()
-                        .all(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
-                });
-                if plain {
-                    self.dotted(universe, path, class, &parts);
-                } else {
+            "attribute" => match dotted_parts(file.node_text(&node)) {
+                Some(parts) => self.dotted(universe, path, class, &parts),
+                None => {
                     let last = node.child_by_field_name("attribute");
                     self.unread
                         .insert(last.map_or("", |name| file.node_text(&name)));
                 }
-            }
+            },
             // A factory of the repository, or one that is handed classes of it.
             "call" => {
                 let mut probe = Bases::default();
@@ -280,7 +290,7 @@ impl<'a> Bases<'a> {
                     .and_then(|body| Suite::read(body, file).names.remove(head));
                 if let Some(bound) = bound {
                     for binding in bound {
-                        self.value(universe, path, binding.value, head, tail);
+                        self.value(universe, path, binding, head, tail);
                     }
                     return;
                 }
@@ -316,7 +326,7 @@ impl<'a> Bases<'a> {
             bound = true;
         }
         for binding in module.suite.names.get(head).into_iter().flatten() {
-            self.value(universe, path, binding.value, head, tail);
+            self.value(universe, path, *binding, head, tail);
             bound = true;
         }
         for star in &module.suite.stars {
@@ -347,20 +357,64 @@ impl<'a> Bases<'a> {
         &mut self,
         universe: &'a Universe<'a>,
         path: &'a str,
-        value: Value<'a>,
+        binding: Binding<'a>,
         head: &'a str,
         tail: &[&'a str],
     ) {
         let last = tail.last().copied().unwrap_or(head);
-        match value {
+        match binding.value {
             Value::Class(node) => self.nested(universe, path, node, tail),
             Value::Import { module, member } => {
                 self.import(universe, path, module, member, tail, last)
             }
             _ => {
-                self.unread.insert(last);
+                if !self.alias(universe, path, binding.statement, head, tail) {
+                    self.unread.insert(last);
+                }
             }
         }
+    }
+
+    /// `head = other` or `head = a.b`: the base is what the right side names. `false` for any
+    /// other statement.
+    fn alias(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &'a str,
+        statement: Node<'a>,
+        head: &'a str,
+        tail: &[&'a str],
+    ) -> bool {
+        let file = universe.modules[path].file;
+        let plain_target = statement.kind() == "assignment"
+            && statement
+                .child_by_field_name("left")
+                .is_some_and(|left| file.node_text(&left) == head);
+        let Some(mut right) = statement
+            .child_by_field_name("right")
+            .filter(|_| plain_target)
+        else {
+            return false;
+        };
+        while right.kind() == "subscript" {
+            let Some(value) = right.child_by_field_name("value") else {
+                return false;
+            };
+            right = value;
+        }
+        if !matches!(right.kind(), "identifier" | "attribute") {
+            return false;
+        }
+        let Some(mut parts) = dotted_parts(file.node_text(&right)) else {
+            return false;
+        };
+        parts.extend_from_slice(tail);
+        // A cycle of aliases adds nothing the first visit does not.
+        if self.aliases.insert((path, statement.start_byte())) {
+            self.dotted(universe, path, statement, &parts);
+            self.aliases.remove(&(path, statement.start_byte()));
+        }
+        true
     }
 
     fn nested(

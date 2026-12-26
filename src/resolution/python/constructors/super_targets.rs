@@ -112,7 +112,8 @@ fn read_slot<'a>(universe: &Universe<'a>, path: &str, class: Node<'a>, name: &st
     }
 }
 
-/// A class body that may bind `name`, in its source or by a visible write.
+/// A class body that may bind `name`, in its source or by a visible write, or a decorator that
+/// may give the class a method it does not spell (`dataclass`, `total_ordering`).
 pub(super) fn may_bind(universe: &Universe<'_>, path: &str, class: Node<'_>, name: &str) -> bool {
     let module = &universe.modules[path];
     let written = class.child_by_field_name("name").is_some_and(|class| {
@@ -131,7 +132,13 @@ pub(super) fn may_bind(universe: &Universe<'_>, path: &str, class: Node<'_>, nam
         accessors: Default::default(),
     }
     .read(class);
+    let generated = name.starts_with("__")
+        && name.ends_with("__")
+        && class
+            .parent()
+            .is_some_and(|parent| parent.kind() == "decorated_definition");
     written
+        || generated
         || class.has_error()
         || slot.listed
         || slot.unread_slots
