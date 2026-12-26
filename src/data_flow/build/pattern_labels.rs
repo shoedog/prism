@@ -4,7 +4,7 @@ use super::pattern_formals::{PatternFormal, Selected};
 use crate::ast::ParsedFile;
 use crate::cpg::{
     reaching_definitions_with_exact, DefSite, FileCfgEdgeIndex, FlowConfidence, FlowDoubt,
-    RdOutcome,
+    JsCfgTrace, RdOutcome,
 };
 use crate::data_flow::{ExactFlowEdge, FlowEdge, VarLocation};
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ pub(super) fn body_labels(
     cfg: &FileCfgEdgeIndex<'_>,
     endpoints: &[(&PatternFormal, Selected<'_>)],
     emitted: &[usize],
+    trace: Option<&mut JsCfgTrace>,
 ) -> BTreeMap<(VarLocation, VarLocation), FlowConfidence> {
     let edges: Vec<_> = emitted
         .iter()
@@ -32,7 +33,11 @@ pub(super) fn body_labels(
         return BTreeMap::new();
     }
     let fallback = FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
-    match reaching_definitions_with_exact(parsed, owner, defs, &edges, &[], cfg) {
+    let outcome = reaching_definitions_with_exact(parsed, owner, defs, &edges, &[], cfg);
+    if let Some(trace) = trace {
+        trace.capture(parsed, *owner, &edges, &[], &outcome);
+    }
+    match outcome {
         RdOutcome::Available(mut result) => {
             // A signature-line kill from the line solver does not prove that an
             // initializer ran or that it replaced the binding. Endpoint selection
