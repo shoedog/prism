@@ -138,9 +138,9 @@ def callees_differ(calls):
     for call in calls:
         callee = call["callee"]
         if callee["kind"] == "function":
-            definition = callee["definition"] or {}
-            identities.add((callee["name"], callee["linkage"],
-                            definition.get("file"), definition.get("line")))
+            definition = callee["definition"]
+            identities.add((definition["file"], definition["line"]) if definition
+                           else (callee["name"], callee["linkage"]))
     return len(identities) > 1
 
 
@@ -173,6 +173,8 @@ def judge_run(site, target, run, definitions):
         if call["end"] <= site["end"]:
             continue
         callee = call["callee"]
+        if calls and callee.get("field"):
+            continue  # `Py_TYPE(x)->tp_free(x)` is no call of what `Py_TYPE(x)` names
         if callee["kind"] != "function":
             return UNJUDGED, "longer_call_unresolved"
         if definitions.uncertain_linkage(callee, run):

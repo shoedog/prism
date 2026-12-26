@@ -146,6 +146,9 @@ int run(void) { return FUNC(add)(1); }
                 ("#pragma weak f\nint f(void);", "int f(void) { return 1; }", "UNJUDGED"),
                 ('int f(void) __asm__("actual");', "int f(void) { return 1; }", "UNJUDGED"),
                 ("int f(void);", "inline int f(void) { return 1; }", "UNJUDGED"),
+                ("int f(void);", "int f(void); inline int f(void) { return 1; }", "RIGHT"),
+                ("int f(void);", "inline int f(void) { return 1; }\nextern int f(void);", "RIGHT"),
+                ("int f(void);", "[[gnu::weak]] int f(void) { return 1; }", "UNJUDGED"),
                 ("int f(void);", "extern inline int f(void) { return 1; }", "RIGHT"),
                 ("", "static inline int f(void) { return 1; }", "RIGHT")):
             with self.subTest(declaration=declaration, definition=definition):
@@ -198,6 +201,31 @@ int run(void) {{ return WRAP(0)(2); }}
                 self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
                 site = case.site("use.c", "WRAP(0)", target("use.c", "f", 1))
                 self.assertEqual(outcome(site, records), ("UNJUDGED", "longer_call_unresolved"))
+
+    def test_call_through_a_field_of_the_macro_does_not_hide_its_own_call(self):
+        case, records = self.program({"use.c": """\
+struct T { void (*release)(void *); };
+static struct T table;
+static struct T *type_of(void *x) { (void)x; return &table; }
+static struct T *TYPE(void *x) { return type_of(x); }
+#define TYPE(x) type_of(x)
+void run(void *x) { TYPE(x)->release(x); }
+"""}, dict(file="use.c"))
+        self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+        site = case.site("use.c", "TYPE(x)", target("use.c", "TYPE", 4), nth=1)
+        self.assertEqual(outcome(site, records), ("WRONG", None))
+
+    def test_repeated_header_calls_to_one_definition_agree(self):
+        case, records = self.program({
+            "use.c": '#define NAME one\n#include "body.h"\n#undef NAME\n'
+                     '#define NAME two\n#include "body.h"\n',
+            "body.h": "static int NAME(void);\n#define C_(a) a##_run\n#define C(a) C_(a)\n"
+                      "static int C(NAME)(void) { return NAME(); }\n"
+                      "static int NAME(void) { return 1; }\n#undef C\n#undef C_\n",
+        }, dict(file="use.c"))
+        self.assertEqual(records[0]["errors"], 0, records[0]["diagnostics"])
+        site = case.site("body.h", "NAME()", target("body.h", "NAME", 5))
+        self.assertEqual(outcome(site, records), ("RIGHT", None))
 
     def test_repeated_header_calls_that_disagree_abstain(self):
         for second in ("f", "g"):

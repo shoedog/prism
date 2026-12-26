@@ -23,7 +23,8 @@ from .c_calls_clang import (
     TYPE_REF, UNARY, UNEXPOSED_EXPR, UNION_DECL, VOID, Clang, ClangUnavailable)
 
 IDENTIFIER = re.compile(rb"[A-Za-z_$][A-Za-z0-9_$]*")
-LINKAGE_ATTRIBUTE = re.compile(r"__attribute__\(\((weak|weak_import|weakref|alias)\b")
+LINKAGE_ATTRIBUTE = re.compile(
+    r"(?:__attribute__\(\(|\[\[gnu::)(weak|weak_import|weakref|alias)\b")
 WEAK_PRAGMA = re.compile(rb"(?m)(?:^[ \t]*#[ \t]*pragma[ \t]+|_Pragma[ \t]*\([ \t]*\")"
                         rb"weak[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)")
 ARRAYS = (CONSTANT_ARRAY, INCOMPLETE_ARRAY)
@@ -115,6 +116,7 @@ class Parse:
         self.calls, self.stores, self.definitions, self.declarations = [], [], {}, {}
         self.macros, self.includes = [], []
         self.weak_pragmas, self.uncertain_declarations = set(), set()
+        self.external_declarations = set()
 
     def relative(self, name):
         """Repository files by their relative path, everything else by its absolute one."""
@@ -233,6 +235,8 @@ class Parse:
                 path = self.relative(file)
                 if path and not os.path.isabs(path):
                     stack.append((cursor, False))
+                    if cursor.kind == FUNCTION_DECL and not self.only_inline(cursor):
+                        self.external_declarations.add(self.clang.spelling(cursor))
         stack.reverse()
         while stack:
             cursor, initialized = stack.pop()
@@ -302,10 +306,15 @@ class Parse:
             # The implicit weak attribute from a pragma is hidden by libclang.
             if self.clang.spelling(cursor) in self.weak_pragmas:
                 return "weak"
-        if (defined and self.lib.clang_Cursor_isFunctionInlined(cursor)
-                and self.lib.clang_Cursor_getStorageClass(cursor) != EXTERN):
+        # C99 6.7.4: one declaration without `inline`, or with `extern`, makes the body external.
+        if (defined and self.only_inline(cursor)
+                and self.clang.spelling(cursor) not in self.external_declarations):
             return "inline"
         return None
+
+    def only_inline(self, cursor):
+        return (self.lib.clang_Cursor_isFunctionInlined(cursor)
+                and self.lib.clang_Cursor_getStorageClass(cursor) != EXTERN)
 
     def declaration(self, cursor):
         name = self.clang.spelling(cursor)

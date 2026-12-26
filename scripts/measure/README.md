@@ -899,9 +899,9 @@ at the resolved units file. A unit's `sysroot` supplies its `-isysroot` in place
 | `NOT_SEEN` | | the run did not read the site (another file, or a skipped `#if` block) |
 | `UNJUDGED` | `inclusions_differ` | the unit read the file more than once and calls at the site name different functions |
 | `RIGHT` | | a call at the site names the target's definition (file, name and lines) |
-| `UNJUDGED` | `uncertain_external_linkage` | a called declaration or candidate definition has weak linkage, an assembler label, an alias, or a non-static inline body without `extern` |
+| `UNJUDGED` | `uncertain_external_linkage` | a called declaration or candidate definition has weak linkage, an assembler label, an alias, or a non-static inline body that no declaration of its run makes external |
 | `UNJUDGED` | `longer_call_reaches_target` | a longer call at the same start can name the target |
-| `UNJUDGED` | `longer_call_unresolved` | a longer call at the same start goes through a pointer or has no known definition |
+| `UNJUDGED` | `longer_call_unresolved` | a longer call at the same start goes through a pointer or has no known definition; not a call through a field where the site has a call of its own, `TYPE(x)->free(x)` |
 | `UNJUDGED` | `no_call_read` | no call was read there, and the run has errors or no macro stands there |
 | `UNJUDGED` | `callee_without_definition` | a called function has no definition in the read files, or the call goes through a pointer |
 | `UNJUDGED` | `several_definitions` | the target is one of several external definitions the call can mean |
