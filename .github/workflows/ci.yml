@@ -75,6 +75,17 @@ jobs:
               echo "Code change (or the change list could not be determined): full gate set." >> "$GITHUB_STEP_SUMMARY" ;;
           esac
 
+      # No file over 2,000 weighted lines, apart from the listed ones under their ceilings. Runs for
+      # every change; after the classifier, so that a failure here does not change what else runs.
+      - name: Check the file-size ceiling
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python3 scripts/test_file_size.py
+          python3 scripts/ci/test_check_file_sizes.py
+          python3 scripts/ci/check_file_sizes.py "$EVENT_NAME" "$BEFORE"
+
   test:
     name: Test Suite + Coverage (${{ matrix.shard }}/4)
     needs: changes

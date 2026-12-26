@@ -10,7 +10,9 @@ Size is measured in weighted lines: code 1, comment-only 0.5, blank 0, via
 - New files aim for 600 or fewer.
 - Over 1,000, split the file along a real responsibility boundary; a PR that leaves a
   file over 1,000 says why.
-- **2,000 is a hard ceiling: no PR may take a file past it.**
+- **2,000 is a hard ceiling: no PR may take a file past it.** CI checks it
+  (`scripts/ci/check_file_sizes.py`, with `scripts/ci/file-size-ceilings.txt` for the files already
+  over); merge a PR that touches a listed file only with a CI run on the current main.
 - Files already over 2,000 (e.g. `src/call_graph.rs`, `src/resolution.rs`,
   `src/type_providers/go.rs`) must not grow in a feature PR: small edits are fine, new
   code goes in new modules. Split such a file in its own move-only PR (no behaviour

@@ -457,6 +457,8 @@ mod stream;
 ///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
+/// - v279: a call on a Go interface that embeds one of another package has targets (#1180);
+///   call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 274;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;

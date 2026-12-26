@@ -45,8 +45,8 @@ gen/gen.go	57	OwnerGeneric	GetGen	gen.go:10,gen.go:15,gen.go:24,gen.go:38,gen.go
 hops/hops.go	40	TwoValue	GetHops	hops.go:10,hops.go:15,hops.go:24	drop MultiOwnerCollision	interface	RED	exact hops.go:10,hops.go:15,hops.go:24
 hops/hops.go	41	TwoPointer	GetHops	hops.go:10,hops.go:15,hops.go:24	drop MultiOwnerCollision	interface	RED	exact hops.go:10,hops.go:15,hops.go:24
 hops/hops.go	42	Three	GetHops	hops.go:10,hops.go:15,hops.go:24	drop MultiOwnerCollision	hops	STAY	drop MultiOwnerCollision
-ifaceembed/ifaceembed.go	27	EmbedsForeign	MoreWide	ifaceembed.go:19	names ifaceembed.go:19	interface	STAY	names ifaceembed.go:19
-ifaceembed/ifaceembed.go	28	EmbedsForeignStore	GetStore	store.go:10	drop MultiOwnerCollision	interface	STAY	drop MultiOwnerCollision
+ifaceembed/ifaceembed.go	27	EmbedsForeign	MoreWide	ifaceembed.go:19	names ifaceembed.go:19	interface	STAY	exact ifaceembed.go:19
+ifaceembed/ifaceembed.go	28	EmbedsForeignStore	GetStore	store.go:10	drop MultiOwnerCollision	interface	STAY	exact store.go:10
 ifaceembed/ifaceembed.go	29	EmbedsLocal	MoreWide	ifaceembed.go:19	names ifaceembed.go:19	interface	RED	exact ifaceembed.go:19
 lit/lit.go	33	InLiteral	GetLit	lit.go:10,lit.go:15,lit.go:24	drop MultiOwnerCollision	interface	RED	exact lit.go:10,lit.go:15,lit.go:24
 lit/lit.go	34	InLiteral	f	-	drop UnknownName	interface	STAY	drop UnknownName
