@@ -1,6 +1,7 @@
 //! Cached and partial builds after the declarations behind a call on an interface with an embed
 //! of another package change (#1180).
 
+use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use prism::api::{build_context, load_review_inputs, ReviewOptions};
 use prism::call_graph::CallGraph;
 use prism::cpg_cache::{self, CacheResult};
@@ -9,7 +10,7 @@ use prism::repo_loader::load_repo;
 use prism::resolution::ResolutionConfidence;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const NAMER: &str = "package api\n\ntype Namer interface{ Name() string }\n";
 const PAGE: &str = "package page\n\nimport \"example/api\"\n\ntype Page interface {\n\tapi.Namer\n\tKind() string\n}\n";
@@ -205,6 +206,9 @@ fn sidecar(root: &Path, cache: &Path) -> PathBuf {
 
 #[test]
 fn cached_navigation_builds_equal_cold_builds() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
     let repo_dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
     let (root, cache) = (repo_dir.path(), cache_dir.path());

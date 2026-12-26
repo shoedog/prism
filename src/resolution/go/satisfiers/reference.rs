@@ -28,17 +28,8 @@ impl CallGraph {
                 direct: Vec::new(),
             };
         };
-        let mut builds = GoSatisfierBuilds::new(
-            self,
-            caller_file,
-            interface_owner,
-            method_name,
-            &required,
-            &defining_files,
-        );
-        let requires_interface_namespace = required
-            .keys()
-            .any(|name| !name.chars().next().is_some_and(char::is_uppercase));
+        let mut builds =
+            GoSatisfierBuilds::new(self, caller_file, method_name, &required, &defining_files);
         let mut targets = SatisfierTargets::default();
         let mut conflicting_owners = 0usize;
         let mut uncertain_owners = 0usize;
@@ -48,9 +39,8 @@ impl CallGraph {
             concrete_owners.extend(&self.go_promoted_selector_snapshot().supply_owners);
         }
         for concrete_owner in concrete_owners {
-            if requires_interface_namespace
-                && (concrete_owner.package_dir != interface_owner.package_dir
-                    || concrete_owner.package_clause != interface_owner.package_clause)
+            // A type has an unexported method of another package only by an embed.
+            if unexported_of_another_package(&required, concrete_owner)
                 && !(include_promoted
                     && self
                         .go_promoted_selector_snapshot()

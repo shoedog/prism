@@ -448,19 +448,21 @@ fn alias_and_defined_embeds_stay_unread() {
         "b/b.go",
         "package b\n\ntype Namer interface{ Name() string }\n",
     );
-    for declaration in [
-        "type Namer = b.Namer",
-        "type Namer b.Namer",
-        "type Namer = interface{ Name() string }",
-    ] {
-        let import = if declaration.contains("b.Namer") {
-            "import \"example/b\"\n\n"
-        } else {
-            ""
-        };
-        let api = format!("package api\n\n{import}{declaration}\n");
+    for declaration in ["type Namer = b.Namer", "type Namer b.Namer"] {
+        let api = format!("package api\n\nimport \"example/b\"\n\n{declaration}\n");
         stays_unread(&program(&[real, (API.0, &api), TYPES, PAGE]));
     }
+}
+
+/// An alias of an interface literal names the literal's own methods, and prism lists it with
+/// the declarations.
+#[test]
+fn alias_of_an_interface_literal_is_read() {
+    let api = (
+        API.0,
+        "package api\n\ntype Namer = interface{ Name() string }\n",
+    );
+    good_is_the_target(&program(&[api, TYPES, PAGE]), PAGE.0);
 }
 
 #[test]

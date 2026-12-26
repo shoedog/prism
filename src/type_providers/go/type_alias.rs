@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod canon;
 pub(crate) mod import_memo;
 mod types;
+pub(crate) use canon::predeclared;
 pub(crate) use canon::signature_imports;
-use canon::{alias_parameters, parse_expr, predeclared};
+use canon::{alias_parameters, parse_expr};
 pub(crate) use import_memo::SignatureImportMemo;
 use import_memo::SignatureImportSource;
 use types::{

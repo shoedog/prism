@@ -343,6 +343,25 @@ parameters, collections of collections, collections from a call or an initialize
 variables, named results, promoted fields, fields of generic types, and concrete, pointer or
 anonymous elements.
 
+A call on a receiver of an interface type that embeds an interface of another package of the
+repository has targets, for a field and an asserted value too
+(`src/resolution/go/interface_methods.rs`, #1180). The reading by the package of the interface comes
+first, and only where it gives the interface up (uncertain) is every embed looked up by identity: a
+qualified name through the imports of the declaring file, a plain one in the package of the interface
+that embeds it. Each method keeps its declaring package, which is part of an unexported name and is
+where the names of its signature are read. For the outer interface and each embedded one, the
+declarations that the caller sees are exact and dispatchable, ask the same and cover the caller's
+builds; the package is read whole (a syntax error is allowed); and no file of its directory, of any
+build or test, declares a type with the name of a built-in one. A method reached twice is one
+requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
+of a name, and a type of the standard library or a third party are refused, and then the whole
+interface stays unread. An alias of an interface literal is read like a declaration. Not covered: the
+result of a method of such an interface, a struct that embeds it, and `error` as an embed. Known limits:
+with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
+copy that differs can make the wrong implementer certain. Declarations that give the same methods only
+where builds pair up across two names are refused. An external test of its own package that embeds an
+interface of its `export_test.go` is refused.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing

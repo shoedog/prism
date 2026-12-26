@@ -42,10 +42,10 @@ external	direct	main.go:9 Code	main.go:6:Code	—	—
 external	directMethod	main.go:10 Close	main.go:5:Close	—	—
 external	local	main.go:7 Code	main.go:6:Code	main.go:6:Code [name_only]	main.go:6:Code [name_only]
 external	localMethod	main.go:8 Close	main.go:5:Close	main.go:5:Close [name_only]	main.go:5:Close [name_only]
-foreign	direct	main.go:9 Code	main.go:6:Code	—	—
-foreign	directMethod	main.go:10 Close	main.go:5:Close	—	—
-foreign	local	main.go:7 Code	main.go:6:Code	main.go:6:Code [name_only]	main.go:6:Code [name_only]
-foreign	localMethod	main.go:8 Close	main.go:5:Close	main.go:5:Close [name_only]	main.go:5:Close [name_only]
+foreign	direct	main.go:9 Code	main.go:6:Code	—	main.go:6:Code [exact]
+foreign	directMethod	main.go:10 Close	main.go:5:Close	—	main.go:5:Close [exact]
+foreign	local	main.go:7 Code	main.go:6:Code	main.go:6:Code [name_only]	main.go:6:Code [exact]
+foreign	localMethod	main.go:8 Close	main.go:5:Close	main.go:5:Close [name_only]	main.go:5:Close [exact]
 foreignprivate	direct	main.go:8 m	main.go:4:m	main.go:4:m [exact]	main.go:4:m [exact]
 foreignprivate	local	main.go:7 m	main.go:4:m	main.go:4:m [name_only]	main.go:4:m [exact]
 generic	direct	main.go:9 Code	main.go:6:Code	—	—

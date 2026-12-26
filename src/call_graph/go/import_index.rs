@@ -34,6 +34,7 @@ use crate::manifest_snapshot::ManifestSnapshot;
 use crate::repo_loader::go_siblings::GoSiblings;
 use crate::repo_loader::{GoHides, GoLoss, SEVERE_PARSE_ERROR_RATE};
 use crate::resolution::go::build_profile::{extract_go_file_profile, GoBuildProfile};
+use crate::type_providers::go::type_alias::predeclared;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod inventory;
@@ -407,6 +408,31 @@ impl GoImportIndex {
             GoCoverage::Full => true,
             GoCoverage::Review(read) => read.contains(dir),
         }
+    }
+
+    /// Whether every file of the package of the Go file `file` was read into the graph. A
+    /// syntax error in one is no reason to say no.
+    pub(crate) fn package_loaded(&self, file: &str) -> bool {
+        go_reads(base_of(file))
+            && self.directory_is_read(dir_of(file))
+            && !self.package_incomplete_for(file)
+            && self
+                .package_files(file)
+                .all(|entry| entry.outside.is_none())
+    }
+
+    /// Whether a file of `dir`, of any build and test files included, declares a type with the
+    /// name of a built-in one.
+    pub(crate) fn declares_predeclared_type(&self, dir: &str) -> bool {
+        let files = self
+            .dirs
+            .get(dir)
+            .into_iter()
+            .flat_map(|facts| &facts.files);
+        files
+            .filter(|file| go_reads(&file.base))
+            .flat_map(|file| &file.members)
+            .any(|member| member.kind == GoMemberKind::Type && predeclared(&member.name).is_some())
     }
 
     /// Which directories the import literal `path` names.
