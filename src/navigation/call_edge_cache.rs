@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 113);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 115);
     }
 
     #[test]
