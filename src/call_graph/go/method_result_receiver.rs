@@ -210,11 +210,5 @@ fn files_cover_caller(facts: &GoReceiverFacts<'_>, caller: &str, supplier: &str)
 }
 
 pub(super) fn complete_package(facts: &GoReceiverFacts<'_>, file: &str) -> bool {
-    let index = &facts.names.import_facts.index;
-    go_reads(base_of(file))
-        && index.directory_is_read(dir_of(file))
-        && !index.package_incomplete_for(file)
-        && index
-            .package_files(file)
-            .all(|entry| entry.outside.is_none() && !entry.parse_error)
+    facts.names.import_facts.index.complete_package(file)
 }

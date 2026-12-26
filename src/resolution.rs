@@ -17,7 +17,6 @@ use std::collections::{BTreeMap, BTreeSet};
 mod free;
 mod kinds;
 use go::concrete_receiver::GoConcreteReceiverRoute;
-use go::promoted_snapshot::GoPromotedSnapshotConsult;
 use go::satisfiers::{GoCallerScopedSatisfiers, GoSatisfierMemo};
 
 pub mod go;
@@ -2167,7 +2166,9 @@ impl CallGraph {
                             if target.owner.name != recv_ty {
                                 return ResolutionOutcome::dropped(DropReason::ExternalReceiver);
                             }
-                            return self.go_field_target_lookup(&target, name, recovered_kind);
+                            let today = self.go_field_target_lookup(&target, name, recovered_kind);
+                            let caller = &site.caller.file;
+                            return self.go_field_promotion(today, &target.owner, name, caller);
                         }
                     }
                     let go_route =
@@ -2186,52 +2187,12 @@ impl CallGraph {
                             GoConcreteReceiverRoute::ConcreteDirect { .. }
                             | GoConcreteReceiverRoute::Unproven => {}
                             GoConcreteReceiverRoute::ConcretePromoted { .. }
-                                if site.receiver_recovery
-                                    != Some(ReceiverRecovery::GoPromotedMethodResult) =>
-                            {
-                                let Some(resolved) = self.owner_lookup(recv_ty, name) else {
-                                    return ResolutionOutcome::dropped(
-                                        DropReason::ConcreteReceiverPromotedDeferred,
-                                    );
-                                };
-                                let mut telemetry = ResolutionTelemetry::default();
-                                telemetry.go_concrete_receiver_promoted_existing = 1;
-                                return ResolutionOutcome::hit_with_telemetry(resolved, telemetry);
-                            }
-                            GoConcreteReceiverRoute::ConcretePromoted { owner }
-                            | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner } => {
-                                let mut telemetry = ResolutionTelemetry::default();
-                                match self.go_consult_receiver_promotion(
-                                    owner,
-                                    name,
-                                    site.receiver_recovery,
-                                ) {
-                                    GoPromotedSnapshotConsult::Hit(target) => {
-                                        telemetry.go_promoted_snapshot_hits = 1;
-                                        return ResolutionOutcome::hit_with_telemetry(
-                                            exact(
-                                                std::iter::once(target),
-                                                ResolutionKind::EmbeddedPromotion,
-                                            ),
-                                            telemetry,
-                                        );
-                                    }
-                                    GoPromotedSnapshotConsult::ConflictDrop => {
-                                        telemetry.go_promoted_snapshot_conflict_drop = 1;
-                                    }
-                                    GoPromotedSnapshotConsult::VariantDrop => {
-                                        telemetry.go_promoted_snapshot_variant_drop = 1;
-                                    }
-                                    GoPromotedSnapshotConsult::InvariantDrop => {
-                                        telemetry.go_promoted_snapshot_invariant_drop = 1;
-                                    }
-                                    GoPromotedSnapshotConsult::Miss => {}
+                            | GoConcreteReceiverRoute::ConcretePromotedDeferred { .. }
+                            | GoConcreteReceiverRoute::ConcreteNoSelector { .. } => {
+                                if let Some((outcome, _)) = self.go_concrete_promotion(route, site)
+                                {
+                                    return outcome;
                                 }
-                                telemetry.go_concrete_receiver_promoted_deferred = 1;
-                                return ResolutionOutcome::dropped_with_telemetry(
-                                    DropReason::ConcreteReceiverPromotedDeferred,
-                                    telemetry,
-                                );
                             }
                             GoConcreteReceiverRoute::EmbeddedInterfaceDispatch {
                                 owner,
@@ -2253,15 +2214,6 @@ impl CallGraph {
                                     Some(owner),
                                     name,
                                     &site.caller.file,
-                                );
-                            }
-                            GoConcreteReceiverRoute::ConcreteNoSelector { evidence, .. } => {
-                                let mut telemetry =
-                                    ResolutionTelemetry::with_go_owner_partition(*evidence, 0);
-                                telemetry.go_concrete_receiver_no_selector_drop = 1;
-                                return ResolutionOutcome::dropped_with_telemetry(
-                                    DropReason::ConcreteReceiverNoSelector,
-                                    telemetry,
                                 );
                             }
                             GoConcreteReceiverRoute::InterfaceDispatch {

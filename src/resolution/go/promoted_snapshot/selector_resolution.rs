@@ -16,6 +16,8 @@ pub(super) struct PromotedSelectors {
     pub(super) promoted: BTreeSet<GoPromotedMethodSnapshot>,
     pub(super) ambiguous: BTreeSet<String>,
     pub(super) interface: BTreeMap<String, BTreeSet<GoEmbeddedInterfaceMethod>>,
+    /// Methods at the depth of an unread embed, which only a call may use.
+    pub(super) beside_unread: BTreeSet<GoPromotedMethodSnapshot>,
     pub(super) conflict: bool,
 }
 
@@ -163,12 +165,56 @@ pub(super) fn promoted_for_profile(
     }
 
     candidates.retain(|candidate| {
-        candidate.depth < evidence.unread_depth
-            && !outer_profile
-                .snapshot
-                .own_methods
-                .contains(&candidate.method)
+        !outer_profile
+            .snapshot
+            .own_methods
+            .contains(&candidate.method)
     });
+    let unread_depth = evidence.unread_depth;
+    let (shallower, rest): (BTreeSet<_>, BTreeSet<_>) = candidates
+        .into_iter()
+        .partition(|candidate| candidate.depth < unread_depth);
+    let walked = Walked {
+        fields,
+        root_alternatives,
+        evidence,
+    };
+    let mut out = select(&shallower, &walked, profiles, for_interfaces);
+    // What an unread type supplies is at `unread_depth` or deeper, so it cannot take a method
+    // at that depth away: a call that compiles has no second one there.
+    let found: BTreeSet<_> = shallower
+        .iter()
+        .map(|candidate| &candidate.method)
+        .collect();
+    let beside: BTreeSet<_> = rest
+        .into_iter()
+        .filter(|candidate| candidate.depth == unread_depth && !found.contains(&candidate.method))
+        .collect();
+    if !beside.is_empty() {
+        out.beside_unread = select(&beside, &walked, profiles, for_interfaces).promoted;
+    }
+    out
+}
+
+/// What the walk of one declaration recorded besides its candidates.
+struct Walked {
+    fields: BTreeSet<ProfiledField>,
+    root_alternatives: BTreeSet<BTreeSet<String>>,
+    evidence: WalkEvidence,
+}
+
+/// The selector of every method name among `candidates`, the same in every build.
+fn select(
+    candidates: &BTreeSet<ProfiledCandidate>,
+    walked: &Walked,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+    for_interfaces: bool,
+) -> PromotedSelectors {
+    let Walked {
+        fields,
+        root_alternatives,
+        evidence,
+    } = walked;
     let method_names = candidates
         .iter()
         .map(|candidate| candidate.method.clone())
@@ -193,7 +239,7 @@ pub(super) fn promoted_for_profile(
                 .iter()
                 .flat_map(|alternative| alternative.iter().cloned()),
         )
-        .chain(evidence.interface_files)
+        .chain(evidence.interface_files.iter().cloned())
         .collect::<BTreeSet<_>>();
     let Some(partitions) =
         crate::resolution::go::build_profile::active_profile_partitions(profiles, &relevant_files)
@@ -226,7 +272,7 @@ pub(super) fn promoted_for_profile(
         let mut expected = None;
         let mut variants = Variants::new();
         for world in &worlds {
-            let outcome = select_in_world(&method, world, &candidates, &fields);
+            let outcome = select_in_world(&method, world, candidates, fields);
             if outcome.kind == OutcomeKind::Conflict {
                 out.conflict = true;
                 expected = None;

@@ -115,7 +115,7 @@ fn deserialize_owner(value: Value) -> GoPromotedOwnerSnapshot {
 fn replace_receiver_snapshot(cg: &mut CallGraph, snapshot: GoPromotedOwnerSnapshot) {
     let owner = receiver_owner(cg);
     cg.go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .insert(owner, snapshot);
 }
 
@@ -129,7 +129,7 @@ fn mutate_deserialized_owner(mut cg: CallGraph, mutate: impl FnOnce(&mut Value))
     let owner = receiver_owner(&cg);
     let snapshot = cg
         .go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .get(&owner)
         .expect("receiver snapshot");
     let mut serialized = serde_json::to_value(snapshot).expect("serialize promoted owner snapshot");
@@ -141,7 +141,7 @@ fn mutate_deserialized_owner(mut cg: CallGraph, mutate: impl FnOnce(&mut Value))
 fn promoted_target(cg: &CallGraph) -> FunctionId {
     let owner = receiver_owner(cg);
     cg.go_promoted_selector_snapshot
-        .owners
+        .interface_owners
         .get(&owner)
         .expect("receiver snapshot")
         .declarations[0]
@@ -317,7 +317,10 @@ fn promoted_snapshot_conflict_dual_counts_and_hit_conservation_hold() {
 
     let mut control = depth_one_fixture();
     let owner = receiver_owner(&control);
-    control.go_promoted_selector_snapshot.owners.remove(&owner);
+    control
+        .go_promoted_selector_snapshot
+        .interface_owners
+        .remove(&owner);
     let control_stats = crate::navigation::queries::call_stats(&control);
     let candidate_stats = crate::navigation::queries::call_stats(&depth_one_fixture());
     assert_eq!(
