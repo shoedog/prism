@@ -3,8 +3,8 @@
 
 Usage, from the repository root: check_file_sizes.py EVENT BEFORE
   pull_request: the list is compared with the one in HEAD^1, the base of the merge CI checks out.
-  any other event: compared with BEFORE, the tip before a push; sizes only if it cannot be fetched.
-Exit 0: fine. 1: a file or the list breaks a rule. 2: a pull request without a base to compare.
+  any other event: compared with BEFORE, the tip before a push; sizes only for a new branch.
+Exit 0: fine. 1: a file or the list breaks a rule. 2: the base to compare with is missing.
 """
 
 import os
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from file_size import CEILING, weigh  # noqa: E402
 
 LIST = 'scripts/ci/file-size-ceilings.txt'
-SUFFIXES = ('.rs', '.py', '.sh', '.js', '.mjs', '.ts')
+SUFFIXES = ('.rs', '.py', '.sh', '.js', '.mjs', '.cjs', '.ts')
 SPLIT = 'Split the file along a responsibility in a move-only PR.'
 
 
@@ -43,17 +43,27 @@ def parse(text):
 
 
 def find_base(event, before):
-    """The commit whose list this one is compared with, or None."""
+    """The commit whose list this one is compared with; None for the first push of a branch."""
     if event == 'pull_request':
         if git('rev-parse', '--verify', '--quiet', 'HEAD^2') is None:
             print('::error::HEAD^2 is missing: check out the merge of the pull request, depth 2.')
             sys.exit(2)
         return 'HEAD^1'
-    if not before:
+    if not before.strip('0'):
         return None
     if git('cat-file', '-e', before + '^{commit}') is None:
-        git('fetch', '--quiet', '--depth=1', 'origin', before)
-    return None if git('cat-file', '-e', before + '^{commit}') is None else before
+        if git('fetch', '--quiet', '--depth=1', 'origin', before) is None:
+            print(f'::error::the tip before this push, {before}, cannot be fetched')
+            sys.exit(2)
+    return before
+
+
+def regular_files():
+    """The tracked paths that are files themselves, not links."""
+    for entry in git('ls-files', '-s', '-z').split('\0'):
+        path = entry.partition('\t')[2]
+        if entry.startswith('100') and os.path.isfile(path) and not os.path.islink(path):
+            yield path
 
 
 def compare(ceilings, sizes, base):
@@ -72,7 +82,10 @@ def compare(ceilings, sizes, base):
     # To be removed by the change after the one that adds the list (#1246).
     for path, ceiling in sorted(ceilings.items()):
         text = git('show', f'{base}:{path}')
-        if text is None or weigh(text)[3] <= CEILING:
+        size = 0 if text is None else weigh(text)[3]
+        if size > CEILING and ceiling >= size + 60:
+            yield f'{path}: ceiling {ceiling} is too high for {size:.1f} weighted lines plus 50.'
+        elif size <= CEILING:
             yield (f'{path}: listed with ceiling {ceiling} ({sizes.get(path, 0):.1f} weighted '
                    f'lines), but it was not over {CEILING} in the base. {SPLIT}')
 
@@ -81,8 +94,12 @@ def main(argv):
     event, before = argv
     base = find_base(event, before)
     sizes = {}
-    for path in git('ls-files', '-z').split('\0'):
-        if checked(path) and os.path.isfile(path):
+    tracked = set(regular_files())
+    if LIST not in tracked:
+        print(f'::error::{LIST} is missing or not a regular file')
+        return 1
+    for path in tracked:
+        if checked(path):
             with open(path, encoding='utf-8', errors='replace') as handle:
                 sizes[path] = weigh(handle.read())[3]
     with open(LIST, encoding='utf-8') as handle:
@@ -99,7 +116,7 @@ def main(argv):
         elif sizes[path] > ceiling:
             problems.append(f'{path}: {sizes[path]:.1f} weighted lines, ceiling {ceiling}. {SPLIT}')
     if base is None:
-        print('sizes only: the tip before this push is not available, the list is not compared')
+        print('sizes only: a new branch, the list is not compared')
     else:
         print(f'list compared with {git("rev-parse", base).strip()}')
         problems.extend(compare(ceilings, sizes, base))

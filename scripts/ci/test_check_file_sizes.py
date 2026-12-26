@@ -120,6 +120,26 @@ class CheckFileSizesTest(Repo):
         self.pull_request('bad')
         out = self.fails('small.py', '2100', '2150')
         self.assertNotIn('big.py', out)
+        self.branch('high', 'good~1')
+        self.commit(ceilings={'big.py': 2160})
+        self.pull_request('high', 'good~1')
+        self.fails('big.py', '2160', 'too high')
+
+    def test_links_are_not_files(self):
+        self.commit({'big.py': code(2100), 'docs/long.py': code(2001)}, ceilings={'big.py': 2150})
+        self.branch('pr')
+        os.symlink('docs/long.py', os.path.join(self.root, 'alias.py'))
+        self.commit()
+        self.pull_request('pr')
+        self.passes()
+        os.remove(os.path.join(self.root, 'big.py'))
+        os.symlink('alias.py', os.path.join(self.root, 'big.py'))
+        self.commit()
+        self.fails('big.py', 'remove', event='push', before='HEAD^1')
+        os.rename(os.path.join(self.root, LIST), os.path.join(self.root, 'list.txt'))
+        os.symlink('../../list.txt', os.path.join(self.root, LIST))
+        self.commit()
+        self.fails(LIST, 'regular file', event='push', before='HEAD^1')
 
     def test_new_entry_fails(self):
         self.commit({'other.py': code(100)}, ceilings={})
@@ -151,7 +171,7 @@ class CheckFileSizesTest(Repo):
         self.change({'vendor/v.js': big, 'docs/d.py': big, 'tests/fixtures/f.py': big,
                      'a/fixtures/b/f.rs': big, 'data.json': big, 'notes.md': big})
         self.passes()
-        checked = ['src/docs/a.rs', 'src/vendor/b.py', 'fixtures.sh', 'c.js', 'd.mjs', 'e.ts']
+        checked = ['src/docs/a.rs', 'src/vendor/b.py', 'fixtures.sh', 'c.js', 'd.mjs', 'd.cjs', 'e.ts']
         self.commit({path: big for path in checked})
         self.fails(*checked, event='push', before='HEAD^1')
 
@@ -197,7 +217,13 @@ class CheckFileSizesTest(Repo):
 
     # Beyond the plan's list: what the check does when it cannot see a base.
 
-    def test_push_without_the_tip_before_checks_sizes_only(self):
+    def test_push_whose_tip_before_cannot_be_fetched_is_an_error(self):
+        self.commit(ceilings={})
+        status, out = self.check(event='push', before='1' * 40)
+        self.assertEqual(status, 2, out)
+        self.assertIn('cannot be fetched', out)
+
+    def test_push_of_a_new_branch_checks_sizes_only(self):
         self.commit({'big.py': code(2100)}, ceilings={'big.py': 2150})
         for before in ('0' * 40, ''):
             self.assertIn('sizes only', self.passes(event='push', before=before))
