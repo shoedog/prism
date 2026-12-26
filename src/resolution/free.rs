@@ -62,6 +62,7 @@ impl super::CallGraph {
         let outcome = self.js_ts_argument_follow(site, outcome);
         let outcome = outcome.retain_family(&site.caller.file);
         let outcome = self.refuse_python_accessors(outcome);
+        let outcome = self.admit_python_class_method(site, outcome);
         self.refuse_multi_occurrence(site, outcome)
     }
 

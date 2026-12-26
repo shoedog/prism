@@ -6,6 +6,8 @@ type Names = BTreeMap<String, BTreeSet<String>>;
 pub(in crate::resolution::python::constructors) struct Changes {
     pub(super) bindings: Names,
     pub(super) slots: Names,
+    pub(super) methods: BTreeMap<(String, String), BTreeSet<String>>,
+    pub(super) builtins: BTreeSet<String>,
 }
 
 impl Changes {
@@ -26,6 +28,10 @@ impl Changes {
         for (file, names) in other.slots {
             self.slots.entry(file).or_default().extend(names);
         }
+        for (class, methods) in other.methods {
+            self.methods.entry(class).or_default().extend(methods);
+        }
+        self.builtins.extend(other.builtins);
     }
 
     pub(in crate::resolution::python::constructors) fn slot(&self, file: &str, name: &str) -> bool {
@@ -46,6 +52,33 @@ pub(in crate::resolution::python::constructors) struct Writes {
 }
 
 impl Writes {
+    pub(in crate::resolution::python::constructors) fn method_slot(
+        &self,
+        file: &str,
+        class: &str,
+        method: &str,
+    ) -> bool {
+        let key = (file.to_owned(), class.to_owned());
+        std::iter::once(&self.repository)
+            .chain(self.tests.values())
+            .any(|writes| {
+                writes
+                    .methods
+                    .get(&key)
+                    .is_some_and(|names| names.contains(method))
+            })
+    }
+
+    pub(in crate::resolution::python::constructors) fn builtin_descriptor_rebound(
+        &self,
+        name: &str,
+    ) -> bool {
+        self.repository.builtins.contains(name)
+            || self
+                .tests
+                .values()
+                .any(|writes| writes.builtins.contains(name))
+    }
     pub(in crate::resolution::python::constructors) fn rebound(
         &self,
         file: &str,

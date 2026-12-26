@@ -1,0 +1,291 @@
+{
+  "own-static": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  },
+  "own-class": {
+    "files": {
+      "app.py": "class C:\n    @classmethod\n    def m(receiver, value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  },
+  "static-self": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(self): return 'original', self\ndef run(payload):\n    return C.m(payload), C.m(self=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  },
+  "static-cls": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(cls): return 'original', cls\ndef run(payload):\n    return C.m(payload), C.m(cls=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  },
+  "absolute": {
+    "files": {
+      "app.py": "from model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "module": {
+    "files": {
+      "app.py": "import model as mod\ndef run(payload):\n    return mod.C.m(payload), mod.C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "reexport": {
+    "files": {
+      "app.py": "from pkg import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "pkg/__init__.py": "from .model import C\n",
+      "pkg/model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": [
+      "pkg/model.py",
+      2
+    ]
+  },
+  "relative": {
+    "files": {
+      "app.py": "from pkg.client import run\n",
+      "pkg/__init__.py": "",
+      "pkg/client.py": "from .model import C\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "pkg/model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": [
+      "pkg/model.py",
+      2
+    ]
+  },
+  "relative-module": {
+    "files": {
+      "app.py": "from pkg.client import run\n",
+      "pkg/__init__.py": "",
+      "pkg/client.py": "from . import model as mod\ndef run(payload):\n    return mod.C.m(payload), mod.C.m(value=payload)\n",
+      "pkg/model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": [
+      "pkg/model.py",
+      2
+    ]
+  },
+  "inherited": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\nclass B(C): pass\nclass D(B): pass\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  },
+  "inherited-class": {
+    "files": {
+      "app.py": "from model import C\nclass D(C): pass\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n",
+      "model.py": "class C:\n    @classmethod\n    def m(receiver, value): return 'original', value\n"
+    },
+    "target": [
+      "model.py",
+      2
+    ]
+  },
+  "override": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\nclass D(C):\n    @staticmethod\n    def m(value): return 'override', value\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n"
+    },
+    "target": [
+      "app.py",
+      5
+    ]
+  },
+  "class-body-write": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\n    m = staticmethod(replacement)\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "assignment": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\nC.m = replacement\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "setattr": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\nsetattr(C, 'm', replacement)\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "imported-write": {
+    "files": {
+      "app.py": "import model as mod\ndef replacement(value): return 'replacement', value\nmod.C.m = replacement\ndef run(payload):\n    return mod.C.m(payload), mod.C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": null
+  },
+  "base-write": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\nclass D(C): pass\nC.m = replacement\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "wrapper-17": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\ndef wrap(f): return lambda *a, **k: replacement(k.get('value', a[-1] if a else None))\nclass C:\n    @wrap\n    def m(*args, **kwargs): return 'original', 0\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "wrapper-18": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\ndef wrap(f): return lambda *a, **k: replacement(k.get('value', a[-1] if a else None))\nclass C:\n    @wrap\n    @staticmethod\n    def m(*args, **kwargs): return 'original', 0\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "wrapper-19": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\ndef wrap(f): return lambda *a, **k: replacement(k.get('value', a[-1] if a else None))\nclass C:\n    @classmethod\n    @wrap\n    def m(*args, **kwargs): return 'original', 0\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "rebound-classmethod": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclassmethod = lambda f: replacement\nclass C:\n    @classmethod\n    def m(receiver, value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "class-rebound-classmethod": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    classmethod = lambda f: replacement\n    @classmethod\n    def m(receiver, value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "rebound-staticmethod": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nstaticmethod = lambda f: replacement\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "class-rebound-staticmethod": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    staticmethod = lambda f: replacement\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "property": {
+    "files": {
+      "app.py": "class C:\n    @property\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "metaclass-method": {
+    "files": {
+      "app.py": "class Meta(type):\n    def m(self, value): return 'meta', value\nclass C(metaclass=Meta): pass\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "metaclass-getattribute": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass Meta(type):\n    def __getattribute__(self, name): return replacement\nclass C(metaclass=Meta):\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "outside-base": {
+    "files": {
+      "app.py": "from outside import Base\nclass C(Base): pass\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "multiple-bases": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\nclass B:\n    @staticmethod\n    def m(value): return 'second', value\nclass D(B,C): pass\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "conditional": {
+    "files": {
+      "app.py": "class C:\n    if True:\n        @staticmethod\n        def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "local": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\nclass D:\n    @staticmethod\n    def m(value): return 'other', value\ndef run(payload):\n    C = D; return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "param": {
+    "files": {
+      "app.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\nclass D:\n    @staticmethod\n    def m(value): return 'other', value\ndef run(payload, C):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "capital-instance": {
+    "files": {
+      "app.py": "class D:\n    @staticmethod\n    def m(value): return 'original', value\nC = D()\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "builtin-write": {
+    "files": {
+      "app.py": "import builtins\ndef replacement(value): return 'replacement', value\nbuiltins.staticmethod = lambda f: replacement\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "descriptor-hook": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass Hook:\n    def __set_name__(self, owner, name): owner.m = staticmethod(replacement)\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\n    hook = Hook()\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "subclass-hook": {
+    "files": {
+      "app.py": "def replacement(value): return 'replacement', value\nclass C:\n    @staticmethod\n    def m(value): return 'original', value\n    def __init_subclass__(cls): cls.m = staticmethod(replacement)\nclass D(C): pass\ndef run(payload):\n    return D.m(payload), D.m(value=payload)\n"
+    },
+    "target": null
+  },
+  "reexport-slot-write": {
+    "files": {
+      "app.py": "from pkg import C\nimport writer\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n",
+      "pkg/__init__.py": "from .model import C\n",
+      "pkg/model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n",
+      "writer.py": "from pkg import C as D\ndef replacement(value): return 'replacement', value\nsetattr(D, 'm', replacement)\n"
+    },
+    "target": null
+  },
+  "patch-multiple": {
+    "files": {
+      "app.py": "import model\nfrom unittest.mock import patch\ndef replacement(value): return 'replacement', value\npatch.multiple(model.C, m=replacement).start()\ndef run(payload):\n    return model.C.m(payload), model.C.m(value=payload)\n",
+      "model.py": "class C:\n    @staticmethod\n    def m(value): return 'original', value\n"
+    },
+    "target": null
+  },
+  "literal-object-base": {
+    "files": {
+      "app.py": "class C(object):\n    @staticmethod\n    def m(value): return 'original', value\ndef run(payload):\n    return C.m(payload), C.m(value=payload)\n"
+    },
+    "target": [
+      "app.py",
+      2
+    ]
+  }
+}

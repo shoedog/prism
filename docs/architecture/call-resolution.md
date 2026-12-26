@@ -774,3 +774,9 @@ dependence follows ordinary caller paths. Suppressing an incorrect ordinary targ
 can remove a finding that depended on that target. To query an initializer when several share the
 same name, use its definition location. MCP caller and callee rows show the
 target's declaring class at each hop and keep the call spelling in the evidence.
+
+A call through `C.m(..)` or `mod.C.m(..)` can resolve exactly to one unconditional built-in
+`@classmethod` or `@staticmethod` using the constructor class routes and a fully read chain of
+single bases. Visible slot writes, competing definitions and unproved dispatch retain the ordinary
+resolution outcome. A proved class method reserves the first formal for the class, while a proved
+static method binds from formal zero regardless of its name.

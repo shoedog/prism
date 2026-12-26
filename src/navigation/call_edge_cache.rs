@@ -150,7 +150,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v111: Go method result positions and chains can supply receiver types (CPG v248).
 // v112: Go assertion initializers can supply receiver types (CPG v250).
 // v113: Python constructors reached through proved imports (CPG v254).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 113;
+// v114: Python class-qualified calls through proved class and static descriptors (CPG v257).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 114;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -788,7 +789,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 113);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 114);
     }
 
     #[test]

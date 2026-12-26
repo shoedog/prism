@@ -32,9 +32,14 @@ fn follow_changes(
     let mut pending: Vec<_> = writes
         .slots
         .iter()
-        .flat_map(|(file, names)| names.iter().map(|name| (file.clone(), name.clone())))
+        .flat_map(|(file, names)| names.iter().map(|name| (file.clone(), name.clone(), None)))
         .collect();
-    while let Some((file, name)) = pending.pop() {
+    pending.extend(writes.methods.iter().flat_map(|((file, name), methods)| {
+        methods
+            .iter()
+            .map(|method| (file.clone(), name.clone(), Some(method.clone())))
+    }));
+    while let Some((file, name, method)) = pending.pop() {
         let Some(module) = modules.get(file.as_str()) else {
             continue;
         };
@@ -59,13 +64,8 @@ fn follow_changes(
                 _ => None,
             };
             if let Some((file, name)) = next {
-                if writes
-                    .slots
-                    .entry(file.clone())
-                    .or_default()
-                    .insert(name.clone())
-                {
-                    pending.push((file, name));
+                if record_slot(writes, &file, &name, method.as_deref()) {
+                    pending.push((file, name, method.clone()));
                 }
             }
         }
@@ -81,15 +81,26 @@ fn follow_changes(
             if modules
                 .get(provider.as_str())
                 .is_some_and(|module| !super::reexports::private_star_name(&name, module))
-                && writes
-                    .slots
-                    .entry(provider.clone())
-                    .or_default()
-                    .insert(name.clone())
+                && record_slot(writes, &provider, &name, method.as_deref())
             {
-                pending.push((provider, name));
+                pending.push((provider, name.clone(), method.clone()));
             }
         }
+    }
+}
+
+fn record_slot(writes: &mut Changes, file: &str, class: &str, method: Option<&str>) -> bool {
+    match method {
+        Some(method) => writes
+            .methods
+            .entry((file.to_owned(), class.to_owned()))
+            .or_default()
+            .insert(method.to_owned()),
+        None => writes
+            .slots
+            .entry(file.to_owned())
+            .or_default()
+            .insert(class.to_owned()),
     }
 }
 
@@ -280,9 +291,7 @@ pub(super) fn collect<'a>(
                     .child_by_field_name("name")
                     .map(|n| file.node_text(&n))
                 {
-                    if special_slot(name) {
-                        writer.record(qualified(&object, name), &mut changes);
-                    }
+                    writer.record_inner(qualified(&object, name), &mut changes, special_slot(name));
                 }
             }
             continue;
@@ -315,7 +324,11 @@ pub(super) fn collect<'a>(
             writer.record(target, &mut changes);
         }
     }
-    if !changes.bindings.is_empty() || !changes.slots.is_empty() {
+    if !changes.bindings.is_empty()
+        || !changes.slots.is_empty()
+        || !changes.methods.is_empty()
+        || !changes.builtins.is_empty()
+    {
         if test_source {
             writes.tests.insert(path.to_owned(), changes);
         } else {
@@ -433,6 +446,10 @@ struct Writer<'a, 'b> {
 
 impl Writer<'_, '_> {
     fn record(&self, target: String, changes: &mut Changes) {
+        self.record_inner(target, changes, true);
+    }
+
+    fn record_inner(&self, target: String, changes: &mut Changes, legacy: bool) {
         let mut pending = vec![target];
         let mut seen = BTreeSet::new();
         while let Some(target) = pending.pop() {
@@ -444,24 +461,40 @@ impl Writer<'_, '_> {
                 .rsplit_once('.')
                 .filter(|(_, slot)| special_slot(slot))
                 .map_or(tail, |(binding, _)| binding);
-            if binding
-                .rsplit_once('.')
-                .is_some_and(|(suffix, _)| !self.module_suffixes.contains(suffix))
-                || !seen.insert(target.clone())
-            {
+            let plausible = |binding: &str| {
+                !binding
+                    .rsplit_once('.')
+                    .is_some_and(|(suffix, _)| !self.module_suffixes.contains(suffix))
+            };
+            let legacy_route = legacy && plausible(binding);
+            let (class, method) = target.rsplit_once('.').unwrap_or(("", ""));
+            let method_route = !method.is_empty()
+                && tail
+                    .rsplit_once('.')
+                    .is_none_or(|(owner, _)| plausible(owner));
+            if !(legacy_route || method_route) || !seen.insert(target.clone()) {
                 continue;
             }
-            if self.roots.contains(head) {
+            if legacy_route && self.roots.contains(head) {
                 record_dotted(&target, self.paths, changes);
+            }
+            if method_route {
+                record_method(&target, self.paths, changes);
+                if class == head {
+                    record_slot(changes, self.path, head, Some(method));
+                }
             }
             if let Some(bases) = self.aliases.get(head) {
                 for base in bases {
-                    if self.roots.contains(base.split('.').next().unwrap_or(base)) {
+                    if legacy_route && self.roots.contains(base.split('.').next().unwrap_or(base)) {
                         record_dotted(&qualified(base, tail), self.paths, changes);
+                    }
+                    if method_route {
+                        record_method(&qualified(base, tail), self.paths, changes);
                     }
                 }
             }
-            if special_slot(tail) {
+            if legacy_route && special_slot(tail) {
                 changes
                     .slots
                     .entry(self.path.to_owned())
@@ -471,6 +504,20 @@ impl Writer<'_, '_> {
             if let Some(values) = self.assignments.get(head) {
                 pending.extend(values.iter().map(|value| qualified(value, tail)));
             }
+        }
+    }
+}
+
+fn record_method(dotted: &str, paths: &BTreeSet<String>, writes: &mut Changes) {
+    let Some((owner, method)) = dotted.rsplit_once('.') else {
+        return;
+    };
+    if owner == "builtins" && matches!(method, "staticmethod" | "classmethod") {
+        writes.builtins.insert(method.to_owned());
+    }
+    if let Some((module, class)) = owner.rsplit_once('.') {
+        if let Route::File(file) = route(module, paths) {
+            record_slot(writes, &file, class, Some(method));
         }
     }
 }
