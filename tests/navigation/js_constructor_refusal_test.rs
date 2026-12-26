@@ -317,17 +317,29 @@ fn control_sites_in_a_class_body_have_no_caller() {
             format!("import {{ Box }} from './box.mjs';\nfunction direct() {{\n  {site}\n}}\n");
         refused(&[BOX, ("main.ts", &program)], &["Box no_caller"]);
     }
-    // A computed name outside every callable.
-    refused(
-        &[
-            BOX,
-            (
-                "main.mjs",
-                "import { Box } from './box.mjs';\nconst o = { [new Box('o')]: 1 };\n",
-            ),
-        ],
-        &["Box no_caller"],
-    );
+}
+
+#[test]
+fn a_computed_name_outside_every_callable_belongs_to_the_module() {
+    for object in [
+        "const o = { [new Box('k')]: 1 };",
+        "const o = { [new Box('k').id]() {} };",
+        "const o = { get [new Box('k')]() { return 1; } };",
+        "const o = { async *[new Box('k')]() {} };",
+        "const { [new Box('k').id]: v } = {};",
+    ] {
+        let main = format!("import {{ Box }} from './box.mjs';\n{object}\n");
+        let s = session(&[BOX, ("main.mjs", &main)]);
+        let want = link(
+            &main,
+            "new Box('k')",
+            0,
+            "main.mjs:<anon@module>@1",
+            "Box",
+            "box.mjs:constructor@2",
+        );
+        assert_eq!(links(&s), vec![want], "{object}");
+    }
 }
 
 #[test]

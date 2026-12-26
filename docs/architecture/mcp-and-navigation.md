@@ -13,8 +13,8 @@ Navigation queries include `nodes-at`, `symbol-spans`, `callers`, `callees`, `eg
 construction and rendering live in `src/navigation/onboarding.rs`. `onboard --out` is explicit create-new-only
 output and must never overwrite an existing file.
 
-For JS/TS `new C()` sites, `onboard` adds `calls.js_new` with `sites` and `linked`. JSON
-`calls.total_sites` counts ordinary sites and `calls.exact_edges` includes constructor links.
+For JS/TS `new C()` sites, `onboard` adds `calls.js_new` with `sites` and `linked`. Its
+other counts, `calls.exact_edges` too, leave constructor sites and links out in JSON and Markdown.
 `call-stats` reports `js_new` with refusal counts, and `--dump-sites` emits `js_constructor_site`
 rows for individual sites.
 

@@ -73,7 +73,7 @@ fn onboard_reports_js_constructor_sites_and_links() {
         (
             "class Box { constructor() {} }\nnew Box();\nnew Missing();",
             0,
-            1,
+            0,
             2,
             1,
         ),
@@ -89,7 +89,7 @@ fn onboard_reports_js_constructor_sites_and_links() {
         assert_eq!(json["calls"]["total_sites"], ordinary_sites);
         assert_eq!(json["calls"]["exact_edges"], exact_edges);
         let markdown = render(&report, "markdown").unwrap();
-        assert!(markdown.contains(&format!("- Exact edges: {}\n", exact_edges - linked)));
+        assert!(markdown.contains(&format!("- Exact edges: {}\n", exact_edges)));
         if sites > 0 {
             assert_eq!(
                 json["calls"]["js_new"],

@@ -54,7 +54,7 @@ pub(crate) enum NewBinding<'a> {
 enum Around<'a> {
     Callable(Node<'a>),
     ClassBody(Node<'a>),
-    Module { computed_name: bool },
+    Module,
 }
 
 impl ParsedFile {
@@ -119,13 +119,8 @@ impl ParsedFile {
     pub(crate) fn js_ts_new_caller<'a>(&'a self, site: Node<'a>) -> Result<Node<'a>, NewRefusal> {
         let callable = match self.js_ts_around(site) {
             Around::Callable(callable) => callable,
-            Around::ClassBody(_)
-            | Around::Module {
-                computed_name: true,
-            } => return Err(NewRefusal::NoCaller),
-            Around::Module {
-                computed_name: false,
-            } => return Ok(self.tree.root_node()),
+            Around::ClassBody(_) => return Err(NewRefusal::NoCaller),
+            Around::Module => return Ok(self.tree.root_node()),
         };
         if self.language.function_name(&callable).is_some() || !lies_in_a_class(callable) {
             return Ok(callable);
@@ -139,7 +134,7 @@ impl ParsedFile {
                 }
                 Around::Callable(outer) => at = outer,
                 Around::ClassBody(body) => at = body,
-                Around::Module { .. } => return Ok(callable),
+                Around::Module => return Ok(callable),
             }
         }
     }
@@ -148,9 +143,8 @@ impl ParsedFile {
     /// decorators, and those of its parameters, run outside the method.
     fn js_ts_around<'a>(&self, from: Node<'a>) -> Around<'a> {
         let callables = self.language.callable_boundary_node_types();
-        let (mut node, mut computed_name, mut decorator) = (from, false, false);
+        let (mut node, mut decorator) = (from, false);
         while let Some(parent) = node.parent() {
-            computed_name |= node.kind() == "computed_property_name";
             decorator |= node.kind() == "decorator";
             // A class decorator runs in the scope around the class.
             decorator &= !is_class(parent.kind());
@@ -166,7 +160,7 @@ impl ParsedFile {
             }
             node = parent;
         }
-        Around::Module { computed_name }
+        Around::Module
     }
 
     /// Whether the class or its `export` statement is decorated.

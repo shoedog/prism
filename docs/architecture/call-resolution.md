@@ -903,7 +903,7 @@ also no uncertain one.
    invalidates the proof (`no_own_constructor`).
 6. The caller is the nearest callable, or the module. Sites directly in a class field initializer,
    static block, computed member key or member decorator have no caller (`no_caller`). An object
-   literal's computed method key belongs to its enclosing callable, when present. A callback without
+   literal's computed key belongs to its enclosing callable or, outside every callable, to the module. A callback without
    a name inside a class belongs to the nearest named callable around it, as ordinary calls do.
 
 `call-stats` adds `js_new: {sites, linked, refused}` when there is a `new`, and `--dump-sites` has
