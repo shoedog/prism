@@ -50,6 +50,8 @@ fn constructor_modifiers_supply_the_identifier() {
     ] {
         check(&constructor(&format!("{modifiers} a: any")), &["a"]);
     }
+    // A decorated rest parameter binds its name like an ordinary rest parameter.
+    check(&constructor("@inject ...a: any[]"), &["a"]);
     // A class expression has a constructor too.
     check(
         "const C = class { constructor(private a: any) { sink(a); } };",
@@ -59,7 +61,16 @@ fn constructor_modifiers_supply_the_identifier() {
 
 #[test]
 fn optional_and_constant_default_properties() {
-    for parameter in ["private a?: any", "private a = 1", "readonly a: any = null"] {
+    for parameter in [
+        "public a?: any",
+        "private a?: any",
+        "protected a?: any",
+        "readonly a?: any",
+        "public override a?: any",
+        "@inject a?: any",
+        "private a = 1",
+        "readonly a: any = null",
+    ] {
         check(&constructor(parameter), &["a"]);
     }
 }

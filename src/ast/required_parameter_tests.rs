@@ -53,19 +53,6 @@ fn required_parameter_unsupported_forms_do_not_supply_definitions() {
     ] {
         check(&format!("function take({parameter}) {{ sink(a); }}"), &[]);
     }
-    for parameter in [
-        "public a: any",
-        "private a: any",
-        "protected a: any",
-        "readonly a: any",
-        "public override a: any",
-        "@inject a: any",
-    ] {
-        check(
-            &format!("class C {{ constructor({parameter}) {{ sink(a); }} }}"),
-            &[],
-        );
-    }
     check(
         "function take({x}: any, b: any, c: any = value) { sink(b); }",
         &["b"],
