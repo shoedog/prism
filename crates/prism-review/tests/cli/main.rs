@@ -28,6 +28,7 @@ mod location_seed_test;
 mod member_only_param_test;
 mod min_confidence_admission_test;
 mod min_confidence_test;
+mod nav_closure_reads_test;
 mod nav_compat_test;
 mod nav_proto_writes_test;
 mod nav_sidecar_cache_parity_test;
