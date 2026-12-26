@@ -170,7 +170,14 @@ An ESM named or default import without a merged `Project` row then binds through
 that follows only relative hops whose target, a `.ts` or `.tsx`, is the one occupant of every form of the path
 (other source extensions, the directory `index`, a `.json` a resolver reads before that directory, and
 `.web`/`.native`/`.ios`/`.android` variants compete; a `browser` map refuses); namespace imports, `require`,
-imported props and argument following still refuse a certified alias. Relative imports through the older lane do
+argument following and the props of an object literal still refuse a certified alias. The props of a JSX element
+are bound through one (#1256, `resolution/js_ts/certified_props.rs`) when the element has no qualifier, no
+bundler table elsewhere maps the name to another file, the export is not wrapped and passed no unresolved star,
+and the certified file names the member itself, once: as its own declaration (the file is then the target's), or
+as one relative `export { X } from "./X"` or `export { default as X } from "./X"` of the target file's own
+declaration. A star, a second hop, an import that is exported again and every type-only form do not. The other
+recorded limits (`bundler_computed_alias`, `alias_reference_output`, `alias_types_uninstalled`) do not refuse the
+props: they are limits of the call they follow. Relative imports through the older lane do
 not have these checks (known limit). Loading asks the table for every import it answers, namespace and type-only
 ones included, and follows those hops, so the snapshot topology covers each path an answer depends on.
 Counted in `js_module_routes`, admitted although a program may
@@ -179,7 +186,7 @@ name something else: `alias_reference_output` (the file or its terminal lies in 
 merged rows the certificate refuses. A checkout with built packages, or one below a directory that has a
 `node_modules`, gets fewer edges. The certificate's known limits that no counter shows are listed in
 `docs/features/language-coverage/js-ts-known-gaps.md`, section 2.
-Apart from those imports no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
+Apart from those imports, and the `bundler_elsewhere` that the props of a JSX element read, no resolution decision reads the table: the call-graph build stores it after `apply_js_paths` as
 `CallGraph::js_module_routes` (lookup `CallGraph::js_module_route(importer, specifier)`; a live router is
 `JsModuleRouter::new(&snapshot, &indexed).with_ambient(..).js_module_route(importer, specifier)`; cleared by
 `remove_files` and `merge`), and `nav call-stats` counts it per import binding under `js_module_routes` (class,
