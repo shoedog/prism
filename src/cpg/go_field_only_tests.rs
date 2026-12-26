@@ -335,6 +335,12 @@ fn certification_rows() -> Vec<(&'static str, String)> {
                 "func c(z T) {\n\ta := get(\n\t\tz,\n\t)\n\tuse(a)\n}",
             ),
         ),
+        // Not a read of the parameter, but `classify_parameter_use` takes the declared field
+        // for one: the parameter is an ordinary one, for the certificate too.
+        (
+            "certified_same_name_field",
+            row("func get(p T) int {\n\tvar row struct{ p int }\n\tuse(row, p.Name)\n\treturn 7\n}", caller),
+        ),
         (
             "certified_bare",
             row("func get(p T) int {\n\tuse(p)\n\treturn 7\n}", caller),
@@ -384,7 +390,7 @@ fn every_certificate_and_counter_is_the_base_one() {
             !added.iter().any(|entry| entry.starts_with("node Use")),
             "{name}: {added:#?}"
         );
-        assert_eq!(added.is_empty(), name == "certified_bare", "{name}");
+        assert_eq!(added.is_empty(), name.starts_with("certified"), "{name}");
         certified += built.return_flow_stats.return_flow_suppression_certified;
         unbound += built
             .return_flow_stats

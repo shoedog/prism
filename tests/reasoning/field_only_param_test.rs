@@ -475,3 +475,35 @@ same!(
     CALLEE,
     Reached
 );
+
+same! {
+    /// A declared field of the parameter's name makes it an ordinary parameter, which takes every
+    /// value: Reached before.
+    same_name_as_a_declared_field, "",
+    "func c(z T, v string) {\n\td := z\n\td.Other = v // @S\n\tget(d)\n}",
+    "func get(p T) {\n\tvar row struct{ p int }\n\tuse(row)\n\tx := p.Name\n\tsink(x) // @K\n}",
+    Reached
+}
+same! {
+    /// Truth: no flow, `Other` is not `Name`. The store stands in `w` through a copy, and only
+    /// the names on the right of `e` are asked, not where their value comes from. Before:
+    /// NotReached.
+    known_limit_field_of_a_copy_of_a_store, "type H struct{ T T }",
+    "func c(z H, v string) {\n\td := z\n\td.T.Other = v // @S\n\tw := d\n\te := w.T\n\tget(e)\n}",
+    CALLEE,
+    Reached
+}
+
+/// Truth: no flow, `fixed` ignores its argument. A field read alone on its line has its exact
+/// bytes, so it enters the call, and a call into a function that reads nothing of its argument is
+/// not certified (#1027). A store `p.Name = v` before the same call was Reached before this change
+/// and is; for this parameter the answer was NotReached, and is for one with a bare read.
+#[test]
+fn known_limit_constant_callee_over_lines() {
+    let helpers = "func fixed(s string) string { return \"a\" }";
+    let callee = "func get(p T) {\n\tr := fixed(\n\t\tp.Name,\n\t)\n\tsink(r) // @K\n}";
+    assert_eq!(verdict(helpers, CALLER, callee), Reached);
+    assert_eq!(verdict(helpers, CALLER, &ordinary(callee)), NotReached);
+    let store = "func c(v string) {\n\tvar p T\n\tp.Name = v // @S\n\tr := fixed(\n\t\tp.Name,\n\t)\n\tsink(r) // @K\n}";
+    assert_eq!(verdict(helpers, store, ""), Reached);
+}

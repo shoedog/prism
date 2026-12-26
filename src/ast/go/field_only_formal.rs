@@ -67,6 +67,11 @@ impl ParsedFile {
             return None;
         }
         let occurrences = self.go_field_bases(owner, name)?;
+        // The producer asks this first (`classify_parameter_use`) and then has an ordinary
+        // parameter. It also counts a declared field or a type of the parameter's name.
+        if self.has_bare_references(&owner, name) {
+            return None;
+        }
 
         let mut facts = NameFacts::default();
         // Every node of the owner, function literals included. The visibility answer is not
@@ -119,8 +124,7 @@ impl ParsedFile {
 
     /// The occurrences of `name` in the body of `owner`, in source order, when each is the base
     /// of a selector: no bare read, no `(*p).x`, no key `{p: ..}`. `None` otherwise, and for an
-    /// owner with more than [`MAX_OWNER_IDENTIFIERS`] identifiers. This also refuses every read
-    /// `has_bare_references` sees.
+    /// owner with more than [`MAX_OWNER_IDENTIFIERS`] identifiers.
     fn go_field_bases<'a>(&self, owner: Node<'a>, name: &str) -> Option<Vec<Node<'a>>> {
         let body = owner.child_by_field_name("body")?.byte_range();
         let mut identifiers = 0;
