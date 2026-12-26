@@ -164,7 +164,11 @@ fn decide(
         target_name: &cert.target.1,
     };
     match caller.language {
-        Language::Python => python(&slot),
+        Language::Python => python(
+            &slot,
+            cpg.call_graph
+                .python_super_offset_at(&cert.caller, cert.site, &cert.target),
+        ),
         Language::Go => go(&slot),
         language if language.is_js_family() => js(&slot),
         _ => Err(unknown("unsupported_language")),
@@ -175,8 +179,9 @@ fn refuse(family: &'static str) -> Decision {
     Err(Reject::Refused(family))
 }
 
-/// Python positional proof. The receiver offset and descriptor come from `python_binding`.
-fn python(slot: &Slot<'_>) -> Decision {
+/// Python positional proof. The receiver offset and descriptor come from `python_binding`, or
+/// from the resolver for a proved `super()` call, whose receiver shape says nothing.
+fn python(slot: &Slot<'_>, proved_super: Option<usize>) -> Decision {
     let formal = slot.formal();
     if formal.keyword_only
         || slot.args[..=slot.idx]
@@ -185,15 +190,18 @@ fn python(slot: &Slot<'_>) -> Decision {
     {
         return refuse("keyword");
     }
-    let (family, offset) = match python_binding::binding(
-        slot.caller,
-        slot.call,
-        slot.target,
-        slot.function,
-        &slot.formals,
-    )? {
-        Binding::Plain(family) => (family, 0),
-        Binding::Offset(family) => (family, 1),
+    let (family, offset) = match proved_super {
+        Some(offset) => ("python_super_call", offset),
+        None => match python_binding::binding(
+            slot.caller,
+            slot.call,
+            slot.target,
+            slot.function,
+            &slot.formals,
+        )? {
+            Binding::Plain(family) => (family, 0),
+            Binding::Offset(family) => (family, 1),
+        },
     };
     if formal
         .binding

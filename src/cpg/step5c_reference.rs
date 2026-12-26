@@ -1,5 +1,5 @@
 //! Serial return-flow reference, retaining both full-graph scans.
-use super::step5c::destination_slots;
+use super::step5c::{destination_slots, field_return};
 use super::*;
 use crate::cpg::go_returns::{tracked_site, GoReturnSites, ReturnPool};
 use std::cell::Cell;
@@ -33,6 +33,7 @@ impl CodePropertyGraph {
         let mut stats = ReturnFlowStats::default();
         let mut go_sites = GoReturnSites::default();
         let mut singleton_inputs = BTreeSet::new();
+        let mut base_reads = field_return::BaseReads::new();
         let mut return_value_index: BTreeMap<
             (String, String, usize, usize, usize, usize),
             NodeIndex,
@@ -134,6 +135,30 @@ impl CodePropertyGraph {
                     break;
                 };
 
+                step5c::tests::record_work(graph.node_count());
+                let rhs_uses: Vec<NodeIndex> = graph
+                    .node_indices()
+                    .filter(|idx| !hidden.contains(idx))
+                    .filter(|&idx| {
+                        matches!(
+                            &graph[idx],
+                            CpgNode::Variable {
+                                file,
+                                function,
+                                function_start_line,
+                                access: VarAccess::Use,
+                                start_byte,
+                                end_byte,
+                                ..
+                            } if file == &caller_id.file
+                                && function == &caller_id.name
+                                && *function_start_line == caller_id.start_line
+                                && site.start_byte <= *start_byte
+                                && *end_byte <= site.end_byte
+                                && caller_parsed.is_certificate_value_use(*start_byte, *end_byte)
+                        )
+                    })
+                    .collect();
                 let mut modeled: Vec<(NodeIndex, NodeIndex)> = Vec::new();
                 let mut complete_returns = !returns.is_empty();
                 for ret in returns {
@@ -281,33 +306,33 @@ impl CodePropertyGraph {
                             }
                         }
                         modeled.push((endpoint, target));
+                        field_return::add_whole_base(
+                            field_return::Assembly {
+                                graph,
+                                var_index,
+                                func_index,
+                                location_index,
+                                return_value_index: &mut return_value_index,
+                                singleton_inputs: &mut singleton_inputs,
+                                stats: &mut stats,
+                                base_reads: &mut base_reads,
+                            },
+                            field_return::Operand {
+                                callee: resolved.target,
+                                parsed: callee_parsed,
+                                ret,
+                                value,
+                                rhs_uses: &rhs_uses,
+                                tracked,
+                                traced: false,
+                            },
+                            endpoint,
+                            target,
+                            &mut modeled,
+                        );
                     }
                 }
 
-                step5c::tests::record_work(graph.node_count());
-                let rhs_uses: Vec<NodeIndex> = graph
-                    .node_indices()
-                    .filter(|idx| !hidden.contains(idx))
-                    .filter(|&idx| {
-                        matches!(
-                            &graph[idx],
-                            CpgNode::Variable {
-                                file,
-                                function,
-                                function_start_line,
-                                access: VarAccess::Use,
-                                start_byte,
-                                end_byte,
-                                ..
-                            } if file == &caller_id.file
-                                && function == &caller_id.name
-                                && *function_start_line == caller_id.start_line
-                                && site.start_byte <= *start_byte
-                                && *end_byte <= site.end_byte
-                                && caller_parsed.is_certificate_value_use(*start_byte, *end_byte)
-                        )
-                    })
-                    .collect();
                 let all_rhs_uses_bound = rhs_uses.iter().all(|&use_idx| {
                     graph.edges(use_idx).any(|edge| {
                         matches!(edge.weight(), CpgEdge::DataFlow(_))

@@ -95,6 +95,8 @@ pub enum ResolutionKind {
     /// #892: `new C()` in JS/TS and the class's own `constructor`. Always Exact and not a
     /// `CallSite`: navigation reads the proved index (`resolution::js_ts::constructors`).
     JsConstructorCall,
+    /// A zero-argument `super().m(..)` bound to the one method the base chain holds (#1087).
+    PythonSuperCall,
 }
 
 impl ResolutionKind {
@@ -134,6 +136,7 @@ impl ResolutionKind {
             ResolutionKind::PythonConstructorCall => "python_constructor_call",
             ResolutionKind::JsConstructorCall => "js_constructor_call",
             ResolutionKind::PythonClassMethod => "python_class_method",
+            ResolutionKind::PythonSuperCall => "python_super_call",
         }
     }
 }
