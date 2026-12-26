@@ -443,12 +443,14 @@ mod stream;
 ///   from the read of its base, and two return-flow counters.
 /// - v270: Go calls on an element of a written slice, array or map get its interface type
 ///   (#1180); call edges and their flows change. Same layout.
+/// - v274: a Go parameter read only through its fields has a definition, edges to the reads and
+///   the edge from a whole-value argument (#1259); data-flow edges change. Same layout.
 /// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
 ///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
 ///   data-flow, return and value-feed edges change. Same layout.
 /// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
 ///   out (#1180); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 276;
+const CACHE_VERSION: u32 = 274;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -998,7 +1000,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 276);
+        assert_eq!(super::CACHE_VERSION, 274);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

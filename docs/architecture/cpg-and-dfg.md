@@ -179,7 +179,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v276) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v274) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -383,6 +383,19 @@ alias of a refused formal (seam, eval, `arguments`) are not aliases. See the kno
 residual list. `PRISM_RD_CENSUS_TRACE=1` names the owners as
 `rd-census-owner<TAB>param-alias|param-bare<TAB>file<TAB>owner<TAB>first<TAB>last`. See
 `docs/features/language-coverage/js-ts-known-gaps.md` §6.
+
+Go parameter Defs: a formal that is read as a whole has its Def. A **field-only** formal of a
+function or method declaration (#1259, `src/ast/go/field_only_formal.rs`) also gets one, with
+`Def(p) -> Use(p.<path>)` edges to its projected reads, when its name is declared once, nothing
+writes to it or through it, no `&` stands before a chain that starts at it, and every occurrence is
+the base of a selector chain. A projected read is on one line, is not the called function, is not
+under an index or slice and is the first occurrence of the name on its line. An owner with a parse
+error or over 1,000 identifiers is left alone, which keeps the new pairs away from the producer's
+definition and fallback-pair caps. Step 5b binds an argument to such a formal only when the call has
+one exact target, the argument is `d` or `&d`, and every definition of `d` that reaches it brings a
+whole value and no name it reads takes a field (`src/cpg/go_field_only.rs`; a copy is followed for
+up to eight steps). The edge certifies no return flow and takes no direct call result, so each call
+keeps the certificate it had. A site with a field store before the call stays unbound.
 
 JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
 invocation by full bytes and callee, with the holder, runtime slot, selection path and binding
