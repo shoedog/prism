@@ -9,14 +9,17 @@ use super::walk_proofs::syntax::ancestors;
 use super::walk_proofs::syntax::{args, receiver};
 use super::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, VarAccess};
 use crate::access_path::AccessPath;
+use crate::ast::go::qualifier_scope::GoFileBindings;
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
+use crate::resolution::go::build_profile::package_clause;
 use crate::resolution::go::satisfiers::GoSatisfierMemo;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use petgraph::Direction::Incoming;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use tree_sitter::Node;
 
 type Graph = DiGraph<CpgNode, CpgEdge>;
@@ -66,10 +69,18 @@ impl<'a> Candidates<'a> {
         let calls = resolution.graph();
         let mut candidates = Self::default();
         let mut pointer_methods = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut panic_packages = BTreeSet::new();
         for (file, parsed) in files
             .iter()
             .filter(|(_, parsed)| parsed.language == Language::Go)
         {
+            if parsed.source.contains("panic")
+                && GoFileBindings::declares_package_name(parsed, "panic")
+            {
+                if let Some(package) = go_package(file, parsed) {
+                    panic_packages.insert(package);
+                }
+            }
             let root = parsed.tree.root_node();
             let mut cursor = root.walk();
             for method in root
@@ -126,7 +137,11 @@ impl<'a> Candidates<'a> {
                     .then_some(actual.start_byte())
                 })
                 .collect();
-            let mut facts = Facts::new(parsed, pointer_receivers);
+            let builtin_panic = parsed.language == Language::Go
+                && parsed.source.contains("panic")
+                && go_package(file, parsed)
+                    .is_some_and(|package| !panic_packages.contains(&package));
+            let mut facts = Facts::new(parsed, pointer_receivers, builtin_panic);
             for site in sites {
                 let key = (file, site.start_byte, site.end_byte);
                 if candidates.by_call.contains_key(&key) {
@@ -279,6 +294,7 @@ impl<'a> Candidates<'a> {
             }
         }
         let mut filtered = BTreeMap::new();
+        let mut file_facts = BTreeMap::<_, crate::data_flow::LaterReadFileFacts>::new();
         for ((file, _), (owner, reads)) in owners {
             let mut reads: Vec<_> = reads
                 .into_iter()
@@ -294,6 +310,7 @@ impl<'a> Candidates<'a> {
             crate::data_flow::retain_read_definitions(
                 &files[file],
                 owner,
+                file_facts.entry(file).or_default(),
                 reads
                     .iter_mut()
                     .map(|(_, actual, incoming)| (*actual, incoming)),
@@ -316,6 +333,7 @@ impl<'a> Candidates<'a> {
                     }
                     _ => None,
                 },
+                |(_, label)| *label,
             );
             filtered.extend(
                 reads
@@ -386,6 +404,10 @@ fn loop_carried(
          CpgNode::Variable { file: to_file, function: to_fn, function_start_line: to_start, line: to, .. })
         if (file, function, function_start_line) == (to_file, to_fn, to_start)
             && cycles.is_loop_carried(files, file, *function_start_line, *from, *to))
+}
+
+fn go_package<'a>(file: &'a str, parsed: &ParsedFile) -> Option<(&'a Path, String)> {
+    Some((Path::new(file).parent()?, package_clause(parsed)?))
 }
 
 fn bare(mut node: Node<'_>) -> Option<Node<'_>> {

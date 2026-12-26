@@ -113,7 +113,7 @@ mod go_literal_gate_tests;
 mod go_nodef_defs_tests;
 mod js_order;
 mod later_read;
-pub(crate) use later_read::retain_read_definitions;
+pub(crate) use later_read::{retain_read_definitions, LaterReadFileFacts};
 #[cfg(test)]
 mod js_order_tests;
 mod js_prune;

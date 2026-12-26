@@ -101,6 +101,16 @@ impl<'f> GoFileBindings<'f> {
         }
     }
 
+    pub(crate) fn declares_package_name(file: &ParsedFile, name: &str) -> bool {
+        let root = file.tree.root_node();
+        let found = root.named_children(&mut root.walk()).any(|declaration| {
+            top_level_names(declaration)
+                .into_iter()
+                .any(|(_, node)| file.node_text(&node) == name)
+        });
+        found
+    }
+
     /// Which declaration `name` denotes at `byte`, `path` being the nodes that hold the byte
     /// from the root down (`Descent::path`).
     pub(crate) fn binding(&mut self, name: &str, byte: usize, path: &[Node<'f>]) -> GoBinding {

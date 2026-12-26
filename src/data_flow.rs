@@ -19,6 +19,7 @@ mod views;
 pub(crate) use build::is_signature_pair as is_s1_signature_pair;
 pub(crate) use build::{
     is_declaring_name, is_plain_write_site, is_storage_access, retain_read_definitions,
+    LaterReadFileFacts,
 };
 pub(crate) use compact::assembly::{AssemblyId, AssemblyView};
 pub use compact::views::{IdIter, Locations};

@@ -30,7 +30,7 @@ pub(super) fn without_rule<T>(run: impl FnOnce() -> T) -> T {
 }
 
 #[derive(Default)]
-pub(super) struct FileFacts {
+pub(crate) struct FileFacts {
     hazard: OnceCell<bool>,
 }
 
@@ -75,35 +75,23 @@ impl FileFacts {
         defs: &BTreeMap<BindingKey, Vec<VarLocation>>,
         labels: &mut Labels,
     ) -> usize {
-        #[cfg(test)]
-        if DISABLED.with(|disabled| disabled.get()) {
+        if !edges[start..].iter().any(backward_name) {
             return 0;
         }
-        if owner.has_error() || !edges[start..].iter().any(backward_name) || self.has_hazard(parsed)
-        {
-            return 0;
-        }
-        let function = match owner.kind() {
-            "function_definition" => owner,
-            "decorated_definition" => match owner.child_by_field_name("definition") {
-                Some(node) if node.kind() == "function_definition" => node,
-                _ => return 0,
-            },
-            _ => return 0,
-        };
-        let Some(body) = function.child_by_field_name("body") else {
+        let Some(facts) = self.owner(parsed, owner) else {
             return 0;
         };
-        let facts = OwnerFacts::new(parsed, body);
         // Use the final line-group label. Exact and every label except the
         // uncertain ordering fallback stay. Keep Def and Use registrations so
         // removing a flow edge cannot change the CPG's endpoint inventory.
         let removed: Vec<_> = edges
             .extract_if(start.., |edge| {
                 backward_name(edge)
-                    && facts.no_path(edge, defs)
-                    && labels.get(&(edge.from.clone(), edge.to.clone()))
-                        == Some(&FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete))
+                    && facts.no_line_path(edge, defs)
+                    && labels
+                        .get(&(edge.from.clone(), edge.to.clone()))
+                        .copied()
+                        .is_some_and(order_uncertain)
             })
             .collect();
         let count = removed.len();
@@ -112,6 +100,36 @@ impl FileFacts {
         }
         count
     }
+
+    pub(super) fn owner<'a>(
+        &self,
+        parsed: &'a ParsedFile,
+        owner: Node<'a>,
+    ) -> Option<OwnerFacts<'a>> {
+        #[cfg(test)]
+        if DISABLED.with(|disabled| disabled.get()) {
+            return None;
+        }
+        if owner.has_error() || self.has_hazard(parsed) {
+            return None;
+        }
+        let function = match owner.kind() {
+            "function_definition" => owner,
+            "decorated_definition" => match owner.child_by_field_name("definition") {
+                Some(node) if node.kind() == "function_definition" => node,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(OwnerFacts::new(
+            parsed,
+            function.child_by_field_name("body")?,
+        ))
+    }
+}
+
+pub(super) fn order_uncertain(label: FlowConfidence) -> bool {
+    label == FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete)
 }
 
 fn uncertain_indentation(source: &str) -> bool {
@@ -142,7 +160,7 @@ fn backward_name(edge: &FlowEdge) -> bool {
     edge.to.line < edge.from.line && edge.from.path.is_simple() && edge.from.path == edge.to.path
 }
 
-struct OwnerFacts<'a> {
+pub(super) struct OwnerFacts<'a> {
     parsed: &'a ParsedFile,
     body: Node<'a>,
     identifiers: BTreeMap<(&'a str, usize), Vec<Node<'a>>>,
@@ -172,18 +190,10 @@ impl<'a> OwnerFacts<'a> {
         }
     }
 
-    fn no_path(&self, edge: &FlowEdge, defs: &BTreeMap<BindingKey, Vec<VarLocation>>) -> bool {
+    fn no_line_path(&self, edge: &FlowEdge, defs: &BTreeMap<BindingKey, Vec<VarLocation>>) -> bool {
         let from = &edge.from;
         let name = from.var_name();
         let line = edge.to.line;
-        if self.shared_names.contains(name)
-            || name.starts_with("__")
-            || name
-                .strip_prefix('_')
-                .is_some_and(|rest| rest.contains("__"))
-        {
-            return false;
-        }
         let Some(reads) = self.identifiers.get(&(name, line)) else {
             return false;
         };
@@ -209,13 +219,47 @@ impl<'a> OwnerFacts<'a> {
         };
         // The published line key can represent multiple writes. Require the
         // proof for each occurrence with that key.
-        let mut same_line = definitions
+        let same_line = definitions
             .iter()
             .filter(|def| def.line == from.line)
-            .peekable();
+            .map(|def| (def.start_byte, def.end_byte));
+        self.no_path(name, line, reads, write_only, same_line)
+    }
+
+    pub(super) fn no_read_path(
+        &self,
+        read: Node<'a>,
+        definitions: impl Iterator<Item = (usize, usize)>,
+    ) -> bool {
+        self.no_path(
+            self.parsed.node_text(&read),
+            read.start_position().row + 1,
+            &[read],
+            false,
+            definitions,
+        )
+    }
+
+    fn no_path(
+        &self,
+        name: &str,
+        line: usize,
+        reads: &[Node<'a>],
+        write_only: bool,
+        definitions: impl Iterator<Item = (usize, usize)>,
+    ) -> bool {
+        if self.shared_names.contains(name)
+            || name.starts_with("__")
+            || name
+                .strip_prefix('_')
+                .is_some_and(|rest| rest.contains("__"))
+        {
+            return false;
+        }
+        let mut same_line = definitions.peekable();
         same_line.peek().is_some()
-            && same_line.all(|def| {
-                let Some(stmt) = self.plain_assignment(def) else {
+            && same_line.all(|(start, end)| {
+                let Some(stmt) = self.plain_assignment(name, start, end) else {
                     return false;
                 };
                 let Some(body) = direct_function_body(stmt) else {
@@ -242,14 +286,12 @@ impl<'a> OwnerFacts<'a> {
             })
     }
 
-    fn plain_assignment(&self, def: &VarLocation) -> Option<Node<'a>> {
-        let node = self
-            .body
-            .descendant_for_byte_range(def.start_byte, def.end_byte)?;
+    fn plain_assignment(&self, name: &str, start: usize, end: usize) -> Option<Node<'a>> {
+        let node = self.body.descendant_for_byte_range(start, end)?;
         if node.kind() != "identifier"
-            || node.start_byte() != def.start_byte
-            || node.end_byte() != def.end_byte
-            || self.parsed.node_text(&node) != def.var_name()
+            || node.start_byte() != start
+            || node.end_byte() != end
+            || self.parsed.node_text(&node) != name
         {
             return None;
         }
