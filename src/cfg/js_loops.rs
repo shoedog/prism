@@ -50,7 +50,7 @@ use exit_cert::Planned;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
-mod const_true;
+pub(in crate::cfg) mod const_true;
 mod exit_cert;
 mod facts;
 mod for_init;
