@@ -15,7 +15,13 @@ fn facts_of(language: Language, marked: &str) -> Option<CaptureRead> {
     let parsed = ParsedFile::parse("a.ts", &source, language).unwrap();
     let start = source.find('q').unwrap();
     let mut syntax = ClosureSyntax::default();
-    let facts = parsed.js_ts_capture_read(start..start + 1, "q", line, &mut syntax);
+    let facts = parsed
+        .js_ts_capture_read(start..start + 1, "q", line, &mut syntax)
+        .map(|mut facts| {
+            // These assertions compare CFG obligations. The query tests check the byte spans.
+            facts.read_spans.clear();
+            facts
+        });
     facts
 }
 
@@ -32,6 +38,7 @@ fn admitted(
         definition,
         creation,
         from_entry: from_entry.to_vec(),
+        read_spans: Vec::new(),
     })
 }
 
@@ -231,5 +238,97 @@ fn refuses_an_arm_on_the_line_of_its_condition() {
     ] {
         let source = page(&format!("  {creation}\n"));
         assert!(facts(&source).is_some(), "{creation}");
+    }
+}
+
+#[test]
+fn refuses_only_eager_closures_in_the_defining_statement() {
+    for (initializer, end) in [
+        ("((() => {", "  }))();"),
+        ("await (async () => {", "  })();"),
+        ("{ get value() {", "  } }.value;"),
+    ] {
+        let source = format!(
+            "async function page() {{\n  const q = {initializer}\n    @consume(q);\n{end}\n}}\n"
+        );
+        assert_eq!(facts(&source), None, "{source}");
+    }
+    for (initializer, end) in [
+        ("store.subscribe(() => {", "  });"),
+        ("setTimeout(() => {", "  });"),
+        ("useCallback(() => {", "  }, []);"),
+        ("{ method() {", "  } };"),
+        ("(function* () {", "  })();"),
+        ("input, later = (() => {", "  })();"),
+    ] {
+        let source = format!(
+            "function page(input) {{\n  const q = {initializer}\n    @consume(q);\n{end}\n}}\n"
+        );
+        assert!(facts(&source).is_some(), "{source}");
+    }
+    let source = "function page(input) {\n  const earlier = (() => {\n    consume(q);\n  })(), q = input;\n}\n";
+    let parsed = ParsedFile::parse("a.js", source, Language::JavaScript).unwrap();
+    let start = source.find("q = input").unwrap();
+    assert_eq!(
+        parsed.js_ts_capture_read(start..start + 1, "q", 3, &mut ClosureSyntax::default()),
+        None,
+    );
+}
+
+#[test]
+fn refuses_a_classic_for_capture_only_in_the_initializer() {
+    for (head, want) in [
+        (
+            "const q = register(() => {\n    @consume(q);\n  }); ;",
+            false,
+        ),
+        (
+            "const q = input; register(() => {\n    @consume(q);\n  });",
+            true,
+        ),
+        (
+            "const q = input; ; register(() => {\n    @consume(q);\n  })",
+            true,
+        ),
+    ] {
+        let source = format!("function page(input) {{\n  for ({head}) {{ break; }}\n}}\n");
+        assert_eq!(facts(&source).is_some(), want, "{source}");
+    }
+}
+
+#[test]
+fn erased_type_keys_are_not_reads() {
+    let class = page("  const cb = () => {\n    @class Keyed { [q: string]: string; }\n  };\n");
+    assert_eq!(facts_of(Language::TypeScript, &class), None);
+    for (expression, want) in [
+        ("{} as { [q]: string }", false),
+        ("{} satisfies { [q]?: string }", false),
+        ("<{ [q]: string }>{}", false),
+        ("{ [q]: 1 }", true),
+        ("q as { [q]: string }", true),
+    ] {
+        let source = page(&format!(
+            "  const cb = () => {{\n    const v = @{expression};\n  }};\n"
+        ));
+        assert_eq!(
+            facts_of(Language::TypeScript, &source).is_some(),
+            want,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn reflective_mutators_resolve_the_target_binding() {
+    let body = "  const run = () => {\n    @consume(q.value);\n  };\n";
+    for (write, want) in [
+        ("Object.assign(q, { value: 0 });", false),
+        ("Object.defineProperty((q), 'value', { value: 0 });", false),
+        ("Reflect.set(q, 'value', 0);", false),
+        ("Object.assign({}, q);", true),
+        ("{ const q = {}; Reflect.set(q, 'value', 0); }", true),
+    ] {
+        let source = page(&format!("  {write}\n{body}"));
+        assert_eq!(facts(&source).is_some(), want, "{source}");
     }
 }

@@ -1,22 +1,32 @@
 //! Syntax facts of a read of a `const` inside a nested function (#1256): the functions around it,
 //! the expression that creates each of them, the statements the control-flow graph must reach,
 //! arms of conditions and member writes of the binding. The names are answered by the site binder
-//! (`JsBindingCache::for_sites`). The control-flow questions are asked by `cpg::closure_reads`.
+//! (`JsBindingCache::for_arg_follow`). The control-flow questions are asked by `cpg::closure_reads`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use tree_sitter::Node;
 
-use super::props_keys::strip_transparent_wrappers;
+use super::props_keys::{is_transparent_wrapper, strip_transparent_wrappers};
 use crate::ast::js_binding_walk::field_of;
 use crate::ast::{is_js_ts_function_like, JsBindingCache, ParsedFile};
 
 /// Per-file memo of the lookups.
-#[derive(Default)]
 pub(crate) struct ClosureSyntax<'a> {
     bindings: JsBindingCache<'a>,
     written: Option<WrittenBindings>,
+    has_finally: Option<bool>,
+}
+
+impl Default for ClosureSyntax<'_> {
+    fn default() -> Self {
+        Self {
+            bindings: JsBindingCache::for_arg_follow(),
+            written: None,
+            has_finally: None,
+        }
+    }
 }
 
 /// The bindings the file writes a member of: by declaration node, or by spelling where the binder
@@ -37,6 +47,8 @@ pub(crate) struct CaptureRead {
     pub creation: Option<usize>,
     /// `(entry, statement)` inside a closure: the statement must be the entry or follow it.
     pub from_entry: Vec<(usize, usize)>,
+    /// Byte spans of the runtime reads accepted on the requested line.
+    pub read_spans: Vec<(usize, usize)>,
 }
 
 impl ParsedFile {
@@ -114,10 +126,14 @@ impl ParsedFile {
         }
         path.reverse();
 
+        let has_finally = *syntax
+            .has_finally
+            .get_or_insert_with(|| self.source.contains("finally"));
         let mut facts = CaptureRead {
             definition: line_of(definition_statement),
             creation: None,
             from_entry: Vec::new(),
+            read_spans: Vec::with_capacity(reads.len()),
         };
         let mut around = outer;
         for &creation in &path {
@@ -127,18 +143,31 @@ impl ParsedFile {
             if around == outer {
                 let statement = self.js_ts_block_statement(creation, outer)?;
                 if statement != definition_statement {
+                    if has_finally && crosses_uncertain_finally(outer, facts.definition, statement)
+                    {
+                        return None;
+                    }
                     facts.creation = Some(line_of(statement));
+                } else if before_initialization(creation, declarator, statement) {
+                    return None;
                 }
             } else {
-                self.js_ts_reached_from_entry(creation, around, &mut facts.from_entry)?;
+                self.js_ts_reached_from_entry(
+                    creation,
+                    around,
+                    has_finally,
+                    &mut facts.from_entry,
+                )?;
             }
             around = creation;
         }
         for read in reads {
-            self.js_ts_reached_from_entry(read, inner, &mut facts.from_entry)?;
+            self.js_ts_reached_from_entry(read, inner, has_finally, &mut facts.from_entry)?;
+            facts.read_spans.push((read.start_byte(), read.end_byte()));
         }
         facts.from_entry.sort_unstable();
         facts.from_entry.dedup();
+        facts.read_spans.sort_unstable();
         Some(facts)
     }
 
@@ -148,6 +177,7 @@ impl ParsedFile {
         &self,
         node: Node<'_>,
         function: Node<'_>,
+        has_finally: bool,
         out: &mut Vec<(usize, usize)>,
     ) -> Option<()> {
         let body = function.child_by_field_name("body")?;
@@ -155,7 +185,11 @@ impl ParsedFile {
             return contains(body, node).then_some(());
         }
         let statement = self.js_ts_block_statement(node, function)?;
-        out.push((self.callable_entry(&function).first?, line_of(statement)));
+        let entry = self.callable_entry(&function).first?;
+        if has_finally && crosses_uncertain_finally(function, entry, statement) {
+            return None;
+        }
+        out.push((entry, line_of(statement)));
         Some(())
     }
 
@@ -216,9 +250,6 @@ impl ParsedFile {
         let row = line.saturating_sub(1);
         let (mut reads, mut pending) = (Vec::new(), vec![self.tree.root_node()]);
         while let Some(node) = pending.pop() {
-            if node.start_position().row > row || node.end_position().row < row {
-                continue;
-            }
             if matches!(node.kind(), "identifier" | "shorthand_property_identifier")
                 && node.start_position().row == row
                 && self.node_text(&node) == name
@@ -227,7 +258,11 @@ impl ParsedFile {
                 reads.push(node);
             }
             let mut cursor = node.walk();
-            pending.extend(node.named_children(&mut cursor));
+            pending.extend(
+                node.named_children(&mut cursor)
+                    .take_while(|child| child.start_position().row <= row)
+                    .filter(|child| child.end_position().row >= row),
+            );
         }
         reads
     }
@@ -235,22 +270,40 @@ impl ParsedFile {
     /// Whether the identifier reads a value: not a declared name, a pattern target, a type
     /// position, an import or export name, or an intrinsic JSX tag.
     fn js_ts_is_value_read(&self, ident: Node<'_>) -> bool {
-        let erased = std::iter::successors(ident.parent(), Node::parent).any(|node| {
-            matches!(
-                node.kind(),
-                "type_annotation"
-                    | "type_arguments"
-                    | "type_query"
-                    | "type_predicate_annotation"
-                    | "asserts_annotation"
-                    | "interface_declaration"
-                    | "type_alias_declaration"
-                    | "implements_clause"
-                    | "extends_type_clause"
-                    | "import_statement"
-                    | "export_specifier"
-            )
-        });
+        let erased = std::iter::successors(Some(ident), Node::parent)
+            .zip(std::iter::successors(ident.parent(), Node::parent))
+            .any(|(child, node)| {
+                matches!(
+                    node.kind(),
+                    "type_annotation"
+                        | "type_arguments"
+                        | "type_parameters"
+                        | "type_query"
+                        | "type_predicate_annotation"
+                        | "asserts_annotation"
+                        | "object_type"
+                        | "interface_declaration"
+                        | "type_alias_declaration"
+                        | "ambient_declaration"
+                        | "abstract_method_signature"
+                        | "method_signature"
+                        | "function_signature"
+                        | "index_signature"
+                        | "call_signature"
+                        | "construct_signature"
+                        | "implements_clause"
+                        | "extends_type_clause"
+                        | "import_statement"
+                        | "export_specifier"
+                ) || (matches!(
+                    node.kind(),
+                    "as_expression" | "satisfies_expression" | "type_assertion"
+                ) && strip_transparent_wrappers(node) != strip_transparent_wrappers(child))
+                    || (node.kind() == "public_field_definition"
+                        && node
+                            .children(&mut node.walk())
+                            .any(|modifier| matches!(modifier.kind(), "declare" | "abstract")))
+            });
         if erased {
             return false;
         }
@@ -277,7 +330,7 @@ impl ParsedFile {
             "required_parameter" | "optional_parameter" => field != "pattern",
             "arrow_function" | "catch_clause" => field != "parameter",
             kind if is_js_ts_function_like(kind) => field != "name",
-            "function_signature" | "class_declaration" | "class" => field != "name",
+            "class_declaration" | "class" => field != "name",
             _ => true,
         }
     }
@@ -313,36 +366,115 @@ impl ParsedFile {
         while let Some(node) = pending.pop() {
             let mut cursor = node.walk();
             pending.extend(node.named_children(&mut cursor));
-            if !matches!(node.kind(), "member_expression" | "subscript_expression")
-                || !self.member_is_write_target(node)
-            {
-                continue;
-            }
-            let mut base = node;
-            while let Some(object) = base
-                .child_by_field_name("object")
-                .and_then(strip_transparent_wrappers)
-            {
-                if matches!(object.kind(), "member_expression" | "subscript_expression") {
-                    base = object;
-                    continue;
-                }
-                if object.kind() == "identifier" {
-                    let name = self.node_text(&object);
-                    match self.js_ts_site_declaration(object, name, cache) {
-                        Some((_, declaration)) => {
-                            written.declarations.insert(declaration.id());
-                        }
-                        None => {
-                            written.spellings.insert(name.to_string());
+            let target = match node.kind() {
+                "call_expression" => self.js_ts_mutator_target(node),
+                "member_expression" | "subscript_expression"
+                    if self.member_is_write_target(node) =>
+                {
+                    let mut base = node;
+                    while let Some(object) = base
+                        .child_by_field_name("object")
+                        .and_then(strip_transparent_wrappers)
+                    {
+                        base = object;
+                        if !matches!(base.kind(), "member_expression" | "subscript_expression") {
+                            break;
                         }
                     }
+                    (base.kind() == "identifier").then_some(base)
                 }
-                break;
+                _ => None,
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            let name = self.node_text(&target);
+            match self.js_ts_site_declaration(target, name, cache) {
+                Some((_, declaration)) => {
+                    written.declarations.insert(declaration.id());
+                }
+                None => {
+                    written.spellings.insert(name.to_string());
+                }
             }
         }
         written
     }
+}
+
+fn before_initialization(creation: Node<'_>, declarator: Node<'_>, statement: Node<'_>) -> bool {
+    if statement.kind() == "for_statement" {
+        return statement
+            .child_by_field_name("initializer")
+            .is_some_and(|initializer| contains(initializer, creation));
+    }
+    if creation.start_byte() >= declarator.end_byte() {
+        return false;
+    }
+    if creation.kind() == "method_definition" {
+        let mut cursor = creation.walk();
+        return creation
+            .children(&mut cursor)
+            .any(|child| child.kind() == "get");
+    }
+    // Calling a generator creates an iterator. Its body waits for iteration.
+    if creation.kind() == "generator_function" {
+        return false;
+    }
+    let mut callee = creation;
+    while let Some(parent) = callee
+        .parent()
+        .filter(|parent| is_transparent_wrapper(parent.kind()))
+    {
+        callee = parent;
+    }
+    callee.parent().is_some_and(|call| {
+        call.kind() == "call_expression" && call.child_by_field_name("function") == Some(callee)
+    })
+}
+
+/// The line graph loses pending jumps when a finalizer finishes.
+fn crosses_uncertain_finally(function: Node<'_>, from: usize, to: Node<'_>) -> bool {
+    let mut pending: Vec<_> = function.child_by_field_name("body").into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if node.start_byte() >= to.start_byte()
+            || node.end_position().row + 1 < from
+            || is_js_ts_function_like(node.kind())
+        {
+            continue;
+        }
+        if node.kind() == "try_statement"
+            && node.end_byte() <= to.start_byte()
+            && node.child_by_field_name("finalizer").is_some()
+            && ["body", "handler"]
+                .into_iter()
+                .filter_map(|field| node.child_by_field_name(field))
+                .any(contains_jump)
+        {
+            return true;
+        }
+        let mut cursor = node.walk();
+        pending.extend(
+            node.named_children(&mut cursor)
+                .take_while(|child| child.start_byte() < to.start_byte()),
+        );
+    }
+    false
+}
+
+fn contains_jump(node: Node<'_>) -> bool {
+    if is_js_ts_function_like(node.kind()) {
+        return false;
+    }
+    if matches!(
+        node.kind(),
+        "return_statement" | "throw_statement" | "break_statement" | "continue_statement"
+    ) {
+        return true;
+    }
+    let mut cursor = node.walk();
+    let found = node.named_children(&mut cursor).any(contains_jump);
+    found
 }
 
 fn function_around(node: Node<'_>) -> Option<Node<'_>> {

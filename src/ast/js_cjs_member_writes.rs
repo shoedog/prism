@@ -97,7 +97,7 @@ impl ParsedFile {
     }
 
     /// The identifier first argument of `Object.assign(m, ..)` and its siblings.
-    fn js_ts_mutator_target<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
+    pub(super) fn js_ts_mutator_target<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
         let callee = call.child_by_field_name("function")?;
         if callee.kind() != "member_expression" {
             return None;

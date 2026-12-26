@@ -259,13 +259,19 @@ fn closure_seeded_from_inside_a_closure() {
 // ---- Sanitizers ----------------------------------------------------------------------------
 
 #[test]
-fn sanitized_value_read_in_a_closure() {
+fn sanitized_capture_is_not_reached_but_ordinary_sanitization_stays() {
     // Node: clean
     check(
         "  const safe = DOMPurify.sanitize(q);\n  const run = () => {\n    document.write(safe);\n  };\n  run();\n",
         5,
-        Sanitized,
+        NotReached,
         &[(2, "input"), (2, "q"), (3, "q"), (3, "safe"), (5, "safe")],
+    );
+    check(
+        "  const safe = DOMPurify.sanitize(q);\n  document.write(safe);\n",
+        4,
+        Sanitized,
+        &[(2, "input"), (2, "q"), (3, "q"), (3, "safe"), (4, "safe")],
     );
 }
 
@@ -783,4 +789,96 @@ fn witness_is_the_definition_path_and_the_data_flow_edge() {
         .collect();
     assert_eq!(edges.last(), Some(&(3, 5, "DataFlow")), "{edges:?}");
     assert_eq!(edges.first().map(|edge| edge.0), Some(2), "{edges:?}");
+}
+
+#[test]
+fn a_finalizer_does_not_certify_following_code_after_a_jump() {
+    for (jump, want) in [
+        ("return;", NotReached),
+        ("throw 0;", NotReached),
+        ("noop();", Yes),
+        ("const nested = () => { return; };", Yes),
+    ] {
+        let source = page(&format!(
+            "  const cb = () => {{\n    try {{\n      {jump}\n    }} finally {{\n      cleanup();\n    }}\n    consume(q);\n  }};\n"
+        ));
+        assert_eq!(
+            verdict(&fixture(&[("a.js", &source)]), "a.js", 2, 9),
+            want,
+            "{source}"
+        );
+    }
+    check(
+        "  try {\n    return;\n  } finally {\n    cleanup();\n  }\n  const cb = () => {\n    consume(q);\n  };\n",
+        9,
+        NotReached,
+        &[(2, "input"), (2, "q")],
+    );
+    check(
+        "  const cb = () => {\n    try {\n      return;\n    } finally {\n      consume(q);\n    }\n  };\n",
+        7,
+        Yes,
+        &[(2, "input"), (2, "q"), (7, "q")],
+    );
+}
+
+#[test]
+fn limit_catch_after_a_bare_return() {
+    check(
+        "  const cb = () => {\n    try {\n      return;\n    } catch (err) {\n      consume(q);\n    }\n  };\n",
+        7,
+        Yes,
+        &[(2, "input"), (2, "q"), (7, "q")],
+    );
+}
+
+#[test]
+fn limit_overwritten_alias_has_the_same_bypass_in_straight_line_code() {
+    let prefix = "  const safe = DOMPurify.sanitize(q);\n  const raw1 = q;\n  const raw2 = raw1;\n  const box = { value: raw2 };\n  const a = box;\n  a.value = safe;\n  const value = preferSafe ? safe : box.value;\n";
+    for (suffix, sink) in [
+        ("  console.log(value);\n", 10),
+        ("  const cb = () => {\n    console.log(value);\n  };\n", 11),
+    ] {
+        let source = page(&format!("{prefix}{suffix}"));
+        assert_eq!(
+            verdict(&fixture(&[("a.js", &source)]), "a.js", 2, sink),
+            Yes
+        );
+    }
+}
+
+#[test]
+fn capture_witness_ends_at_each_concrete_use() {
+    let source = page("  const run = () => {\n    consume(q, q);\n  };\n");
+    let fixture = fixture(&[("a.js", &source)]);
+    let evidence = taint_reaches(&fixture.session, &[loc("a.js", 2)], Some(&[loc("a.js", 4)]))
+        .expect("witness mode");
+    let summary = evidence.reasoning.unwrap();
+    assert_eq!(summary.reachability, Some(Yes));
+    let graph = evidence.graph.unwrap();
+    let mut ends = Vec::new();
+    for sink in summary.per_sink {
+        if let SymbolRef::Variable {
+            path,
+            start_byte,
+            end_byte,
+            ..
+        } = &sink.sink
+        {
+            if path != "q" || start_byte == end_byte {
+                continue;
+            }
+            assert_eq!(sink.reachability, Yes, "{sink:?}");
+            let endpoint = sink
+                .sources
+                .iter()
+                .find_map(|source| source.graph_node)
+                .unwrap();
+            assert_eq!(graph.nodes[endpoint].symbol.as_ref(), Some(&sink.sink));
+            ends.push(*start_byte);
+        }
+    }
+    let first = source.find("q, q").unwrap();
+    ends.sort_unstable();
+    assert_eq!(ends, [first, first + 3]);
 }

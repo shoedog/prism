@@ -16,9 +16,13 @@ use petgraph::visit::EdgeRef;
 
 use crate::ast::js_ts::closures::{CaptureRead, ClosureSyntax};
 use crate::ast::ParsedFile;
+use crate::finding_confidence::EvidenceHop;
 
 use super::trace_walk::ExcludedHops;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, Relation, SameLineOrderView, Trace, VarAccess};
+use super::{
+    CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, Relation, SameLineOrderView, Trace,
+    VarAccess,
+};
 
 /// The lookups of one call: syntax by file, facts by file and occurrence, reachability by file
 /// and start line.
@@ -26,34 +30,46 @@ use super::{CodePropertyGraph, CpgEdge, CpgNode, Relation, SameLineOrderView, Tr
 struct Memo<'a> {
     syntax: BTreeMap<&'a str, ClosureSyntax<'a>>,
     facts: BTreeMap<(&'a str, usize, usize), Option<CaptureRead>>,
-    reachable: BTreeMap<(&'a str, usize), BTreeSet<(String, usize)>>,
+    reachable: BTreeMap<(&'a str, usize), BTreeSet<usize>>,
 }
 
 impl CodePropertyGraph {
     /// Adds to each root of `trace` the capture reads of the definitions that root reached. The
     /// hops in `excluded` are absent, as in the walk that made `trace`. Without a view, or the
-    /// parsed file of a root, nothing is added.
+    /// parsed file of a root, nothing is added. Returns the new (root, read) pairs.
     pub(crate) fn add_closure_reads(
         &self,
         trace: &mut Trace,
         view: Option<&dyn SameLineOrderView>,
         excluded: ExcludedHops<'_>,
-    ) {
-        let Some(view) = view else { return };
+    ) -> BTreeSet<(NodeIndex, NodeIndex)> {
+        let mut added = BTreeSet::new();
+        let Some(view) = view else { return added };
         let mut memo = Memo::default();
-        let mut added = false;
         let roots: Vec<NodeIndex> = trace.frontier_by_root.keys().copied().collect();
         for root in roots {
-            for (read, definition) in self.capture_reads(trace, root, view, excluded, &mut memo) {
+            for (read, (definition, confidence)) in
+                self.capture_reads(trace, root, view, excluded, &mut memo)
+            {
                 trace.frontier_by_root.entry(root).or_default().insert(read);
                 let parent = (definition, Relation::DataFlow);
                 trace.parents_by_root.insert((root, read), parent);
-                added = true;
+                added.insert((root, read));
+                // The ordinary walk has already attached its evidence. A projected read
+                // inherits the graph edge's confidence even when its endpoint differs.
+                trace
+                    .data_flow_hops
+                    .entry((definition, read))
+                    .or_insert_with(|| EvidenceHop::DataFlow {
+                        from: self
+                            .to_var_location(definition)
+                            .expect("capture definition"),
+                        to: self.to_var_location(read).expect("capture use"),
+                        confidence,
+                    });
             }
         }
-        if added {
-            self.attach_data_flow_hops(trace);
-        }
+        added
     }
 
     /// The capture reads of `root`, each with the definition it reads.
@@ -64,7 +80,7 @@ impl CodePropertyGraph {
         view: &'a dyn SameLineOrderView,
         excluded: ExcludedHops<'_>,
         memo: &mut Memo<'a>,
-    ) -> BTreeMap<NodeIndex, NodeIndex> {
+    ) -> BTreeMap<NodeIndex, (NodeIndex, FlowConfidence)> {
         let mut reads = BTreeMap::new();
         let CpgNode::Variable {
             file,
@@ -89,6 +105,7 @@ impl CodePropertyGraph {
         let Some(frontier) = trace.frontier_by_root.get(&root) else {
             return reads;
         };
+        let mut crossed = BTreeMap::from([(root, false)]);
         for &definition in frontier {
             let CpgNode::Variable {
                 access: VarAccess::Def,
@@ -101,27 +118,30 @@ impl CodePropertyGraph {
             else {
                 continue;
             };
-            // In these languages a route that an additive stage added crosses a call too, so
-            // the witness of a definition taken here is all in `parents_by_root`.
-            let crossed = trace
-                .witness_hops(root, definition)
-                .iter()
-                .any(|hop| matches!(hop.2, Relation::CallDescent | Relation::ReturnFlow));
             if definition_file != file
                 || !path.fields.is_empty()
-                || crossed
                 || function(*start_byte..*end_byte) != Some(seed_function)
             {
                 continue;
             }
+            // JS/TS additive routes cross a call. The remaining witnesses live in the
+            // ordinary parent map, which the frontier display also uses.
+            if trace.added.contains(root, definition) {
+                debug_assert!(trace
+                    .witness_hops(root, definition)
+                    .iter()
+                    .any(|hop| crosses_call(hop.2)));
+                continue;
+            }
+            if crossed_call(trace, root, definition, &mut crossed) {
+                continue;
+            }
+            let mut by_line: BTreeMap<usize, Vec<(NodeIndex, FlowConfidence)>> = BTreeMap::new();
             for edge in self.graph.edges(definition) {
-                let read = edge.target();
-                if !matches!(edge.weight(), CpgEdge::DataFlow(_))
-                    || frontier.contains(&read)
-                    || excluded(definition, read, Relation::DataFlow)
-                {
+                let &CpgEdge::DataFlow(confidence) = edge.weight() else {
                     continue;
-                }
+                };
+                let read = edge.target();
                 let CpgNode::Variable {
                     access: VarAccess::Use,
                     file: read_file,
@@ -135,9 +155,61 @@ impl CodePropertyGraph {
                 if read_file != file || read_path.base != path.base {
                     continue;
                 }
-                let definition_at = *start_byte..*end_byte;
-                if self.value_can_be_read(parsed, file, definition_at, &path.base, *line, memo) {
-                    reads.entry(read).or_insert(definition);
+                by_line.entry(*line).or_default().push((read, confidence));
+            }
+            for (line, mut edges) in by_line {
+                edges.retain(|&(read, _)| {
+                    !frontier.contains(&read) && !excluded(definition, read, Relation::DataFlow)
+                });
+                let Some(confidence) = edges
+                    .iter()
+                    .map(|&(_, confidence)| confidence)
+                    .reduce(FlowConfidence::worst)
+                else {
+                    continue;
+                };
+                let Some(facts) = self.capture_facts(
+                    parsed,
+                    file,
+                    *start_byte..*end_byte,
+                    &path.base,
+                    line,
+                    memo,
+                ) else {
+                    continue;
+                };
+                let mut concrete = false;
+                for read in self.nodes_at(file, line) {
+                    if let CpgNode::Variable {
+                        access: VarAccess::Use,
+                        path: read_path,
+                        start_byte,
+                        end_byte,
+                        ..
+                    } = &self.graph[read]
+                    {
+                        if read_path.base == path.base
+                            && facts
+                                .read_spans
+                                .binary_search(&(*start_byte, *end_byte))
+                                .is_ok()
+                        {
+                            concrete = true;
+                            if !frontier.contains(&read)
+                                && !excluded(definition, read, Relation::DataFlow)
+                            {
+                                reads.entry(read).or_insert((definition, confidence));
+                            }
+                        }
+                    }
+                }
+                if !concrete {
+                    for (read, confidence) in edges {
+                        let (parent, label) = reads.entry(read).or_insert((definition, confidence));
+                        if *parent == definition {
+                            *label = label.worst(confidence);
+                        }
+                    }
                 }
             }
         }
@@ -145,38 +217,84 @@ impl CodePropertyGraph {
     }
 
     /// Whether the syntax admits the read on `line` and the graph reaches the statements it names.
-    fn value_can_be_read<'a>(
+    fn capture_facts<'a, 'm>(
         &self,
         parsed: &'a ParsedFile,
         file: &'a str,
         definition: Range<usize>,
         name: &str,
         line: usize,
-        memo: &mut Memo<'a>,
-    ) -> bool {
+        memo: &'m mut Memo<'a>,
+    ) -> Option<&'m CaptureRead> {
         let syntax = memo.syntax.entry(file).or_default();
         let Some(facts) = memo
             .facts
             .entry((file, definition.start, line))
             .or_insert_with(|| parsed.js_ts_capture_read(definition, name, line, syntax))
         else {
-            return false;
+            return None;
         };
         let reachable = &mut memo.reachable;
         let mut follows = |from: usize, to: usize| {
             reachable
                 .entry((file, from))
-                .or_insert_with(|| self.cfg_reachable_lines(file, from))
-                .contains(&(file.to_string(), to))
+                .or_insert_with(|| {
+                    self.statement_at(file, from)
+                        .into_iter()
+                        .flat_map(|start| {
+                            self.reachable_forward(start, &|edge| {
+                                matches!(edge, CpgEdge::ControlFlow)
+                            })
+                        })
+                        .map(|idx| &self.graph[idx])
+                        .filter(|node| node.file() == file)
+                        .map(CpgNode::line)
+                        .collect()
+                })
+                .contains(&to)
         };
-        facts
+        (facts
             .creation
             .is_none_or(|creation| follows(facts.definition, creation))
             && facts
                 .from_entry
                 .iter()
-                .all(|&(entry, statement)| statement == entry || follows(entry, statement))
+                .all(|&(entry, statement)| statement == entry || follows(entry, statement)))
+        .then_some(facts)
     }
+}
+
+fn crosses_call(relation: Relation) -> bool {
+    matches!(relation, Relation::CallDescent | Relation::ReturnFlow)
+}
+
+fn crossed_call(
+    trace: &Trace,
+    root: NodeIndex,
+    definition: NodeIndex,
+    memo: &mut BTreeMap<NodeIndex, bool>,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut node = definition;
+    let crossed = loop {
+        // A pending entry is provisionally true, so a repeated parent cannot certify a route.
+        match memo.entry(node) {
+            std::collections::btree_map::Entry::Occupied(entry) => break *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(true),
+        };
+        pending.push(node);
+        let Some(&(parent, relation)) = trace.parents_by_root.get(&(root, node)) else {
+            break false;
+        };
+        if crosses_call(relation) {
+            break true;
+        }
+        node = parent;
+    };
+    for node in pending {
+        memo.insert(node, crossed);
+    }
+    crossed
 }
 
 #[cfg(test)]
