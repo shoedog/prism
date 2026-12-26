@@ -1,6 +1,6 @@
 //! `p.M()` on the receiver `p` of the enclosing Go method looks `p`'s type up by identity:
-//! directory, package clause and name (#1257). A second type of the same bare name, in any
-//! package or language, is another type.
+//! directory, package clause and name (#1257). The promotion snapshot can prove that a
+//! bare-name candidate is a method promoted from an embedded type, even a namesake.
 
 use super::owner_partition::{exact_declaration_visibility, GoOwnerReferenceMode};
 use super::promoted_snapshot::GoPromotedSnapshotConsult;
@@ -46,12 +46,12 @@ impl CallGraph {
         let own: Vec<_> = declared.iter().filter(|d| d.method_name == name).collect();
         let resolved = match own.as_slice() {
             [] => {
-                return Some(match by_bare_name {
-                    Some(found) if self.go_promotion_is_of(&identity, name, &found) => {
-                        ResolutionOutcome::hit(found)
-                    }
-                    _ => ResolutionOutcome::dropped(DropReason::UnknownName),
-                })
+                let Some(promoted) = by_bare_name
+                    .and_then(|found| self.go_own_receiver_promotion(&identity, name, found))
+                else {
+                    return Some(ResolutionOutcome::dropped(DropReason::UnknownName));
+                };
+                promoted
             }
             [one] => {
                 let target = std::iter::once(&one.function_id);
@@ -82,29 +82,29 @@ impl CallGraph {
         Some(ResolutionOutcome::hit(resolved))
     }
 
-    /// Whether what the bare name found for `identity`, which declares no `method`, is its
-    /// own promoted method: a promotion, and either no other Go type has the bare name or
-    /// the promotion snapshot of this identity gives the same function.
-    fn go_promotion_is_of(
-        &self,
+    /// Preserve existing Go promotions without a namesake. Otherwise keep only the
+    /// bare-name candidate that the receiver's promotion snapshot proves, of any kind.
+    fn go_own_receiver_promotion<'a>(
+        &'a self,
         identity: &GoOwnerIdentity,
         method: &str,
-        found: &[ResolvedCallee<'_>],
-    ) -> bool {
-        let promoted = found.iter().all(|c| {
+        found: Vec<ResolvedCallee<'a>>,
+    ) -> Option<Vec<ResolvedCallee<'a>>> {
+        if found.iter().all(|c| {
             c.kind == ResolutionKind::EmbeddedPromotion
                 && Language::from_path(&c.target.file) == Some(Language::Go)
-        });
-        if !promoted {
-            return false;
-        }
-        let mut types = self.go_declaration_kind_index.keys();
-        if !types.any(|other| other.name == identity.name && other != identity) {
-            return true;
+        }) && !self
+            .go_declaration_kind_index
+            .keys()
+            .any(|other| other.name == identity.name && other != identity)
+        {
+            return Some(found);
         }
         match self.go_consult_receiver_promotion(identity, method, None) {
-            GoPromotedSnapshotConsult::Hit(target) => found.iter().all(|c| c.target == target),
-            _ => false,
+            GoPromotedSnapshotConsult::Hit(target) if found.iter().any(|c| c.target == target) => {
+                Some(exact([target], ResolutionKind::EmbeddedPromotion))
+            }
+            _ => None,
         }
     }
 }

@@ -94,9 +94,78 @@ fn one_of_two_packages_with_a_value_receiver() {
 #[test]
 fn promoted_namesake_is_never_bound() {
     let cg = build_go(&[("a/a.go", PROMOTED), ("b/b.go", B)]);
-    // The right answer is `a.base.Solo`; no target is allowed, `b.P.Solo` is not.
-    let got = answer(&cg, "a/a.go", "Solo");
-    assert!(got.iter().all(|t| t.starts_with("a/a.go:5 ")), "{got:?}");
+    // The direct method of b.P takes the bare-name slot that a.base.Solo would need.
+    assert_unknown_name(&cg, "a/a.go", "Solo");
+}
+
+const EMBEDDED_GENERATOR: &str =
+    "package b\n\ntype Generator struct{}\n\nfunc (*Generator) P() {}\n";
+const UNRELATED_GENERATOR: &str =
+    "package c\n\ntype Generator struct{}\n\nfunc (*Generator) P() {}\n";
+
+fn generator(embeds: &str, extra: &str) -> String {
+    format!(
+        "package a\n\nimport \"example/b\"\n\ntype Generator struct {{ {embeds} }}\n\n\
+         func (g *Generator) Own() {{ g.P() }}\n{extra}"
+    )
+}
+
+fn assert_one_exact_promotion(cg: &CallGraph) {
+    assert_eq!(answer(cg, "a/a.go", "P"), ["b/b.go:5 exact"]);
+    assert_eq!(
+        kinds(cg, "a/a.go", "P"),
+        [ResolutionKind::EmbeddedPromotion]
+    );
+}
+
+#[test]
+fn embedded_type_of_the_same_bare_name() {
+    let a = generator("*b.Generator", "");
+    assert_one_exact_promotion(&build_go(&[("a/a.go", &a), ("b/b.go", EMBEDDED_GENERATOR)]));
+}
+
+#[test]
+fn embedded_value_of_the_same_bare_name() {
+    let a = generator("b.Generator", "");
+    assert_one_exact_promotion(&build_go(&[("a/a.go", &a), ("b/b.go", EMBEDDED_GENERATOR)]));
+}
+
+#[test]
+fn embedded_type_beside_an_unrelated_namesake() {
+    for embed in ["*b.Generator", "b.Generator"] {
+        let a = generator(embed, "");
+        assert_one_exact_promotion(&build_go(&[
+            ("a/a.go", &a),
+            ("b/b.go", EMBEDDED_GENERATOR),
+            ("c/c.go", UNRELATED_GENERATOR),
+        ]));
+    }
+}
+
+#[test]
+fn control_field_shadows_or_conflicts_with_the_embedded_method() {
+    for fields in ["*b.Generator; P func()", "*b.Generator; Other"] {
+        let a = generator(fields, "\ntype Other struct { P func() }\n");
+        let cg = build_go(&[("a/a.go", &a), ("b/b.go", EMBEDDED_GENERATOR)]);
+        assert_unknown_name(&cg, "a/a.go", "P");
+    }
+}
+
+#[test]
+fn control_two_embeds_with_the_method_at_one_depth() {
+    let a = generator(
+        "*b.Generator; Other",
+        "\ntype Other struct{}\n\nfunc (Other) P() {}\n",
+    );
+    let cg = build_go(&[("a/a.go", &a), ("b/b.go", EMBEDDED_GENERATOR)]);
+    assert_unknown_name(&cg, "a/a.go", "P");
+}
+
+#[test]
+fn control_same_bare_name_when_the_embedded_package_is_not_loaded() {
+    let a = generator("*b.Generator", "");
+    let cg = build_go(&[("a/a.go", &a), ("c/c.go", UNRELATED_GENERATOR)]);
+    assert_unknown_name(&cg, "a/a.go", "P");
 }
 
 #[test]
