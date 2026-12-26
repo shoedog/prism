@@ -335,6 +335,31 @@ fn limit_an_import_that_go_routes_elsewhere_is_exact_with_and_without_an_empty_g
     }
 }
 
+/// Known limit, the same contract: with `v2/go.mod` empty, `checkout` is the one directory of the
+/// repository that has the path, so the call is Exact although `app` uses the published module.
+#[test]
+fn limit_the_one_directory_left_with_a_path_is_exact_beside_a_published_module() {
+    let app = app("q \"example.test/lib/v2\"", "q.F");
+    for (empty, want) in [(false, false), (true, true)] {
+        let mut files = vec![
+            ("go.mod", "module example.test/lib\n"),
+            ("v2/f.go", LIB),
+            ("checkout/go.mod", "module example.test/lib/v2\n"),
+            ("checkout/f.go", LIB),
+            (
+                "app/go.mod",
+                "module example.test/app\n\nrequire example.test/lib/v2 v2.0.0\n",
+            ),
+            ("app/app.go", &app),
+        ];
+        if empty {
+            files.push(("v2/go.mod", ""));
+        }
+        let exact = outcome(repo(&files).path(), "q.F") == GoImportOutcome::Exact;
+        assert_eq!(exact, want, "empty: {empty}");
+    }
+}
+
 #[test]
 fn a_nested_go_mod_whose_module_path_is_not_read_covers_the_other_modules_too() {
     for go_mod in ["module\n", "module a\nmodule b\n", "module \"\n"] {
