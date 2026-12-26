@@ -20,6 +20,8 @@ pub(crate) mod anon_guard_tests;
 #[cfg(test)]
 mod asserted_member_tests;
 pub(crate) mod binding_facts;
+#[cfg(test)]
+mod go_promoted_walk_tests;
 pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
 mod bare_arrow_cross_file_tests;

@@ -52,7 +52,7 @@ type_shadow_at_use	main.go:154 Mark	main.go:7:Mark	—	main.go:7:Mark
 package_shadow_at_use	main.go:162 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [name_only]	foreign/types.go:10:Incomplete
 package_shadow_written	main.go:163 Incomplete	foreign/types.go:10:Incomplete	foreign/types.go:10:Incomplete [exact]	foreign/types.go:10:Incomplete
 alias_collision	main.go:168 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	main.go:21:Promoted
-alias_collision_written	main.go:170 Promoted	main.go:21:Promoted	decoy/types.go:5:Promoted [exact]	decoy/types.go:5:Promoted
+alias_collision_written	main.go:170 Promoted	main.go:21:Promoted	decoy/types.go:5:Promoted [exact]	main.go:21:Promoted
 optional_override	main.go:172 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	—
 optional_override_written	main.go:174 Promoted	main.go:21:Promoted	fast.go:5:Promoted [exact]	fast.go:5:Promoted
 tagged	tagged/use.go:10 Platform	tagged/use.go:7:Platform	tagged/use.go:7:Platform [name_only]	tagged/use.go:7:Platform

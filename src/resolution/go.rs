@@ -13,6 +13,7 @@ mod local_name;
 mod own_receiver;
 pub mod owner_partition;
 pub(crate) mod owner_partition_s4;
+pub(crate) mod promoted_route;
 pub mod promoted_snapshot;
 pub(crate) mod receiver_base;
 pub(crate) mod satisfiers;
