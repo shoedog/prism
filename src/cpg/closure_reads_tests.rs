@@ -80,3 +80,22 @@ fn a_capture_read_extends_the_witness_of_its_definition_and_an_excluded_hop_does
     cpg.add_closure_reads(&mut trace, Some(&view), &|_, _, _| false);
     assert_eq!(format!("{trace:?}"), before);
 }
+
+#[test]
+fn a_seed_in_another_language_gets_no_capture_read() {
+    let source = "def page(value):\n    q = value\n    run(lambda: q)\n";
+    let parsed = ParsedFile::parse("a.py", source, Language::Python).unwrap();
+    let files = BTreeMap::from([("a.py".to_string(), parsed)]);
+    let cpg = CodePropertyGraph::build(&files);
+    let roots = cpg
+        .nodes_at("a.py", 2)
+        .into_iter()
+        .filter(|&node| cpg.to_var_location(node).is_some())
+        .collect::<Vec<_>>();
+    assert!(!roots.is_empty());
+    let mut trace = cpg.taint_trace_nodes_with_mode(&roots, None, ReturnFlowMode::On);
+    let before = format!("{trace:?}");
+    let view = AstOrderView::new(&cpg, &files);
+    cpg.add_closure_reads(&mut trace, Some(&view), &|_, _, _| false);
+    assert_eq!(format!("{trace:?}"), before);
+}

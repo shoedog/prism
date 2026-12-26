@@ -369,3 +369,49 @@ fn limit_a_callback_run_at_once_in_its_own_initializer() {
         assert!(facts(&source).is_some(), "{source}");
     }
 }
+
+#[test]
+fn a_cast_or_a_class_field_reads_the_value_and_a_type_does_not() {
+    let ts = |body: &str| facts_of(Language::TypeScript, &page(body)).is_some();
+    for read in ["q as string", "<string>q", "q satisfies string", "q!"] {
+        let body = format!("  const run = () => {{\n    @eval({read});\n  }};\n");
+        assert!(ts(&body), "{read}");
+    }
+    assert!(!ts(
+        "  const run = () => {\n    @eval(input as typeof q);\n  };\n"
+    ));
+    let field = |declared: &str| {
+        ts(&format!(
+            "  const run = () => {{\n    return class {{\n      @{declared} = q;\n    }};\n  }};\n"
+        ))
+    };
+    assert_eq!((field("copy"), field("declare copy")), (true, false));
+}
+
+#[test]
+fn a_member_write_through_a_cast_refuses_the_reads() {
+    let read = |write: &str| {
+        let body = format!("  {write}\n  const run = () => {{\n    @eval(q);\n  }};\n");
+        facts_of(Language::TypeScript, &page(&body)).is_some()
+    };
+    assert!(read("use((q as any).x);"));
+    for write in ["(q as any).x = 1;", "(<any>q).x = 1;", "q!.x = 1;"] {
+        assert!(!read(write), "{write}");
+    }
+}
+
+#[test]
+fn inside_its_own_value_a_function_that_can_run_later_reads_the_const() {
+    let own = |value: &str| {
+        facts(&format!(
+            "function page(input) {{\n  const q = {value};\n}}\n"
+        ))
+        .is_some()
+    };
+    assert!(own("{\n    show() {\n      @eval(q);\n    },\n  }"));
+    assert!(!own("{\n    get show() {\n      @eval(q);\n    },\n  }"));
+    assert!(own("wrap(function* () {\n    @eval(q);\n  })"));
+    // A callback may run later, as in `const stop = subscribe(() => stop())`.
+    assert!(own("wrap(function () {\n    @eval(q);\n  })"));
+    assert!(!own("(function () {\n    @eval(q);\n  })()"));
+}
