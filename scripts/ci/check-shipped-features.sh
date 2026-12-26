@@ -7,7 +7,7 @@ set -euo pipefail
 
 check() {
   local tree
-  tree="$(cargo tree --locked -e features "$@" -i serde_json)"
+  tree="$(cargo tree --locked -e features "$@" -i serde_json)" || exit 1
   case "$tree" in
     *arbitrary_precision* | *raw_value*)
       echo "::error::cargo selection '$*' turns on a serde_json feature that does not ship"
