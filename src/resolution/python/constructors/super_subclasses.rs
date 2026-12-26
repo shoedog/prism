@@ -155,6 +155,11 @@ impl<'a> Subclasses<'a> {
         let mut disagrees = false;
         for &subclass in below {
             read(&self.classes, subclass, dependencies);
+            // Bases assigned at run time can be any.
+            disagrees |= self.name(subclass).is_some_and(|class| {
+                let writes = &self.universe.writes;
+                writes.method_slot(subclass.0, class, "__bases__")
+            });
             if !self.classes.get(&subclass).is_some_and(|c| c.several) {
                 continue;
             }

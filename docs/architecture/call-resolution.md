@@ -784,17 +784,18 @@ single bases. Visible slot writes, competing definitions and unproved dispatch r
 resolution outcome. A proved class method reserves the first formal for the class, while a proved
 static method binds from formal zero regardless of its name.
 
-In a method of a class at module level, `super().m(..)` without arguments never targets that
-method or another method of the same class node (file and byte span). The method of the base is
-the only target, Exact with kind `python_super_call`, when the classes from the caller's class up
-to it are at module level and each has one base, no class keyword, no type parameters and no
-decorator, the first class body that binds `m` does so by one unconditional plain, `@classmethod`
-or `@staticmethod` `def`, no visible write replaces the name or a class on the way, and no loaded
-subclass with several bases can put another class in between. That last check needs no method
-order: it withholds the target if a class above such a subclass may bind `m` and is neither on
-the way, nor below the caller's class, nor above the found method; an unread repository base
-withholds as well, a base from outside the repository does not. Calls written `super(C, x)`,
-calls in classes inside functions and names mangled by two leading underscores get no certain
-target. Known limits: a class-body alias (`f = A.f`) makes Python run a `super()` of `A` from
-another class, and a disagreeing subclass in a file that is not loaded is not seen
-(`src/resolution/python/super_call_cases.json`).
+In a method of a class at module level, `super().m(..)` without arguments never targets that method
+or another method of the same class node (file and byte span). The method of the base is the only
+target, Exact with kind `python_super_call`, when the classes from the caller's class up to it are
+at module level and each has one base, no class keyword, no type parameters and no decorator, the
+first class body that binds `m` does so by one unconditional plain, `@classmethod` or
+`@staticmethod` `def`, no visible write replaces the name or a class on the way or assigns its
+`__bases__`, and no loaded subclass with assigned `__bases__` or with several bases can put another
+class in between. That last check needs no method order: it withholds the target if a class above
+such a subclass may bind `m` and is neither on the way, nor below the caller's class, nor above the
+found method; an unread repository base withholds as well, a base from outside the repository does
+not. Calls written `super(C, x)`, calls in classes inside functions and names mangled by two leading
+underscores get no certain target. Known limits: a class-body alias (`f = A.f`) makes Python run a
+`super()` of `A` from another class, and a disagreeing subclass in a file that is not loaded is not
+seen. A write under a computed name (`setattr(Base, name, f)`) and a class built at run time are not
+seen either (`src/resolution/python/super_call_cases.json`).
