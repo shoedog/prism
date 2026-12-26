@@ -422,14 +422,19 @@ fn a_go_mod_without_a_module_path_is_counted_where_an_import_can_reach_it() {
             ("lib/lib.go", LIB),
             ("lib/testdata/bad/go.mod", "go 1.22\n"),
             ("lib/testdata/good/go.mod", "module example.test/g\n"),
-            ("odd/go.mod", "go 1.22\n"),
+            (
+                "odd/go.mod",
+                "module example.test/a\nmodule example.test/b\n",
+            ),
+            // Without a module line it only takes `cut` out of the module above.
+            ("cut/go.mod", "go 1.22\n"),
         ],
     );
     let index = graph(temp.path()).go_import_facts.index;
     assert_eq!(index.unread_go_mods, 1);
     // A `testdata` `go.mod` is no boundary, read or not.
-    assert_eq!(index.boundaries, 2);
-    assert_eq!(index.boundaries_without_module_path, 1);
+    assert_eq!(index.boundaries, 3);
+    assert_eq!(index.boundaries_without_module_path, 2);
 }
 
 #[test]

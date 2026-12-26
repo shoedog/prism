@@ -395,6 +395,25 @@ class RunTests(Workbench):
                 write_tree(repo, {"scripts/measure/m.py": "a"})
                 git("update-index", undo, "scripts/measure/m.py")
 
+    def test_kit_dirty_starts_no_git_process_per_file(self):
+        from measure import run
+        for form in ("sha1", "sha256"):
+            with self.subTest(form=form):
+                repo = self.work / f"kit-{form}"
+                write_tree(repo, {f"scripts/measure/{n}.py": f"row {n}\r\n" for n in range(20)})
+                (repo / "scripts/measure/link").symlink_to("1.py")
+                git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], env=self.env,
+                                                check=True, capture_output=True)
+                git("init", "-q", f"--object-format={form}")
+                git("add", "-A")
+                git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
+                with patch("measure.run.git", side_effect=run.git) as calls:
+                    self.assertFalse(run.kit_dirty(repo))
+                self.assertEqual(calls.call_count, 2)
+                git("update-index", "--assume-unchanged", "scripts/measure/7.py")
+                write_tree(repo, {"scripts/measure/7.py": "row 7\n"})
+                self.assertTrue(run.kit_dirty(repo))
+
     def test_link_state_is_bound_apart_from_directories_and_files(self):
         # Only the reported resolution differs; inventory, modes and bytes are equal.
         from measure.inputs import bind_tree

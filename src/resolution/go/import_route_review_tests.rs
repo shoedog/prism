@@ -303,8 +303,11 @@ fn a_decoy_of_the_diff_is_no_target_of_a_review() {
 
 #[test]
 fn a_go_mod_the_review_cannot_use_makes_it_nameonly() {
-    let temp = repo(&[("other/go.mod", "go 1.22\n")]);
+    let temp = repo(&[("other/go.mod", "module a.test/x\nmodule a.test/y\n")]);
     assert_eq!(review(temp.path()), NAMEONLY);
+    // Without a module line it only takes `other` out of the module above.
+    let temp = repo(&[("other/go.mod", "go 1.22\n")]);
+    assert_eq!(review(temp.path()), EXACT);
 }
 
 #[test]

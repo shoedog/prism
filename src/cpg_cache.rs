@@ -445,6 +445,8 @@ mod stream;
 ///   (#1180); call edges and their flows change. Same layout.
 /// - v271: Zero-argument `super()` calls reach the method through listed decorators, `ABCMeta`,
 ///   subscripted bases and several bases in Python's method order (#1087, #1185).
+/// - v278: a Go `go.mod` without a module line below a named module takes only its own directory
+///   out (#1180); call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 271;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
