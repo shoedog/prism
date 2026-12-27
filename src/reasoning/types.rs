@@ -11,6 +11,10 @@ pub enum ReasoningReason {
         source: SymbolRef,
         sanitizers_present_in_source_fn: Vec<String>,
         path_proven: bool,
+        /// The shown path goes through a React state setter to a read of the state. It is a
+        /// possible transfer to a later render, not a proven one.
+        #[serde(skip_serializing_if = "is_false")]
+        through_state: bool,
     },
 }
 
@@ -39,6 +43,12 @@ pub enum ReasoningWarning {
         source_function: String,
     },
     GoInterfaceReturn,
+    /// A shown path or a decisive sanitizer bypass goes through a React state.
+    ReactStateUpdate,
+    /// The limit on the states of one query left `states` of them out.
+    ReactStatesLeftOut {
+        states: usize,
+    },
     UnmodeledConstruct {
         language: String,
         construct: String,
@@ -137,10 +147,18 @@ pub struct SinkSourceResult {
     /// output (and every intra-function verdict today) stays byte-identical.
     #[serde(skip_serializing_if = "is_zero")]
     pub descent_depth: usize,
+    /// The shown path goes through a React state setter to a read of the state. Verdict-bearing:
+    /// `compact_non_verdict_detail` keeps it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub through_state: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
     *n == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -480,6 +498,7 @@ mod tests {
                         sanitizers_present_in_source_fn: vec![],
                         sanitized_by: vec![],
                         descent_depth: 0,
+                        through_state: false,
                     },
                     SinkSourceResult {
                         source: sym("boundary"),
@@ -489,6 +508,7 @@ mod tests {
                         sanitizers_present_in_source_fn: vec![],
                         sanitized_by: vec![],
                         descent_depth: 0,
+                        through_state: false,
                     },
                     SinkSourceResult {
                         source: sym("culprit"),
@@ -498,6 +518,7 @@ mod tests {
                         sanitizers_present_in_source_fn: vec![],
                         sanitized_by: vec![],
                         descent_depth: 0,
+                        through_state: false,
                     },
                 ],
                 sources_omitted: 0,
@@ -536,6 +557,7 @@ mod tests {
                         sanitizers_present_in_source_fn: vec![],
                         sanitized_by: vec![],
                         descent_depth: 0,
+                        through_state: false,
                     },
                     SinkSourceResult {
                         source: sym("first"),
@@ -545,6 +567,7 @@ mod tests {
                         sanitizers_present_in_source_fn: vec![],
                         sanitized_by: vec![],
                         descent_depth: 0,
+                        through_state: false,
                     },
                 ],
                 sources_omitted: 0,
@@ -582,6 +605,7 @@ mod tests {
                     sanitizers_present_in_source_fn: vec!["html".into()],
                     sanitized_by: vec![],
                     descent_depth: 0,
+                    through_state: false,
                 }],
                 sources_omitted: 0,
             }],

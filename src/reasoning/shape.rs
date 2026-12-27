@@ -68,8 +68,8 @@ pub fn reachability_for_node(
 
 /// The first refused hop (of `root`'s, if given) whose target is the sink or reaches it inside the
 /// target's function. Only when there is none, what the wrapped assignments feed across lines
-/// counts too. Refusals from additive stages ([`Trace::added`]) are checked last, including
-/// when there are no wrapped assignments.
+/// counts too. Refusals from additive stages ([`Trace::added`]) are checked next, with React state
+/// refusals last.
 fn first_boundary_to<'a>(
     cpg: &CodePropertyGraph,
     trace: &'a Trace,
@@ -105,11 +105,17 @@ fn first_boundary_to<'a>(
         .find(|(edge, line)| across(edge, line))
         .map(|&(edge, _)| edge);
     if found.is_none() {
-        found = trace.added.boundary.iter().filter(of_root).find(|edge| {
-            let mut ignored = Vec::new();
-            let line = cpg.forward_reachable_in_function_ordered(edge.to, order, &mut ignored);
-            edge.to == sink || line.contains(&sink) || across(edge, &line)
-        });
+        found = trace
+            .added
+            .boundary
+            .iter()
+            .chain(&trace.added.state_boundary)
+            .filter(of_root)
+            .find(|edge| {
+                let mut ignored = Vec::new();
+                let line = cpg.forward_reachable_in_function_ordered(edge.to, order, &mut ignored);
+                edge.to == sink || line.contains(&sink) || across(edge, &line)
+            });
     }
     if found.is_some() {
         ordering_warnings.extend(warnings);
@@ -341,6 +347,7 @@ pub fn witness_graph_for_chain(
             Some(Relation::CallDescent) => "CallDescent",
             Some(Relation::ReturnInput) => "ReturnInput",
             Some(Relation::ReturnFlow) => "ReturnFlow",
+            Some(Relation::StateUpdate) => "StateUpdate",
         };
         if drawn.insert((from, to, kind)) {
             edges.push(GraphEdge {

@@ -31,6 +31,7 @@ mod min_confidence_test;
 mod nav_closure_reads_test;
 mod nav_compat_test;
 mod nav_proto_writes_test;
+mod nav_react_state_test;
 mod nav_sidecar_cache_parity_test;
 mod output_test;
 mod owner_activation_test;

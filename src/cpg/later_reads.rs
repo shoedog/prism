@@ -5,8 +5,7 @@ mod facts;
 use self::facts::{writes_pointer_receiver, Facts};
 use super::go_loop_cycles::GoLoopCycles;
 use super::var_index::VarIndex;
-use super::walk_proofs::syntax::ancestors;
-use super::walk_proofs::syntax::{args, receiver};
+use super::walk_proofs::syntax::{ancestors, args, at, receiver, span};
 use super::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, VarAccess};
 use crate::access_path::AccessPath;
 use crate::ast::go::qualifier_scope::GoFileBindings;
@@ -40,6 +39,30 @@ impl CodePropertyGraph {
     /// A physical argument-only Use. It does not participate in the line projection.
     pub fn is_later_argument_read(&self, node: NodeIndex) -> bool {
         self.later_read(node).is_some()
+    }
+
+    /// Physical argument-only reads on this line, in byte order.
+    pub(crate) fn later_argument_reads_at(
+        &self,
+        file: &str,
+        line: usize,
+        language: Language,
+    ) -> Vec<NodeIndex> {
+        if !supported(language) || self.later_reads.is_empty() {
+            return Vec::new();
+        }
+        let mut reads: Vec<_> = self
+            .later_reads
+            .keys()
+            .copied()
+            .map(NodeIndex::new)
+            .filter(|&node| {
+                let read = self.node(node);
+                read.file() == file && read.line() == line
+            })
+            .collect();
+        reads.sort_unstable_by_key(|&node| self.node_sort_key(node));
+        reads
     }
 
     pub(super) fn later_read(&self, node: NodeIndex) -> Option<&Read> {
@@ -408,6 +431,27 @@ fn loop_carried(
 
 fn go_package<'a>(file: &'a str, parsed: &ParsedFile) -> Option<(&'a Path, String)> {
     Some((Path::new(file).parent()?, package_clause(parsed)?))
+}
+
+/// Whether these bytes are the bare value of a Go or Python call argument.
+pub(crate) fn is_bare_argument_read(parsed: &ParsedFile, bounds: (usize, usize)) -> bool {
+    if !supported(parsed.language) {
+        return false;
+    }
+    let Some(read) = at(parsed, bounds).filter(|node| span(*node) == bounds) else {
+        return false;
+    };
+    let Some((arg, list)) = ancestors(Some(read)).find_map(|arg| {
+        let list = arg.parent()?;
+        (list.kind() == "argument_list").then_some((arg, list))
+    }) else {
+        return false;
+    };
+    bare(arg) == Some(read)
+        && list.parent().is_some_and(|call| {
+            parsed.language.is_call_node(call.kind())
+                && parsed.language.call_arguments(&call) == Some(list)
+        })
 }
 
 fn bare(mut node: Node<'_>) -> Option<Node<'_>> {

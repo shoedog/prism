@@ -5,6 +5,7 @@ use tree_sitter::Node;
 
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
+use crate::cpg::later_reads::is_bare_argument_read;
 use crate::cpg::{CpgNode, StmtKind, VarAccess};
 use crate::data_flow::{VarAccessKind, VarLocation};
 use crate::navigation::types::{
@@ -387,17 +388,34 @@ fn loc_seed_nodes(
     }
     callees.sort();
     callees.dedup();
-    let variables: Vec<NodeIndex> = nodes
+    let mut variables: Vec<NodeIndex> = nodes
         .into_iter()
         .filter(|&node| match cpg.node(node) {
-            CpgNode::Variable { access, path, .. } => {
+            CpgNode::Variable {
+                access,
+                path,
+                start_byte,
+                end_byte,
+                ..
+            } => {
                 !(*access == VarAccess::Use
                     && callees.iter().any(|callee| callee == &path.base)
-                    && !same_name_argument_bases.contains(&path.base))
+                    && !same_name_argument_bases.contains(&path.base)
+                    && !parsed.is_some_and(|parsed| {
+                        is_bare_argument_read(parsed, (*start_byte, *end_byte))
+                    }))
             }
             _ => false,
         })
         .collect();
+    // These reads already represent certified argument occurrences.
+    if let Some(parsed) = parsed {
+        variables.extend(cpg.later_argument_reads_at(file, line, parsed.language));
+    }
+    variables.sort_by_key(|&node| {
+        cpg.to_var_location(node)
+            .map(|read| (read.start_byte, read.end_byte))
+    });
 
     if role == SeedRole::Source {
         return variables;

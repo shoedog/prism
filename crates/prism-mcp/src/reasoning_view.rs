@@ -8,7 +8,7 @@ use crate::registry::ToolContext;
 use crate::tools_reasoning::clip_taint_reaches;
 use crate::view_fit::{fit_notice, fitted_prefix, markdown_result, size_error, ViewBudget};
 use prism::navigation::onboarding::inline_code;
-use prism::navigation::render::clean_variable_path;
+use prism::navigation::render::{clean_variable_path, through_state_mark};
 use prism::navigation::types::{
     Evidence, EvidenceItem, GraphNode, Reason, ReasoningReason, ReasoningWarning, SinkSourceResult,
     SymbolRef, WarningKind,
@@ -486,6 +486,7 @@ fn write_source(text: &mut String, source: &SinkSourceResult, verbosity: Verbosi
     if let Some(reason) = &source.reason {
         write!(text, " · boundary {reason}").unwrap();
     }
+    text.push_str(through_state_mark(source.through_state));
     text.push('\n');
     for site in &source.sanitized_by {
         writeln!(
@@ -527,9 +528,11 @@ fn write_frontier_item(text: &mut String, item: &EvidenceItem, verbosity: Verbos
             source,
             sanitizers_present_in_source_fn,
             path_proven,
+            through_state,
         }) = reason
         {
             write!(text, " · source {}", symbol_site(source)).unwrap();
+            text.push_str(through_state_mark(*through_state));
             if *path_proven {
                 text.push_str(" (path proved)");
             }
@@ -562,6 +565,7 @@ fn witness_edges(evidence: &Evidence) -> Vec<String> {
                 | "CallDescent"
                 | "ReturnInput"
                 | "ReturnFlow"
+                | "StateUpdate"
                 | "SanitizedBy" => edge.kind.as_str(),
                 _ => "Unknown witness edge",
             };

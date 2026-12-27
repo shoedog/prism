@@ -29,6 +29,7 @@ fn view_reason_maps_reasoning_without_debug_output() {
         source: function_symbol("source", "a.py", 3),
         sanitizers_present_in_source_fn: vec!["clean".into(), "escape".into()],
         path_proven: true,
+        through_state: false,
     });
 
     let mapped = view_reason(&reason);
