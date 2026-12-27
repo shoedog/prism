@@ -283,6 +283,20 @@ impl CodePropertyGraph {
                 let actual = actual.as_ref()?;
                 let slot =
                     argument_slot(caller, call, &site.caller, actual, true).or_else(|| {
+                        if caller.language == crate::languages::Language::Go {
+                            // The read must be a use of this caller inside one argument, and
+                            // the value that the binder proved under its conversions.
+                            argument_slot(caller, call, &site.caller, actual, false)?;
+                            let files = |path: &str| view.ledger_file(path);
+                            return super::go_argument_values::proved_slot(
+                                &self.call_graph,
+                                &files,
+                                &site.caller.file,
+                                caller,
+                                call,
+                                (actual.start_byte, actual.end_byte),
+                            );
+                        }
                         if caller.language != crate::languages::Language::Python {
                             return None;
                         }

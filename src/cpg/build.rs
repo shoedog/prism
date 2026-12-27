@@ -20,6 +20,9 @@ pub(in crate::cpg) mod callee_returns;
 #[path = "e5_trace.rs"]
 mod e5_trace;
 
+#[path = "go_argument_forms.rs"]
+mod go_argument_forms;
+
 #[path = "go_field_only.rs"]
 mod go_field_only;
 
@@ -1227,15 +1230,16 @@ impl CodePropertyGraph {
         let mut later_flows = Vec::new();
         let mut argument_seeds = Vec::new();
         let mut bare_literal_edges = BTreeSet::new();
-        for flow in Self::collect_step5b_edges_with_exact(
+        let mut step5b = Self::collect_step5b_edges_with_exact(
             &go_satisfiers,
             lookup,
             exact_lookup,
             &graph,
             files,
             &later,
-        )
-        .into_flows(
+        );
+        let converted = std::mem::take(&mut step5b.converted);
+        for flow in step5b.into_flows(
             &mut dfg_label_stats,
             #[cfg(test)]
             props_observer.as_ref(),
@@ -1283,6 +1287,7 @@ impl CodePropertyGraph {
             .map(|(from, _, _)| from.index())
             .chain(constructor_arguments.source_indices())
             .chain(keyword_arguments.keys().map(|&(from, _)| from))
+            .chain(converted.keys().map(|&(from, _)| from))
             .filter(|&index| later.contains(NodeIndex::new(index)))
             .collect();
         let remap = later.retain_bound(&mut graph, &bound);
@@ -1475,6 +1480,8 @@ impl CodePropertyGraph {
             }
             graph.add_edge(from, to, edge);
         }
+        // After the ordinary later flows, whose edges it must see.
+        go_argument_forms::insert_edges(converted, &remap, &mut graph, &mut dfg_label_stats);
         let later_reads = later.publish(&mut graph, files, &mut dfg_label_stats);
         let value_feeds = Self::add_value_feeds(files, &mut graph, &location_index);
         profile.next("cpg.direct_results");
@@ -1954,6 +1961,19 @@ impl CodePropertyGraph {
                         }
                     }
                 }
+                go_argument_forms::collect(
+                    &mut output.converted,
+                    &inputs,
+                    site,
+                    &offsets.slot,
+                    FlowConfidence::from(resolved.confidence),
+                    exact_singleton,
+                    |slot| {
+                        let target = param_nodes.get(slot)?.as_ref()?;
+                        Some((target.resolve(var_index, graph)?, target.field_only))
+                    },
+                    later,
+                );
                 if !rest_params::admitted(
                     &inputs,
                     site,

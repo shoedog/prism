@@ -34,6 +34,8 @@ mod view_fit;
 #[cfg(test)]
 mod call_confidence_tests;
 #[cfg(test)]
+mod go_argument_refresh_tests;
+#[cfg(test)]
 mod schema_contract_tests;
 
 #[cfg(unix)]

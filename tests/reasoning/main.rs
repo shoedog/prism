@@ -2,6 +2,7 @@ mod boundary_warnings_test;
 mod chained_param_test;
 mod closure_reads_test;
 mod field_only_param_test;
+mod go_argument_forms_test;
 mod keyed_common;
 mod keyed_fields_test;
 mod keyed_py_test;

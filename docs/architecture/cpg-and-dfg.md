@@ -181,7 +181,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v287) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v288) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -286,6 +286,30 @@ step from `x` to `y`, also when `f` returns a constant.
 The exact-read rule for a second read of a name on one line (`src/ast/js_ts/exact_reads.rs`)
 looks below the same wrappers. It admits a function as a whole, so a wrapped initializer or
 assignment source (`let y = x as T`) no longer keeps the other reads of that function from it.
+
+Go conversions (#1223) hand their value on: `f(T(x))`, nested conversions and parentheses
+included, gives the edges that `f(x)` gives, with the same paths, targets and labels, when `x` is a
+variable or a field path from one (`src/cpg/go_argument_values.rs` proves it,
+`src/cpg/go_argument_forms.rs` binds it). A field path may pass through dereferences, address-of,
+type assertions, indexing or slicing below its final field. A constant follows the plain spelling,
+so `f(int(c))` binds as `f(c)` does. A conversion to an empty struct keeps the plain argument's
+edge even though the empty struct carries nothing. `T(x)` and a call of a function `T` are one syntax, so
+`T` needs a proof in every build. A name that no local declaration hides and the package does not
+declare as a type is taken only when it is predeclared, the whole directory was read without loss
+and no file of the package declares it (constrained files and tests count; a file with a parse
+error refuses). Go-ignored files contribute no declarations to this proof. A type of the package,
+or of an import of the repository, needs one declaring
+file that every build of the writing file has, and a right side that is followed to its end: an
+array, a cycle, a generic or unread declaration and a type outside the repository refuse. A
+written slice, map, channel, function, struct, interface or pointer type keeps the value; a
+pointer needs only that what it points to is a type. A call whose receiver may be a type
+(`T.m(t, x)`) writes its arguments after the receiver and gets no converted argument. The
+crossing evidence uses a retained later read's stored slot and asks the same reader for other
+converted slots. The edges go in after the assignment return
+pass, which does not see them, and a pair that has an edge keeps its label. Not proved, so no
+edge: standard-library and other module types (`time.Duration(x)`), generic types, types declared
+in a function, one type declaration per build, cgo and dot imports. A build still binds the package
+name of `q.T(x)` to the parameter, as it did before.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 

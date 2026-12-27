@@ -3,6 +3,7 @@
 mod facts;
 
 use self::facts::{writes_pointer_receiver, Facts};
+use super::go_argument_values::{Reader, Types, Values};
 use super::go_loop_cycles::GoLoopCycles;
 use super::var_index::VarIndex;
 use super::walk_proofs::syntax::{ancestors, args, at, receiver, span};
@@ -74,6 +75,7 @@ impl CodePropertyGraph {
 pub(super) struct Candidates<'a> {
     by_call: BTreeMap<(&'a str, usize, usize), ByteReads>,
     nodes: BTreeMap<usize, Candidate<'a>>,
+    values: Values<'a>,
 }
 
 struct Candidate<'a> {
@@ -91,6 +93,8 @@ impl<'a> Candidates<'a> {
     ) -> Self {
         let calls = resolution.graph();
         let mut candidates = Self::default();
+        let by_path = |path: &str| files.get(path);
+        let mut types = Types::new(calls, &by_path);
         let mut pointer_methods = BTreeMap::<_, BTreeSet<_>>::new();
         let mut panic_packages = BTreeSet::new();
         for (file, parsed) in files
@@ -165,6 +169,8 @@ impl<'a> Candidates<'a> {
                 && go_package(file, parsed)
                     .is_some_and(|package| !panic_packages.contains(&package));
             let mut facts = Facts::new(parsed, pointer_receivers, builtin_panic);
+            let mut reader =
+                (parsed.language == Language::Go).then(|| Reader::new(&mut types, file, parsed));
             for site in sites {
                 let key = (file, site.start_byte, site.end_byte);
                 if candidates.by_call.contains_key(&key) {
@@ -174,7 +180,16 @@ impl<'a> Candidates<'a> {
                     continue;
                 };
                 let caller = &site.caller;
-                for (slot, arg) in args(call).into_iter().enumerate() {
+                let arguments = args(call);
+                if let Some(reader) = &mut reader {
+                    candidates.values.read_call(reader, call, &arguments);
+                }
+                for (slot, arg) in arguments.into_iter().enumerate() {
+                    // A converted argument reads the variable inside.
+                    let inside = candidates.values.get(file, span(arg));
+                    let arg = inside
+                        .and_then(|value| at(parsed, value.span))
+                        .unwrap_or(arg);
                     let Some(actual) = bare(arg) else { continue };
                     let name = parsed.node_text(&actual);
                     let line = actual.start_position().row + 1;
@@ -238,6 +253,10 @@ impl<'a> Candidates<'a> {
             }
         }
         candidates
+    }
+
+    pub(super) fn values(&self) -> &Values<'a> {
+        &self.values
     }
 
     pub(super) fn lookup(

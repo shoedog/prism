@@ -236,6 +236,19 @@ impl CodePropertyGraph {
                         });
                     }
                 }
+                go_argument_forms::collect(
+                    &mut output.converted,
+                    &inputs,
+                    site,
+                    &offsets.slot,
+                    FlowConfidence::from(resolved.confidence),
+                    exact_singleton,
+                    |slot| {
+                        let target = param_nodes.get(slot)?.as_ref()?;
+                        Some((target.node, target.field_only))
+                    },
+                    later,
+                );
                 if !rest_params::admitted(&inputs, site, cg, &resolved, exact_singleton) {
                     continue;
                 }

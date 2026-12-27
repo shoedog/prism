@@ -141,7 +141,7 @@ impl CallGraph {
     }
 
     /// Whether every build that can see `caller_file` compiles `file`.
-    fn go_declaration_in_every_build(&self, file: &str, caller_file: &str) -> bool {
+    pub(crate) fn go_declaration_in_every_build(&self, file: &str, caller_file: &str) -> bool {
         let profiles = &self.go_file_profiles;
         profiles.get(file).is_some_and(|profile| {
             !go_ignores(caller_file, file)
