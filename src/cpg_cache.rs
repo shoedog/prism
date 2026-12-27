@@ -450,6 +450,8 @@ mod stream;
 /// - v273: a Go method promoted from an embedded type has one decision, by the identity of the
 ///   receiver's type (#1257); the snapshot records methods beside an unread embed; call edges and
 ///   their flows change.
+/// - v274: a Go parameter read only through its fields has a definition, edges to the reads and
+///   the edge from a whole-value argument (#1259); data-flow edges change. Same layout.
 /// - v275: a Go method promoted from an embedded type is proved on a field of the method's own
 ///   receiver, `s.h.M()` (#1257); the sites get that type, and call edges and their flows change.
 ///   Same layout.

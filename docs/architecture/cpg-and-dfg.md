@@ -384,6 +384,49 @@ residual list. `PRISM_RD_CENSUS_TRACE=1` names the owners as
 `rd-census-owner<TAB>param-alias|param-bare<TAB>file<TAB>owner<TAB>first<TAB>last`. See
 `docs/features/language-coverage/js-ts-known-gaps.md` §6.
 
+Go parameter Defs come from the producer's existing bare-reference check for ordinary formals. A
+**field-only** formal of a function or method declaration (#1259, `src/ast/go/field_only_formal.rs`)
+also gets one, with `Def(p) -> Use(p.<path>)` edges to its projected reads, when its name is declared
+once, the name or a chain that starts at it is not the target of an assignment, `++`, `--`, a `range`
+clause or a receive in a `select` case, no `&` stands before a chain that starts at it, and every
+occurrence is the base of a selector chain. A projected read is on one line, is not the called
+function, is not under an index or slice and is the first occurrence of the name on its line.
+Field-only projection is skipped when the owner has a parse error or contains more than 1,000
+tree-sitter `identifier` nodes. The count keeps the new pairs away from the producer's definition and
+fallback-pair caps. Step 5b binds an argument to such a formal only when the call has one exact
+target, the argument is `d` or `&d`, each definition of `d` that reaches it brings a whole value or
+none (`var d T`), at least one brings a value, and no name it reads takes a field
+(`src/cpg/go_field_only.rs`). The edge certifies no return flow and takes no direct call result, so
+each call keeps the certificate it had. A site that a field store of `d` reaches stays unbound. A
+same-name field or type declaration that the bare-reference check counts as a bare reference makes the
+formal ordinary. A same-name type declaration still rules out field-only projection when the
+bare-reference check misses it. A write through an alias (`q := p.Inner; q.Name = ..`) or by a called
+method is not seen, in the callee or before the call. A field-only formal shares these approximations
+with every ordinary formal on main (#1304): in a method expression `T.read(recv, item)` the receiver
+takes the first slot, so `recv` arrives in `item` and `item` does not, and writes by builtins are not
+seen, in the callee or before the call (`clear`, `delete`, `copy`, an `append` that reuses the backing
+array). A field store on the original name can be missed when the argument is computed from a copy
+(`d.T.Other = v; w := d; e := w.T; get(e)`). For a computed definition, Step 5b checks only for field
+stores that reach the reads in the defining expression; it does not follow a copy from there. Only an
+argument that is itself a plain copy (`w := d; get(w)`) is followed back, up to eight steps. This can
+happen with a selector, a slice or map index, a range, a receive from a channel in a field of the copy
+(`<-w.Q`), a type assertion, a type switch, or a call of a function value. And a formal is a whole
+value: when a caller stores one field (`d.Other = v; hand(d)`) and `hand` passes its formal on
+(`get(d)`), the store arrives at every field that `get` reads. **It is not bounded by the ordinary
+formal** (the same one with a whole read, `_ = p`); two differences are known. First, the certificate:
+a call that main leaves uncertified stays so, while a whole read can certify it, so a value that now
+arrives can go on through `r := get(next)` although `get` returns a constant
+(`known_limit_uncertified_call_in_a_cycle`). Second, a projected read on another line than the target
+of its assignment is carried to that target where the feed across lines admits the assignment
+(`src/cpg/value_feed.rs`, `ast::wrapped_value`), as it is on main after a store `p.Name = v`. The feed
+asks for the whole field path, `p.Count`; the edge of an ordinary formal ends at the base `p`, so the
+flow is lost there, a true one included (`r := 1 +` / `p.Count`). What such an assignment
+over-approximates on one line it over-approximates here too: `0 & p.Count`, and an uncertified call,
+where the read is carried in the caller to the call's result although the callee ignores it, returns
+another argument or is an unknown function value (#1027). Pinned in
+`tests/reasoning/field_only_param_test.rs` (`known_limit_constant_callee_over_lines`,
+`known_limit_uncertified_call_over_lines`, `a_read_on_a_later_line_of_its_statement`).
+
 JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
 invocation by full bytes and callee, with the holder, runtime slot, selection path and binding
 declaration. Singleton Exact Source callers ground at most one relay and eight distinct
