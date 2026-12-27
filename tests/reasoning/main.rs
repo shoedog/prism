@@ -6,6 +6,7 @@ mod keyed_common;
 mod keyed_fields_test;
 mod keyed_py_test;
 mod keyed_shapes_test;
+mod line_seeds_test;
 mod member_only_param_test;
 mod react_state_test;
 mod refused_hop_test;
