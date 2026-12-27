@@ -177,7 +177,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // CPG v290).
 // v138: a call on an element of a written Go collection has the element's concrete type (#1257,
 // CPG v292).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 138;
+// v139: the calls inside a function literal of a package-level Go `var` have the literal as their
+// caller (CPG v294).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 139;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -815,7 +817,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 138);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 139);
     }
 
     #[test]
