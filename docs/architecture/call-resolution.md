@@ -548,7 +548,9 @@ The last type can also supply a method promoted from an embedded type (#1257), w
 decision below, asked with no older answer and every condition of a new certain target, names one
 `Exact` target and the type declares no method or field of that name in any build or test file.
 As for a parameter of the type, a method indexed under a receiver alias (`type Old = H;
-func (Old) M()`) at or above the selected depth prevents a new `Exact` promotion (#1280).
+func (Old) M()`) at or above the selected depth prevents a new `Exact` promotion (#1280). If the
+alias has no single known target (it is declared once per build, say), a method `M` on it prevents a new
+promotion of `M` through any type of its package.
 Every declaration used, including the last type and any intervening alias or defined interface,
 must be the only one of its name in any build. The declaration must be in a file without a build
 constraint or every file of its directory must have been read.

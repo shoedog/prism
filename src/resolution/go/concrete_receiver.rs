@@ -73,6 +73,9 @@ pub struct GoDeclarationKindEntry {
     #[serde(default)]
     pub(super) embed_fieldless: bool,
     pub(super) underlying_struct: Option<GoOwnerIdentity>,
+    /// At least one declaration is an alias, and no single target is known for the name.
+    #[serde(default)]
+    pub(super) unread_alias: bool,
 }
 
 pub type GoDeclarationKindIndex = BTreeMap<GoOwnerIdentity, GoDeclarationKindEntry>;
@@ -151,9 +154,17 @@ pub(crate) fn declaration_kind_index(
                 && owner_declarations
                     .iter()
                     .all(|declaration| declaration.form.is_fieldless());
+            let unread_alias = matches!(
+                kind,
+                GoDeclarationKind::AliasCyclicOrUnresolved
+                    | GoDeclarationKind::AmbiguousProfileConflict
+            ) && owner_declarations
+                .iter()
+                .any(|declaration| matches!(declaration.form, GoTypeDeclarationForm::Alias { .. }));
             (
                 owner.clone(),
                 GoDeclarationKindEntry {
+                    unread_alias,
                     declaring_file,
                     kind,
                     underlying_func,

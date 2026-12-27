@@ -764,6 +764,82 @@ fn a_method_declared_on_an_alias_of_the_type() {
     ]);
 }
 
+fn no_exact(name: &str, files: &[(&str, &str)], call: &str) {
+    let found = said(&program(files, None), "app/app.go", call);
+    assert!(!found.starts_with("exact"), "{name}: {call} is {found}");
+}
+
+/// The alias of the method stands for `H` in one build, or in both, or by way of such an alias.
+#[test]
+fn a_method_on_an_alias_without_one_target_withholds_the_promotion() {
+    let source = |more: &str| {
+        app(&format!(
+            "{HQ}type E struct{{}}\n{more}func typed(h H) {{ h.M() }}\n{CALL}"
+        ))
+    };
+    let plain = source("func (Old) M() {}\n");
+    let chain = source("type Old = Mid\nfunc (Old) M() {}\n");
+    let shallow = app(
+        "type Near struct{ *q.D }\ntype H struct{ Near }\ntype E struct{}\ntype S struct{ h H }\nfunc (Old) M() {}\nfunc (s *S) F() { s.h.M() }\n",
+    );
+    let in_parentheses = source("type Old = (H)\nfunc (Old) M() {}\n");
+    let builds = |name: &str, alt: &str, other: &str| {
+        (
+            format!("//go:build alt\n\npackage app\ntype {name} = {alt}\n"),
+            format!("//go:build !alt\n\npackage app\ntype {name} = {other}\n"),
+        )
+    };
+    for (name, source, alias, alt, other) in [
+        ("another type in the other build", &plain, "Old", "H", "E"),
+        ("the same type in both builds", &plain, "Old", "H", "H"),
+        ("a pointer", &plain, "Old", "*H", "*E"),
+        ("a chain", &chain, "Mid", "H", "E"),
+        ("an embed above the method", &shallow, "Old", "Near", "E"),
+        ("parentheses", &in_parentheses, "Unused", "H", "E"),
+    ] {
+        let (alt, other) = builds(alias, alt, other);
+        let files = [
+            ("app/app.go", source.as_str()),
+            ("app/alt.go", alt.as_str()),
+            ("app/other.go", other.as_str()),
+        ];
+        no_exact(name, &files, "s.h.M");
+        if name != "an embed above the method" {
+            no_exact(name, &files, "h.M");
+        }
+    }
+    // Another method on such an alias, or one of another package, changes nothing.
+    let (alt, other) = builds("Old", "H", "E");
+    let elsewhere = alt.replace("package app", "package z");
+    let elsewhere_other = other.replace("package app", "package z");
+    let types = "package z\ntype H struct{}\ntype E struct{}\nfunc (Old) M() {}\n";
+    let other_method = source("func (Old) N() {}\n");
+    let no_alias = source("");
+    check(&[
+        row(
+            "another method",
+            &[
+                ("app/app.go", &other_method),
+                ("app/alt.go", &alt),
+                ("app/other.go", &other),
+            ],
+            "s.h.M",
+            Q_M,
+        ),
+        row(
+            "another package",
+            &[
+                ("app/app.go", &no_alias),
+                ("z/z.go", types),
+                ("z/alt.go", &elsewhere),
+                ("z/other.go", &elsewhere_other),
+            ],
+            "s.h.M",
+            Q_M,
+        ),
+    ]);
+}
+
 #[test]
 fn control_aliases_that_do_not_declare_the_selector() {
     for (name, declaration) in [

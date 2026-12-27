@@ -121,7 +121,7 @@ impl CallGraph {
             let levels = self.go_embed_levels(owner, promoted.depth);
             // An alias at or above the selected depth can supply the selector.
             if alias_owners
-                .is_some_and(|owners| levels.iter().any(|level| !level.is_disjoint(owners)))
+                .is_some_and(|aliases| levels.iter().any(|level| aliases.include_one_of(level)))
             {
                 return before;
             }

@@ -41,9 +41,29 @@ pub struct GoPromotedSelectorSnapshot {
     alias_methods: AliasMethods,
 }
 
-/// Written receiver aliases indexed by selector and the owner behind the alias.
+/// The types that a method written on a receiver alias can belong to.
 #[derive(Debug, Clone, Default)]
-struct AliasMethods(OnceLock<BTreeMap<String, BTreeSet<GoOwnerIdentity>>>);
+pub(super) struct AliasOwners {
+    owners: BTreeSet<GoOwnerIdentity>,
+    /// Directory and clause of an alias without one known target (another type in another
+    /// build, say). Go lets it stand only for a type of its own package.
+    packages: BTreeSet<(String, String)>,
+}
+
+impl AliasOwners {
+    pub(super) fn include_one_of(&self, types: &BTreeSet<GoOwnerIdentity>) -> bool {
+        !types.is_disjoint(&self.owners)
+            || (!self.packages.is_empty()
+                && types.iter().any(|owner| {
+                    let package = (owner.package_dir.clone(), owner.package_clause.clone());
+                    self.packages.contains(&package)
+                }))
+    }
+}
+
+/// Methods written on receiver aliases, by selector.
+#[derive(Debug, Clone, Default)]
+struct AliasMethods(OnceLock<BTreeMap<String, AliasOwners>>);
 
 impl PartialEq for AliasMethods {
     fn eq(&self, _: &Self) -> bool {
@@ -58,21 +78,26 @@ impl AliasMethods {
         &self,
         kinds: &GoDeclarationKindIndex,
         methods: &GoMethodDeclarations,
-    ) -> &BTreeMap<String, BTreeSet<GoOwnerIdentity>> {
+    ) -> &BTreeMap<String, AliasOwners> {
         self.0.get_or_init(|| {
-            let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+            let mut aliases = BTreeMap::<_, AliasOwners>::new();
             for (owner, declarations) in methods {
                 let Some(entry) = kinds.get(owner) else {
                     continue;
                 };
-                if let GoDeclarationKind::AliasToConcrete { target }
-                | GoDeclarationKind::AliasToInterface { target } = &entry.kind
-                {
-                    for method in declarations {
-                        aliases
-                            .entry(method.method_name.clone())
-                            .or_default()
-                            .insert(target.owner.clone());
+                let target = match &entry.kind {
+                    GoDeclarationKind::AliasToConcrete { target }
+                    | GoDeclarationKind::AliasToInterface { target } => Some(&target.owner),
+                    _ if entry.unread_alias => None,
+                    _ => continue,
+                };
+                for method in declarations {
+                    let found = aliases.entry(method.method_name.clone()).or_default();
+                    if let Some(target) = target {
+                        found.owners.insert(target.clone());
+                    } else {
+                        let package = (owner.package_dir.clone(), owner.package_clause.clone());
+                        found.packages.insert(package);
                     }
                 }
             }
@@ -146,7 +171,7 @@ impl GoPromotedSelectorSnapshot {
         kinds: &GoDeclarationKindIndex,
         methods: &GoMethodDeclarations,
         method: &str,
-    ) -> Option<&BTreeSet<GoOwnerIdentity>> {
+    ) -> Option<&AliasOwners> {
         self.alias_methods.get(kinds, methods).get(method)
     }
 
