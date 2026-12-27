@@ -14,7 +14,7 @@ impl CallGraph {
         let mut path_is_visible = self.go_path_visibility(caller_file);
         let mut promoted_telemetry = GoProvenPromotedSupplyTelemetry::default();
         let (interface, defining_files) =
-            self.go_satisfier_requirements(interface_owner, caller_file, include_promoted);
+            self.go_satisfier_requirements(interface_owner, caller_file, include_promoted, None);
         evidence.merge(interface.evidence);
         let Some(required) = interface.value else {
             return GoCallerScopedSatisfiers {

@@ -254,13 +254,11 @@ impl CallGraph {
                 if !self.sole_type_and_aliases(owner, &interface, facts) {
                     return Err("receiver_base_build");
                 }
-                // Declared suppliers compare array lengths by spelling. Any method of
-                // the interface can make that comparison admit the wrong supplier.
                 if field_local
                     && !facts
                         .satisfiers
                         .graph()
-                        .go_interface_requirements_are_array_free(&interface, ctx.caller_file)
+                        .go_field_local_interface_requirements_are_safe(&interface, ctx.caller_file)
                 {
                     return Err("receiver_base_interface");
                 }

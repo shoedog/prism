@@ -37,6 +37,8 @@ mod owner_partition_fix_wave_test;
 mod owner_partition_telemetry_test;
 mod owner_partition_test;
 mod platform_method_test;
+mod promoted_field_controls_test;
+mod promoted_field_test;
 mod promoted_method_test;
 mod promoted_snapshot_test;
 mod proven_interface_post_provenance_test;
