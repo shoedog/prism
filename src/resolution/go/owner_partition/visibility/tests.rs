@@ -26,6 +26,7 @@ fn profiles() -> BTreeMap<String, GoBuildProfile> {
         ("vendor/v/plain.go", "package v"),
         ("q/internal/r/plain.go", "package r"),
         ("root.go", "package root"),
+        ("p/_ignored.go", "package p"),
     ];
     let mut profiles: BTreeMap<_, _> = rows
         .iter()
@@ -118,6 +119,9 @@ fn profiles_and_test_namespace_preserve_visibility_and_exactness() {
         ("p/cgo.go", "p/nocgo.go", (false, false)),
         ("p/use_arm64.go", "p/use_amd64.go", (false, false)),
         ("missing_package.go", "p/plain.go", (true, false)),
+        // Go never reads `_ignored.go`; only a call inside such a file sees it.
+        ("p/plain.go", "p/_ignored.go", (false, false)),
+        ("p/_ignored.go", "p/_ignored.go", (true, true)),
     ] {
         assert_eq!(
             uncached(caller, defining, &profiles),
