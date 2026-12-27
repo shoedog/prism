@@ -197,14 +197,38 @@ fn a_literal_leaf_beside_a_callback_call_keeps_mains_target_not_binding() {
 #[test]
 fn an_enclosing_member_call_on_another_line_leaves_the_argument_to_the_inner_call() {
     let app = "function run(input, obj) {\n  obj.id(\n    id(input));\n}\n";
-    check(&[("lib.js", LIB), ("app.js", app)], "app.js:1", &[]);
+    check_reach(
+        &[("lib.js", LIB), ("app.js", app)],
+        "app.js:1",
+        &[
+            "app.js:1 input",
+            "app.js:1 obj",
+            "app.js:2 obj.id",
+            "app.js:3 input",
+            "lib.js:1 v",
+            "lib.js:2 v",
+        ],
+        &[],
+    );
 }
 
 /// Parallel edges: two demoted calls and a member call of the spelling on one line.
 #[test]
 fn parallel_demoted_edges_beside_a_member_call_descend_at_their_own_sites() {
     let app = "function run(input, obj) {\n  id(input); id(input); obj.id(input);\n}\n";
-    check(&[("lib.js", LIB), ("app.js", app)], "app.js:1", &[]);
+    check_reach(
+        &[("lib.js", LIB), ("app.js", app)],
+        "app.js:1",
+        &[
+            "app.js:1 input",
+            "app.js:1 obj",
+            "app.js:2 input",
+            "app.js:2 obj.id",
+            "lib.js:1 v",
+            "lib.js:2 v",
+        ],
+        &[],
+    );
 }
 
 /// A literal leaf into the callee's read (a Use): main's gate refuses it as

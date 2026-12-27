@@ -489,9 +489,14 @@ fn argument_site<'a>(
         _ if start == end => Err(LossReason::AmbiguousSite),
         _ => {
             // Calls that hold the same bytes are nested, so the innermost is the shortest. A call
-            // that begins with the occurrence has it as its receiver, not as an argument.
+            // that has the occurrence in its receiver (`x` in `x.f(y)`, `(x).f(y)`, `g(x).f(y)`)
+            // does not have it as an argument.
             let width = |site: &CallSite| site.end_byte - site.start_byte;
-            let taking = || holding.iter().filter(|site| site.start_byte < start);
+            let receives = |site: &CallSite| {
+                let receiver = site.qualifier.as_ref().map_or(0, String::len);
+                site.start_byte == start || end <= site.start_byte + receiver
+            };
+            let taking = || holding.iter().filter(|site| !receives(site));
             let least = taking().map(|site| width(site)).min();
             let mut innermost = taking().filter(|site| Some(width(site)) == least);
             match (innermost.next(), innermost.next()) {

@@ -206,6 +206,30 @@ fn the_receiver_of_a_nested_call_belongs_to_the_outer_call() {
     assert_eq!(argument.entered, [head.len() + 4].into());
 }
 
+/// The same when the receiver does not begin with the value: in parentheses, or as the result of a
+/// call. Here the inner `f` returns its receiver, so `x` truly enters `p` through the outer call.
+#[test]
+fn a_value_inside_a_receiver_belongs_to_the_outer_call() {
+    let head = "class T {\n f(p: T): T {\n  sink(p);\n  return this;\n }\n}\nfunction run(z: T, y: T) {\n const x: T = new T();\n return ";
+    let run = walk(
+        Language::TypeScript,
+        "ts",
+        &format!("{head}z.f((«x).f(y));\n}}\n"),
+    );
+    assert_eq!(run.places, set(&["2:p", "3:p"]));
+    assert_eq!(run.entered, [head.len()].into());
+    for (language, ext) in [(Language::TypeScript, "ts"), (Language::JavaScript, "js")] {
+        let marked = "class T {\n f(p) {\n  sink(p);\n  return this;\n }\n}\nfunction same(v) { return v; }\nfunction run(z, y) {\n const x = new T();\n return z.f(same(«x).f(y));\n}\n";
+        let source = marked.replace('«', "");
+        let files = parse_files(language, &[("a", &source)], ext);
+        let cpg = CodePropertyGraph::build(&files);
+        let from = read_at(&cpg, marked.find('«').unwrap());
+        let to = occurrence(&cpg, source.find("p)").unwrap(), VarAccess::Def);
+        let site = cpg.binding_site(from, to).unwrap();
+        assert!(source[site.start_byte..].starts_with("z.f("), "{ext}");
+    }
+}
+
 /// One name, two functions: each value enters the function of its own call only.
 #[test]
 fn two_targets_of_one_name_stay_apart() {
