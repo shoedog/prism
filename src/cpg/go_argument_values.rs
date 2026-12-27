@@ -1,5 +1,5 @@
-//! The value under a converted Go argument (#1223): the variable or field path below type
-//! conversions, `f(T(x))`.
+//! The value under a converted or spread Go argument (#1223): the variable or field path below
+//! type conversions, `f(T(x))`, or before `...`, `f(a, xs...)`, with or without conversions.
 //!
 //! `T(x)` and a call of a function `T` are the same syntax, so each `T` needs a proof that it is
 //! a type in every build, and a second one that the conversion keeps the value: no array at the
@@ -7,7 +7,7 @@
 //! arguments one slot late and gives nothing at all. Whatever is not proved is refused.
 //!
 //! Step 5b reads each file once. Crossing evidence uses a retained later read's stored slot;
-//! otherwise it asks this reader for the slot of the converted value.
+//! otherwise it asks this reader for the slot of the value.
 
 use super::walk_proofs::syntax;
 use crate::ast::go::qualifier_scope::{Descent, GoBindingKind, GoFileBindings, GoTopKind};
@@ -24,10 +24,11 @@ use tree_sitter::Node;
 
 type Span = (usize, usize);
 
-/// The bytes of the variable or field path below an argument's conversions.
+/// The bytes of the variable or field path below an argument's conversions and `...`.
 #[derive(Clone, Copy)]
 pub(super) struct Value {
     pub(super) span: Span,
+    pub(super) spread: bool,
 }
 
 /// The proved values of the whole build, by file and argument.
@@ -54,8 +55,8 @@ impl<'a> Values<'a> {
     }
 }
 
-/// The slot of the argument of `call` whose proved value is the bytes `actual`: the proof of the
-/// edge, asked again for the evidence of a crossing.
+/// The slot of the argument of `call` whose proved value is the bytes `actual`, and whether that
+/// argument is a spread: the proof of the edge, asked again for the evidence of a crossing.
 pub(super) fn proved_slot<'a>(
     cg: &CallGraph,
     files: &dyn Fn(&str) -> Option<&'a ParsedFile>,
@@ -63,13 +64,13 @@ pub(super) fn proved_slot<'a>(
     file: &'a ParsedFile,
     call: Node<'a>,
     actual: Span,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let mut types = Types::new(cg, files);
     let found = Reader::new(&mut types, path, file).values(call, &syntax::args(call));
     found
         .into_iter()
         .find(|(_, value)| value.span == actual)
-        .map(|(slot, _)| slot)
+        .map(|(slot, value)| (slot, value.spread))
 }
 
 fn owner(dir: &str, clause: &str, name: &str) -> GoOwnerIdentity {
@@ -393,14 +394,20 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
         }
     }
 
-    /// The converted arguments of a call, by slot. The form of the call is proved before one of
-    /// them is given away.
+    /// The converted and spread arguments of a call, by slot. The form of the call is proved
+    /// before one of them is given away.
     fn values(&mut self, call: Node<'a>, arguments: &[Node<'a>]) -> Vec<(usize, Value)> {
         let mut values = Vec::new();
         for (slot, &argument) in arguments.iter().enumerate() {
-            if let Some(node) = self.converted(argument) {
+            let spread = argument.kind() == "variadic_argument";
+            let operand = match spread {
+                // Go spreads the last argument only.
+                true => only_child(argument).filter(|_| slot + 1 == arguments.len()),
+                false => Some(argument),
+            };
+            if let Some(node) = operand.and_then(|operand| self.value(operand, spread)) {
                 let span = syntax::span(node);
-                values.push((slot, Value { span }));
+                values.push((slot, Value { span, spread }));
             }
         }
         if !values.is_empty() && !self.receiver_is_bound(call) {
@@ -409,16 +416,17 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
         values
     }
 
-    /// The variable or field path below one or more conversions.
-    fn converted(&mut self, argument: Node<'a>) -> Option<Node<'a>> {
-        let mut node = unparenthesized(argument)?;
+    /// The variable or field path below the conversions of `operand`: below at least one, unless
+    /// it is spread.
+    fn value(&mut self, operand: Node<'a>, spread: bool) -> Option<Node<'a>> {
+        let mut node = unparenthesized(operand)?;
         let mut written = Vec::new();
         while let Some((conversion, inner)) = layer(node) {
             written.push(conversion);
             node = unparenthesized(inner)?;
         }
         // The shape of the value first: most calls in an argument stop here.
-        let path = !written.is_empty() && self.is_path(node);
+        let path = (spread || !written.is_empty()) && self.is_path(node);
         (path
             && written
                 .into_iter()

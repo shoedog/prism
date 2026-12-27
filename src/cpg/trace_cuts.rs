@@ -279,23 +279,26 @@ impl CodePropertyGraph {
                 return None;
             }
             let mut named = false;
+            let mut spread = false;
             let (slot, arity) = if relation == Relation::CallDescent {
                 let actual = actual.as_ref()?;
                 let slot =
                     argument_slot(caller, call, &site.caller, actual, true).or_else(|| {
                         if caller.language == crate::languages::Language::Go {
                             // The read must be a use of this caller inside one argument, and
-                            // the value that the binder proved under its conversions.
+                            // the value that the binder proved under its conversions or `...`.
                             argument_slot(caller, call, &site.caller, actual, false)?;
                             let files = |path: &str| view.ledger_file(path);
-                            return super::go_argument_values::proved_slot(
+                            let (slot, is_spread) = super::go_argument_values::proved_slot(
                                 &self.call_graph,
                                 &files,
                                 &site.caller.file,
                                 caller,
                                 call,
                                 (actual.start_byte, actual.end_byte),
-                            );
+                            )?;
+                            spread = is_spread;
+                            return Some(slot);
                         }
                         if caller.language != crate::languages::Language::Python {
                             return None;
@@ -345,6 +348,10 @@ impl CodePropertyGraph {
                                             )
                                     } else if let Some(offset) = offset {
                                         formal_slot_matches(callee, owner, slot + offset, &receiver)
+                                    } else if spread {
+                                        super::build::go_argument_forms::variadic_matches(
+                                            callee, owner, slot, &receiver,
+                                        )
                                     } else {
                                         formal_matches(callee, owner, slot, &receiver)
                                     }

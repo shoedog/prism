@@ -181,7 +181,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v290) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v291) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
@@ -310,6 +310,20 @@ pass, which does not see them, and a pair that has an edge keeps its label. Not 
 edge: standard-library and other module types (`time.Duration(x)`), generic types, types declared
 in a function, one type declaration per build, cgo and dot imports. A build still binds the package
 name of `q.T(x)` to the parameter, as it did before.
+
+Go spread arguments (#1223) hand their value on in the same way: `f(a, xs...)`, also below proved
+conversions, binds the read that `f(xs)` would bind to the variadic parameter. The slot is counted
+in the declaration's parameter list without the receiver (each name of a group, `_` included, an
+unnamed parameter one); the variadic parameter has exactly one name, and the spread is the last
+argument and stands exactly at its slot. Each target of the call is checked by itself, so a method
+of the same name without a variadic parameter gets no edge from this rule. The form of the call is
+proved as for a conversion, and a second read of the name on the line feeds the variadic parameter
+only. A spread written to a fixed parameter, which Go does not compile, binds a first read as it
+did before. A method has no slot proof for the crossing evidence. What holds for a plain argument
+holds here: a call with only possible targets binds to each of them as possible, without a
+comparison of types; the second read of a field path on a line has no node of its own; and a walk
+stops at two calls of one function on one line (`ambiguous_site`). Not built: single values in a
+variadic parameter (`f(0, "x", s)`), which would need the graph to tell an element from the slice.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
 

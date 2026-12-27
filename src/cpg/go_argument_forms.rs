@@ -1,11 +1,15 @@
 //! Go arguments that hand their value on without being the bare actual (#1223): a converted one,
-//! `f(T(x))`, binds the read that the plain spelling `f(x)` binds, for the same targets and with
-//! the same label. `go_argument_values` proves the conversion.
+//! `f(T(x))`, and a spread one, `f(a, xs...)`. Each binds the read that the plain spelling `f(x)`
+//! binds, for the same targets and with the same label; a spread binds it to the variadic
+//! parameter of each target that has one at its slot. `go_argument_values` proves the value.
 //!
 //! The edges wait until after Step 5c, which must not see them.
 
 use super::{go_field_only, object_literal_args::SiteInputs, *};
 use crate::cpg::later_reads::Candidates;
+use crate::cpg::walk_proofs::syntax;
+use crate::data_flow::VarLocation;
+use tree_sitter::Node;
 
 #[cfg(test)]
 #[path = "go_argument_forms_tests.rs"]
@@ -20,8 +24,78 @@ pub(super) fn keep_best(late: &mut Late, pair: (usize, usize), label: FlowConfid
     *kept = label.min(*kept);
 }
 
-/// The converted arguments of one call into one target. `formal` gives the parameter definition
-/// of a slot and whether the parameter is read only through its fields.
+/// The slot and the name of the variadic parameter of a Go function. The receiver is not in the
+/// list; each name of a group counts, `_` too, and an unnamed parameter counts one. The variadic
+/// parameter is the last one and has exactly one name.
+fn variadic_parameter(function: Node<'_>) -> Option<(usize, Node<'_>)> {
+    let list = function
+        .child_by_field_name("parameters")
+        .filter(|list| !list.has_error())?;
+    let mut declarations = syntax::children(list);
+    let variadic = declarations
+        .pop()
+        .filter(|last| last.kind() == "variadic_parameter_declaration")?;
+    let names = |declaration: Node<'_>| {
+        let mut cursor = declaration.walk();
+        declaration
+            .children_by_field_name("name", &mut cursor)
+            .count()
+    };
+    let slot = declarations
+        .into_iter()
+        .map(|declaration| names(declaration).max(1))
+        .sum();
+    let name = variadic.child_by_field_name("name")?;
+    (names(variadic) == 1).then_some((slot, name))
+}
+
+/// Whether `receiver` is the variadic parameter of `owner` at `slot`. A method has no slot
+/// proof, as for a plain argument.
+pub(in crate::cpg) fn variadic_matches(
+    parsed: &ParsedFile,
+    owner: Node<'_>,
+    slot: usize,
+    receiver: &VarLocation,
+) -> bool {
+    owner.kind() != "method_declaration"
+        && receiver.path.fields.is_empty()
+        && variadic_parameter(owner).is_some_and(|(at, name)| {
+            at == slot
+                && parsed.node_text(&name) == receiver.path.base
+                && syntax::span(name) == (receiver.start_byte, receiver.end_byte)
+        })
+}
+
+/// The slot and the definition of the variadic parameter of a Go callee.
+pub(super) fn variadic_def(
+    parsed: &ParsedFile,
+    callee: &FunctionId,
+    var_index: &VarIndex,
+    graph: &DiGraph<CpgNode, CpgEdge>,
+) -> Option<(usize, NodeIndex)> {
+    let function = callee_params::locate_function(parsed, callee)?;
+    let (slot, name) = variadic_parameter(function)?;
+    let path = AccessPath::simple(parsed.node_text(&name));
+    let definition = var_index.get_ref(
+        graph,
+        VarKeyRef {
+            file: &callee.file,
+            function: &callee.name,
+            function_start_line: callee.start_line,
+            // Go keys a parameter definition by the first line of its function.
+            line: callee.start_line,
+            path: &path,
+            access: VarAccess::Def,
+        },
+    )?;
+    matches!(&graph[definition], CpgNode::Variable { start_byte, end_byte, .. }
+        if (*start_byte, *end_byte) == (name.start_byte(), name.end_byte()))
+    .then_some((slot, definition))
+}
+
+/// The converted and spread arguments of one call into one target. `formal` gives the parameter
+/// definition of a slot and whether the parameter is read only through its fields; `variadic`
+/// gives the slot and the definition of the variadic parameter.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     late: &mut Late,
@@ -31,6 +105,7 @@ pub(super) fn collect(
     label: FlowConfidence,
     exact_singleton: bool,
     formal: impl Fn(usize) -> Option<(NodeIndex, bool)>,
+    variadic: impl Fn() -> Option<(usize, NodeIndex)>,
     later: &Candidates<'_>,
 ) {
     for ((_, argument), &slot) in inputs.args.iter().zip(slots) {
@@ -40,7 +115,14 @@ pub(super) fn collect(
         else {
             continue;
         };
-        let Some((to, field_only)) = slot.and_then(&formal) else {
+        let target = if value.spread {
+            // The spread must stand exactly at the variadic slot.
+            let at_slot = variadic().filter(|&(at, _)| slot == Some(at));
+            at_slot.map(|(_, to)| (to, false))
+        } else {
+            slot.and_then(&formal)
+        };
+        let Some((to, field_only)) = target else {
             continue;
         };
         let bytes = value.span.0..value.span.1;
@@ -53,8 +135,8 @@ pub(super) fn collect(
             inputs.exact_var_index,
             inputs.graph,
         );
-        // A second read on the line has its own node. The positional binder usually finds it
-        // too; `insert_edges` then drops this one.
+        // A second read on the line has its own node. For a converted argument the positional
+        // binder usually finds it too, and `insert_edges` then drops this one.
         if reads.is_empty() {
             reads.extend(later.lookup(site, &bytes));
         }
