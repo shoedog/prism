@@ -341,6 +341,7 @@ pub fn witness_graph_for_chain(
             Some(Relation::CallDescent) => "CallDescent",
             Some(Relation::ReturnInput) => "ReturnInput",
             Some(Relation::ReturnFlow) => "ReturnFlow",
+            Some(Relation::StateUpdate) => "StateUpdate",
         };
         if drawn.insert((from, to, kind)) {
             edges.push(GraphEdge {

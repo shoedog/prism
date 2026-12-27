@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
+use crate::cpg::react_state::{StateHops, MAX_STATES};
 use crate::cpg::{OrderingWarning, Relation, ReturnFlowMode, SameLineOrderView, Trace};
 use crate::data_flow::VarLocation;
 use crate::navigation::types::{
@@ -60,6 +61,9 @@ pub fn taint_reaches(
         .index
         .cpg
         .add_closure_reads(&mut trace, Some(&order), &|_, _, _| false);
+    // What a React state setter takes is found at the reads of the state.
+    let mut states = StateHops::new(&session.index.cpg, Some(&order));
+    states.add_state_reach(&mut trace, None, &|_, _, _| false, false);
 
     match sinks {
         Some(sinks) => {
@@ -73,6 +77,7 @@ pub fn taint_reaches(
                 &trace,
                 &captures,
                 Some(&order),
+                &mut states,
             )
         }
         None => Ok(frontier_mode(
@@ -80,6 +85,7 @@ pub fn taint_reaches(
             &source_set.warnings,
             &source_roots,
             &trace,
+            &states,
         )),
     }
 }
@@ -89,6 +95,7 @@ fn frontier_mode(
     seed_warnings: &[Warning],
     sources: &[ConcreteSeed],
     trace: &Trace,
+    states: &StateHops<'_>,
 ) -> Evidence {
     let mut warnings = seed_warnings.to_vec();
     warnings.extend(trace_warnings(trace));
@@ -102,12 +109,18 @@ fn frontier_mode(
     let mut marked_lines = BTreeSet::new();
     let mut notes = BTreeSet::new();
     let mut items = Vec::new();
+    let mut any_through_state = false;
     for node in trace.frontier() {
-        let Some((source, depth, go_return)) =
-            visible_frontier_source(&session.index.cpg, trace, sources, node)
+        let Some(FrontierSource {
+            source,
+            depth,
+            go_return,
+            through_state,
+        }) = visible_frontier_source(&session.index.cpg, trace, sources, node)
         else {
             continue;
         };
+        any_through_state |= through_state;
         let graph_node = node_to_graph_node(&session.index.cpg, node);
         if let Some(hop) = go_return {
             notes.insert(&trace.go_return_hops[&hop]);
@@ -126,6 +139,7 @@ fn frontier_mode(
                 source: source.symbol.clone(),
                 sanitizers_present_in_source_fn: sanitizers_for_source(session, &source.loc),
                 path_proven: false,
+                through_state,
             })],
             snippet: None,
             resolution_confidence: None,
@@ -146,6 +160,7 @@ fn frontier_mode(
             .map(|note| go_return_warning(note.clone())),
     );
     warnings.extend(go_return_lines(&marked_lines));
+    warnings.extend(state_warnings(any_through_state, states));
     Evidence {
         query: "taint_reaches".into(),
         items,
@@ -170,6 +185,7 @@ fn witness_mode(
     trace: &Trace,
     captures: &BTreeSet<(NodeIndex, NodeIndex)>,
     order: Option<&dyn SameLineOrderView>,
+    states: &mut StateHops<'_>,
 ) -> Result<Evidence, QueryError> {
     let mut warnings = seed_warnings.to_vec();
     warnings.extend(trace_warnings(trace));
@@ -188,6 +204,7 @@ fn witness_mode(
     let mut per_sink = Vec::new();
     let mut marked_lines = BTreeSet::new();
     let sanitizers = SanitizerHops::new(&session.repo.files, &session.index.cpg);
+    let mut any_through_state = false;
 
     for sink in sinks {
         let mut source_results = Vec::new();
@@ -211,6 +228,7 @@ fn witness_mode(
             let mut graph_node = None;
             let mut sanitized_by: Vec<SanitizerSite> = Vec::new();
             let mut descent_depth: usize = 0;
+            let mut through_state = false;
             if raw_reachability == Reachability::Reached {
                 if let Some(chain) = witness_chain_for(trace, source.node, sink.node) {
                     // P14 S4: recover each window's `Relation` the SAME way the witness-graph
@@ -255,6 +273,15 @@ fn witness_mode(
                                 .cpg
                                 .add_closure_reads(&mut rewalk, order, &cut);
                         }
+                        // The way around takes states too. They are looked for on a copy with
+                        // the closure step, and only the routes through a state are added.
+                        let with_closures = (!captured).then(|| {
+                            let mut copy = rewalk.clone();
+                            session.index.cpg.add_closure_reads(&mut copy, order, &cut);
+                            copy
+                        });
+                        let complete =
+                            states.add_state_reach(&mut rewalk, with_closures.as_ref(), &cut, true);
                         let mut bypass_ordering_warnings = Vec::new();
                         let (bypass_reachability, bypass_boundary) = reachability_and_boundary(
                             &session.index.cpg,
@@ -279,9 +306,12 @@ fn witness_mode(
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
-                            Reachability::NotReached if captured => {
-                                // A terminal capture cannot account for paths that run
-                                // beyond another capture to bypass this sanitizer.
+                            // A state the limit left out could hold the way around: the raw
+                            // verdict stands.
+                            Reachability::NotReached if !complete => {}
+                            Reachability::NotReached if captured || has_state_update(&relations) => {
+                                // A terminal capture, or one state hop, cannot account for
+                                // paths that run beyond it to bypass this sanitizer.
                                 reachability = Reachability::NotReached;
                                 skip_graph = true;
                             }
@@ -315,11 +345,14 @@ fn witness_mode(
                         // P14 fix-wave 2 (W2): `descent_depth` must describe the DISPLAYED chain —
                         // when the witness swaps to the bypass chain, a depth carried over from the
                         // original (sanitized) chain can contradict the rendered graph.
-                        descent_depth =
-                            window_relations(display_trace, Some(source.node), &display_chain)
-                                .iter()
-                                .filter(|relation| matches!(relation, Some(Relation::CallDescent)))
-                                .count();
+                        let shown =
+                            window_relations(display_trace, Some(source.node), &display_chain);
+                        descent_depth = shown
+                            .iter()
+                            .filter(|relation| matches!(relation, Some(Relation::CallDescent)))
+                            .count();
+                        through_state = has_state_update(&shown);
+                        any_through_state |= through_state;
 
                         let (mut witness, idx_of) = witness_graph_for_chain(
                             &session.index.cpg,
@@ -382,6 +415,7 @@ fn witness_mode(
                 sanitizers_present_in_source_fn: sanitizers,
                 sanitized_by,
                 descent_depth,
+                through_state,
             });
         }
         let reachability =
@@ -396,6 +430,7 @@ fn witness_mode(
     }
 
     warnings.extend(go_return_lines(&marked_lines));
+    warnings.extend(state_warnings(any_through_state, states));
     let reachability = ReasoningSummary::aggregate(&per_sink, 0);
     Ok(Evidence {
         query: "taint_reaches".into(),
@@ -462,12 +497,20 @@ fn go_return_lines(lines: &BTreeSet<(String, usize)>) -> Option<Warning> {
     })
 }
 
+/// The root whose way to a frontier node is shown.
+struct FrontierSource<'a> {
+    source: &'a ConcreteSeed,
+    depth: usize,
+    go_return: Option<(NodeIndex, NodeIndex)>,
+    through_state: bool,
+}
+
 fn visible_frontier_source<'a>(
     cpg: &crate::cpg::CodePropertyGraph,
     trace: &Trace,
     sources: &'a [ConcreteSeed],
     node: NodeIndex,
-) -> Option<(&'a ConcreteSeed, usize, Option<(NodeIndex, NodeIndex)>)> {
+) -> Option<FrontierSource<'a>> {
     if cpg.is_later_argument_read(node) {
         return None;
     }
@@ -484,13 +527,59 @@ fn visible_frontier_source<'a>(
             if source.node != node && !hops.last().is_some_and(|hop| hop.0 == source.node) {
                 return None;
             }
-            Some((source, hops.len(), trace.added.go_return(source.node, node)))
+            Some(FrontierSource {
+                source,
+                depth: hops.len(),
+                go_return: trace.added.go_return(source.node, node),
+                through_state: hops.iter().any(|hop| hop.2 == Relation::StateUpdate),
+            })
         })
-        .min_by_key(|(source, depth, go_return)| {
-            let added = trace.added.contains(source.node, node);
-            let constructor = trace.added.constructor(source.node, node);
-            (constructor, go_return.is_some(), added, *depth)
+        .min_by_key(|found| {
+            let source = found.source.node;
+            let added = trace.added.contains(source, node);
+            let constructor = trace.added.constructor(source, node);
+            // An ordinary way always wins, also across roots.
+            (
+                found.through_state,
+                constructor,
+                found.go_return.is_some(),
+                added,
+                found.depth,
+            )
         })
+}
+
+fn has_state_update(relations: &[Option<Relation>]) -> bool {
+    relations.contains(&Some(Relation::StateUpdate))
+}
+
+/// One warning for every shown way through a state, and one for the states the limit left out.
+fn state_warnings(through_state: bool, states: &StateHops<'_>) -> Vec<Warning> {
+    let mut warnings = Vec::new();
+    if through_state {
+        warnings.push(Warning {
+            kind: WarningKind::Reasoning(ReasoningWarning::ReactStateUpdate),
+            message: "Through React state: the value can be in the state in a later render of \
+                      the same mounted component. It is not proven that the setter runs, that \
+                      React commits the update, that no later update replaces it, that the \
+                      reader runs or that the caller has the same instance; a handler keeps the \
+                      values of the render that made it."
+                .into(),
+            location: None,
+        });
+    }
+    let left_out = states.left_out();
+    if left_out > 0 {
+        warnings.push(Warning {
+            kind: WarningKind::Reasoning(ReasoningWarning::ReactStatesLeftOut { states: left_out }),
+            message: format!(
+                "{left_out} React state(s) not followed: at most {MAX_STATES} states per query, \
+                 so ways through them are missing"
+            ),
+            location: None,
+        });
+    }
+    warnings
 }
 
 /// P10: append a `"SanitizedBy"` witness step for each proven sanitizer hit — a new `GraphNode` for

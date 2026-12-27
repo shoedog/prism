@@ -95,6 +95,19 @@ impl AddedReach {
         go_return: (NodeIndex, NodeIndex),
         prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
     ) {
+        if self.keep_route(reached, path, prefixes) {
+            self.go_returns.insert(reached, go_return);
+        }
+    }
+
+    /// Keeps `path`, root first, as the route of `reached`, sharing identical prefixes. False
+    /// for an empty path.
+    pub(super) fn keep_route(
+        &mut self,
+        reached: (NodeIndex, NodeIndex),
+        path: &[WitnessHop],
+        prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
+    ) -> bool {
         let mut before = None;
         for &hop in path {
             let index = *prefixes.entry((before, hop)).or_insert_with(|| {
@@ -105,8 +118,8 @@ impl AddedReach {
         }
         if let Some(last) = before {
             self.nodes.insert(reached, last);
-            self.go_returns.insert(reached, go_return);
         }
+        before.is_some()
     }
 
     /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop

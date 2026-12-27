@@ -2,6 +2,7 @@
 //! React `forwardRef`/`memo` reached through an ESM import of `"react"`. Admission proves
 //! static provenance only (SPEC §3.2): what the callee name denotes, never what the React
 //! module object holds at run time. The fact names the inner function by exact span.
+use super::js_binding::JsBindingCache;
 use super::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -126,6 +127,40 @@ impl ParsedFile {
         // R12: unreachable given R10 and Pattern 3 of `Language::function_name`.
         let name = name.ok_or("inner_unnamed")?;
         Ok((name, span.0, span.1))
+    }
+
+    /// The export of React that `callee` names: a named value import from exactly `"react"`, or
+    /// a member of its default or namespace import, where that import is the one, unshadowed and
+    /// unwritten binding of the name at `callee` ([`Self::js_ts_wrapper_provenance`]).
+    pub(super) fn js_ts_react_export<'a>(
+        &'a self,
+        callee: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<String> {
+        let (object, member) = match callee.kind() {
+            "identifier" => (callee, None),
+            "member_expression" => (
+                callee.child_by_field_name("object")?,
+                Some(callee.child_by_field_name("property")?),
+            ),
+            _ => return None,
+        };
+        if object.kind() != "identifier" {
+            return None;
+        }
+        let local = self.node_text(&object);
+        let react = self.react_imports();
+        let export = match member {
+            None => react.named.get(local)?.clone(),
+            Some(property) => {
+                if property.kind() != "property_identifier" || !react.objects.contains(local) {
+                    return None;
+                }
+                self.node_text(&property).to_string()
+            }
+        };
+        self.js_ts_wrapper_provenance(object, local, cache)
+            .then_some(export)
     }
 
     /// The ESM-only React import table (SPEC §3.1 R5). A hand parser over top-level
