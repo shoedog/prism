@@ -78,12 +78,15 @@ fn callee(parameter: &str) -> String {
 
 const THIRD: &str = "package a\n\ntype ID int\n";
 
-/// One edit of one file, and the argument edges of the graph after it.
-fn steps() -> Vec<(
+/// A file, its new text and the argument edges of the graph after it.
+type Step = (
     &'static str,
     String,
     Vec<(usize, &'static str, &'static str)>,
-)> {
+);
+
+/// One edit of one file each.
+fn steps() -> Vec<Step> {
     let both = |formal| vec![(7, "to", formal), (8, "to", formal)];
     let third = |more: &str| format!("{THIRD}{more}");
     vec![
