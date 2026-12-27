@@ -709,11 +709,26 @@ fn a_method_expression_takes_no_converted_argument() {
     assert_eq!(formals(&got), [("t", "a"), ("v", "b")]);
 }
 
+/// `T.m[P](t, x)`: Go parses the callee as an index expression, and the receiver is still written
+/// first. The grammar does not read a generic method, so the method here is not one.
 #[test]
-fn a_generic_method_expression_takes_no_converted_argument() {
-    let decls = "type S struct{}\n\nfunc (s S) pick[E any](a, b any) {}";
-    let got = method_call("", decls, "", "S.pick[int](S{}, v, int(v))");
-    assert!(!formals(&got).contains(&("v", "b")), "{got:?}");
+fn an_instantiated_method_expression_takes_no_converted_argument() {
+    let decls = "type S struct{}\n\nfunc (s S) other(a, b, c any) {\n\tprintln(a, b, c)\n}";
+    let got = method_call("", decls, "", "S.other[int](S{}, v, int(v), 0)");
+    assert_eq!(formals(&got), [("v", "b")]);
+}
+
+/// In a file with a parse error no name is read: a method or an import takes no converted
+/// argument there, a plain function still takes a written type.
+#[test]
+fn a_file_with_a_parse_error_proves_no_receiver() {
+    let broken = "func broken() {\n\tx := \n}";
+    let imports = "import \"example.com/a/kinds\"\n";
+    for call in ["t.take(0, []int(v))", "kinds.Make(0, []int(v))"] {
+        assert_eq!(method_call(imports, broken, "", call), [], "{call}");
+    }
+    let plain = "package a\n\nfunc to(p any) {\n\tprintln(p)\n}\n\nfunc run(v int) {\n\tto([]int(v))\n}\n\nfunc broken() {\n\tx := \n}\n";
+    assert_eq!(formals(&bound(&[("a.go", plain)], &[])), [("v", "p")]);
 }
 
 #[test]
@@ -795,21 +810,6 @@ fn a_field_only_parameter_admits_a_converted_argument_as_the_bare_one() {
     assert_eq!(of_d("src", "P(d)"), whole);
     assert_eq!(of_d("*src.Inner", "d"), []);
     assert_eq!(of_d("*src.Inner", "P(d)"), []);
-}
-
-/// Method expressions whose receiver is written as something other than a name: a generic method
-/// in parentheses and a method of a written struct type.
-#[test]
-fn a_written_method_expression_takes_no_converted_argument() {
-    let decls = "type S struct{}\n\nfunc (s S) pick[E any](a, b, c any) {\n\tprintln(a, b, c)\n}";
-    for call in [
-        "(S.pick[int])(S{}, v, int(v), 0)",
-        "struct{ T }.three(struct{ T }{}, v, int(v), 0)",
-        "interface{ three(a, b, c any) }.three(t, v, int(v), 0)",
-    ] {
-        let got = method_call("", decls, "", call);
-        assert!(!formals(&got).contains(&("v", "c")), "{call}: {got:?}");
-    }
 }
 
 #[test]

@@ -408,13 +408,10 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
                 self.types
                     .plain(self.path, clause, self.file.node_text(&node), whole)
             }
-            "selector_expression" => {
-                let operand = field("operand").ok_or(Refused)?;
-                self.imported_type(operand, field("field").ok_or(Refused)?, whole)
-            }
-            "qualified_type" => {
-                let package = field("package").ok_or(Refused)?;
-                self.imported_type(package, field("name").ok_or(Refused)?, whole)
+            "selector_expression" | "qualified_type" => {
+                let qualifier = field("operand").or_else(|| field("package"));
+                let name = field("field").or_else(|| field("name"));
+                self.imported_type(qualifier.ok_or(Refused)?, name.ok_or(Refused)?, whole)
             }
             _ => Err(Refused),
         }
