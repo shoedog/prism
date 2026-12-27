@@ -28,6 +28,7 @@ pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
 mod bare_arrow_cross_file_tests;
 mod build;
+mod go_argument_values;
 pub(crate) mod later_reads;
 #[cfg(test)]
 mod later_reads_tests;

@@ -48,12 +48,17 @@ impl Counters {
 #[derive(Default)]
 pub(super) struct Step5bOutput {
     pub(super) flows: Vec<PendingArgumentFlow>,
+    /// Converted Go arguments, added after Step 5c (#1223).
+    pub(super) converted: go_argument_forms::Late,
     pub(super) props: Counters,
 }
 
 impl Step5bOutput {
     pub(super) fn merge(&mut self, caller: Self) {
         self.flows.extend(caller.flows);
+        for (pair, label) in caller.converted {
+            go_argument_forms::keep_best(&mut self.converted, pair, label);
+        }
         #[cfg(test)]
         {
             self.props.attempts.extend(caller.props.attempts);
