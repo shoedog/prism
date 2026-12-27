@@ -166,7 +166,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v129: calls on a Go interface with an embed of another package have targets (#1180, CPG v279).
 // v130: a method result past an embed that its package does not declare types a receiver (#1180,
 // CPG v280).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 126;
+// v131: Python super() finds a base class through star imports and re-exports (#1087, CPG v281).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 131;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -804,7 +805,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 126);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 131);
     }
 
     #[test]
@@ -1051,6 +1052,7 @@ mod tests {
             |cache: &mut NavigationCallEdgeCache| cache.nav_call_edge_cache_version += 1,
             |cache: &mut NavigationCallEdgeCache| cache.nav_call_edge_cache_version = 52,
             |cache: &mut NavigationCallEdgeCache| cache.nav_call_edge_cache_version = 83,
+            |cache: &mut NavigationCallEdgeCache| cache.nav_call_edge_cache_version = 129,
             |cache: &mut NavigationCallEdgeCache| cache.prism_version = "stale".into(),
             |cache: &mut NavigationCallEdgeCache| cache.grammar_fingerprint = "stale".into(),
             |cache: &mut NavigationCallEdgeCache| cache.skip_policy_version += 1,

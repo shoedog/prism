@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Names = BTreeMap<String, BTreeSet<String>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::resolution::python::constructors) struct Changes {
     pub(super) bindings: Names,
     pub(super) slots: Names,
@@ -56,7 +56,7 @@ impl Changes {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::resolution::python::constructors) struct Writes {
     pub(super) repository: Changes,
     pub(in crate::resolution::python::constructors) tests: BTreeMap<String, Changes>,

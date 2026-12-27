@@ -245,7 +245,7 @@ pub(super) fn index<'a>(
             continue;
         };
         let scope = graph.python_local_names.get(&caller.file);
-        let changes = universe.writes.tests.get(&caller.file);
+        let changes = universe.base_writes.tests.get(&caller.file);
         for site in sites {
             if site.origin != CallSiteOrigin::Source || site.source_callee_name.is_some() {
                 continue;

@@ -493,5 +493,13 @@
       "writer.py": "from unittest.mock import patch\ndef replacement(value): return 'replacement', value\nfrom model import C\nOWNER = \"model.D\"\nOWNER = C\nsetattr(OWNER, \"m\", replacement)\n"
     },
     "target": null
+  },
+  "super-slice-3-star-is-not-read-for-class-methods": {
+    "files": {
+      "pkg/base.py": "class Base:\n    @staticmethod\n    def m(value): return 'original', value\n",
+      "pkg/__init__.py": "from .base import *\n",
+      "app.py": "from pkg import Base\ndef run(payload):\n    return Base.m(payload), Base.m(value=payload)\n"
+    },
+    "target": null
   }
 }

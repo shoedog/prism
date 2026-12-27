@@ -976,6 +976,22 @@ class `K` to the holder is proved (`constructors/super_targets.rs`):
   from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
   refuses the class. Constructor links keep their own, shorter list.
 
+**Bases through re-exports.** Where the class routes of #1087 prove no base, every class the name
+can stand for is sought: through a module's one unconditional `class` or `from` import and each of
+its unconditional module-level star imports, whatever `__all__` and statement order say. All have to
+be one class node. Every module asked, its star sources, and every `__init__.py` above them must
+neither bind nor be given `__getattr__`, `__path__`, `__package__`, `__spec__` or `__name__`. A star
+source must have no `__all__` or one plain list or tuple without dunder names. The wide reading
+also refuses those files for any use of `sys.modules` (including aliased `sys` or an import of
+`modules` from `sys`), or of `__path__`, `__spec__`, `__package__`, `__import__` or `meta_path` as
+identifiers or attribute names. The file containing the class must pass that same syntax check
+for a relative import. A caller's own file with a star import stays refused, and writes are
+followed through stars past `__all__`. Constructor and class-method links use the narrower
+reading. As with a base imported by name (#1279), the reader cannot see writes through helpers
+or dictionaries, import hooks, or `sys.modules` changes in other files. Further limits include a
+dunder appended elsewhere to a source's `__all__`, a class statement that fails, a lazy class or
+a star-imported `__path__` before an explicit import, and a deleted file in a diff-scoped build.
+
 **Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
 its base. With its method order read, lookup continues after `K` and the first class that may
 bind `m` must be the holder. The reader checks package attributes before submodules and tracks

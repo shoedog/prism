@@ -13,14 +13,16 @@ pub(super) use writes::{Changes, Writes};
 
 /// Slot writes affect the class object seen through each explicit alias. A
 /// write to the name of the alias itself only replaces that module's binding.
+/// `past_all` follows a star import also where its source's `__all__` seems to hide the name.
 pub(super) fn follow_slot_aliases(
     writes: &mut Writes,
     modules: &BTreeMap<&str, Module<'_>>,
     paths: &BTreeSet<String>,
+    past_all: bool,
 ) {
-    follow_changes(&mut writes.repository, modules, paths);
+    follow_changes(&mut writes.repository, modules, paths, past_all);
     for changes in writes.tests.values_mut() {
-        follow_changes(changes, modules, paths);
+        follow_changes(changes, modules, paths, past_all);
     }
 }
 
@@ -28,6 +30,7 @@ fn follow_changes(
     writes: &mut Changes,
     modules: &BTreeMap<&str, Module<'_>>,
     paths: &BTreeSet<String>,
+    past_all: bool,
 ) {
     let mut pending = Vec::new();
     for (index, slot) in [
@@ -85,10 +88,9 @@ fn follow_changes(
             else {
                 continue;
             };
-            if modules
-                .get(provider.as_str())
-                .is_some_and(|module| !super::reexports::private_star_name(&name, module))
-                && record_slot(writes, &provider, &name, &slot)
+            if modules.get(provider.as_str()).is_some_and(|module| {
+                past_all || !super::reexports::private_star_name(&name, module)
+            }) && record_slot(writes, &provider, &name, &slot)
             {
                 pending.push((provider, name, slot.clone()));
             }

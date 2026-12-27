@@ -161,8 +161,11 @@ impl<'a> Subclasses<'a> {
     fn bases_written(&self, key: ClassKey<'a>) -> bool {
         self.classes.get(&key).is_some_and(|class| {
             *class.bases_written.get_or_init(|| {
-                self.name(key)
-                    .is_some_and(|name| self.universe.writes.method_slot(key.0, name, "__bases__"))
+                self.name(key).is_some_and(|name| {
+                    self.universe
+                        .base_writes
+                        .method_slot(key.0, name, "__bases__")
+                })
             })
         })
     }
