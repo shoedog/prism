@@ -1240,7 +1240,7 @@ impl CallGraph {
                         qualifier: Self::recover_self_receiver_qualifier(
                             parsed,
                             &callee_name,
-                            line,
+                            start_byte..end_byte,
                             None,
                         ),
                         receiver_lexically_bound: false,
@@ -1622,7 +1622,7 @@ impl CallGraph {
                         let qualifier = Self::recover_self_receiver_qualifier(
                             parsed,
                             &callee_name,
-                            line,
+                            start_byte..end_byte,
                             meta.qualifier,
                         );
                         let classification = classifier.classify(crate::resolution::ReceiverCtx {
@@ -4269,7 +4269,7 @@ impl CallGraph {
                     let qualifier = Self::recover_self_receiver_qualifier(
                         parsed,
                         &callee_name,
-                        line,
+                        start_byte..end_byte,
                         meta.qualifier,
                     );
                     let classification = classifier.classify(crate::resolution::ReceiverCtx {
@@ -4706,7 +4706,7 @@ impl CallGraph {
     fn recover_self_receiver_qualifier(
         parsed: &ParsedFile,
         callee_name: &str,
-        line: usize,
+        call: std::ops::Range<usize>,
         qualifier: Option<String>,
     ) -> Option<String> {
         if qualifier.is_some() {
@@ -4715,10 +4715,19 @@ impl CallGraph {
         if !matches!(parsed.language, crate::languages::Language::Rust) {
             return None;
         }
-        let line_text = parsed.source.lines().nth(line.saturating_sub(1))?;
+        // Only this call's receiver, not one elsewhere on the line: `self.f(0) + f(a)`. A call in
+        // a macro starts at its name, so the receiver stands before it.
+        let (before, text) = (parsed.source.get(..call.start)?, parsed.source.get(call)?);
+        let names = |c: char| c.is_alphanumeric() || c == '_';
         ["self", "this", "cls"]
             .into_iter()
-            .find(|receiver| line_text.contains(&format!("{receiver}.{callee_name}")))
+            .find(|receiver| {
+                let own = before
+                    .strip_suffix('.')
+                    .and_then(|b| b.strip_suffix(receiver));
+                own.is_some_and(|b| !b.ends_with(names))
+                    || text.starts_with(&format!("{receiver}.{callee_name}"))
+            })
             .map(str::to_string)
     }
 

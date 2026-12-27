@@ -230,22 +230,41 @@ fn a_value_inside_a_receiver_belongs_to_the_outer_call() {
     }
 }
 
-/// In Rust the free call `f(a)` is stored with the receiver `self`, because `self.f` stands on its
-/// line: that is no text of the call, so `a` is still its argument.
+/// In Rust a receiver `self` was read from anywhere on the line, so the free `f(a)` beside `self.f`
+/// was linked to the method. Each value enters the function that its own call runs.
 #[test]
-fn a_receiver_that_is_not_in_the_text_takes_no_argument() {
+fn a_free_rust_call_beside_a_method_call_keeps_its_own_target() {
     let head = "struct S;\nfn f(q: i32) -> i32 {\n    q\n}\nimpl S {\n    fn f(&self, p: i32) -> i32 {\n        p\n    }\n    fn run(&self, a: i32) -> i32 {\n        ";
-    let marked = format!("{head}self.f(f(«a))\n    }}\n}}\n");
-    let source = marked.replace('«', "");
-    let files = parse_files(Language::Rust, &[("a", &source)], "rs");
-    let cpg = CodePropertyGraph::build(&files);
-    let from = read_at(&cpg, marked.find('«').unwrap());
-    let free = head.len() + "self.f(".len();
-    let stored = cpg.call_graph.calls.values().flatten();
-    let inner = stored.clone().find(|site| site.start_byte == free).unwrap();
-    assert_eq!(inner.qualifier.as_deref(), Some("self"));
-    let to = occurrence(&cpg, source.find("q:").unwrap(), VarAccess::Def);
-    assert_eq!(cpg.binding_site(from, to).unwrap().start_byte, free);
+    let run = |body: &str| walk(Language::Rust, "rs", &format!("{head}{body}\n    }}\n}}\n"));
+    for body in ["self.f(0) + f(«a)", "f(«a) + self.f(0)", "self.f(f(«a))"] {
+        let reach = run(body);
+        assert!(
+            reach.places.is_superset(&set(&["2:q", "3:q"])),
+            "{body}: {reach:?}"
+        );
+        assert!(!reach.places.contains("6:p"), "{body}: {reach:?}");
+    }
+    let method = run("self.f(«a) + f(0)");
+    assert_eq!(method.places, set(&["6:p", "7:p"]));
+}
+
+/// A method call in a macro starts at its name; the receiver before it still names the owner.
+#[test]
+fn a_rust_call_in_a_macro_keeps_its_receiver() {
+    let source = "struct S;\nfn f() -> bool {\n    true\n}\nimpl S {\n    fn f(&self) -> bool {\n        true\n    }\n    fn run(&self, myself: S) {\n        assert!(self.f());\n        assert!(!self.f() || f());\n    }\n}\n";
+    let files = parse_files(Language::Rust, &[("a", source)], "rs");
+    let graph = CodePropertyGraph::build(&files).call_graph;
+    let mut found: Vec<_> = (graph.calls.values().flatten())
+        .filter(|site| site.callee_name == "f")
+        .map(|site| {
+            let targets = graph.resolve_call_site(site);
+            let lines = targets.iter().map(|target| target.target.start_line);
+            (site.line, site.start_byte, lines.collect::<Vec<_>>())
+        })
+        .collect();
+    found.sort();
+    let found: Vec<_> = found.into_iter().map(|(line, _, to)| (line, to)).collect();
+    assert_eq!(found, [(10, vec![6]), (11, vec![6]), (11, vec![2])]);
 }
 
 /// One name, two functions: each value enters the function of its own call only.

@@ -492,9 +492,10 @@ fn argument_site<'a>(
             // that has the occurrence in its receiver (`x` in `x.f(y)`, `(x).f(y)`, `g(x).f(y)`)
             // does not have it as an argument.
             let width = |site: &CallSite| site.end_byte - site.start_byte;
-            // A receiver that is one name has no value inside it, and may be no text of the call:
-            // Rust's free `f(a)` is stored with `self` when `self.f` stands on its line.
-            let compound = |receiver: &&String| receiver.contains(|c: char| !c.is_alphanumeric());
+            // A receiver that is one name has no value inside it, and may stand before the bytes of
+            // the call: a method call in a Rust macro starts at the method's name.
+            let compound =
+                |receiver: &&String| receiver.contains(|c: char| !c.is_alphanumeric() && c != '_');
             let receives = |site: &CallSite| {
                 let receiver = site.qualifier.as_ref().filter(compound);
                 let receiver = receiver.map_or(0, String::len);
