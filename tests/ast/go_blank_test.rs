@@ -75,11 +75,46 @@ fn nonblank(snapshot: &Value) -> Value {
     out
 }
 
+/// Takes the definition of the formal `x` and its edges out of the snapshot: since #1259 a formal
+/// that is read only through its fields has them, and the frozen graph is older.
+fn take_field_only_formal(name: &str, snapshot: &mut Value) {
+    let edges = match name {
+        "field_rhs" => 3,
+        "blank_field_control" => 1,
+        _ => return,
+    };
+    let formal = |loc: &Value| loc["path"] == json!({"base": "x", "fields": []});
+    let take = |snapshot: &mut Value, field: &str, gone: &dyn Fn(&Value) -> bool| {
+        let rows = snapshot[field].as_array_mut().unwrap();
+        let (taken, kept) = std::mem::take(rows).into_iter().partition(|row| gone(row));
+        *rows = kept;
+        let taken: Vec<Value> = taken;
+        taken
+    };
+    let defs = take(snapshot, "defs", &|row| formal(row));
+    assert_eq!(defs.len(), 1, "{name}: the definition of the formal");
+    let added = take(snapshot, "edges", &|row| row["from"] == defs[0]);
+    assert_eq!(added.len(), edges, "{name}: edges of the formal");
+    let labels = take(snapshot, "labels", &|row| row[0]["from"] == defs[0]);
+    let labelled: Vec<&Value> = labels.iter().map(|row| &row[0]).collect();
+    assert_eq!(labelled, added.iter().collect::<Vec<_>>(), "{name}: labels");
+    // Each edge records its read once more in the list of uses.
+    let uses = snapshot["uses"].as_array_mut().unwrap();
+    for edge in &added {
+        assert_eq!(edge["to"]["path"], json!({"base": "x", "fields": ["f"]}));
+        let same = |row: &&Value| **row == edge["to"];
+        assert_eq!(uses.iter().filter(same).count(), 2, "{name}: repeated use");
+        let last = uses.iter().rposition(|row| *row == edge["to"]).unwrap();
+        uses.remove(last);
+    }
+}
+
 fn check(name: &str) {
     let all = cases();
     let case = all.iter().find(|c| c["name"] == name).unwrap();
     let dfg = graph(case);
-    let actual = snapshot(&dfg);
+    let mut actual = snapshot(&dfg);
+    take_field_only_formal(name, &mut actual);
     let baseline: Value =
         serde_json::from_str(include_str!("../fixtures/go_blank/base.json")).unwrap();
     if case["language"] == "Go" {

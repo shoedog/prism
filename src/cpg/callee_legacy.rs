@@ -215,6 +215,15 @@ impl CodePropertyGraph {
                     if arg_idxs.is_empty() {
                         arg_idxs.extend(later.lookup(site, arg_span));
                     }
+                    if param.field_only {
+                        go_field_only::admit(
+                            &mut arg_idxs,
+                            &inputs,
+                            exact_singleton,
+                            arg_span,
+                            later,
+                        );
+                    }
                     for from in arg_idxs {
                         output.flows.push(PendingArgumentFlow {
                             edge: (

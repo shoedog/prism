@@ -216,10 +216,10 @@ fn caller(src: i32) {
 
     /// Main: Reached.
     go_plain_argument, "m.go", go("func get(p T) {\n\trow := db.QueryRow(p) // @K\n\tuse(row)\n}"), Reached;
-    /// Only fields are read: no definition of the whole. Main: NotReached.
-    go_fields_only, "m.go", go("func get(p T) {\n\tuse(p.Name) // @K\n}"), NotReached;
-    /// Main: NotReached.
-    go_fields_in_a_chain, "m.go", go("func get(p T) {\n\tdb.Where(p.Name).First(&x) // @K\n}"), NotReached;
+    /// Only fields are read: the parameter takes a whole value (#1259).
+    go_fields_only, "m.go", go("func get(p T) {\n\tuse(p.Name) // @K\n}"), Reached;
+    /// The same (#1259).
+    go_fields_in_a_chain, "m.go", go("func get(p T) {\n\tdb.Where(p.Name).First(&x) // @K\n}"), Reached;
     /// `(p).Name` and `(*p).Name` are field reads. Main: NotReached.
     go_parenthesized_field, "m.go", go("func get(p T) {\n\tuse((p).Name) // @K\n}"), NotReached;
     /// Main: NotReached.

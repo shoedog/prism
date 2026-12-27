@@ -19,6 +19,8 @@ pub(super) struct BareSlot {
 pub(super) struct ParamDef {
     pub node: NodeIndex,
     pub bare: Option<BareSlot>,
+    /// A Go parameter read only through fields: it takes whole values only (#1259).
+    pub field_only: bool,
 }
 
 /// Coordinates in the immutable input graph, never a retained graph index.
@@ -27,10 +29,11 @@ pub(super) struct ParamTarget {
     key: LegacyVarKey,
     bytes: (usize, usize),
     pub bare: Option<BareSlot>,
+    pub field_only: bool,
 }
 
 impl ParamTarget {
-    fn from_node(node: &CpgNode, bare: Option<BareSlot>) -> Self {
+    fn from_node(node: &CpgNode, bare: Option<BareSlot>, field_only: bool) -> Self {
         let CpgNode::Variable {
             file,
             function,
@@ -55,6 +58,7 @@ impl ParamTarget {
             ),
             bytes: (*start_byte, *end_byte),
             bare,
+            field_only,
         }
     }
 
@@ -80,7 +84,7 @@ pub(super) struct PatternTarget(ParamTarget);
 
 impl PatternTarget {
     fn from_node(node: &CpgNode) -> Self {
-        Self(ParamTarget::from_node(node, None))
+        Self(ParamTarget::from_node(node, None, false))
     }
 
     pub(super) fn resolve(
@@ -250,7 +254,11 @@ impl<'a> ParamCache<'a> {
             param_def_nodes(parsed, callee, index, graph, receiver).map(|nodes| {
                 nodes
                     .into_iter()
-                    .map(|node| node.map(|def| ParamTarget::from_node(&graph[def.node], def.bare)))
+                    .map(|slot| {
+                        slot.map(|def| {
+                            ParamTarget::from_node(&graph[def.node], def.bare, def.field_only)
+                        })
+                    })
                     .collect()
             })
         });
@@ -308,7 +316,7 @@ impl<'a> ParamCache<'a> {
             .clone();
         cell.get_or_init(|| {
             rest_params::compute_rest_def_node(parsed, callee, index, graph)
-                .map(|(slot, node)| (slot, ParamTarget::from_node(&graph[node], None)))
+                .map(|(slot, node)| (slot, ParamTarget::from_node(&graph[node], None, false)))
         })
         .clone()
     }
@@ -350,7 +358,15 @@ pub(super) fn compute_param_def_nodes(
                                 },
                             )
                         })
-                        .map(|node| ParamDef { node, bare: None })
+                        .map(|node| ParamDef {
+                            node,
+                            bare: None,
+                            field_only: matches!(
+                                &graph[node],
+                                CpgNode::Variable { start_byte, end_byte, .. }
+                                    if parsed.go_field_only_at(*start_byte..*end_byte)
+                            ),
+                        })
                 })
                 .collect(),
         );
@@ -521,7 +537,11 @@ fn lookup_formal_defs(
                 && *line == callee.start_line && actual_path == &path
                 && (*start_byte, *end_byte) == (slot.1, slot.2)
             )
-            .then_some(ParamDef { node, bare })
+            .then_some(ParamDef {
+                node,
+                bare,
+                field_only: false,
+            })
         })
         .collect()
 }

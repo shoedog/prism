@@ -5,6 +5,7 @@ mod callers_test;
 mod dfg_compaction_test;
 mod dfg_incremental_test;
 mod ego_test;
+mod field_only_param_cache_test;
 mod framework_entry_test;
 mod func_value_test;
 mod glob_stats_scope_test;
