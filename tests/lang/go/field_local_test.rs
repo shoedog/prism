@@ -55,6 +55,197 @@ fn certain_of(answer: (Vec<String>, Vec<String>)) -> Vec<String> {
 
 // The programs of the reviews.
 
+fn vetted_program(files: Files, tags: &[&str]) -> Program {
+    if std::env::var_os("PRISM_GO_VET").is_some() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
+        for (path, source) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        for tag in tags {
+            let output = std::process::Command::new("go")
+                .args(["vet", "-tags", tag, "./..."])
+                .current_dir(root.path())
+                .env("GOPROXY", "off")
+                .env("GOSUMDB", "off")
+                .env("GOTOOLCHAIN", "local")
+                .env("GOWORK", "off")
+                .output()
+                .expect("run offline go vet");
+            assert!(
+                output.status.success(),
+                "go vet -tags {tag}: {}\n{files:#?}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+    program(files)
+}
+
+fn array_interface(extra: &str, requirements: &str, called_arg: &str, other_method: &str) {
+    let api = format!(
+        "package api\n\nconst Size = 32\n{extra}\n\n\
+         type I interface{{ {requirements} }}\n\n\
+         type Good struct{{}}\n\nfunc (Good) M({called_arg}) {{}}\n{other_method}\n\n\
+         var _ I = Good{{}}\n"
+    );
+    let bad = format!(
+        "package bad\n\nconst Size = 64\n{extra}\n\n\
+         type Bad struct{{}}\n\nfunc (Bad) M({called_arg}) {{}}\n{}\n",
+        other_method.replace("(Good)", "(Bad)")
+    );
+    let user = format!(
+        "package p\n\nimport \"example/api\"\n\n\
+         type S struct{{ I api.I }}\n\nfunc (s S) run() {{\n\tvar seed {seed}\n\t\
+         x := s.I\n\tx.M(seed)\n\ts.I.M(seed)\n}}\n",
+        seed = match called_arg {
+            "[Size]byte" => "[api.Size]byte",
+            "Block" => "api.Block",
+            other => other,
+        }
+    );
+    let built = vetted_program(
+        &[
+            ("api/api.go", &api),
+            ("bad/bad.go", &bad),
+            ("p/p.go", &user),
+        ],
+        &[""],
+    );
+    // Main's answer compares the two declared signatures by spelling.
+    built.certain(
+        "p/p.go",
+        "s.I.M(seed)",
+        &["Bad bad/bad.go", "Good api/api.go"],
+    );
+    built.dropped("p/p.go", "x.M(seed)", COLLIDE);
+}
+
+#[test]
+fn a_field_local_interface_with_an_array_parameter_keeps_the_earlier_answer() {
+    array_interface("", "M([Size]byte)", "[Size]byte", "");
+}
+
+#[test]
+fn an_array_parameter_of_another_method_also_refuses_the_interface() {
+    array_interface(
+        "",
+        "M(int); N([Size]byte)",
+        "int",
+        "func (Good) N([Size]byte) {}",
+    );
+}
+
+#[test]
+fn an_array_parameter_of_an_embedded_interface_also_refuses_the_interface() {
+    array_interface(
+        "type Parent interface{ N([Size]byte) }",
+        "M(int); Parent",
+        "int",
+        "func (Good) N([Size]byte) {}",
+    );
+}
+
+#[test]
+fn an_array_parameter_behind_an_alias_also_refuses_the_interface() {
+    array_interface("type Block = [Size]byte", "M(Block)", "Block", "");
+}
+
+#[test]
+fn slices_maps_and_type_arguments_keep_their_certain_targets() {
+    for argument in ["[]byte", "map[string]int", "Box[int]"] {
+        let source = format!(
+            "package p\n\ntype Box[T any] struct{{ value T }}\n\n\
+             type I interface{{ M({argument}) }}\n\ntype Good struct{{}}\n\n\
+             func (Good) M({argument}) {{}}\n\nvar _ I = Good{{}}\n\n\
+             type S struct{{ I I }}\n\nfunc (s S) run(seed {argument}) {{\n\t\
+             x := s.I\n\tx.M(seed)\n}}\n"
+        );
+        let built = vetted_program(&[("p/p.go", &source)], &[""]);
+        built.certain("p/p.go", "x.M(seed)", &["Good p/p.go"]);
+    }
+}
+
+const PROMOTED_FIELD_CALLS: &str = "package p\n\ntype S struct{ Mid }\n\n\
+     type H struct{ F S }\n\nfunc (h H) run() {\n\tx := h.F\n\tx.M()\n\th.F.M()\n}\n";
+const PROMOTED_FIELD_TYPES: &str = "package p\n\ntype Deep struct{}\n\n\
+     type Leaf struct{ Deep }\n\nfunc (Leaf) M() {}\n\n\
+     type Mid struct{ Leaf }\n\ntype Other struct{}\n";
+
+#[test]
+fn a_test_method_on_a_nearer_embed_refuses_the_field_local_promotion() {
+    let built = vetted_program(
+        &[
+            ("p/p.go", PROMOTED_FIELD_CALLS),
+            ("p/types.go", PROMOTED_FIELD_TYPES),
+            ("p/p_test.go", "package p\n\nfunc (Mid) M() {}\n"),
+        ],
+        &[""],
+    );
+    // Main's answer ignores Mid.M in the test build of p.go.
+    built.direct("p/p.go", "h.F.M()", "Leaf p/types.go");
+    built.dropped("p/p.go", "x.M()", COLLIDE);
+}
+
+#[test]
+fn a_test_field_on_a_nearer_embed_refuses_the_field_local_promotion() {
+    // Mid's test variant hides the method promoted through the separate Branch embed.
+    let user = "package p\n\ntype S struct {\n\tMid\n\tBranch\n}\n\n\
+         type H struct{ F S }\n\nfunc (h H) run() {\n\tx := h.F\n\tx.M()\n\th.F.M()\n}\n";
+    let ordinary = "//go:build !shadow\n\npackage p\n\ntype Mid struct{}\n";
+    let test = "//go:build shadow\n\npackage p\n\ntype Mid struct{ M func() }\n";
+    let types = "package p\n\ntype Branch struct{ Leaf }\n\n\
+         type Leaf struct{}\n\nfunc (Leaf) M() {}\n\n\
+         type Other struct{}\n\nfunc (Other) M() {}\n";
+    let built = vetted_program(
+        &[
+            ("p/p.go", user),
+            ("p/types.go", types),
+            ("p/mid.go", ordinary),
+            ("p/mid_test.go", test),
+        ],
+        &["", "shadow"],
+    );
+    // Main's answer ignores the test field on Mid.
+    built.direct("p/p.go", "h.F.M()", "Leaf p/types.go");
+    built.dropped("p/p.go", "x.M()", COLLIDE);
+}
+
+#[test]
+fn field_local_promotion_survives_test_methods_off_its_path_or_below_the_winner() {
+    for test in [
+        "",
+        "package p\n\nfunc (Deep) M() {}\n",
+        "package p\n\nfunc (Other) M() {}\n",
+        "package p_test\n\ntype Mid struct{}\n\nfunc (Mid) M() {}\n",
+    ] {
+        let mut files = vec![
+            ("p/p.go", PROMOTED_FIELD_CALLS),
+            ("p/types.go", PROMOTED_FIELD_TYPES),
+        ];
+        if !test.is_empty() {
+            files.push(("p/p_test.go", test));
+        }
+        vetted_program(&files, &[""]).direct("p/p.go", "x.M()", "Leaf p/types.go");
+    }
+}
+
+#[test]
+fn the_selected_promoted_method_can_itself_be_in_a_test_file() {
+    let types = "package p\n\ntype Other struct{}\n\nfunc (Other) M() {}\n";
+    let test = format!(
+        "{PROMOTED_FIELD_CALLS}\n\n\
+         type Mid struct{{ Leaf }}\n\ntype Leaf struct{{}}\n\nfunc (Leaf) M() {{}}\n"
+    );
+    vetted_program(&[("p/types.go", types), ("p/p_test.go", &test)], &[""]).direct(
+        "p/p_test.go",
+        "x.M()",
+        "Leaf p/p_test.go",
+    );
+}
+
 /// The type of a name is its declared one, not the spelling of the function that made it.
 #[test]
 fn a_local_from_a_result_is_never_typed_by_the_functions_name() {

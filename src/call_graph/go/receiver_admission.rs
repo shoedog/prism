@@ -5,7 +5,7 @@ use super::receiver_declaration::typed;
 use super::receiver_index::{GoReceiverCtx, GoReceiverFacts};
 use super::receiver_update::site_with_receiver;
 use crate::call_graph::{CallGraph, CallSite};
-use crate::resolution::go::receiver_base::GoLastSelector;
+use crate::resolution::go::receiver_base::{GoLastSelector, GoLastSelectorSource};
 use crate::resolution::go::settled_owner::GoSettledOwner;
 use crate::resolution::{ReceiverClassification, ReceiverRecovery, ResolutionConfidence};
 
@@ -32,7 +32,9 @@ impl CallGraph {
         {
             return None;
         }
-        let selector = self.prove_last_selector(named, ctx, facts, site).ok()?;
+        let selector = self
+            .prove_last_selector(named, ctx, facts, site, GoLastSelectorSource::FieldLocal)
+            .ok()?;
         let new = typed(
             named.name.clone(),
             Some(named.clone()),

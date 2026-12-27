@@ -50,6 +50,12 @@ pub(crate) enum GoLastSelector {
     Interface,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoLastSelectorSource {
+    WrittenField,
+    FieldLocal,
+}
+
 pub(crate) enum GoReceiverBase {
     /// The site is no field chain on the method's receiver.
     NotReceiver,
@@ -219,7 +225,7 @@ impl CallGraph {
         site: &CallSite,
     ) -> Result<GoOwnerIdentity, &'static str> {
         let owner = self.go_receiver_field_owner(ctx, facts)?;
-        self.prove_last_selector(&owner, ctx, facts, site)?;
+        self.prove_last_selector(&owner, ctx, facts, site, GoLastSelectorSource::WrittenField)?;
         Ok(owner)
     }
 
@@ -230,8 +236,10 @@ impl CallGraph {
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
         site: &CallSite,
+        source: GoLastSelectorSource,
     ) -> Result<GoLastSelector, &'static str> {
         let method = site.callee_name.as_str();
+        let field_local = source == GoLastSelectorSource::FieldLocal;
         match self.go_concrete_receiver_route(
             &owner.name,
             Some(owner),
@@ -245,6 +253,16 @@ impl CallGraph {
             } => {
                 if !self.sole_type_and_aliases(owner, &interface, facts) {
                     return Err("receiver_base_build");
+                }
+                // Declared suppliers compare array lengths by spelling. Any method of
+                // the interface can make that comparison admit the wrong supplier.
+                if field_local
+                    && !facts
+                        .satisfiers
+                        .graph()
+                        .go_interface_requirements_are_array_free(&interface, ctx.caller_file)
+                {
+                    return Err("receiver_base_interface");
                 }
                 if self.go_interface_has_certain_implementer(&interface, ctx, facts, site) {
                     Ok(GoLastSelector::Interface)
@@ -269,9 +287,13 @@ impl CallGraph {
             | GoConcreteReceiverRoute::ConcreteNoSelector { owner: direct, .. }
                 if !self.go_declares_selector(&direct, method) =>
             {
-                let (caller, ask) = (ctx.caller_file, GoPromotionAsk::Everything);
+                let ask = if field_local {
+                    GoPromotionAsk::FieldLocal
+                } else {
+                    GoPromotionAsk::Everything
+                };
                 let (targets, _) =
-                    self.go_promoted_target(&direct, method, caller, Vec::new(), ask);
+                    self.go_promoted_target(&direct, method, ctx.caller_file, Vec::new(), ask);
                 match targets.as_slice() {
                     [one] if one.confidence == ResolutionConfidence::Exact => {
                         if self.sole_type_and_aliases(owner, &direct, facts) {

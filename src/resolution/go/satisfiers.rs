@@ -37,6 +37,22 @@ fn unexported_of_another_package(required: &Requirements, owner: &GoOwnerIdentit
 type PromotedRequirementFiles<'a> = BTreeMap<&'a str, Option<BTreeSet<&'a str>>>;
 
 impl CallGraph {
+    /// Whether the full method set used for dispatch has no array length, including
+    /// lengths introduced by aliases in signatures.
+    pub(super) fn go_interface_requirements_are_array_free(
+        &self,
+        owner: &GoOwnerIdentity,
+        caller_file: &str,
+    ) -> bool {
+        let (selection, files) = self.go_satisfier_requirements(owner, caller_file, true);
+        selection.value.is_some_and(|methods| {
+            methods.into_iter().all(|(name, method)| {
+                !array_lengths::has_array_length(&method.signature)
+                    && files.get(name.as_str()).is_some_and(Option::is_some)
+            })
+        })
+    }
+
     fn go_satisfier_requirements<'a>(
         &'a self,
         owner: &GoOwnerIdentity,
