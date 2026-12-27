@@ -234,6 +234,25 @@ fn every_kind_of_base() {
     );
 }
 
+/// A literal of a type of this package or another, with or without `&`, in a `:=` or a `var`.
+#[test]
+fn a_literal_of_a_named_type() {
+    let built = built(
+        "import \"example/api\"\n\n\
+         type Local struct{ T *api.T }\n\n\
+         func f1() {\n\ta := api.Inner{}\n\tt1 := a.T\n\tt1.Run()\n}\n\
+         func f2() {\n\tb := &api.Inner{}\n\tt2 := b.T\n\tt2.Run()\n}\n\
+         func f3() {\n\tvar c = Local{}\n\tt3 := c.T\n\tt3.Run()\n}\n\
+         func f4() {\n\td := &Local{}\n\tt4 := d.T\n\tt4.Run()\n}\n",
+        &[],
+    );
+    all_direct(
+        &built,
+        API_RUN,
+        &["t1.Run()", "t2.Run()", "t3.Run()", "t4.Run()"],
+    );
+}
+
 #[test]
 fn scopes() {
     let built = built(
@@ -452,13 +471,16 @@ fn control_values_that_are_not_a_path_or_literal() {
          func f9() {\n\tx := mk()\n\tt9 := x.t\n\tt9.M()\n}\n\
          var global = &S{}\n\
          func f11() {\n\tg := global\n\tt11 := g.t\n\tt11.M()\n}\n\
-         func f12() {\n\tt12 := global.t\n\tt12.M()\n}\n",
+         func f12() {\n\tt12 := global.t\n\tt12.M()\n}\n\
+         func f13() {\n\tx := (Hold{})\n\tt13 := x.t\n\tt13.M()\n}\n\
+         type G[T any] struct{ t Leaf }\n\
+         func f14() {\n\tx := G[int]{}\n\tt14 := x.t\n\tt14.M()\n}\n",
     );
     none_certain(
         &built,
         &[
             "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t7.M()", "t8.M()", "t9.M()",
-            "t11.M()", "t12.M()",
+            "t11.M()", "t12.M()", "t13.M()", "t14.M()",
         ],
     );
 }
@@ -516,6 +538,16 @@ fn control_a_method_in_a_test_file_is_not_certain_outside_tests() {
     assert_eq!(certain_of(built.ask("p/use.go", "x.M()")), [""; 0]);
 }
 
+/// Declarations in a test file count for a caller in a test file of the same package.
+#[test]
+fn a_type_of_a_test_file_is_certain_for_a_test_caller() {
+    let types = "package p\n\ntype Leaf struct{}\n\nfunc (Leaf) M() {}\n\ntype Other struct{}\n\n\
+         func (Other) M() {}\n\ntype S struct{ t Leaf }\n";
+    let user = "package p\n\nfunc G(s S) {\n\tx := s.t\n\tx.M()\n}\n";
+    let built = program(&[("p/types_test.go", types), ("p/use_test.go", user)]);
+    built.direct("p/use_test.go", "x.M()", "Leaf p/types_test.go");
+}
+
 /// A review that loads a part of the files never names another certain target than a full one.
 #[test]
 fn partial_review_never_names_another_certain_target() {
@@ -532,7 +564,7 @@ fn partial_review_never_names_another_certain_target() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     }
-    let ask = (&"a/use.go"[..], user, "x.Run()");
+    let ask = ("a/use.go", user, "x.Run()");
     let full = certain_of(super::call_answers::answer(
         &load_graph(root.path()),
         user,
