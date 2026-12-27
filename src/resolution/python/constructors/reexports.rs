@@ -1,7 +1,8 @@
-use super::bindings::{children, plain_string, Value};
+use super::bindings::{children, descendants, imports, plain_string, Value};
 use super::mutations::Changes;
-use super::{import_path, routes, Route, Universe};
-use std::collections::BTreeMap;
+use super::{import_path, routes, Module, Route, Universe};
+use crate::ast::ParsedFile;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 #[derive(Clone)]
@@ -21,17 +22,32 @@ enum Lookup<'a> {
 pub(super) struct Exports<'a> {
     seen: BTreeMap<(String, String), Lookup<'a>>,
     constructor: bool,
+    /// The wide reading, for a base class of `super()`: star imports are asked as well.
+    wide: bool,
     test_changes: Option<&'a Changes>,
+    /// In the wide reading, files beyond the asked modules that can change the answer: those
+    /// looked for, which may appear, and the star sources and their packages read for `quiet`.
+    files: BTreeSet<String>,
 }
 
 impl<'a> Exports<'a> {
+    /// The modules asked, and every `__init__.py` above one.
+    fn asked(&self) -> impl Iterator<Item = String> + '_ {
+        self.seen
+            .keys()
+            .flat_map(|(path, _)| std::iter::once(path.clone()).chain(package_inits(path)))
+    }
+
     pub(super) fn dependencies(&self) -> impl Iterator<Item = String> + '_ {
-        self.seen.keys().flat_map(|(path, _)| {
-            std::iter::once(path.clone()).chain(
-                path.match_indices('/')
-                    .map(|(slash, _)| format!("{}/__init__.py", &path[..slash])),
-            )
-        })
+        self.asked().chain(self.files.iter().cloned())
+    }
+
+    /// `stem.py` and `stem/__init__.py` were looked for by the wide reading.
+    fn look_for(&mut self, stem: &str) {
+        if self.wide {
+            self.files.insert(format!("{stem}.py"));
+            self.files.insert(format!("{stem}/__init__.py"));
+        }
     }
 
     pub(super) fn constructors(test_changes: Option<&'a Changes>) -> Self {
@@ -42,6 +58,30 @@ impl<'a> Exports<'a> {
         }
     }
 
+    /// The third reading: every class the name can stand for, through star imports and
+    /// re-exports of any module, has to be one class node.
+    pub(super) fn bases(test_changes: Option<&'a Changes>) -> Self {
+        Self {
+            wide: true,
+            ..Self::constructors(test_changes)
+        }
+    }
+
+    /// The file and node of the class that `member` of `module`, read from `path`, stands for.
+    pub(super) fn base(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &str,
+        module: &str,
+        member: &str,
+    ) -> Option<(&'a str, Node<'a>)> {
+        let Lookup::Found(Base::Class(file, class)) = universe.imported(path, module, member, self)
+        else {
+            return None;
+        };
+        (!self.wide || universe.quiet(self)).then_some((file, class))
+    }
+
     pub(super) fn class(
         &mut self,
         universe: &'a Universe<'a>,
@@ -49,10 +89,7 @@ impl<'a> Exports<'a> {
         module: &str,
         member: &str,
     ) -> Option<(&'a str, &'a str)> {
-        let Lookup::Found(Base::Class(file, class)) = universe.imported(path, module, member, self)
-        else {
-            return None;
-        };
+        let (file, class) = self.base(universe, path, module, member)?;
         let name = class.child_by_field_name("name")?;
         Some((file, universe.modules[file].file.node_text(&name)))
     }
@@ -82,18 +119,7 @@ impl<'a> Universe<'a> {
         let Some(absolute) = import_path(path, module) else {
             return Lookup::Unknown;
         };
-        if self.sibling_module(path, module) {
-            return Lookup::Unknown;
-        }
-        let route = if exports.constructor {
-            if module.starts_with('.') && !routes::regular_packages(path, self.paths) {
-                return Lookup::Unknown;
-            }
-            self.constructor_route(&absolute)
-        } else {
-            self.import_route(&absolute)
-        };
-        match route {
+        match self.route_from(path, module, &absolute, exports) {
             Route::File(path) => self.exported(&path, name, exports),
             Route::Outside
                 if !exports.constructor
@@ -104,6 +130,31 @@ impl<'a> Universe<'a> {
             }
             _ => Lookup::Unknown,
         }
+    }
+
+    /// The route of `from module import ..` in `path`, `absolute` being the module it spells.
+    fn route_from(
+        &self,
+        path: &str,
+        module: &str,
+        absolute: &str,
+        exports: &mut Exports<'a>,
+    ) -> Route {
+        let route = if self.sibling_module(path, module)
+            || exports.constructor
+                && module.starts_with('.')
+                && !routes::regular_packages(path, self.paths)
+        {
+            Route::Unproved
+        } else if exports.constructor {
+            self.constructor_route(absolute)
+        } else {
+            self.import_route(absolute)
+        };
+        if !matches!(route, Route::File(_)) {
+            exports.look_for(&absolute.replace('.', "/"));
+        }
+        route
     }
 
     fn exported(&'a self, path: &str, name: &str, exports: &mut Exports<'a>) -> Lookup<'a> {
@@ -129,14 +180,18 @@ impl<'a> Universe<'a> {
             return Lookup::Unknown;
         }
         let package = path.strip_suffix("/__init__.py");
+        let child = package.map(|dir| format!("{dir}/{name}"));
+        if let Some(child) = &child {
+            exports.look_for(child);
+        }
         if exports.constructor
-            && (!module.suite.stars.is_empty()
+            && (!exports.wide && !module.suite.stars.is_empty()
                 || self.writes.import_rebound(path, name)
                 || exports.test_changes.is_some_and(|changes| {
                     changes.rebound(path, name) || changes.slot(path, name)
                 })
                 // An imported child can replace the package attribute.
-                || package.is_some_and(|dir| routes::has_root(&format!("{dir}/{name}"), self.paths)))
+                || child.is_some_and(|child| routes::has_root(&child, self.paths)))
         {
             return Lookup::Unknown;
         }
@@ -146,7 +201,7 @@ impl<'a> Universe<'a> {
                 Some(Value::Import {
                     module,
                     member: Some(member),
-                }) if !exports.constructor || package.is_some() => {
+                }) if !exports.constructor || exports.wide || package.is_some() => {
                     // A declared binding whose import cannot be proved still competes.
                     match self.imported(path, module, member, exports) {
                         Lookup::Found(base) => Lookup::Found(base),
@@ -167,26 +222,213 @@ impl<'a> Universe<'a> {
             if star.parent() != Some(module.file.tree.root_node()) || star.has_error() {
                 return Lookup::Unknown;
             }
-            let Some(absolute) = import_path(path, module.file.node_text(&from)) else {
-                return Lookup::Unknown;
+            let from = module.file.node_text(&from);
+            let found = if exports.wide {
+                // As `from source import name`; `__all__` leaves no class out.
+                self.imported(path, from, name, exports)
+            } else {
+                let Some(absolute) = import_path(path, from) else {
+                    return Lookup::Unknown;
+                };
+                let Route::File(source) = self.import_route(&absolute) else {
+                    return Lookup::Unknown;
+                };
+                let Some(provider) = self.modules.get(source.as_str()) else {
+                    return Lookup::Unknown;
+                };
+                if private_star_name(name, provider) && !self.mutated(&source, "__all__") {
+                    continue;
+                }
+                self.exported(&source, name, exports)
             };
-            let Route::File(source) = self.import_route(&absolute) else {
-                return Lookup::Unknown;
-            };
-            let Some(provider) = self.modules.get(source.as_str()) else {
-                return Lookup::Unknown;
-            };
-            if private_star_name(name, provider) && !self.mutated(&source, "__all__") {
-                continue;
-            }
-            match self.exported(&source, name, exports) {
+            match found {
                 Lookup::Absent => {}
-                found @ Lookup::Found(_) if matches!(result, Lookup::Absent) => result = found,
+                Lookup::Found(_) if matches!(result, Lookup::Absent) => result = found,
+                Lookup::Found(Base::Class(file, class))
+                    if exports.wide
+                        && matches!(&result, Lookup::Found(Base::Class(first, node))
+                            if *first == file && node.start_byte() == class.start_byte()) => {}
                 _ => return Lookup::Unknown,
             }
         }
         result
     }
+
+    /// Whether every module asked, and every `__init__.py` above one, answers an import as its
+    /// code reads: it has no hook and does not rewrite what it is, and no star source of it can
+    /// hand it one of these names. In a cycle a package can be asked before its own binding ran.
+    fn quiet(&'a self, exports: &mut Exports<'a>) -> bool {
+        let mut pending: Vec<_> = exports
+            .asked()
+            .filter(|path| self.paths.contains(path))
+            .collect();
+        let mut seen = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Some(module) = self.modules.get(path.as_str()) else {
+                return false;
+            };
+            if !module.normalized_names
+                || module.handles_imports()
+                || MODULE_NAMES
+                    .iter()
+                    .any(|name| self.may_bind_global(&path, module, name))
+            {
+                return false;
+            }
+            for star in &module.suite.stars {
+                let Some(from) = star.child_by_field_name("module_name") else {
+                    return false;
+                };
+                let from = module.file.node_text(&from);
+                let Some(absolute) = import_path(&path, from) else {
+                    return false;
+                };
+                let Route::File(source) = self.route_from(&path, from, &absolute, exports) else {
+                    return false;
+                };
+                for dependency in package_inits(&source).chain(std::iter::once(source.clone())) {
+                    exports.files.insert(dependency.clone());
+                    pending.push(dependency);
+                }
+                if !self
+                    .modules
+                    .get(source.as_str())
+                    .is_some_and(|module| self.plain_all(&source, module))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The module binds `name`, declares it `global`, or a visible write gives it.
+    fn may_bind_global(&self, path: &str, module: &Module<'_>, name: &str) -> bool {
+        module.suite.names.contains_key(name)
+            || module.suite.damaged(name)
+            || module.globals.contains(name)
+            || self.writes.import_rebound(path, name)
+            || self.mutated(path, name)
+    }
+
+    /// No `__all__`, or one plain list or tuple of plain strings without a dunder name, and no
+    /// visible write to it.
+    fn plain_all(&self, path: &str, module: &Module<'_>) -> bool {
+        !module.globals.contains("__all__")
+            && !module.suite.damaged("__all__")
+            && !self.writes.import_rebound(path, "__all__")
+            && !self.mutated(path, "__all__")
+            && *module.plain_all.get_or_init(|| plain_all_list(module.file))
+    }
+}
+
+fn package_inits(path: &str) -> impl Iterator<Item = String> + '_ {
+    path.match_indices('/')
+        .map(|(slash, _)| format!("{}/__init__.py", &path[..slash]))
+}
+
+impl Module<'_> {
+    /// The code uses `sys.modules` or a name that says where imports lead.
+    pub(super) fn handles_imports(&self) -> bool {
+        *self
+            .import_machinery
+            .get_or_init(|| import_machinery(self.file))
+    }
+}
+
+fn import_machinery(file: &ParsedFile) -> bool {
+    let names = [
+        "__path__",
+        "__spec__",
+        "__package__",
+        "__import__",
+        "meta_path",
+    ];
+    if !file.source.contains("modules") && !names.iter().any(|name| file.source.contains(name)) {
+        return false;
+    }
+    let mut sys_names = BTreeSet::from(["sys"]);
+    let mut modules_receivers = BTreeSet::new();
+    for node in descendants(file.tree.root_node()) {
+        match node.kind() {
+            "identifier" if names.contains(&file.node_text(&node)) => return true,
+            "import_statement" | "import_from_statement" => {
+                for (local, value) in imports(node, file) {
+                    let Value::Import {
+                        module: "sys",
+                        member,
+                    } = value
+                    else {
+                        continue;
+                    };
+                    if member == Some("modules") {
+                        return true;
+                    }
+                    if member.is_none() {
+                        sys_names.insert(local);
+                    }
+                }
+            }
+            "attribute"
+                if node
+                    .child_by_field_name("attribute")
+                    .is_some_and(|attr| file.node_text(&attr) == "modules") =>
+            {
+                let mut object = node.child_by_field_name("object");
+                while let Some(paren) =
+                    object.filter(|node| node.kind() == "parenthesized_expression")
+                {
+                    object = children(paren).next();
+                }
+                if let Some(name) = object.filter(|node| node.kind() == "identifier") {
+                    modules_receivers.insert(file.node_text(&name));
+                }
+            }
+            _ => {}
+        }
+    }
+    !sys_names.is_disjoint(&modules_receivers)
+}
+
+/// The names that say what a module is or how it is looked up.
+const MODULE_NAMES: [&str; 5] = [
+    "__getattr__",
+    "__path__",
+    "__package__",
+    "__spec__",
+    "__name__",
+];
+
+/// The uses of the name `__all__` in the syntax tree are none, or the one target of a plain list.
+fn plain_all_list(file: &ParsedFile) -> bool {
+    if !file.source.contains("__all__") {
+        return true;
+    }
+    let root = file.tree.root_node();
+    let mut uses = descendants(root)
+        .filter(|node| node.kind() == "identifier" && file.node_text(node) == "__all__");
+    let Some(name) = uses.next() else {
+        return true;
+    };
+    let assignment = name.parent().filter(|node| {
+        node.kind() == "assignment"
+            && !node.has_error()
+            && node.child_by_field_name("left") == Some(name)
+            && node.parent().and_then(|statement| statement.parent()) == Some(root)
+    });
+    uses.next().is_none()
+        && assignment
+            .and_then(|node| node.child_by_field_name("right"))
+            .filter(|value| matches!(value.kind(), "list" | "tuple"))
+            .is_some_and(|value| {
+                children(value).all(|item| {
+                    plain_string(file, item)
+                        .is_some_and(|item| !(item.starts_with("__") && item.ends_with("__")))
+                })
+            })
 }
 
 pub(super) fn private_star_name(name: &str, module: &super::Module<'_>) -> bool {

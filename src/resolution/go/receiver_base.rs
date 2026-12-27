@@ -11,17 +11,22 @@
 //! - H  each hop is a field in the owner's own struct declaration, one or two hops, its type a
 //!   plain name read in the declaring file.
 //! - O  the type key of the last hop names one declared type of the repository.
-//! - D  `M` is a direct method with one declaration the caller sees, or the last type is an
-//!   interface with at least one visible implementer whose method admits the arguments.
+//! - D  `M` is a direct method with one declaration the caller sees, or a method promoted
+//!   from an embedded type that `go_promoted_target` names certainly (asked with no older
+//!   answer and every condition), or the last type is an interface with at least one visible
+//!   implementer whose method admits the arguments. A method promoted from an embedded
+//!   interface is not proved.
 //! - B  each declaration used is the only one of its name in any build: it is in a file without a
 //!   build constraint, where Go allows no second one, or every file of its directory was read.
 //!
-//! A method declared on the owner sits at depth 0, so no embed can supply a shallower one. Any
+//! A method declared on the owner sits at depth 0, so no embed can supply a shallower one. A
+//! type that declares the name itself, in any build or test file, has no promoted method. Any
 //! line not proved keeps the outcome the site has without this rule, counted by that line.
 
 use super::build_profile::GoBuildProfile;
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use super::owner_partition::exact_declaration_visibility;
+use super::promoted_route::GoPromotionAsk;
 use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::go::receiver_index::{
@@ -31,7 +36,7 @@ use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_ty
 use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::{
     dir_of, GoFieldTarget, GoOwnerIdentity, GoProvenInterfaceRoute, ReceiverClassification,
-    ReceiverRecovery, RecoveredReceiver,
+    ReceiverRecovery, RecoveredReceiver, ResolutionConfidence,
 };
 use std::collections::BTreeMap;
 use tree_sitter::Node;
@@ -235,6 +240,27 @@ impl CallGraph {
                 if self.one_visible_method(&direct, method, ctx.caller_file) =>
             {
                 Ok(owner)
+            }
+            // A method the type only has by an embed. The type of the field is new
+            // knowledge, so the target passes every condition of a new certain one.
+            GoConcreteReceiverRoute::ConcretePromoted { owner: direct }
+            | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner: direct }
+            | GoConcreteReceiverRoute::ConcreteNoSelector { owner: direct, .. }
+                if !self.go_declares_selector(&direct, method) =>
+            {
+                let (caller, ask) = (ctx.caller_file, GoPromotionAsk::Everything);
+                let (targets, _) =
+                    self.go_promoted_target(&direct, method, caller, Vec::new(), ask);
+                match targets.as_slice() {
+                    [one] if one.confidence == ResolutionConfidence::Exact => {
+                        if self.sole_type_and_aliases(&owner, &direct, facts) {
+                            Ok(owner)
+                        } else {
+                            Err("receiver_base_build")
+                        }
+                    }
+                    _ => Err("receiver_base_method"),
+                }
             }
             GoConcreteReceiverRoute::Unproven => Err("receiver_base_owner"),
             _ => Err("receiver_base_method"),

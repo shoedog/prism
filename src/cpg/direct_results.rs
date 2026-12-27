@@ -399,6 +399,8 @@ pub(super) fn collect(
                     .get(slot)
                     .copied()
                     .flatten()
+                    // A Go formal read only through fields takes no call result (#1259).
+                    .filter(|formal| !consumer_file.go_field_only_at(formal.byte_range()))
                     .and_then(|formal| formal_def(consumer_file, consumer, formal, lookup, graph))
                     .filter(|formal| !hidden.contains(formal))
                 else {

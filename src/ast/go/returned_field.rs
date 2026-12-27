@@ -11,12 +11,12 @@ use tree_sitter::Node;
 
 /// What the owner's text says about one name.
 #[derive(Default)]
-struct NameFacts {
-    declarations: usize,
+pub(super) struct NameFacts {
+    pub(super) declarations: usize,
     /// A formal, named result or local declaration whose scope holds the operand.
     visible: bool,
     /// Written through, address taken, or filled by a keyed literal.
-    refused: bool,
+    pub(super) refused: bool,
 }
 
 impl ParsedFile {
@@ -63,7 +63,7 @@ impl ParsedFile {
     }
 
     /// Adds what `node` says about `name`.
-    fn go_name_facts(
+    pub(super) fn go_name_facts(
         &self,
         node: Node<'_>,
         owner: Node<'_>,
@@ -177,7 +177,7 @@ impl ParsedFile {
 
     /// Whether the storage `node` names is reached from `name`: `b`, `b.x`, `b.x[i]`, `*b`,
     /// `b.f().x` and the like.
-    fn go_chain_starts_at(&self, mut node: Node<'_>, name: &str) -> bool {
+    pub(super) fn go_chain_starts_at(&self, mut node: Node<'_>, name: &str) -> bool {
         loop {
             let inner = match node.kind() {
                 "identifier" => return self.node_text(&node) == name,

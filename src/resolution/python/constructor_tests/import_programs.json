@@ -551,5 +551,42 @@
     "roots": ["."],
     "initializer": null,
     "result": 4
+  },
+  {
+    "name": "super slice 3: star",
+    "caller": "app.py",
+    "sources": {
+      "pkg/base.py": "class Base:\n    def __init__(self, cmd): self.cmd = cmd\n",
+      "pkg/__init__.py": "from .base import *\n",
+      "app.py": "from pkg import Base\ndef f(x):\n    return Base(x)  # SITE\n"
+    },
+    "initializer": null,
+    "roots": [
+      "."
+    ],
+    "runtime_sources": {
+      "drive.py": "from app import f\ndef run():\n    return f(4).cmd\n"
+    },
+    "runtime_module": "drive",
+    "result": 4
+  },
+  {
+    "name": "super slice 3: plain module",
+    "caller": "app.py",
+    "sources": {
+      "pkg/base.py": "class Base:\n    def __init__(self, cmd): self.cmd = cmd\n",
+      "pkg/__init__.py": "",
+      "pkg/types.py": "from .base import Base as Base\n",
+      "app.py": "from pkg.types import Base\ndef f(x):\n    return Base(x)  # SITE\n"
+    },
+    "initializer": null,
+    "roots": [
+      "."
+    ],
+    "runtime_sources": {
+      "drive.py": "from app import f\ndef run():\n    return f(4).cmd\n"
+    },
+    "runtime_module": "drive",
+    "result": 4
   }
 ]

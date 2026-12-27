@@ -343,6 +343,29 @@ parameters, collections of collections, collections from a call or an initialize
 variables, named results, promoted fields, fields of generic types, and concrete, pointer or
 anonymous elements.
 
+A call on a receiver of an interface type that embeds an interface of another package of the
+repository has targets, for a field and an asserted value too
+(`src/resolution/go/interface_methods.rs`, #1180). The reading by the package of the interface comes
+first, and only where it gives the interface up (uncertain) is every embed looked up by identity: a
+qualified name through the imports of the declaring file, a plain one in the package of the interface
+that embeds it. Each method keeps its declaring package, which is part of an unexported name and is
+where the names of its signature are read. For the outer interface and each embedded one, the
+declarations that the caller sees are exact and dispatchable, ask the same and cover the caller's
+builds; the package is read whole (a syntax error is allowed); and no file of its directory, of any
+build or test, declares a type with the name of a built-in one. A method reached twice is one
+requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
+of a name, and a type of the standard library or a third party are refused, and then the whole
+interface stays unread. An alias of an interface literal is read like a declaration. A receiver that
+is the result of a method is covered too (below). Not covered: a struct that embeds the interface,
+and `error` as an embed. Known limits:
+with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
+copy that differs can make the wrong implementer certain. Declarations that give the same methods only
+where builds pair up across two names are refused. An external test of its own package that embeds an
+interface of its `export_test.go` is refused. What the matching of plain interfaces does not check
+holds here too: which version of a module Go selects when a copy lies in the repository, the value of
+a named array length, a package clause that differs from its directory in a signature, a built-in name
+that the supplier's own package declares, and a supplier in a file that Go ignores.
+
 The first binding of a declaration initialized by a single type assertion (`x := v.(T)`,
 `x, ok := v.(T)`, or `var x, ok = v.(T)`) can take the written type `T` (#1180).
 The binder checks the written type in the declaration's lexical scope, including enclosing
@@ -379,9 +402,29 @@ constructor spelling already gives it. The original `(T, error)` lookup also has
 one, and a conflict in that lookup blocks positional recovery at every position.
 
 A local initialized by a method call or a selector on a method's sole result can use the same
-positional reader. The receiver needs a proved type and the selector needs a visible own or
-promoted method, or a declaration from the receiver's interface or its same-package embeds.
-The interface declaration supplies its result types. The bounded walk follows method results
+positional reader. The receiver needs a proved type and the selector needs a visible own or promoted
+method, or a declaration from the receiver's interface or its same-package embeds (the second run,
+below, reads further). The interface declaration supplies its result types. Where this finds no
+receiver, the recovery runs a second time (`recover_method_result`, #1180), so a receiver that is
+found keeps its answer. In that run, every method of an interface that is not reached through an
+embed of a struct is read by itself, also where the reading by package is sure (it can miss an embed
+that is another type in some build): what a method returns needs
+only one of its declarations, because Go demands that every other one in the method set has the
+identical type (`go_interface_method_origins`, `src/resolution/go/interface_methods.rs`). The walk
+follows the embeds by identity and passes over one it cannot read (the standard library, a third
+party, an alias of a name, a defined type, a generic one, a cycle), which can only hide the method.
+The interface and each embed that answers have declarations that the caller sees which are exact and
+not generic, loaded, and cover the caller's builds, with no type of a built-in name in the
+directory; the method is found in each of these declarations; and an unexported method counts in the
+caller's package only. Every declaration found is read, and they must agree. The last selector, on
+the recovered receiver, needs the whole interface where it is on one (`go_interface_is_whole`, also
+where the reading by package succeeds, which can miss a method of another build), and it takes
+nothing anew through an embed of a struct. In a partial review, an embed whose package is not loaded
+whole is passed over like any other, so the call is refused when no other path leads to the method,
+or the package of the interface itself is not loaded whole. Known limits: a method that two embeds
+give each in one build only is refused; so is a last receiver with two unexported methods of one
+name from two packages; and two modules that declare one path, one of them unused, can make prism
+read the wrong one, for a plain `g api.Getter` too (#1299). The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
 and each field hop need a complete package and coverage of the caller's builds.
@@ -481,7 +524,7 @@ The remaining embedding cases are tracked in #1179.
 - A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
-- A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
+- Interface satisfaction can miss a method indexed under a receiver alias.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
@@ -520,6 +563,13 @@ a field written in that struct itself, its type read in the file that declares i
 either a directly declared method that the caller sees or a named interface whose satisfiers are
 found as for a parameter of that type. The interface route requires at least one visible target that
 admits the arguments. An empty set keeps the earlier answer and counts `receiver_base_interface`.
+The last type can also supply a method promoted from an embedded type (#1257), when the one promotion
+decision below, asked with no older answer and every condition of a new certain target, names one
+`Exact` target and the type declares no method or field of that name in any build or test file.
+As for a parameter of the type, a method indexed under a receiver alias (`type Old = H;
+func (Old) M()`) at or above the selected depth prevents a new `Exact` promotion (#1280). If the
+alias has no single known target (it is declared once per build, say), a method `M` on it prevents a new
+promotion of `M` through any type of its package.
 Every declaration used, including the last type and any intervening alias or defined interface,
 must be the only one of its name in any build. The declaration must be in a file without a build
 constraint or every file of its directory must have been read.
@@ -558,6 +608,10 @@ smaller depth. At the same depth a second supplier would make the call ambiguous
 paths stop when they revisit an owner. The call view compares build variants by selector, so
 unrelated build-tagged methods do not weaken a stable target. Alternative bodies for the
 requested method remain `NameOnly`.
+
+If the package declarations of an unqualified embedded name leave a gap in the embedding
+file's builds, a predeclared name or a dot import in that file can supply a different type.
+Its method set is unread at the embed's depth (#1216).
 
 A function that was not the certain answer before also needs files on the way (the type,
 each struct passed and the method) that cover the caller's build, with a `_test.go` file among
@@ -921,6 +975,22 @@ class `K` to the holder is proved (`constructors/super_targets.rs`):
   `dataclass` require `init=False`. `django.utils.deconstruct.deconstructible` (from outside, or
   from `django/utils/deconstruct.py`) replaces `__new__` and `deconstruct`. Any other decorator
   refuses the class. Constructor links keep their own, shorter list.
+
+**Bases through re-exports.** Where the class routes of #1087 prove no base, every class the name
+can stand for is sought: through a module's one unconditional `class` or `from` import and each of
+its unconditional module-level star imports, whatever `__all__` and statement order say. All have to
+be one class node. Every module asked, its star sources, and every `__init__.py` above them must
+neither bind nor be given `__getattr__`, `__path__`, `__package__`, `__spec__` or `__name__`. A star
+source must have no `__all__` or one plain list or tuple without dunder names. The wide reading
+also refuses those files for any use of `sys.modules` (including aliased `sys` or an import of
+`modules` from `sys`), or of `__path__`, `__spec__`, `__package__`, `__import__` or `meta_path` as
+identifiers or attribute names. The file containing the class must pass that same syntax check
+for a relative import. A caller's own file with a star import stays refused, and writes are
+followed through stars past `__all__`. Constructor and class-method links use the narrower
+reading. As with a base imported by name (#1279), the reader cannot see writes through helpers
+or dictionaries, import hooks, or `sys.modules` changes in other files. Further limits include a
+dunder appended elsewhere to a source's `__all__`, a class statement that fails, a lazy class or
+a star-imported `__path__` before an explicit import, and a deleted file in a diff-scoped build.
 
 **Subclasses.** A loaded class with several bases below `K` can put another class between `K` and
 its base. With its method order read, lookup continues after `K` and the first class that may

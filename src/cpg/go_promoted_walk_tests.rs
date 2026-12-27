@@ -87,3 +87,33 @@ fn repair_r9_value_does_not_walk_into_leaf_behind_interface() {
         "{reached:?}"
     );
 }
+
+/// `s.h.M(x)` is a promoted method on a field of the method's own receiver (#1257). `W` has a
+/// method of the name too.
+const FIELD_CALLER: &str = "package a\n\nimport \"example/q\"\n\ntype H struct{ *q.D }\n\ntype S struct{ h H }\n\ntype W struct{}\n\nfunc (W) Echo(x string) string { return x }\n\nfunc sink(string) {}\n\nfunc (s *S) named() {\n\tv := \"seed\"\n\tw := s.h.Echo(v)\n\tsink(w)\n}\n";
+
+#[test]
+fn value_walks_into_the_method_promoted_into_a_field_and_back() {
+    let reached = reached("named", &[("a/a.go", FIELD_CALLER), ("q/q.go", CALLEE)]);
+    // `y := x` of the method, and `sink(w)` in the caller; `W.Echo` is not entered.
+    assert!(reached.contains(&("q/q.go".to_string(), 6)), "{reached:?}");
+    assert!(reached.contains(&("a/a.go".to_string(), 18)), "{reached:?}");
+    assert!(
+        !reached.contains(&("a/a.go".to_string(), 11)),
+        "{reached:?}"
+    );
+}
+
+/// Two paths to one `q.D` do not compile: the field's type is not used, and no method is.
+#[test]
+fn value_walks_into_no_method_of_a_refused_field_call() {
+    let caller = FIELD_CALLER.replace(
+        "type H struct{ *q.D }",
+        "type H struct {\n\tA\n\tB\n}\n\ntype A struct{ *q.D }\n\ntype B struct{ *q.D }",
+    );
+    let reached = reached("named", &[("a/a.go", &caller), ("q/q.go", CALLEE)]);
+    assert!(
+        reached.iter().all(|(file, _)| file != "q/q.go"),
+        "{reached:?}"
+    );
+}

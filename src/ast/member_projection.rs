@@ -119,6 +119,15 @@ impl ParsedFile {
         def_byte: usize,
     ) -> FormalMemberFacts {
         let mut facts = FormalMemberFacts::default();
+        if self.language == Language::Go {
+            // A Go formal is projected only where nothing writes through it, so no write
+            // is recorded and no path is killed.
+            facts.reads = self
+                .go_field_only_named(*func_node, name)
+                .unwrap_or_default();
+            facts.outermost = facts.reads.keys().cloned().collect();
+            return facts;
+        }
         let Some(body) = self.function_body_node(func_node) else {
             return facts;
         };
