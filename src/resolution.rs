@@ -2749,8 +2749,8 @@ impl CallGraph {
                 }
 
                 let ids = match self.functions.get(name) {
-                    Some(v) => v,
-                    None => return ResolutionOutcome::dropped(DropReason::UnknownName),
+                    Some(v) if !self.go_local_hides_function(site, v) => v,
+                    _ => return ResolutionOutcome::dropped(DropReason::UnknownName),
                 };
 
                 let free = free::candidates(ids, &self.method_owners);
