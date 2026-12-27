@@ -3,10 +3,12 @@
 use super::{insert_edges, Late};
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
+use crate::call_graph::CallGraph;
 use crate::cpg::build::{callee_legacy, step5b_reference};
 use crate::cpg::trace_cuts::CrossingSite;
 use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode, Relation, VarAccess};
 use crate::cpg::{DfgLabelStats, FlowConfidence, FlowDoubt};
+use crate::data_flow::DataFlowGraph;
 use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -179,10 +181,12 @@ fn graph_of(cpg: &CodePropertyGraph) -> (Vec<String>, Vec<String>) {
     (nodes, edges)
 }
 
-/// The parallel, the serial and the legacy Step 5b build the whole graph alike.
+/// The parallel, the serial and the legacy Step 5b build the whole graph alike. The switches are
+/// local to a thread, so the graph is assembled on this one: `build` moves to the build pool.
 fn check_reference_builds(source: &str) {
     let files = files(source);
-    let build = || CodePropertyGraph::build(&files);
+    let (calls, flows) = (CallGraph::build(&files), DataFlowGraph::build(&files));
+    let build = || CodePropertyGraph::assemble_graph(calls.clone(), flows.clone(), &files, None);
     let built = graph_of(&build());
     assert_eq!(built, graph_of(&step5b_reference::with_serial(build)));
     assert_eq!(built, graph_of(&callee_legacy::with_legacy(build)));
