@@ -33,6 +33,37 @@ pub(crate) fn program(files: Files) -> Program {
     }
 }
 
+/// `program`, checked with `go vet` under each tag list when `PRISM_GO_VET` is set.
+#[track_caller]
+pub(crate) fn vetted(files: Files, tags: &[&str]) -> Program {
+    if std::env::var_os("PRISM_GO_VET").is_some() {
+        let root = tempfile::tempdir().expect("temporary Go module");
+        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").expect("go.mod");
+        for (path, source) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            std::fs::write(path, source).expect("fixture");
+        }
+        for tag in tags {
+            let output = std::process::Command::new("go")
+                .args(["vet", "-tags", tag, "./..."])
+                .current_dir(root.path())
+                .env("GOPROXY", "off")
+                .env("GOSUMDB", "off")
+                .env("GOTOOLCHAIN", "local")
+                .env("GOWORK", "off")
+                .output()
+                .expect("run offline go vet");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "go vet -tags {tag}: {said}\n{files:#?}"
+            );
+        }
+    }
+    program(files)
+}
+
 /// What prism says of the one call spelled `call` in `file`.
 pub(crate) fn answer(
     graph: &CallGraph,
