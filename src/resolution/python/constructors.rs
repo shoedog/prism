@@ -105,6 +105,7 @@ struct Module<'a> {
     path_changed: bool,
     /// Whether `__all__`, as written, hands a star importer no dunder name; read once.
     plain_all: std::cell::OnceCell<bool>,
+    import_machinery: std::cell::OnceCell<bool>,
 }
 
 impl<'a> Module<'a> {
@@ -496,6 +497,7 @@ impl CallGraph {
                         globals,
                         path_changed,
                         plain_all: Default::default(),
+                        import_machinery: Default::default(),
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_non_ascii_identifier(
                                 &root,

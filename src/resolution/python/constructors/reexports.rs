@@ -1,4 +1,4 @@
-use super::bindings::{children, descendants, plain_string, Value};
+use super::bindings::{children, descendants, imports, plain_string, Value};
 use super::mutations::Changes;
 use super::{import_path, routes, Module, Route, Universe};
 use crate::ast::ParsedFile;
@@ -26,19 +26,16 @@ pub(super) struct Exports<'a> {
     wide: bool,
     test_changes: Option<&'a Changes>,
     /// In the wide reading, files beyond the asked modules that can change the answer: those
-    /// looked for, which may appear, and the star sources read for `quiet`.
+    /// looked for, which may appear, and the star sources and their packages read for `quiet`.
     files: BTreeSet<String>,
 }
 
 impl<'a> Exports<'a> {
     /// The modules asked, and every `__init__.py` above one.
     fn asked(&self) -> impl Iterator<Item = String> + '_ {
-        self.seen.keys().flat_map(|(path, _)| {
-            std::iter::once(path.clone()).chain(
-                path.match_indices('/')
-                    .map(|(slash, _)| format!("{}/__init__.py", &path[..slash])),
-            )
-        })
+        self.seen
+            .keys()
+            .flat_map(|(path, _)| std::iter::once(path.clone()).chain(package_inits(path)))
     }
 
     pub(super) fn dependencies(&self) -> impl Iterator<Item = String> + '_ {
@@ -146,7 +143,8 @@ impl<'a> Universe<'a> {
         let route = if self.sibling_module(path, module)
             || exports.constructor
                 && module.starts_with('.')
-                && !routes::regular_packages(path, self.paths)
+                && (!routes::regular_packages(path, self.paths)
+                    || exports.wide && self.modules.get(path).is_none_or(Module::handles_imports))
         {
             Route::Unproved
         } else if exports.constructor {
@@ -274,6 +272,7 @@ impl<'a> Universe<'a> {
                 return false;
             };
             if !module.normalized_names
+                || module.handles_imports()
                 || MODULE_NAMES
                     .iter()
                     .any(|name| self.may_bind_global(&path, module, name))
@@ -291,7 +290,10 @@ impl<'a> Universe<'a> {
                 let Route::File(source) = self.route_from(&path, from, &absolute, exports) else {
                     return false;
                 };
-                exports.files.insert(source.clone());
+                for dependency in package_inits(&source).chain(std::iter::once(source.clone())) {
+                    exports.files.insert(dependency.clone());
+                    pending.push(dependency);
+                }
                 if !self
                     .modules
                     .get(source.as_str())
@@ -299,7 +301,6 @@ impl<'a> Universe<'a> {
                 {
                     return false;
                 }
-                pending.push(source);
             }
         }
         true
@@ -323,6 +324,73 @@ impl<'a> Universe<'a> {
             && !self.mutated(path, "__all__")
             && *module.plain_all.get_or_init(|| plain_all_list(module.file))
     }
+}
+
+fn package_inits(path: &str) -> impl Iterator<Item = String> + '_ {
+    path.match_indices('/')
+        .map(|(slash, _)| format!("{}/__init__.py", &path[..slash]))
+}
+
+impl Module<'_> {
+    fn handles_imports(&self) -> bool {
+        *self
+            .import_machinery
+            .get_or_init(|| import_machinery(self.file))
+    }
+}
+
+fn import_machinery(file: &ParsedFile) -> bool {
+    let names = [
+        "__path__",
+        "__spec__",
+        "__package__",
+        "__import__",
+        "meta_path",
+    ];
+    if !file.source.contains("modules") && !names.iter().any(|name| file.source.contains(name)) {
+        return false;
+    }
+    let mut sys_names = BTreeSet::from(["sys"]);
+    let mut modules_receivers = BTreeSet::new();
+    for node in descendants(file.tree.root_node()) {
+        match node.kind() {
+            "identifier" if names.contains(&file.node_text(&node)) => return true,
+            "import_statement" | "import_from_statement" => {
+                for (local, value) in imports(node, file) {
+                    let Value::Import {
+                        module: "sys",
+                        member,
+                    } = value
+                    else {
+                        continue;
+                    };
+                    if member == Some("modules") {
+                        return true;
+                    }
+                    if member.is_none() {
+                        sys_names.insert(local);
+                    }
+                }
+            }
+            "attribute"
+                if node
+                    .child_by_field_name("attribute")
+                    .is_some_and(|attr| file.node_text(&attr) == "modules") =>
+            {
+                let mut object = node.child_by_field_name("object");
+                while let Some(paren) =
+                    object.filter(|node| node.kind() == "parenthesized_expression")
+                {
+                    object = children(paren).next();
+                }
+                if let Some(name) = object.filter(|node| node.kind() == "identifier") {
+                    modules_receivers.insert(file.node_text(&name));
+                }
+            }
+            _ => {}
+        }
+    }
+    !sys_names.is_disjoint(&modules_receivers)
 }
 
 /// The names that say what a module is or how it is looked up.
