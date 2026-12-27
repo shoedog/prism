@@ -475,7 +475,9 @@ mod stream;
 ///   Call edges and their flows change. Same layout.
 /// - v285: a Go field that a struct has by an embed is typed (#1180, #1257); the sites get that
 ///   type, and call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 285;
+/// - v287: a call on the result of a promoted method is typed, and a declaration in a Go file that
+///   Go ignores is not seen (#1257); sites, call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 287;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1025,7 +1027,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 285);
+        assert_eq!(super::CACHE_VERSION, 287);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

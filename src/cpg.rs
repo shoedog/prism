@@ -73,6 +73,8 @@ mod go_package_fields;
 #[cfg(test)]
 mod go_promoted_field_value_tests;
 #[cfg(test)]
+mod go_promoted_result_value_tests;
+#[cfg(test)]
 mod inert_default_parameter_tests;
 #[cfg(test)]
 mod js_cfg_797_784_label_tests;

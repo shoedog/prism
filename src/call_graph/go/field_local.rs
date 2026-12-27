@@ -86,6 +86,18 @@ impl CallGraph {
         }
     }
 
+    /// The owner of the name `base`, read where it stands, with all declarations allowed.
+    pub(super) fn go_name_owner(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        var_local: bool,
+        base: Node<'_>,
+    ) -> Option<GoSettledOwner> {
+        let from = base.start_byte();
+        self.go_base_owner(ctx, facts, var_local, base, from, MAX_DECLARATIONS)
+    }
+
     /// The owner of the first name of a path, bound at the byte where it stands, in the
     /// declaration at byte `from`. `left` is how many declarations may still be read: with one,
     /// a local is taken only from a literal or a written type.
@@ -135,7 +147,7 @@ impl CallGraph {
         self.settle_owner(owner, ctx.caller_file, facts).ok()
     }
 
-    fn go_settled_fields(
+    pub(super) fn go_settled_fields(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,

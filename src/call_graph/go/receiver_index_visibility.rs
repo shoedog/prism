@@ -3,7 +3,7 @@
 use super::receiver_index::{GoReturnTypes, GoTypedFact};
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::resolution::go::owner_partition::{
-    exact_declaration_visibility, GoOwnerReferenceMode, GoPartitionSelection,
+    exact_declaration_visibility, go_ignores, GoOwnerReferenceMode, GoPartitionSelection,
 };
 use crate::resolution::go::type_name::GoTypeNames;
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity};
@@ -268,6 +268,7 @@ fn select_visible_package_var_type<'a>(
     facts: impl Iterator<Item = &'a GoTypedFact> + Clone,
     names: GoTypeNames<'_>,
 ) -> GoPartitionSelection<GoResolvedPackageVarType> {
+    let facts = facts.filter(|fact| !go_ignores(caller_file, &fact.defining_file));
     let all_values: BTreeSet<_> = facts.clone().map(|fact| fact.ty.clone()).collect();
     let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
     let Some(caller_profile) = names.profiles.get(caller_file) else {

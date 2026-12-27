@@ -146,7 +146,7 @@ func scopes(a Base, b Alternate, i Interface) {
 	{
 		a := b
 		y := a.One()
-		y.Mark() // STAY unread-copy
+		y.Mark() // RED unread-copy
 	}
 	{
 		a := Alternate{}

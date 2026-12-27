@@ -27,13 +27,14 @@ use super::build_profile::GoBuildProfile;
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use super::owner_partition::exact_declaration_visibility;
 use super::promoted_route::GoPromotionAsk;
+use super::promoted_snapshot::{GoPromotedSnapshotMethod, GoPromotedSnapshotMethodConsult};
 use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::go::receiver_index::{
     declaration_is_admissible, decompose_go_selector_chain, GoReceiverCtx, GoReceiverFacts,
 };
 use crate::call_graph::go::receiver_index_visibility::resolve_go_struct_field_type;
-use crate::call_graph::{CallGraph, CallSite};
+use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::{
     dir_of, GoFieldTarget, GoOwnerIdentity, GoProvenInterfaceRoute, ReceiverClassification,
     ReceiverRecovery, RecoveredReceiver, ResolutionConfidence,
@@ -42,10 +43,10 @@ use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 /// What the last selector of a proved call is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GoLastSelector {
-    /// A method of the type, declared or promoted.
-    Method,
+    /// A method of the type, declared or promoted: the declaration that was proved.
+    Method(FunctionId),
     /// A method of an interface that has a certain implementer.
     Interface,
 }
@@ -273,38 +274,66 @@ impl CallGraph {
             {
                 Err("receiver_base_build")
             }
-            GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
-                if self.one_visible_method(&direct, method, ctx.caller_file) =>
-            {
-                Ok(GoLastSelector::Method)
-            }
+            GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. } => self
+                .the_visible_method(&direct, method, ctx.caller_file)
+                .map(|declared| GoLastSelector::Method(declared.clone()))
+                .ok_or("receiver_base_method"),
             // A method the type only has by an embed. The type of the field is new
             // knowledge, so the target passes every condition of a new certain one.
             GoConcreteReceiverRoute::ConcretePromoted { owner: direct }
             | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner: direct }
-            | GoConcreteReceiverRoute::ConcreteNoSelector { owner: direct, .. }
-                if !self.go_declares_selector(&direct, method) =>
-            {
+            | GoConcreteReceiverRoute::ConcreteNoSelector { owner: direct, .. } => {
                 let ask = if field_local {
                     GoPromotionAsk::FieldLocal
                 } else {
                     GoPromotionAsk::Everything
                 };
-                let (targets, _) =
-                    self.go_promoted_target(&direct, method, ctx.caller_file, Vec::new(), ask);
-                match targets.as_slice() {
-                    [one] if one.confidence == ResolutionConfidence::Exact => {
-                        if self.sole_type_and_aliases(owner, &direct, facts) {
-                            Ok(GoLastSelector::Method)
-                        } else {
-                            Err("receiver_base_build")
-                        }
-                    }
-                    _ => Err("receiver_base_method"),
+                let hit = self
+                    .go_proved_promotion(&direct, method, ctx.caller_file, ask)
+                    .ok_or("receiver_base_method")?;
+                if self.sole_type_and_aliases(owner, &direct, facts) {
+                    Ok(GoLastSelector::Method(hit.declaration.function_id.clone()))
+                } else {
+                    Err("receiver_base_build")
                 }
             }
             GoConcreteReceiverRoute::Unproven => Err("receiver_base_owner"),
             _ => Err("receiver_base_method"),
+        }
+    }
+
+    /// The declaration that a result is read from, for a method that `owner` only has by an
+    /// embed. It asks what a field local asks of its last selector, so a method that a
+    /// `_test.go` file hides from an ordinary caller is refused.
+    pub(crate) fn go_promoted_result_method<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+    ) -> Option<GoPromotedSnapshotMethod<'a>> {
+        self.go_proved_promotion(owner, method, caller_file, GoPromotionAsk::FieldLocal)
+    }
+
+    /// The one certain target of a promoted `method` on `owner`, with its declaration.
+    fn go_proved_promotion<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+        ask: GoPromotionAsk,
+    ) -> Option<GoPromotedSnapshotMethod<'a>> {
+        if self.go_declares_selector(owner, method, caller_file) {
+            return None;
+        }
+        let (targets, consult) =
+            self.go_promoted_target(owner, method, caller_file, Vec::new(), ask);
+        match (targets.as_slice(), consult) {
+            ([one], GoPromotedSnapshotMethodConsult::Hit(hit))
+                if one.confidence == ResolutionConfidence::Exact =>
+            {
+                Some(hit)
+            }
+            _ => None,
         }
     }
 
@@ -402,6 +431,17 @@ impl CallGraph {
         method: &str,
         caller_file: &str,
     ) -> bool {
+        self.the_visible_method(owner, method, caller_file)
+            .is_some()
+    }
+
+    /// That declaration.
+    fn the_visible_method(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+    ) -> Option<&FunctionId> {
         let mode = self.go_owner_reference_mode(owner, caller_file);
         let declarations = self.go_method_declarations.get(owner).into_iter().flatten();
         let mut visible = declarations
@@ -410,9 +450,13 @@ impl CallGraph {
                 let file = &declaration.defining_file;
                 let profiles = &self.go_file_profiles;
                 let seen = exact_declaration_visibility(owner, caller_file, mode, file, profiles);
-                (seen.0, seen.1 && self.no_other_build_unread(file))
+                let exact = seen.1 && self.no_other_build_unread(file);
+                (seen.0, exact, &declaration.function_id)
             })
-            .filter(|(visible, _)| *visible);
-        visible.next() == Some((true, true)) && visible.next().is_none()
+            .filter(|(visible, ..)| *visible);
+        match (visible.next(), visible.next()) {
+            (Some((_, true, declared)), None) => Some(declared),
+            _ => None,
+        }
     }
 }

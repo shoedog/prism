@@ -444,6 +444,19 @@ can give such a chain no type where a full load does. The call on the variable i
 this test, and gets no target where the variable is named like the last segment of an import path
 of the file.
 
+A third run (`method_results/settled.rs`, #1257) types a receiver only where earlier readers
+found no type. The receiver is a method call, or a local whose `:=` or untyped `var`
+takes exactly one method call, the name taking the result at its position. A step `x.M()` needs
+the type of `x` to mean one declaration in every build. Where `M` is promoted, or the walk of the
+runs above names nothing, the declaration comes from `go_promoted_result_method`: the same proof
+the last selector of a promoted method takes (one `Exact` target that is not hidden in a test
+file). A method the type declares, or a method of an interface, is read as in the second run; a
+method of an interface embedded in a struct is refused. The chain starts at a package function, a
+package variable, or a name read as for a field local, with up to two written fields after it; it never
+guesses a type from a constructor's name, and a field after a method result is refused. Its depth
+limit counts every method result, those read through locals too. The last type passes the same
+admission as a field local, published as `ReturnTyped`.
+
 Existing recovery takes priority. The final selector also needs a proved owner and supplier
 files that together cover the caller's builds. Promotion uses the canonical owner through
 aliases. Disjoint own methods can supply an intermediate result when their result types
@@ -456,8 +469,9 @@ Coverage checks declaration files. A signature name or callee that binds differe
 beyond those checks can still give a partial answer. Multiple dot-import providers or an unread dot
 import, equivalent types spelled through different aliases across builds, parentheses around the
 call, callee or result type, and comments inside a selector or before a call can still leave targets
-undiscovered, as on main. Go-ignored files such as `_x.go` and `.x.go` can still affect result
-lookup. Coverage can miss implications that depend on Go release tags (`go1.N`) or on architecture
+undiscovered, as on main. A declaration in a file that Go ignores (`_x.go`, `.x.go`) is not
+visible to a caller in a file that Go reads (`go_ignores`, `src/resolution/go/owner_partition.rs`);
+a lookup that does not judge visibility from the caller's file can still see it. Coverage can miss implications that depend on Go release tags (`go1.N`) or on architecture
 feature levels such as `GOAMD64` and its equivalents on other architectures.
 A caller without a constraint gets no type from a library that builds only with `cgo` or on one
 platform, although its other builds cannot compile (#1220).
@@ -590,18 +604,21 @@ A local taken from a field, or copied from another local, has the declared type 
 to two written fields, with or without one `&` or `*`, or a literal of a named type. The first name
 is bound where it stands (the method's receiver, a parameter or result, or another local read the
 same way), with at most 4 declarations in all. Every type name on the way means the same
-declaration in every build (`src/resolution/go/settled_owner.rs`). The type is published only when
+declaration in every build (`src/resolution/go/settled_owner.rs`). This proof follows aliases only
+when each hop stays within the declaring package or the declaring file's import path proves the
+target package, including for dot imports. The type is published only when
 the call had no `Exact` target and gets one (`src/call_graph/go/receiver_admission.rs`): one method,
-declared or promoted, in a file that every build of the caller compiles, or the targets of a named
-interface that keep every earlier one. The requirement reader must succeed and every embedded
+declared or promoted, in a file that every build of the caller compiles, which is also the
+declaration the proof named, or the targets of a named interface that keep every earlier one. The requirement reader must succeed and every embedded
 name at every depth must resolve to at least one interface literal in a fully loaded package.
 Every declaration of that name across builds must be a literal the reader used, and those literals
 must cover the builds of the file that embeds the name. An interface with no embeds adds no
 package-loading requirement. A predeclared type is refused when it is the embedded name (#1315).
 An interface with an array length in a signature is refused: methods are compared by spelling (#1299).
-Other values, such as a call result, an element, an
-assertion, a range variable, a package variable or a promoted field, keep the earlier answer. So a
-local copied from a promoted field keeps it too, although the written call can have a target (below).
+Other values, such as an element, an assertion, a range variable, a package variable or a promoted
+field, keep the earlier answer; a method call result is read by the third run of method results
+(above). So a local copied from a promoted field keeps it too, although the written call can have a
+target (below).
 
 A field that a struct has by an embed is typed too (#1180, #1257,
 `src/call_graph/go/promoted_field.rs`): after `type Server struct{ *Base }`, the call `s.log.M()`

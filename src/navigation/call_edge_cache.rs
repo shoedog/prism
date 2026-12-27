@@ -171,7 +171,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v134: Go field locals require each embed's declarations to be literals used by the requirement
 // reader in a fully loaded package (#1315, CPG v284).
 // v135: a Go field reached by an embed is typed (#1180, #1257, CPG v285).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 135;
+// v136: a call on the result of a promoted method has its target, and a declaration in a Go file
+// that Go ignores is not seen (#1257, CPG v287).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 136;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -809,7 +811,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 135);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 136);
     }
 
     #[test]

@@ -10,6 +10,9 @@ pub(super) fn uncached(
     defining_file: &str,
     profiles: &BTreeMap<String, GoBuildProfile>,
 ) -> (bool, bool) {
+    if super::go_ignores(caller_file, defining_file) {
+        return (false, false);
+    }
     let (Some(caller), Some(defining)) = (profiles.get(caller_file), profiles.get(defining_file))
     else {
         return (true, false);
