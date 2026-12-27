@@ -357,6 +357,26 @@ fn python_super_reexports_import_machinery() {
             false,
         ),
         (
+            "relative_origin_qualified",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom . import api\n")),
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/api.py", "from .base import *\n"),
+                ("alt/__init__.py", ""),
+                ("alt/api.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "absolute_origin_qualified",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom pkg import api\n")),
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/api.py", "from .base import *\n"),
+            ],
+            true,
+        ),
+        (
             "nested_star_ancestor",
             Some(("app.py", "from pkg.api import Base\n")),
             &[
@@ -414,7 +434,10 @@ fn python_super_reexports_import_machinery() {
     let mut failures = Vec::new();
     for &(name, caller, overrides, exact) in rows {
         let (caller, import) = caller.unwrap_or(("app.py", "from pkg import Base\n"));
-        let job = format!("{import}{JOB}");
+        let mut job = format!("{import}{JOB}");
+        if name.ends_with("_qualified") {
+            job = job.replace("(Base)", "(api.Base)");
+        }
         let mut sources = BTreeMap::from([
             ("pkg/__init__.py", STAR),
             ("pkg/base.py", BASE),

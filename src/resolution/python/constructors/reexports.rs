@@ -143,8 +143,7 @@ impl<'a> Universe<'a> {
         let route = if self.sibling_module(path, module)
             || exports.constructor
                 && module.starts_with('.')
-                && (!routes::regular_packages(path, self.paths)
-                    || exports.wide && self.modules.get(path).is_none_or(Module::handles_imports))
+                && !routes::regular_packages(path, self.paths)
         {
             Route::Unproved
         } else if exports.constructor {
@@ -332,7 +331,8 @@ fn package_inits(path: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Module<'_> {
-    fn handles_imports(&self) -> bool {
+    /// The code uses `sys.modules` or a name that says where imports lead.
+    pub(super) fn handles_imports(&self) -> bool {
         *self
             .import_machinery
             .get_or_init(|| import_machinery(self.file))

@@ -155,8 +155,14 @@ fn base_class<'a>(
         dependencies.extend(exports.dependencies());
         found
     };
-    // Today's reading first: what it proves stays. Only otherwise the wide one is asked.
-    ask(Exports::constructors(changes)).or_else(|| ask(Exports::bases(changes)))
+    // Today's reading first: what it proves stays. Only otherwise the wide one is asked, and
+    // not for a relative import of a file that may have changed where such an import leads.
+    ask(Exports::constructors(changes)).or_else(|| {
+        let (from, ..) = module.import_binding(text, at)?;
+        (!from.starts_with('.') || !module.handles_imports())
+            .then(|| ask(Exports::bases(changes)))
+            .flatten()
+    })
 }
 
 fn plain_new_ancestry<'a>(
