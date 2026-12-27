@@ -491,6 +491,7 @@ impl CallGraph {
                         origins.insert((supplier.clone(), file));
                     }
                 },
+                None,
             );
             let signature = selection.value?.remove(method)?;
             // The routing lane supplies an interface name. The snapshot proves which

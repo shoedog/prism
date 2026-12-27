@@ -1,8 +1,9 @@
 //! Build-partition-safe S4 embedded-interface routing.
 
 use super::owner_partition::{
-    exact_declaration_visibility, GoInterfaceDeclarations, GoMethodDeclarations,
-    GoOwnerReferenceMode, GoPartitionEvidence, GoPartitionSelection, GoStructDeclarations,
+    exact_declaration_visibility, GoInterfaceDeclaration, GoInterfaceDeclarations,
+    GoMethodDeclarations, GoOwnerReferenceMode, GoPartitionEvidence, GoPartitionSelection,
+    GoStructDeclarations,
 };
 use crate::resolution::GoOwnerIdentity;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +13,9 @@ enum RouteError {
     Conflict,
     Uncertain,
 }
+
+pub(super) type GoInterfaceReads<'a> =
+    BTreeMap<GoOwnerIdentity, BTreeSet<&'a GoInterfaceDeclaration>>;
 
 /// Select whether the receiver has an own method in the caller's exact build
 /// partition. Struct declarations provide the profile universe, making absence
@@ -247,6 +251,7 @@ fn interface_signatures<'a>(
     evidence: &mut GoPartitionEvidence,
     visiting: &mut BTreeSet<GoOwnerIdentity>,
     record_file: &mut impl FnMut(&GoOwnerIdentity, &'a str, &'a str, bool),
+    reads: &mut Option<&mut GoInterfaceReads<'a>>,
 ) -> Result<BTreeMap<String, String>, RouteError> {
     if !visiting.insert(owner.clone()) {
         return Err(RouteError::Uncertain);
@@ -272,6 +277,9 @@ fn interface_signatures<'a>(
             visiting.remove(owner);
             return Err(RouteError::Uncertain);
         }
+        if let Some(reads) = reads {
+            reads.entry(owner.clone()).or_default().insert(declaration);
+        }
         let mut methods = declaration.method_signatures.clone();
         for name in declaration.method_signatures.keys() {
             record_file(
@@ -295,6 +303,7 @@ fn interface_signatures<'a>(
                 evidence,
                 visiting,
                 record_file,
+                reads,
             )?;
             for (name, signature) in embedded_methods {
                 if methods
@@ -346,6 +355,7 @@ pub fn select_interface_signatures_with_mode(
         declarations,
         profiles,
         |_, _, _, _| {},
+        None,
     )
 }
 
@@ -356,6 +366,7 @@ pub(crate) fn select_interface_signatures_recording_files<'a>(
     declarations: &'a GoInterfaceDeclarations,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
     mut record_file: impl FnMut(&GoOwnerIdentity, &'a str, &'a str, bool),
+    mut reads: Option<&mut GoInterfaceReads<'a>>,
 ) -> GoPartitionSelection<BTreeMap<String, String>> {
     let mut evidence = GoPartitionEvidence::default();
     let result = interface_signatures(
@@ -367,6 +378,7 @@ pub(crate) fn select_interface_signatures_recording_files<'a>(
         &mut evidence,
         &mut BTreeSet::new(),
         &mut record_file,
+        &mut reads,
     );
     match result {
         Ok(methods) if !methods.is_empty() => {
