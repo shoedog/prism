@@ -167,6 +167,20 @@ fn a_second_read_that_is_spread_has_one_edge() {
 
 /// Go does not compile a spread to a fixed parameter; a method of the same name can be resolved
 /// to one. Its second read on the line must not start to bind it.
+/// Known limit, for a plain argument as for a spread one: the second read of a field path on a
+/// line has no node of its own.
+#[test]
+fn a_field_read_twice_reaches_the_first_parameter_only() {
+    let fixed = "func to(a []string, opts []string) {\n\tprintln(a, opts)\n}";
+    let variadic = "func to(a []string, opts ...string) {\n\tprintln(a, opts)\n}";
+    for (callee, call) in [(fixed, "to(o.l, o.l)"), (variadic, "to(o.l, o.l...)")] {
+        let got = run(callee, "o O", call);
+        let paths = into(&got, "to");
+        assert!(paths.contains(&("o.l", "a")), "{call}: {got:?}");
+        assert!(!paths.contains(&("o.l", "opts")), "{call}: {got:?}");
+    }
+}
+
 #[test]
 fn a_second_read_that_is_spread_does_not_reach_a_fixed_parameter() {
     let callee = "func to(a int, b []string) {\n\tprintln(a, b)\n}";

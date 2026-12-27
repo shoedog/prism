@@ -319,7 +319,10 @@ argument and stands exactly at its slot. Each target of the call is checked by i
 of the same name without a variadic parameter gets no edge from this rule. The form of the call is
 proved as for a conversion, and a second read of the name on the line feeds the variadic parameter
 only. A spread written to a fixed parameter, which Go does not compile, binds a first read as it
-did before. A method has no slot proof for the crossing evidence. Not built: single values in a
+did before. A method has no slot proof for the crossing evidence. What holds for a plain argument
+holds here: a call with only possible targets binds to each of them as possible, without a
+comparison of types; the second read of a field path on a line has no node of its own; and a walk
+stops at two calls of one function on one line (`ambiguous_site`). Not built: single values in a
 variadic parameter (`f(0, "x", s)`), which would need the graph to tell an element from the slice.
 
 ## C/C++ Macro Census, JS/TS Write Census, Parameter Bindings & Element Recall
