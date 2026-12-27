@@ -41,6 +41,15 @@ use crate::resolution::{
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
+/// What the last selector of a proved call is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoLastSelector {
+    /// A method of the type, declared or promoted.
+    Method,
+    /// A method of an interface that has a certain implementer.
+    Interface,
+}
+
 pub(crate) enum GoReceiverBase {
     /// The site is no field chain on the method's receiver.
     NotReceiver,
@@ -210,10 +219,22 @@ impl CallGraph {
         site: &CallSite,
     ) -> Result<GoOwnerIdentity, &'static str> {
         let owner = self.go_receiver_field_owner(ctx, facts)?;
+        self.prove_last_selector(&owner, ctx, facts, site)?;
+        Ok(owner)
+    }
+
+    /// Lines D and B for the last selector of the call, on a value of the type `owner`.
+    pub(crate) fn prove_last_selector(
+        &self,
+        owner: &GoOwnerIdentity,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> Result<GoLastSelector, &'static str> {
         let method = site.callee_name.as_str();
         match self.go_concrete_receiver_route(
             &owner.name,
-            Some(&owner),
+            Some(owner),
             false,
             false,
             method,
@@ -222,24 +243,24 @@ impl CallGraph {
             GoConcreteReceiverRoute::InterfaceDispatch {
                 owner: interface, ..
             } => {
-                if !self.sole_type_and_aliases(&owner, &interface, facts) {
+                if !self.sole_type_and_aliases(owner, &interface, facts) {
                     return Err("receiver_base_build");
                 }
                 if self.go_interface_has_certain_implementer(&interface, ctx, facts, site) {
-                    Ok(owner)
+                    Ok(GoLastSelector::Interface)
                 } else {
                     Err("receiver_base_interface")
                 }
             }
             GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
-                if !self.sole_type_and_aliases(&owner, &direct, facts) =>
+                if !self.sole_type_and_aliases(owner, &direct, facts) =>
             {
                 Err("receiver_base_build")
             }
             GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
                 if self.one_visible_method(&direct, method, ctx.caller_file) =>
             {
-                Ok(owner)
+                Ok(GoLastSelector::Method)
             }
             // A method the type only has by an embed. The type of the field is new
             // knowledge, so the target passes every condition of a new certain one.
@@ -253,8 +274,8 @@ impl CallGraph {
                     self.go_promoted_target(&direct, method, caller, Vec::new(), ask);
                 match targets.as_slice() {
                     [one] if one.confidence == ResolutionConfidence::Exact => {
-                        if self.sole_type_and_aliases(&owner, &direct, facts) {
-                            Ok(owner)
+                        if self.sole_type_and_aliases(owner, &direct, facts) {
+                            Ok(GoLastSelector::Method)
                         } else {
                             Err("receiver_base_build")
                         }

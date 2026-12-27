@@ -74,15 +74,21 @@ fn a_local_from_a_result_is_never_typed_by_the_functions_name() {
 /// `(T).M` stands only in a tagged file, so another build calls the promoted `Impl.M`.
 #[test]
 fn a_method_declared_in_a_tagged_file_is_not_certain_for_other_builds() {
+    let types = "package p\n\ntype Impl struct{}\n\nfunc (Impl) M() {}\n\n\
+         type T struct{ Impl }\n\ntype U struct{ F T }\n";
     let direct = "//go:build direct\n\npackage p\n\nfunc (T) M() {}\n";
-    let user = "package p\n\ntype Impl struct{}\n\nfunc (Impl) M() {}\n\n\
-         type T struct{ Impl }\n\ntype U struct{ F T }\n\n\
-         func G(u U) {\n\tx := u.F\n\tx.M()\n}\n";
-    let files: Files = &[("p/direct.go", direct), ("p/use.go", user)];
+    let user = "package p\n\nfunc G(u U) {\n\tx := u.F\n\tx.M()\n}\n";
+    // `Impl.M` in the caller's file, so today's answer is that possible target.
+    let both = format!("{types}\nfunc G(u U) {{\n\tx := u.F\n\tx.M()\n}}\n");
+    let files: Files = &[("p/direct.go", direct), ("p/use.go", &both)];
     program(files).possible("p/use.go", "x.M()", &["Impl p/use.go"]);
-    // With the tag on the caller's file too, one build and one target.
+    // With the tag on the caller's file, one build and one target.
     let tagged = format!("//go:build direct\n\n{user}");
-    let files: Files = &[("p/direct.go", direct), ("p/use.go", &tagged)];
+    let files: Files = &[
+        ("p/types.go", types),
+        ("p/direct.go", direct),
+        ("p/use.go", &tagged),
+    ];
     program(files).direct("p/use.go", "x.M()", "T p/direct.go");
 }
 
@@ -194,7 +200,7 @@ fn every_kind_of_base() {
     let built = built(
         "import \"example/api\"\n\n\
          func G(x int, s, u S) {\n\tt1 := u.in.T\n\tt1.Run()\n\t_, _ = x, s\n}\n\
-         var F = func(s *S) {\n\tt2 := s.t\n\tt2.Run()\n}\n\
+         func F() {\n\tf := func(s *S) {\n\t\tt2 := s.t\n\t\tt2.Run()\n\t}\n\tf(nil)\n}\n\
          func H() (s S) {\n\tt3 := s.t\n\tt3.Run()\n\treturn\n}\n\
          func I() {\n\tvar s S\n\tt4 := s.t\n\tt4.Run()\n}\n\
          func J() {\n\ts := &S{}\n\tt5 := s.t\n\tt5.Run()\n}\n\
@@ -318,7 +324,7 @@ fn a_local_has_the_certain_targets_of_the_written_path() {
     let user = "package p\n\n\
          func (s *H) m1() {\n\ts.w.M()\n\tx := s.w\n\tx.M()\n}\n\
          func (s *H) m2() {\n\ts.e.F.M()\n\tt := s.e.F\n\tt.M()\n}\n\
-         func (s *H) m3() {\n\tin := s.h.Inner\n\ts.h.Inner.T.M()\n\tin.T.M()\n}\n\
+         func m3(e Holder) {\n\tin := e.Inner\n\te.Inner.T.M()\n\tin.T.M()\n}\n\
          func (s *H) m4() {\n\ts.ww.M()\n\ty := s.ww\n\ty.M()\n}\n\
          func (s *H) m5() {\n\ts.wh.M()\n\tz := s.wh\n\tz.M()\n}\n\
          func (s *H) m6() {\n\ts.mu.Lock()\n\tmk := s.mu\n\tmk.Lock()\n}\n\
@@ -333,7 +339,7 @@ fn a_local_has_the_certain_targets_of_the_written_path() {
     for (written, local) in [
         ("s.w.M()", "x.M()"),
         ("s.e.F.M()", "t.M()"),
-        ("s.h.Inner.T.M()", "in.T.M()"),
+        ("e.Inner.T.M()", "in.T.M()"),
         ("s.ww.M()", "y.M()"),
         ("s.wh.M()", "z.M()"),
         ("s.mu.Lock()", "mk.Lock()"),

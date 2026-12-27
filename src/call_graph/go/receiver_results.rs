@@ -204,7 +204,7 @@ pub(super) fn local_result_source(
     Some((parsed.go_call_rhs(value)?, position, arity))
 }
 
-fn name_position<'a>(
+pub(super) fn name_position<'a>(
     names: impl Iterator<Item = Node<'a>>,
     name: Node<'a>,
 ) -> Option<(usize, usize)> {

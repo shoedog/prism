@@ -3852,43 +3852,8 @@ impl CallGraph {
                     site_telemetry,
                 );
             }
-            let mut updated = old_site.clone();
-            updated.receiver_type = classification
-                .recovered
-                .as_ref()
-                .map(|r| r.static_type.clone());
-            updated.receiver_owner_identity = classification
-                .recovered
-                .as_ref()
-                .and_then(|r| r.owner_identity.clone());
-            updated.receiver_local_type_shadowed =
-                go::receiver_update::receiver_type_shadowed(&classification, files, &old_site);
-            updated.receiver_recovery = classification.recovered.as_ref().map(|r| r.recovery);
-            updated.receiver_outcome = classification
-                .recovered
-                .as_ref()
-                .and_then(|r| r.go_field_target.as_ref())
-                .map(crate::resolution::go_field_target_outcome);
-            updated.receiver_materialized = classification.materialized;
-            let function_literal_parameter_recovery = classification.recovered.is_some()
-                && old_site.qualifier.as_deref().is_some_and(|receiver| {
-                    files
-                        .get(&old_site.caller.file)
-                        .and_then(|parsed| {
-                            crate::anon_owner::node_for_id(parsed, &old_site.caller).map(
-                                |func_node| {
-                                    parsed.go_func_literal_parameter_binds_receiver(
-                                        &func_node,
-                                        receiver,
-                                        old_site.start_byte,
-                                    )
-                                },
-                            )
-                        })
-                        .unwrap_or(false)
-                });
-            updated.receiver_newly_recovered =
-                old_site.receiver_newly_recovered || function_literal_parameter_recovery;
+            let updated =
+                go::receiver_update::site_with_receiver(&old_site, &classification, files);
             if updated == old_site {
                 continue; // no change -- skip the take/insert churn.
             }

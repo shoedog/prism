@@ -198,7 +198,11 @@ pub(super) fn covered_owner(
         && files_cover_caller(facts, caller, file)
 }
 
-fn files_cover_caller(facts: &GoReceiverFacts<'_>, caller: &str, supplier: &str) -> bool {
+pub(super) fn files_cover_caller(
+    facts: &GoReceiverFacts<'_>,
+    caller: &str,
+    supplier: &str,
+) -> bool {
     facts
         .names
         .profiles

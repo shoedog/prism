@@ -95,6 +95,12 @@ impl CallGraph {
                     return Some((recovered, method_evidence, None));
                 }
             }
+            if let Some(admitted) = self
+                .go_field_local_owner(ctx, facts, var_local)
+                .and_then(|owner| self.admit_new_receiver(owner, &classification, ctx, facts, site))
+            {
+                return Some((admitted, Default::default(), None));
+            }
         }
         if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {
             let direct = classification.recovered.as_ref().is_some_and(|recovered| {
@@ -148,7 +154,50 @@ impl CallGraph {
     }
 }
 
-pub(crate) fn receiver_type_shadowed(
+/// The site as the receiver pass writes `classification` to it.
+pub(crate) fn site_with_receiver(
+    old: &CallSite,
+    classification: &ReceiverClassification,
+    files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
+) -> CallSite {
+    let mut updated = old.clone();
+    updated.receiver_type = classification
+        .recovered
+        .as_ref()
+        .map(|r| r.static_type.clone());
+    updated.receiver_owner_identity = classification
+        .recovered
+        .as_ref()
+        .and_then(|r| r.owner_identity.clone());
+    updated.receiver_local_type_shadowed = receiver_type_shadowed(classification, files, old);
+    updated.receiver_recovery = classification.recovered.as_ref().map(|r| r.recovery);
+    updated.receiver_outcome = classification
+        .recovered
+        .as_ref()
+        .and_then(|r| r.go_field_target.as_ref())
+        .map(crate::resolution::go_field_target_outcome);
+    updated.receiver_materialized = classification.materialized;
+    let function_literal_parameter_recovery = classification.recovered.is_some()
+        && old.qualifier.as_deref().is_some_and(|receiver| {
+            files
+                .get(&old.caller.file)
+                .and_then(|parsed| {
+                    crate::anon_owner::node_for_id(parsed, &old.caller).map(|func_node| {
+                        parsed.go_func_literal_parameter_binds_receiver(
+                            &func_node,
+                            receiver,
+                            old.start_byte,
+                        )
+                    })
+                })
+                .unwrap_or(false)
+        });
+    updated.receiver_newly_recovered =
+        old.receiver_newly_recovered || function_literal_parameter_recovery;
+    updated
+}
+
+fn receiver_type_shadowed(
     classification: &ReceiverClassification,
     files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
     site: &CallSite,

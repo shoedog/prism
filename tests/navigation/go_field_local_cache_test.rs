@@ -2,6 +2,7 @@
 //! one, from the CPG cache, from the call-edge sidecar and after a partial rebuild that leaves
 //! the caller's file cached.
 
+use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use prism::api::{build_context, load_review_inputs, ReviewOptions};
 use prism::call_graph::{CallGraph, CallSite};
 use prism::cpg::CodePropertyGraph;
@@ -10,7 +11,7 @@ use prism::navigation::{queries, NavigationIndex, NavigationSession};
 use prism::repo_loader::load_repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// No step edits this file. Line 4 is the tainted value.
 const USE: &str = "package p\n\nfunc f(s S) {\n\tx := \"tainted\"\n\tt := s.t\n\tt.Run(x)\n\tr := s.r\n\tr.Do(\"f\")\n}\n";
@@ -343,7 +344,8 @@ fn queried(session: &NavigationSession) -> Vec<String> {
     ] {
         out.push(format!(
             "{:?}",
-            queries::callers(session, Some(name), Some(file), None, 1).map_err(|e| format!("{e:?}"))
+            queries::callers(session, Some(name), Some(file), None, 1)
+                .map_err(|e| format!("{e:?}"))
         ));
     }
     out
@@ -351,6 +353,10 @@ fn queried(session: &NavigationSession) -> Vec<String> {
 
 #[test]
 fn cached_navigation_builds_equal_cold_builds() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
+
     let repo_dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
     let mut files = sources();
