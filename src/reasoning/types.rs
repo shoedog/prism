@@ -43,7 +43,7 @@ pub enum ReasoningWarning {
         source_function: String,
     },
     GoInterfaceReturn,
-    /// Some shown path goes through a React state.
+    /// A shown path or a decisive sanitizer bypass goes through a React state.
     ReactStateUpdate,
     /// The limit on the states of one query left `states` of them out.
     ReactStatesLeftOut {

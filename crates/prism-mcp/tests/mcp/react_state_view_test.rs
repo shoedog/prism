@@ -19,8 +19,12 @@ export function Page() {
 
 /// The tool result of one call on the goal program.
 fn call(arguments: Value) -> String {
+    call_on(GOAL, arguments)
+}
+
+fn call_on(source: &str, arguments: Value) -> String {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("a.jsx"), GOAL).unwrap();
+    std::fs::write(dir.path().join("a.jsx"), source).unwrap();
     let messages = [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"state","version":"0"}}}),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -108,4 +112,42 @@ fn a_frontier_and_its_witness_edges_show_the_step() {
     let text = call(arguments(&[8], "agent_markdown", "detailed", 50));
     assert!(text.contains("· StateUpdate"), "{text}");
     assert!(!text.contains("Unknown witness edge"), "{text}");
+}
+
+#[test]
+fn review_round_one_mcp_cut_keeps_the_ordinary_frontier_first() {
+    let source = GOAL.replace(
+        "    setX",
+        "    const a = v;\n    const b = a;\n    console.log(b);\n    setX",
+    );
+    let ordinary = source.replace("setX({ text: v });", "log({ text: v });");
+    let query = |program, max| {
+        serde_json::from_str::<Value>(&call_on(
+            program,
+            arguments(&[], "canonical_json", "detailed", max),
+        ))
+        .unwrap()
+    };
+    let baseline = query(&ordinary, 50);
+    let expected = baseline["items"].as_array().unwrap();
+    assert!(expected.len() > 3, "{baseline}");
+    let full = query(&source, 50);
+    assert!(full["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| { row["why"][0]["Reasoning"]["TaintedBy"]["through_state"] == true }));
+    // The two programs differ in the setter's name, so bytes are left out of the comparison.
+    let places = |answer: &Value| -> Vec<(Value, Value, Value)> {
+        let rows = answer["items"].as_array().unwrap();
+        rows.iter()
+            .map(|row| {
+                let read = &row["symbol"]["Variable"];
+                let line = &row["location"]["start_line"];
+                (line.clone(), read["path"].clone(), read["access"].clone())
+            })
+            .collect()
+    };
+    let cut = query(&source, expected.len());
+    assert_eq!(places(&cut), places(&baseline));
 }

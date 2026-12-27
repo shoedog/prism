@@ -208,6 +208,35 @@ fn a_reached_read_is_a_name_by_its_path_on_a_line_with_one_binding() {
     assert_eq!(matched(name((40, 41), &a, false)), [node(9)]);
 }
 
+#[test]
+fn an_unreached_exact_read_allows_a_same_line_match() {
+    let source = GOAL.replace("setX({ text: v });", "console.log(v); setX({ text: v });");
+    let parsed = ParsedFile::parse("a.jsx", &source, Language::JavaScript).unwrap();
+    let react = parsed.js_ts_react_state();
+    let name = &react.setters[0].names[0];
+    assert!(name.one_binding);
+    let files = BTreeMap::from([("a.jsx".to_string(), parsed)]);
+    let cpg = CodePropertyGraph::build(&files);
+    let read_at = |start| {
+        cpg.nodes_at("a.jsx", name.line)
+            .into_iter()
+            .find(|&node| {
+                matches!(cpg.node(node), CpgNode::Variable {
+                access: VarAccess::Use, start_byte, end_byte, ..
+            } if (*start_byte, *end_byte) == (start, start + 1))
+            })
+            .expect("exact graph read")
+    };
+    let log = read_at(source.find("v);").unwrap());
+    let argument = read_at(name.bytes.0);
+    let reached = Reached::of(&cpg, &BTreeSet::from([log, argument]), "a.jsx");
+    let both: Vec<_> = reached.matching(name).copied().collect();
+    let reached = Reached::of(&cpg, &BTreeSet::from([log]), "a.jsx");
+    let log_only: Vec<_> = reached.matching(name).copied().collect();
+    assert_eq!(both, [argument]);
+    assert_eq!(log_only, [log]);
+}
+
 fn refusal(root: usize, to: usize) -> BoundaryEdge {
     BoundaryEdge {
         root: NodeIndex::new(root),

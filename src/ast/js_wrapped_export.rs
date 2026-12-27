@@ -14,6 +14,8 @@ const WRAPPERS: [&str; 2] = ["forwardRef", "memo"];
 struct ReactImports {
     named: BTreeMap<String, String>,
     objects: BTreeSet<String>,
+    /// The named form of a default import, used only for React hook provenance.
+    default_aliases: BTreeSet<String>,
 }
 
 impl ParsedFile {
@@ -153,7 +155,9 @@ impl ParsedFile {
         let export = match member {
             None => react.named.get(local)?.clone(),
             Some(property) => {
-                if property.kind() != "property_identifier" || !react.objects.contains(local) {
+                if property.kind() != "property_identifier"
+                    || !(react.objects.contains(local) || react.default_aliases.contains(local))
+                {
                     return None;
                 }
                 self.node_text(&property).to_string()
@@ -169,6 +173,7 @@ impl ParsedFile {
         let mut out = ReactImports {
             named: BTreeMap::new(),
             objects: BTreeSet::new(),
+            default_aliases: BTreeSet::new(),
         };
         let root = self.tree.root_node();
         let mut rc = root.walk();
@@ -213,10 +218,17 @@ impl ParsedFile {
                                 let Some(n) = spec.child_by_field_name("name") else {
                                     continue;
                                 };
+                                let alias = spec.child_by_field_name("alias");
+                                if let Some(alias) = alias.filter(|alias| {
+                                    alias.kind() == "identifier" && self.node_text(&n) == "default"
+                                }) {
+                                    out.default_aliases
+                                        .insert(self.node_text(&alias).to_string());
+                                }
                                 if n.kind() != "identifier" {
                                     continue;
                                 }
-                                let a = spec.child_by_field_name("alias").unwrap_or(n);
+                                let a = alias.unwrap_or(n);
                                 out.named.insert(
                                     self.node_text(&a).to_string(),
                                     self.node_text(&n).to_string(),

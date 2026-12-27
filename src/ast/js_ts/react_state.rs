@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
 
+use super::props_keys::{is_transparent_wrapper, strip_transparent_wrappers};
 use crate::ast::{is_js_ts_function_like, JsBindingCache, ParsedFile};
 
 /// A `const [x, setX] = useState(..)` of a function.
@@ -249,14 +250,14 @@ impl ParsedFile {
             if !self.js_ts_is_value_read(occurrence) {
                 return false;
             }
-            let found = self
-                .js_ts_site_declaration(occurrence, name, cache)
-                .map(|(_, declared)| declared.id());
-            if *declaration.get_or_insert(found) != found {
+            let Some((_, found)) = self.js_ts_site_declaration(occurrence, name, cache) else {
+                return false;
+            };
+            if *declaration.get_or_insert(found.id()) != found.id() {
                 return false;
             }
         }
-        true
+        declaration.is_some()
     }
 
     /// The identifiers spelled `name` on `line`, without the tag names of JSX elements.
@@ -295,7 +296,7 @@ impl ParsedFile {
     /// Condition 7: the lines on which every read of the state at `state` (the bytes of its name
     /// in the pattern) lies in a callback that keeps the first render's value: the first argument
     /// of `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo` or `useCallback` of
-    /// React with a literal `[]`, between the component and the read.
+    /// React with a literal `[]`, as the outermost function between the component and the read.
     pub(crate) fn js_ts_first_render_lines(&self, state: (usize, usize)) -> BTreeSet<usize> {
         let mut kept = BTreeSet::new();
         let root = self.tree.root_node();
@@ -345,7 +346,8 @@ impl ParsedFile {
         std::iter::successors(Some(read), Node::parent)
             .take_while(|&node| node != component)
             .filter(|node| is_js_ts_function_like(node.kind()))
-            .any(|function| self.js_ts_first_render_callback(function, cache))
+            .last()
+            .is_some_and(|function| self.js_ts_first_render_callback(function, cache))
     }
 
     fn js_ts_first_render_callback<'a>(
@@ -356,7 +358,7 @@ impl ParsedFile {
         let mut argument = function;
         while let Some(parent) = argument
             .parent()
-            .filter(|parent| parent.kind() == "parenthesized_expression")
+            .filter(|parent| is_transparent_wrapper(parent.kind()))
         {
             argument = parent;
         }
@@ -364,18 +366,34 @@ impl ParsedFile {
             return false;
         };
         let arguments = expressions(list);
-        let Some(dependencies) = arguments.get(1) else {
+        let Some(dependencies) = arguments
+            .get(1)
+            .copied()
+            .and_then(strip_transparent_wrappers)
+        else {
             return false;
         };
+        let mut cursor = dependencies.walk();
         if arguments.first() != Some(&argument)
+            || strip_transparent_wrappers(argument) != Some(function)
             || dependencies.kind() != "array"
-            || !expressions(*dependencies).is_empty()
+            || !dependencies
+                .children(&mut cursor)
+                .filter(|child| !child.is_extra())
+                .map(|child| child.kind())
+                .eq(["[", "]"])
         {
             return false;
         }
         list.parent()
             .filter(|call| call.kind() == "call_expression")
             .and_then(|call| call.child_by_field_name("function"))
+            .and_then(|mut callee| {
+                while callee.kind() == "parenthesized_expression" {
+                    callee = *expressions(callee).first()?;
+                }
+                Some(callee)
+            })
             .and_then(|callee| self.js_ts_react_export(callee, cache))
             .is_some_and(|hook| FIRST_RENDER_HOOKS.contains(&hook.as_str()))
     }

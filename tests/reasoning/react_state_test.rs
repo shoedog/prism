@@ -430,3 +430,147 @@ fn a_callback_in_parentheses_and_a_setter_outside() {
         assert_eq!(answer["reasoning"]["reachability"], want, "{effect}");
     }
 }
+
+/// The bytes at which the shown edges of `kind` start.
+fn starts(found: &Value, kind: &str) -> Vec<usize> {
+    let nodes = found["graph"]["nodes"].as_array().expect("witness nodes");
+    found["graph"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| edge["kind"] == kind)
+        .map(|edge| {
+            let from = edge["from"].as_u64().unwrap() as usize;
+            nodes[from]["location"]["start_byte"].as_u64().unwrap() as usize
+        })
+        .collect()
+}
+
+/// The shown way starts at the setter's value, or at the node of its line where the walk reached
+/// only that. Behind another read of the name on the line the definition's edge ends at the first
+/// one, so the way starts there, as the way through an ordinary assignment on such a line does.
+#[test]
+fn review_round_one_where_the_state_update_starts() {
+    let row = goal();
+    let ask = |statement: &str| {
+        let source = row.source.replace("setX({ text: v });", statement);
+        let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+        (starts(&found, "StateUpdate"), source)
+    };
+    // From one start of the line the walk has the read itself, from the other the line's node.
+    let (found, source) = ask("setX({ text: v, other: v });");
+    let line = source.find("    setX({ text: v, other").unwrap();
+    let value = source.find("v, other:").unwrap();
+    assert_eq!(BTreeSet::from_iter(found), BTreeSet::from([line, value]));
+
+    let (found, source) = ask("console.log(v); setX({ text: v });");
+    let line = source.find("    console.log(v);").unwrap();
+    let end = line + source[line..].find('\n').unwrap();
+    assert!(
+        !found.is_empty() && found.iter().all(|at| (line..end).contains(at)),
+        "{found:?}"
+    );
+    let straight = "function f(e) {\n  const v = e.target.value;\n  console.log(v); const x = { text: v };\n  document.write(x.text);\n}\n";
+    let found = starts(&answer(straight, &[2], Some(4)), "AssignmentPropagation");
+    assert!(
+        found.contains(&(straight.find("log(v)").unwrap() + 4)),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn review_round_one_only_the_outermost_callback_decides() {
+    let row = goal();
+    for (read, rendering, verdict) in [
+        ("useEffect(() => { const read = () => document.write(x.text); read(); }, []);", "<input onChange={run} />", "NotReached"),
+        ("const Child = () => { useEffect(() => { document.write(x.text); }, []); return null; };", "<><input onChange={run} /><Child /></>", "Reached"),
+    ] {
+        let source = row.source
+            .replace("document.write(x.text);", read)
+            .replace("{ run }", rendering);
+        let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+        assert_eq!(found["reasoning"]["reachability"], verdict, "{read}");
+    }
+}
+
+#[test]
+fn review_round_one_activity_reactivation_is_a_known_limit() {
+    let row = goal();
+    let source = row
+        .source
+        .replace("import { useState,", "import { Activity, useState,")
+        .replace(
+            "document.write(x.text);",
+            "useEffect(() => document.write(x.text), []);",
+        )
+        .replace("{ run }", "<input onChange={run} />");
+    let source = format!(
+        "{source}\nexport function App({{ shown }}) {{\n  return <Activity mode={{shown ? 'visible' : 'hidden'}}><Page /></Activity>;\n}}"
+    );
+    let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+    assert_eq!(found["reasoning"]["reachability"], "NotReached");
+}
+
+#[test]
+fn review_round_one_a_named_default_import_names_the_react_object() {
+    let row = goal();
+    for (import, verdict) in [
+        ("{ memo as React }", "NotReached"),
+        ("React", "Reached"),
+        ("{ default as React }", "Reached"),
+    ] {
+        let source = row
+            .source
+            .replace("{ useState, useEffect, useCallback, useRef }", import)
+            .replace("= useState(", "= React.useState(");
+        let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+        assert_eq!(found["reasoning"]["reachability"], verdict, "{import}");
+    }
+}
+
+#[test]
+fn review_round_one_state_boundary_in_a_sanitizer_rewalk() {
+    let row = rows()
+        .into_iter()
+        .find(|row| row.name == "state_bypass_boundary")
+        .unwrap();
+    for (source, through_state) in [
+        (
+            row.source
+                .replace("f(x.v);", "f(v);")
+                .replace("setX({ v });", "setX({ v: '' });"),
+            false,
+        ),
+        (row.source, true),
+    ] {
+        let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+        assert_eq!(found["reasoning"]["reachability"], "BoundaryExited");
+        assert_eq!(
+            warning_count(&found, "InterproceduralBoundary"),
+            usize::from(!through_state),
+            "{found}"
+        );
+        assert!(found["graph"].is_null(), "{found}");
+        let sources = found["reasoning"]["per_sink"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|sink| sink["sources"].as_array().unwrap());
+        assert!(sources
+            .into_iter()
+            .all(|source| source.get("through_state").is_none()));
+        assert_eq!(
+            warning_count(&found, "ReactStateUpdate"),
+            usize::from(through_state)
+        );
+        if through_state {
+            assert!(found["warnings"].as_array().unwrap().iter().any(|warning| {
+                warning["kind"]["Reasoning"] == "ReactStateUpdate"
+                    && warning["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("other fields")
+            }));
+        }
+    }
+}

@@ -133,3 +133,54 @@ fn a_file_without_the_text_or_the_family_has_no_state() {
     let python = ParsedFile::parse("a.py", "x = useState(0)\n", Language::Python).unwrap();
     assert_eq!(python.js_ts_react_state(), ReactState::default());
 }
+
+#[test]
+fn review_round_one_line_matching_requires_a_declaration() {
+    let parsed = parse(
+        r#"import { useState } from "react";
+function Page(v) {
+  const [x, setX] = useState({});
+  console.log(this.text, v); setX({ text: this.text, copy: v });
+}
+"#,
+    );
+    let react = parsed.js_ts_react_state();
+    let names: Vec<_> = react.setters[0]
+        .names
+        .iter()
+        .map(|name| (name.base.as_str(), name.one_binding))
+        .collect();
+    assert_eq!(names, [("this", false), ("v", true)]);
+}
+
+#[test]
+fn review_round_one_empty_dependency_wrappers() {
+    let cases = [
+        ("(useEffect)((() => x), ([]));", true),
+        ("useEffect((() => x) as EffectCallback, [] as const);", true),
+        (
+            "useEffect((() => x) satisfies EffectCallback, [] satisfies []);",
+            true,
+        ),
+        ("useEffect((() => x)!, []!);", true),
+        ("useEffect(<EffectCallback>(() => x), <[]>[]);", true),
+        ("useEffect((() => x) as EffectCallback, [x]);", false),
+        ("useEffect((0, () => x), []);", false),
+        ("useEffect(() => x, [,]);", false),
+        ("useEffect(() => x, [0] as const);", false),
+        ("(useEffect as typeof useEffect)(() => x, []);", false),
+    ];
+    let wrong: Vec<_> = cases
+        .into_iter()
+        .filter(|&(effect, withheld)| {
+            let source = format!(
+                "import {{ useState, useEffect }} from 'react';\nfunction Page() {{\n  const [x, setX] = useState({{}});\n  {effect}\n}}"
+            );
+            let parsed = ParsedFile::parse("a.ts", &source, Language::TypeScript).unwrap();
+            assert!(!parsed.tree.root_node().has_error(), "{effect}");
+            let state = parsed.js_ts_react_state().pairs[0].state;
+            parsed.js_ts_first_render_lines(state).contains(&4) != withheld
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

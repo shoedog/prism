@@ -285,16 +285,17 @@ impl<'a> Reached<'a> {
         reached
     }
 
-    /// The reached reads that are `name`: by its bytes, or on its line with its path or a
-    /// prefix of one another, where every `name.base` on the line reads one binding.
+    /// Prefer reached reads at the argument's exact bytes for the witness. Without one, match
+    /// by line when the base reads one binding and either path is a prefix of the other.
+    /// The graph can attach flow to another read of the same name on the line.
     fn matching<'s>(&'s self, name: &'s SetterName) -> impl Iterator<Item = &'s NodeIndex> + 's {
-        let exact = self.by_bytes.get(&name.bytes).into_iter().flatten();
+        let exact = self.by_bytes.get(&name.bytes);
         let on_line = self
             .by_line
             .get(&name.line)
+            .filter(|_| name.one_binding && exact.is_none())
             .into_iter()
             .flatten()
-            .filter(|_| name.one_binding)
             .filter(|(_, base, fields)| {
                 *base == name.base
                     && fields
@@ -303,7 +304,7 @@ impl<'a> Reached<'a> {
                         .all(|(read, named)| read == named)
             })
             .map(|(node, _, _)| node);
-        exact.chain(on_line)
+        exact.into_iter().flatten().chain(on_line)
     }
 }
 

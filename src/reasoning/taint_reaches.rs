@@ -128,26 +128,33 @@ fn frontier_mode(
                 graph_node.location.start_line,
             ));
         }
-        items.push(EvidenceItem {
-            symbol: graph_node.symbol,
-            location: graph_node.location,
-            score: 1.0 / (1.0 + depth as f32),
-            source: Source::PrismCpg,
-            fallback: false,
-            why: vec![Reason::Reasoning(ReasoningReason::TaintedBy {
-                source: source.symbol.clone(),
-                sanitizers_present_in_source_fn: sanitizers_for_source(session, &source.loc),
-                path_proven: false,
-                through_state,
-            })],
-            snippet: None,
-            resolution_confidence: None,
-        });
+        items.push((
+            through_state,
+            EvidenceItem {
+                symbol: graph_node.symbol,
+                location: graph_node.location,
+                score: 1.0 / (1.0 + depth as f32),
+                source: Source::PrismCpg,
+                fallback: false,
+                why: vec![Reason::Reasoning(ReasoningReason::TaintedBy {
+                    source: source.symbol.clone(),
+                    sanitizers_present_in_source_fn: sanitizers_for_source(session, &source.loc),
+                    path_proven: false,
+                    through_state,
+                })],
+                snippet: None,
+                resolution_confidence: None,
+            },
+        ));
     }
-    items.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+    items.sort_by(|(a_state, a), (b_state, b)| {
+        a_state
+            .cmp(b_state)
+            .then_with(|| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| a.location.file.cmp(&b.location.file))
             .then_with(|| a.location.start_line.cmp(&b.location.start_line))
     });
@@ -162,7 +169,7 @@ fn frontier_mode(
     warnings.extend(state_warnings(any_through_state, states));
     Evidence {
         query: "taint_reaches".into(),
-        items,
+        items: items.into_iter().map(|(_, item)| item).collect(),
         truncated: false,
         warnings: dedup_warnings(warnings),
         graph: None,
@@ -203,7 +210,7 @@ fn witness_mode(
     let mut per_sink = Vec::new();
     let mut marked_lines = BTreeSet::new();
     let sanitizers = SanitizerHops::new(&session.repo.files, &session.index.cpg);
-    let mut any_through_state = false;
+    let mut warn_through_state = false;
 
     for sink in sinks {
         let mut source_results = Vec::new();
@@ -279,6 +286,7 @@ fn witness_mode(
                             session.index.cpg.add_closure_reads(&mut copy, order, &cut);
                             copy
                         });
+                        let ordinary_added_boundaries = rewalk.added.boundary.clone();
                         let complete =
                             states.add_state_reach(&mut rewalk, with_closures.as_ref(), &cut, true);
                         let mut bypass_ordering_warnings = Vec::new();
@@ -302,6 +310,12 @@ fn witness_mode(
                             Reachability::BoundaryExited => {
                                 reachability = Reachability::BoundaryExited;
                                 reason = bypass_boundary.map(|edge| edge.reason);
+                                // A refusal added by the state walk can decide the verdict even
+                                // though there is no route to display.
+                                warn_through_state |= bypass_boundary.is_some_and(|edge| {
+                                    rewalk.added.boundary.contains(edge)
+                                        && !ordinary_added_boundaries.contains(edge)
+                                });
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
@@ -351,7 +365,7 @@ fn witness_mode(
                             .filter(|relation| matches!(relation, Some(Relation::CallDescent)))
                             .count();
                         through_state = has_state_update(&shown);
-                        any_through_state |= through_state;
+                        warn_through_state |= through_state;
 
                         let (mut witness, idx_of) = witness_graph_for_chain(
                             &session.index.cpg,
@@ -429,7 +443,7 @@ fn witness_mode(
     }
 
     warnings.extend(go_return_lines(&marked_lines));
-    warnings.extend(state_warnings(any_through_state, states));
+    warnings.extend(state_warnings(warn_through_state, states));
     let reachability = ReasoningSummary::aggregate(&per_sink, 0);
     Ok(Evidence {
         query: "taint_reaches".into(),
@@ -552,7 +566,7 @@ fn has_state_update(relations: &[Option<Relation>]) -> bool {
     relations.contains(&Some(Relation::StateUpdate))
 }
 
-/// One warning for every shown way through a state, and one for the states the limit left out.
+/// One warning for state reach and one for the states the limit left out.
 fn state_warnings(through_state: bool, states: &StateHops<'_>) -> Vec<Warning> {
     let mut warnings = Vec::new();
     if through_state {
@@ -562,7 +576,8 @@ fn state_warnings(through_state: bool, states: &StateHops<'_>) -> Vec<Warning> {
                       the same mounted component. It is not proven that the setter runs, that \
                       React commits the update, that no later update replaces it, that the \
                       reader runs or that the caller has the same instance; a handler keeps the \
-                      values of the render that made it."
+                      values of the render that made it. Reads of other fields of the same \
+                      state are included."
                 .into(),
             location: None,
         });
