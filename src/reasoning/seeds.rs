@@ -387,8 +387,9 @@ fn loc_seed_nodes(
     }
     callees.sort();
     callees.dedup();
-    let variables: Vec<NodeIndex> = nodes
+    let mut variables: Vec<NodeIndex> = nodes
         .into_iter()
+        .chain(cpg.later_argument_reads_at(file, line))
         .filter(|&node| match cpg.node(node) {
             CpgNode::Variable { access, path, .. } => {
                 !(*access == VarAccess::Use
@@ -398,6 +399,14 @@ fn loc_seed_nodes(
             _ => false,
         })
         .collect();
+    variables.sort_by_key(|&node| match cpg.node(node) {
+        CpgNode::Variable {
+            start_byte,
+            end_byte,
+            ..
+        } => (*start_byte, *end_byte),
+        _ => unreachable!("line seeds are variable occurrences"),
+    });
 
     if role == SeedRole::Source {
         return variables;

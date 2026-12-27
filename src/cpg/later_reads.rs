@@ -42,6 +42,22 @@ impl CodePropertyGraph {
         self.later_read(node).is_some()
     }
 
+    /// Physical argument-only reads on this line, in byte order.
+    pub(crate) fn later_argument_reads_at(&self, file: &str, line: usize) -> Vec<NodeIndex> {
+        let mut reads: Vec<_> = self
+            .later_reads
+            .keys()
+            .copied()
+            .map(NodeIndex::new)
+            .filter(|&node| {
+                let read = self.node(node);
+                read.file() == file && read.line() == line
+            })
+            .collect();
+        reads.sort_unstable_by_key(|&node| self.node_sort_key(node));
+        reads
+    }
+
     pub(super) fn later_read(&self, node: NodeIndex) -> Option<&Read> {
         self.later_reads.get(&node.index())
     }
