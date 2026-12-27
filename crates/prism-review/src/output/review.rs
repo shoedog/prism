@@ -9,9 +9,12 @@
 //!        ...|...
 //! ```
 
-use prism::call_graph::{CallGraph, FunctionId};
-use prism::cpg::{query::ConfidenceFilter, CodePropertyGraph};
-use prism::diff::DiffBlock;
+use prism::ast::ParsedFile;
+use prism::call_graph::{CallGraph, CallSite, FunctionId};
+use prism::cpg::CpgContext;
+use prism::diff::{DiffBlock, DiffInput};
+use prism::languages::Language;
+use prism::resolution::ResolutionConfidence;
 use prism::slice::{
     AlgorithmError, DiagramWarning, FileParseQuality, SliceFinding, SliceGraph, SliceResult,
 };
@@ -344,7 +347,8 @@ pub struct CallerRef {
     pub file: String,
     pub call_line: usize,
     pub depth: usize,
-    /// "name" when the path depends on a site with no resolved target.
+    /// "name" when every path relies on a same-named site where Prism could
+    /// neither show that the call runs the function nor exclude it.
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     pub match_kind: Option<&'static str>,
     /// If this caller reaches the function via an IPC dispatch mechanism
@@ -369,9 +373,8 @@ pub struct CallerRef {
 /// extracts the identifier inside the parentheses.  This is sufficient for
 /// the patterns seen in real D-Bus plugin code.
 fn detect_glib_callbacks(
-    files: &std::collections::BTreeMap<String, prism::ast::ParsedFile>,
+    files: &BTreeMap<String, ParsedFile>,
 ) -> std::collections::BTreeMap<String, Vec<(String, usize)>> {
-    use prism::languages::Language;
     let mut map: std::collections::BTreeMap<String, Vec<(String, usize)>> =
         std::collections::BTreeMap::new();
 
@@ -409,20 +412,43 @@ fn detect_glib_callbacks(
 
 type CallerSite<'a> = (&'a FunctionId, usize);
 
+fn is_statically_bound_name(language: Language, site: &CallSite) -> bool {
+    // Go dispatch is represented by the resolver. In the listed languages a bare
+    // name uses lexical binding. Qualified calls can dispatch to overrides, Java
+    // can do so even with an implicit receiver, and Prism does not decide C++ overloads.
+    language == Language::Go
+        || (site.qualifier.is_none()
+            && matches!(
+                language,
+                Language::C
+                    | Language::Python
+                    | Language::JavaScript
+                    | Language::TypeScript
+                    | Language::Tsx
+                    | Language::Rust
+            ))
+}
+
 struct CallerSites<'a> {
     resolved: BTreeMap<&'a FunctionId, Vec<CallerSite<'a>>>,
     by_name: BTreeMap<&'a str, Vec<CallerSite<'a>>>,
 }
 
 impl<'a> CallerSites<'a> {
-    fn new(graph: &'a CallGraph) -> Self {
+    fn new(graph: &'a CallGraph, files: &BTreeMap<String, ParsedFile>) -> Self {
         let mut resolved: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut by_name: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (spelling, sites) in &graph.callers {
             for site in sites {
                 let targets = graph.resolve_call_site(site);
                 let caller = (&site.caller, site.line);
-                if targets.is_empty() && !graph.js_ts_alias_route_hit(site) {
+                let exact_static = targets
+                    .iter()
+                    .any(|t| t.confidence == ResolutionConfidence::Exact)
+                    && files
+                        .get(&site.caller.file)
+                        .is_some_and(|file| is_statically_bound_name(file.language, site));
+                if !exact_static && !graph.js_ts_alias_route_hit(site) {
                     by_name.entry(spelling.as_str()).or_default().push(caller);
                 }
                 // Index by target identity even when a followed alias spells it differently.
@@ -434,7 +460,7 @@ impl<'a> CallerSites<'a> {
         Self { resolved, by_name }
     }
 
-    fn walk(&self, cpg: &CodePropertyGraph, seed: &FunctionId, max_depth: usize) -> Vec<CallerRef> {
+    fn walk(&self, seed: &FunctionId, max_depth: usize) -> Vec<CallerRef> {
         let mut callers: Vec<CallerRef> = Vec::new();
         let mut positions: BTreeMap<FunctionId, usize> = BTreeMap::new();
         let mut queue = VecDeque::from([(seed.clone(), 0, false)]);
@@ -442,48 +468,7 @@ impl<'a> CallerSites<'a> {
             if depth >= max_depth {
                 continue;
             }
-            let resolved = self
-                .resolved
-                .get(&callee)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let raw_callers: BTreeSet<_> = resolved.iter().map(|(caller, _)| *caller).collect();
-            // The CPG adds edges such as CHA dispatch without a corresponding resolved site.
-            let graph_only: Vec<_> = cpg
-                .function_node_for_id(&callee)
-                .into_iter()
-                .flat_map(|node| cpg.callers_of_node(node, 1, ConfidenceFilter::All))
-                .filter_map(|(node, _)| cpg.to_function_id(node))
-                .filter(|caller| !raw_callers.contains(caller))
-                .map(|caller| {
-                    // CHA starts from a resolved call to another function with the same
-                    // name, even at a qualified site like D::Handle(). Use that line if
-                    // unique. CPG edges alone can only locate the caller's declaration.
-                    let call_graph = &cpg.call_graph;
-                    let mut lines = call_graph
-                        .calls
-                        .get(&caller)
-                        .into_iter()
-                        .flatten()
-                        .filter(|site| {
-                            call_graph
-                                .resolve_call_site(site)
-                                .iter()
-                                .any(|target| target.target.name == callee.name)
-                        })
-                        .map(|site| site.line);
-                    let line = lines
-                        .next()
-                        .filter(|first| lines.all(|line| line == *first))
-                        .unwrap_or(caller.start_line);
-                    (caller, line)
-                })
-                .collect();
-
-            let resolved_sites = resolved
-                .iter()
-                .copied()
-                .chain(graph_only.iter().map(|(caller, line)| (caller, *line)));
+            let resolved_sites = self.resolved.get(&callee).into_iter().flatten().copied();
             let name_sites = self
                 .by_name
                 .get(callee.name.as_str())
@@ -526,13 +511,40 @@ impl<'a> CallerSites<'a> {
     }
 }
 
+fn touched_caller_seeds(ctx: &CpgContext<'_>, diff: &DiffInput) -> Vec<FunctionId> {
+    let mut seeds: Vec<FunctionId> = Vec::new();
+    let mut positions = BTreeMap::new();
+    for changed in &diff.files {
+        let is_cpp = ctx
+            .files
+            .get(&changed.file_path)
+            .is_some_and(|file| file.language == Language::Cpp);
+        for &line in &changed.diff_lines {
+            let Some((_, seed)) = ctx.cpg.function_at(&changed.file_path, line) else {
+                continue;
+            };
+            // A C++ template wrapper and its definition share the file, name and
+            // end line. Keep the wider range when both appear among the seeds.
+            let start = (!is_cpp).then_some(seed.start_line);
+            let key = (&changed.file_path, seed.name.clone(), start, seed.end_line);
+            let position = *positions.entry(key).or_insert(seeds.len());
+            if position == seeds.len() {
+                seeds.push(seed);
+            } else if seed.start_line < seeds[position].start_line {
+                seeds[position] = seed;
+            }
+        }
+    }
+    seeds
+}
+
 /// Emit the reverse call graph for every function touched by the diff.
 ///
 /// Panics if `ctx` was constructed without a CPG (`ctx.is_cpg_skipped()`).
 /// Use [`try_to_callers_output`] for fallible error handling.
 pub fn to_callers_output(
-    ctx: &prism::cpg::CpgContext,
-    diff: &prism::diff::DiffInput,
+    ctx: &CpgContext<'_>,
+    diff: &DiffInput,
     max_depth: usize,
 ) -> CallersOutput {
     try_to_callers_output(ctx, diff, max_depth).expect(
@@ -542,8 +554,8 @@ pub fn to_callers_output(
 
 /// Fallible counterpart to [`to_callers_output`] that rejects a CPG-skipped context.
 pub fn try_to_callers_output(
-    ctx: &prism::cpg::CpgContext,
-    diff: &prism::diff::DiffInput,
+    ctx: &CpgContext<'_>,
+    diff: &DiffInput,
     max_depth: usize,
 ) -> anyhow::Result<CallersOutput> {
     if ctx.is_cpg_skipped() {
@@ -552,55 +564,46 @@ pub fn try_to_callers_output(
         );
     }
     let glib_callbacks = detect_glib_callbacks(ctx.files);
-    let sites = CallerSites::new(&ctx.cpg.call_graph);
+    let sites = CallerSites::new(&ctx.cpg.call_graph, ctx.files);
     let mut entries = Vec::new();
-    let mut seen_touched = BTreeSet::new();
 
-    for diff_info in &diff.files {
-        for &line in &diff_info.diff_lines {
-            let Some((_, seed)) = ctx.cpg.function_at(&diff_info.file_path, line) else {
-                continue;
-            };
-            if !seen_touched.insert(seed.clone()) {
-                continue;
+    for seed in touched_caller_seeds(ctx, diff) {
+        let mut caller_refs = sites.walk(&seed, max_depth);
+
+        // Inject synthetic callers for GLib/D-Bus signal registrations.
+        // `g_signal_connect(…, G_CALLBACK(func), …)` means this function is
+        // invoked from the GLib main-loop dispatcher on behalf of unprivileged
+        // D-Bus clients — the caller is effectively "untrusted IPC".
+        if let Some(registrations) = glib_callbacks.get(&seed.name) {
+            let mut seen_registrar_files: BTreeSet<_> = caller_refs
+                .iter()
+                .filter(|caller| caller.name == "g_signal_connect")
+                .map(|caller| caller.file.clone())
+                .collect();
+            if seed.name == "g_signal_connect" {
+                seen_registrar_files.insert(seed.file.clone());
             }
-            let mut caller_refs = sites.walk(&ctx.cpg, &seed, max_depth);
-
-            // Inject synthetic callers for GLib/D-Bus signal registrations.
-            // `g_signal_connect(…, G_CALLBACK(func), …)` means this function is
-            // invoked from the GLib main-loop dispatcher on behalf of unprivileged
-            // D-Bus clients — the caller is effectively "untrusted IPC".
-            if let Some(registrations) = glib_callbacks.get(&seed.name) {
-                let mut seen_registrar_files: BTreeSet<_> = caller_refs
-                    .iter()
-                    .filter(|caller| caller.name == "g_signal_connect")
-                    .map(|caller| caller.file.clone())
-                    .collect();
-                if seed.name == "g_signal_connect" {
-                    seen_registrar_files.insert(seed.file.clone());
-                }
-                for (reg_file, reg_line) in registrations {
-                    if seen_registrar_files.insert(reg_file.clone()) {
-                        caller_refs.push(CallerRef {
-                            name: "g_signal_connect".to_string(),
-                            file: reg_file.clone(),
-                            call_line: *reg_line,
-                            depth: 1,
-                            match_kind: None,
-                            trust: Some("untrusted_ipc".to_string()),
-                            caller_type: Some("dbus_callback".to_string()),
-                        });
-                    }
+            for (reg_file, reg_line) in registrations {
+                if seen_registrar_files.insert(reg_file.clone()) {
+                    caller_refs.push(CallerRef {
+                        name: "g_signal_connect".to_string(),
+                        file: reg_file.clone(),
+                        call_line: *reg_line,
+                        depth: 1,
+                        match_kind: None,
+                        trust: Some("untrusted_ipc".to_string()),
+                        caller_type: Some("dbus_callback".to_string()),
+                    });
                 }
             }
-
-            entries.push(FunctionCallerEntry {
-                function: seed.name,
-                file: seed.file,
-                line_range: [seed.start_line, seed.end_line],
-                callers: caller_refs,
-            });
         }
+
+        entries.push(FunctionCallerEntry {
+            function: seed.name,
+            file: seed.file,
+            line_range: [seed.start_line, seed.end_line],
+            callers: caller_refs,
+        });
     }
 
     Ok(CallersOutput { callers: entries })

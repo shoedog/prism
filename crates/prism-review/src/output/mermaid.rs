@@ -242,24 +242,27 @@ pub(crate) fn truncate_to_cap(g: &SliceGraph, cap: usize) -> (SliceGraph, Vec<Di
         BTreeSet::new()
     };
 
-    // Pass 1: collapse linear chains. A node B with indegree=outdegree=1 and
-    // not Source/Sink/Origin (or a cycle back-edge endpoint) can be removed;
-    // its single in-edge and single out-edge fuse into one edge labeled with
-    // hop count.
+    // Pass 1: collapse linear chains. Fuse a node's single incoming and outgoing
+    // edges into a hop summary, preserving endpoints, back-edges and self-loops.
     loop {
         if working.nodes.len() <= cap {
             break;
         }
         let mut indeg: BTreeMap<&str, usize> = BTreeMap::new();
         let mut outdeg: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut self_loops = BTreeSet::new();
         for e in &working.edges {
             *outdeg.entry(e.from.as_str()).or_default() += 1;
             *indeg.entry(e.to.as_str()).or_default() += 1;
+            if e.from == e.to {
+                self_loops.insert(e.from.as_str());
+            }
         }
         // Find first removable node.
         let target = working.nodes.iter().find(|n| {
             let preserve = matches!(n.kind, NodeKind::Source | NodeKind::Sink | NodeKind::Origin)
-                || cycle_back_edge_endpoints.contains(&n.id);
+                || cycle_back_edge_endpoints.contains(&n.id)
+                || self_loops.contains(n.id.as_str());
             !preserve
                 && indeg.get(n.id.as_str()).copied().unwrap_or(0) == 1
                 && outdeg.get(n.id.as_str()).copied().unwrap_or(0) == 1
@@ -277,13 +280,28 @@ pub(crate) fn truncate_to_cap(g: &SliceGraph, cap: usize) -> (SliceGraph, Vec<Di
                 .retain(|e| e.from != target_id && e.to != target_id);
             let hops_in = parse_hops(&i_e.label).unwrap_or(1);
             let hops_out = parse_hops(&o_e.label).unwrap_or(1);
-            let total = hops_in + hops_out;
-            working.edges.push(GraphEdge {
+            let total = hops_in.saturating_add(hops_out);
+            let summary = GraphEdge {
                 from: i_e.from,
                 to: o_e.to,
                 label: Some(format!("{} hops", total)),
                 style: i_e.style,
+            };
+            // Keep the shortest summary for the pair alongside any direct edge.
+            let previous = working.edges.iter_mut().find_map(|edge| {
+                if edge.from == summary.from && edge.to == summary.to {
+                    parse_hops(&edge.label).map(|hops| (edge, hops))
+                } else {
+                    None
+                }
             });
+            if let Some((edge, hops)) = previous {
+                if total < hops {
+                    *edge = summary;
+                }
+            } else {
+                working.edges.push(summary);
+            }
         }
         working.nodes.retain(|n| n.id != target_id);
     }
@@ -315,38 +333,20 @@ pub(crate) fn truncate_to_cap(g: &SliceGraph, cap: usize) -> (SliceGraph, Vec<Di
             file: None,
             line: None,
         };
-        let head_ids: BTreeSet<&str> = head.iter().map(|n| n.id.as_str()).collect();
-        let tail_ids: BTreeSet<&str> = tail.iter().map(|n| n.id.as_str()).collect();
+        let retained: BTreeSet<_> = head.iter().chain(&tail).map(|n| n.id.as_str()).collect();
         let mut new_edges: Vec<GraphEdge> = vec![];
-        // Per-endpoint dedup sets: track which specific endpoints have already had a
-        // bridge edge added in each direction. Any one preserved endpoint gets at most
-        // one bridge edge to/from ghost per direction.
-        let mut head_endpoints_to_ghost: BTreeSet<String> = BTreeSet::new();
-        let mut ghost_to_tail_endpoints: BTreeSet<String> = BTreeSet::new();
-        let mut tail_endpoints_to_ghost: BTreeSet<String> = BTreeSet::new();
-        let mut ghost_to_head_endpoints: BTreeSet<String> = BTreeSet::new();
+        let mut to_ghost = BTreeSet::new();
+        let mut from_ghost = BTreeSet::new();
         for e in &working.edges {
-            let from_in_head = head_ids.contains(e.from.as_str());
-            let to_in_head = head_ids.contains(e.to.as_str());
-            let from_in_tail = tail_ids.contains(e.from.as_str());
-            let to_in_tail = tail_ids.contains(e.to.as_str());
-
-            let in_head = from_in_head && to_in_head;
-            let in_tail = from_in_tail && to_in_tail;
-
-            if in_head || in_tail {
+            let keep_from = retained.contains(e.from.as_str());
+            let keep_to = retained.contains(e.to.as_str());
+            if keep_from && keep_to {
                 new_edges.push(e.clone());
                 continue;
             }
 
-            // Cross-region or interior-touching edge. For each endpoint that lives in
-            // head or tail, ensure a bridge to/from the ghost exists exactly once per
-            // endpoint+direction. Edges with neither endpoint preserved are dropped
-            // (their nodes were elided).
-
-            // Outgoing direction: from head/tail node to ghost (when the other end is
-            // elided/in the opposite region).
-            if from_in_head && head_endpoints_to_ghost.insert(e.from.clone()) {
+            // Connect each retained endpoint to the ellipsis once per direction.
+            if keep_from && to_ghost.insert(e.from.as_str()) {
                 new_edges.push(GraphEdge {
                     from: e.from.clone(),
                     to: ghost_id.clone(),
@@ -354,25 +354,7 @@ pub(crate) fn truncate_to_cap(g: &SliceGraph, cap: usize) -> (SliceGraph, Vec<Di
                     style: EdgeStyle::Dotted,
                 });
             }
-            if from_in_tail && tail_endpoints_to_ghost.insert(e.from.clone()) {
-                new_edges.push(GraphEdge {
-                    from: e.from.clone(),
-                    to: ghost_id.clone(),
-                    label: None,
-                    style: EdgeStyle::Dotted,
-                });
-            }
-
-            // Incoming direction: from ghost to head/tail node.
-            if to_in_head && ghost_to_head_endpoints.insert(e.to.clone()) {
-                new_edges.push(GraphEdge {
-                    from: ghost_id.clone(),
-                    to: e.to.clone(),
-                    label: None,
-                    style: EdgeStyle::Dotted,
-                });
-            }
-            if to_in_tail && ghost_to_tail_endpoints.insert(e.to.clone()) {
+            if keep_to && from_ghost.insert(e.to.as_str()) {
                 new_edges.push(GraphEdge {
                     from: ghost_id.clone(),
                     to: e.to.clone(),
@@ -960,6 +942,127 @@ mod tests {
             edges,
             clusters: vec![],
             mermaid: String::new(),
+        }
+    }
+
+    fn call_diagram(node_count: usize, edges: &[(usize, usize)]) -> SliceGraph {
+        let mut graph = linear_chain(node_count);
+        graph.shape = GraphShape::Fanout;
+        for node in &mut graph.nodes {
+            node.kind = NodeKind::Caller;
+        }
+        graph.nodes[0].kind = NodeKind::Origin;
+        graph.edges = edges
+            .iter()
+            .map(|&(from, to)| GraphEdge {
+                from: format!("n{from}"),
+                to: format!("n{to}"),
+                label: None,
+                style: EdgeStyle::Solid,
+            })
+            .collect();
+        graph
+    }
+
+    #[test]
+    fn fold_default_fanout_keeps_all_direct_edges_between_retained_nodes() {
+        let edges: Vec<_> = (1..=41).map(|caller| (caller, 0)).collect();
+        let graph = call_diagram(42, &edges);
+        let (out, _) = truncate_to_cap(&graph, 40);
+        assert_eq!(out.nodes.len(), 40);
+        for edge in &graph.edges {
+            if out.nodes.iter().any(|node| node.id == edge.from) {
+                assert!(out.edges.contains(edge), "lost retained edge {edge:?}");
+            }
+        }
+        assert!(out
+            .edges
+            .iter()
+            .any(|edge| edge.from == "n_ellipsis" && edge.to == "n0"));
+    }
+
+    #[test]
+    fn fold_cap_summarizes_parallel_paths_once_and_keeps_direct_edge() {
+        // Four callers of n0, also called by n5, as in the capped call diagram.
+        let mut edges: Vec<_> = (1..=4)
+            .flat_map(|caller| [(caller, 0), (5, caller)])
+            .collect();
+        edges.push((5, 0));
+        let graph = call_diagram(6, &edges);
+        let (out, _) = truncate_to_cap(&graph, 4);
+        assert!(out.edges.contains(graph.edges.last().unwrap()));
+        assert_eq!(
+            out.edges
+                .iter()
+                .filter(|edge| edge.from == "n5"
+                    && edge.to == "n0"
+                    && edge.label.as_deref() == Some("2 hops"))
+                .count(),
+            1
+        );
+
+        let graph = call_diagram(7, &[(5, 1), (1, 0), (5, 2), (2, 3), (3, 0)]);
+        let (out, _) = truncate_to_cap(&graph, 4);
+        let summaries: Vec<_> = out.edges.iter().map(|edge| edge.label.as_deref()).collect();
+        assert_eq!(summaries, [Some("2 hops")], "{out:?}");
+    }
+
+    #[test]
+    fn fold_recursive_function_is_not_contracted() {
+        let mut graph = call_diagram(41, &[(0, 0)]);
+        // The recursive function is an ordinary step, so its loop is what protects it.
+        graph.nodes[0].kind = NodeKind::Step;
+        let (out, _) = truncate_to_cap(&graph, 40);
+        assert!(out.nodes.iter().any(|node| node.id == "n0"));
+        assert_eq!(out.edges, graph.edges);
+        let (mermaid, _) = render(&graph, 40);
+        assert!(mermaid.contains("n0[\"step 0\"]"));
+        assert!(mermaid.contains("n0 --> n0"));
+    }
+
+    #[test]
+    fn fold_small_graph_truncation_preserves_edge_invariants() {
+        let possible_edges = [
+            (0, 0),
+            (0, 1),
+            (0, 4),
+            (1, 0),
+            (1, 1),
+            (1, 3),
+            (1, 4),
+            (3, 0),
+            (3, 1),
+            (3, 4),
+            (4, 0),
+            (4, 4),
+        ];
+        for mask in 0..(1 << possible_edges.len()) {
+            let edges: Vec<_> = possible_edges
+                .iter()
+                .enumerate()
+                .filter_map(|(bit, &edge)| (mask & (1 << bit) != 0).then_some(edge))
+                .collect();
+            let graph = call_diagram(5, &edges);
+            let (out, _) = truncate_to_cap(&graph, 4);
+            let ids: BTreeSet<_> = out.nodes.iter().map(|node| &node.id).collect();
+            let mut seen = BTreeSet::new();
+            for edge in &out.edges {
+                assert!(
+                    ids.contains(&edge.from) && ids.contains(&edge.to),
+                    "undeclared endpoint for {edges:?}: {edge:?}"
+                );
+                let summary = parse_hops(&edge.label).is_some();
+                assert!(
+                    seen.insert((&edge.from, &edge.to, summary)),
+                    "duplicate for {edges:?}: {edge:?}"
+                );
+                if !summary && edge.style != EdgeStyle::Dotted {
+                    assert!(
+                        graph.edges.contains(edge),
+                        "invented plain edge for {edges:?}: {edge:?}"
+                    );
+                }
+            }
         }
     }
 

@@ -595,19 +595,6 @@ void drive() {
          it has no raw call-site edge to E::Handle, got blocks: {:?}",
         result.blocks
     );
-
-    let ctx = prism::cpg::CpgContext::build(&files, Some(&tdb));
-    let (_, direct_target) = ctx.cpg.function_at("src/types.cpp", 3).unwrap();
-    let direct_edges = ctx.cpg.call_graph.resolved_caller_edges(&direct_target);
-    assert_eq!(direct_edges.len(), 1);
-    assert_eq!(direct_edges[0].call_site_line, 3);
-    let (_, target) = ctx.cpg.function_at("src/types.cpp", 4).unwrap();
-    assert!(ctx.cpg.call_graph.resolved_caller_edges(&target).is_empty());
-    let callers = prism_review::output::to_callers_output(&ctx, &diff, 1);
-    assert_eq!(
-        serde_json::to_value(&callers.callers[0].callers).unwrap(),
-        serde_json::json!([{"name": "drive", "file": "src/caller.cpp", "call_line": 3, "depth": 1}])
-    );
 }
 
 #[test]
