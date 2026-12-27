@@ -109,6 +109,36 @@ pub(crate) fn answer(
 }
 
 impl Program {
+    /// Every record at the call `call` that follows `before` in `file`, compared whole: origin,
+    /// callee, then each target with file, line, kind and grade, then the drop reason.
+    #[track_caller]
+    pub(crate) fn records(&self, file: &str, before: &str, call: &str) -> Vec<String> {
+        let spelled = format!("{before}{call}");
+        let mut found = self.sources[file].match_indices(&spelled);
+        let (at, _) = found.next().unwrap_or_else(|| panic!("no {spelled}"));
+        assert!(found.next().is_none(), "two of {spelled} in {file}");
+        let span = (at + before.len(), at + spelled.len());
+        let sites =
+            self.graph.calls.values().flatten().filter(|site| {
+                site.caller.file == file && (site.start_byte, site.end_byte) == span
+            });
+        let mut records: Vec<_> = sites
+            .map(|site| {
+                let outcome = self.graph.resolve_call_site_full(site);
+                let mut said = vec![format!("{:?} {}", site.origin, site.callee_name)];
+                said.extend(outcome.resolved.iter().map(|hit| {
+                    let (id, kind, grade) = (hit.target, hit.kind, hit.confidence);
+                    format!("{}:{} {kind:?} {grade:?}", id.file, id.start_line)
+                }));
+                said.extend(outcome.drop.map(|drop| format!("drop {drop:?}")));
+                said.join(" | ")
+            })
+            .collect();
+        records.sort();
+        assert!(!records.is_empty(), "no record at {spelled}");
+        records
+    }
+
     pub(crate) fn ask(&self, file: &str, call: &str) -> (Targets, Vec<String>) {
         answer(&self.graph, &self.sources[file], file, call)
     }
