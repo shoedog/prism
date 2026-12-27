@@ -133,6 +133,10 @@ fn a_local_hides_the_function_of_its_package() {
     let line = 1 + both[..both.find("func helper(").unwrap()]
         .matches('\n')
         .count();
+    // `G` stands this many lines below `helper`.
+    let g = HIDDEN[..HIDDEN.find("func G").unwrap()]
+        .matches('\n')
+        .count();
     for (files, at, kind) in [
         (
             vec![("a/a.go", &a), ("a/b.go", &b)],
@@ -157,10 +161,9 @@ fn a_local_hides_the_function_of_its_package() {
             assert_eq!(p.records("a/a.go", before, call), [expected], "{before}");
         }
         let generic = p.records("a/a.go", "func instantiated() { ", "G[int]()");
-        assert!(
-            generic[0].ends_with(&format!("{kind} Exact")),
-            "{generic:?}"
-        );
+        let line = g + at.rsplit(':').next().unwrap().parse::<usize>().unwrap();
+        let declared = format!("{}:{line}", at.split(':').next().unwrap());
+        assert_eq!(generic, [format!("Source G | {declared} {kind} Exact")]);
         let field = p.records(
             "a/a.go",
             "func field(helper struct{ f func() }) { ",
@@ -260,4 +263,22 @@ fn known_limits() {
         p.records("a/a.go", "func f(helper func()) { ", "helper()"),
         wrong
     );
+}
+
+/// The value of a local is not looked up. A certain target needs a proof that the value is that
+/// function, and the same name is none: `task(write).run()` calls `write` and `task(other).run()`
+/// calls `other`, from the one line `write(x)`.
+#[test]
+fn a_local_that_holds_the_function_of_its_own_name_has_no_target() {
+    let source = "package a\n\ntype task func(string)\n\n\
+        func (write task) run() { write(\"x\") }\n\n\
+        func use() { task(write).run(); task(other).run() }\n\n\
+        func same() { write := write; write(\"y\") }\n";
+    let b = "package a\n\nfunc write(s string) {}\n\nfunc other(s string) {}\n";
+    let p = vetted(&[("a/a.go", source), ("a/b.go", b)], &[""]);
+    let none = ["Source write | drop UnknownName"];
+    let receiver = p.records("a/a.go", "func (write task) run() { ", "write(\"x\")");
+    assert_eq!(receiver, none);
+    let copy = p.records("a/a.go", "write := write; ", "write(\"y\")");
+    assert_eq!(copy, none);
 }

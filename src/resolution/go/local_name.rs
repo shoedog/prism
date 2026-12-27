@@ -12,10 +12,11 @@ impl CallGraph {
         matches!(binding, Some(GoSiteBinding::Local(..)))
     }
 
-    /// The written call `F(..)` calls a local `F` (a parameter, a variable, a local type) that
-    /// hides a function `F` of the caller's package. `ids` are the functions of that name. The
-    /// record of an indirect call has the same span, but it names the function that the value
-    /// is, so it is not asked.
+    /// The written call `F(..)` calls a local `F` (a parameter, a variable, a receiver, a type
+    /// parameter, a local type) that hides a function `F` of the caller's package. `ids` are the
+    /// functions of that name. The record of an indirect call has the same span, but it names
+    /// the function that the value is, so it is not asked. What the local holds is not looked up:
+    /// that it has the name of the function proves nothing.
     pub(in crate::resolution) fn go_local_hides_function(
         &self,
         site: &CallSite,

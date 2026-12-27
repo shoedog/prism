@@ -692,9 +692,11 @@ A Go bare call `f(..)` binds a function of the caller's own package or nothing (
 
 A written Go call `f(..)` whose `f` is a local (a parameter, a variable, a named receiver, a local type) never names the function `f` of the
 caller's package that the local hides: it drops `UnknownName` before R4 (`src/resolution/go/local_name.rs`, CPG v290). Asked only for the
-record that the source writes: the record of an indirect call has the same span and names the value, so it stays. Known limits, pinned in
-`tests/lang/go/local_callee_test.rs`: a file without certified boundaries keeps the wrong function, and `f := g; f()` has no target, since
-the scan for aliases skips a name that a function has.
+record that the source writes: the record of an indirect call has the same span and names the value, so it stays where there is one. The rule itself does not look up
+the value: a certain target needs a proof that the value is that function, and the same name is none (a receiver `func (f Fn) Run() { f() }`
+holds whatever was converted to `Fn`; `f := f` is not followed either). Known limits, pinned in `tests/lang/go/local_callee_test.rs`: a file
+without certified boundaries keeps the wrong function, and `f := g; f()` has no target, since the scan for aliases skips a name that a
+function has.
 
 ## Go Import Specs & Site-Local Binding
 
