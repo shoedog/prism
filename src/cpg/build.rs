@@ -20,6 +20,10 @@ pub(in crate::cpg) mod callee_returns;
 #[path = "e5_trace.rs"]
 mod e5_trace;
 
+#[cfg(test)]
+#[path = "go_argument_forms_tests.rs"]
+mod go_argument_forms_tests;
+
 #[path = "go_field_only.rs"]
 mod go_field_only;
 

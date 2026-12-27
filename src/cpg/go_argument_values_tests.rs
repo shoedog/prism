@@ -1,0 +1,735 @@
+//! Each proof and each refusal of a converted Go argument (#1223), alone.
+//!
+//! A row is one argument of `to(..)`. A refused row also runs with the bare `v` in its place,
+//! so that a refusal cannot be vacuous.
+
+use super::{CodePropertyGraph, CpgEdge, CpgNode, VarAccess};
+use crate::navigation::NavigationIndex;
+use crate::repo_loader::load_repo;
+use petgraph::visit::EdgeRef;
+use std::path::Path;
+
+/// One edge out of `run`: the read's path, the callee, the parameter, the label.
+pub(super) type Bound = (String, String, String, String);
+
+pub(super) fn bound_in(cpg: &CodePropertyGraph) -> Vec<Bound> {
+    let mut found: Vec<Bound> = cpg
+        .graph
+        .edge_references()
+        .filter_map(|edge| {
+            let CpgEdge::DataFlow(label) = edge.weight() else {
+                return None;
+            };
+            let CpgNode::Variable {
+                path,
+                access: VarAccess::Use,
+                function: from,
+                ..
+            } = &cpg.graph[edge.source()]
+            else {
+                return None;
+            };
+            let CpgNode::Variable {
+                path: formal,
+                access: VarAccess::Def,
+                function: to,
+                ..
+            } = &cpg.graph[edge.target()]
+            else {
+                return None;
+            };
+            (from == "run" && to != "run").then(|| {
+                let label = label.doubt_spelling().unwrap_or("exact");
+                (
+                    path.to_string(),
+                    to.clone(),
+                    formal.to_string(),
+                    label.to_string(),
+                )
+            })
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The edges out of `run` of a full load of `files`, `links` being symbolic links to `a.go`.
+fn bound(files: &[(&str, &str)], links: &[&str]) -> Vec<Bound> {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, source) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    for link in links {
+        symlink(Path::new("a.go"), &dir.path().join(link));
+    }
+    let repo = load_repo(dir.path()).unwrap();
+    bound_in(NavigationIndex::build(&repo).cpg())
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+#[cfg(not(unix))]
+fn symlink(_target: &Path, _link: &Path) {
+    unreachable!("the row is not built on this system")
+}
+
+struct Row {
+    label: &'static str,
+    /// Written between the package clause and the functions.
+    imports: &'static str,
+    decls: &'static str,
+    params: &'static str,
+    body: &'static str,
+    argument: &'static str,
+    others: &'static [(&'static str, &'static str)],
+    links: &'static [&'static str],
+}
+
+const ROW: Row = Row {
+    label: "",
+    imports: "",
+    decls: "",
+    params: "v int",
+    body: "",
+    argument: "",
+    others: &[],
+    links: &[],
+};
+
+fn run(row: &Row, argument: &str) -> Vec<Bound> {
+    let Row {
+        imports,
+        decls,
+        params,
+        body,
+        others,
+        links,
+        ..
+    } = row;
+    let source = format!(
+        "package a\n\n{imports}\nfunc to(p any) {{\n\tprintln(p)\n}}\n\n{decls}\n\nfunc run({params}) {{\n\t{body}\n\tto({argument})\n}}\n"
+    );
+    let mut files = vec![("a.go", source.as_str())];
+    files.extend_from_slice(others);
+    bound(&files, links)
+}
+
+const GO_MOD: (&str, &str) = ("go.mod", "module example.com/a\n\ngo 1.22\n");
+const KINDS: (&str, &str) = (
+    "kinds/k.go",
+    "package kinds\n\ntype ID uint64\n\ntype List []string\n\ntype Block [4]byte\n\ntype Deep Block\n",
+);
+const IMPORT: &str = "import \"example.com/a/kinds\"\n";
+
+fn proved(label: &'static str, argument: &'static str) -> Row {
+    Row {
+        label,
+        argument,
+        ..ROW
+    }
+}
+
+fn typed(label: &'static str, decls: &'static str, argument: &'static str) -> Row {
+    Row {
+        label,
+        decls,
+        argument,
+        ..ROW
+    }
+}
+
+/// The edges of `v` into `to`. A build also binds the package name of `q.f(x)` to the
+/// parameter, with or without this change; that edge is not the value's.
+fn of_value(edges: Vec<Bound>) -> Vec<Bound> {
+    edges
+        .into_iter()
+        .filter(|edge| edge.0 == "v" && edge.1 == "to")
+        .collect()
+}
+
+/// The row reaches `p` with the targets and the label of the bare argument.
+#[track_caller]
+fn check_proved(rows: &[Row]) {
+    let mut wrong = Vec::new();
+    for row in rows {
+        let plain = run(row, "v");
+        assert_eq!(
+            plain.len(),
+            1,
+            "{}: the bare argument: {plain:?}",
+            row.label
+        );
+        let got = of_value(run(row, row.argument));
+        if got != plain {
+            wrong.push(format!("{}: {} gives {got:?}", row.label, row.argument));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The row has no edge, although the bare argument has one.
+#[track_caller]
+fn check_refused(rows: &[Row]) {
+    let mut wrong = Vec::new();
+    for row in rows {
+        let plain = run(row, "v");
+        assert_eq!(
+            plain.len(),
+            1,
+            "{}: the bare argument: {plain:?}",
+            row.label
+        );
+        let got = of_value(run(row, row.argument));
+        if !got.is_empty() {
+            wrong.push(format!("{}: {} gives {got:?}", row.label, row.argument));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_predeclared_type_name_keeps_the_value() {
+    check_proved(&[
+        proved("a number", "uint64(v)"),
+        proved("byte", "byte(v)"),
+        proved("rune", "rune(v)"),
+        proved("an interface", "any(v)"),
+        proved("error", "error(v)"),
+        proved("string", "string(v)"),
+        proved("nested", "uint64(int((v)))"),
+        proved("parentheses around the name", "((int))(v)"),
+        proved("parentheses around all", "(uint64(v))"),
+        typed(
+            "a method of that name is none of the package",
+            "type M struct{}\nfunc (M) int() {}",
+            "int(v)",
+        ),
+        Row {
+            others: &[(
+                "a_test.go",
+                "package a_test\n\nfunc uint64(x int) int { return x }\n",
+            )],
+            ..proved("the external test package is another one", "uint64(v)")
+        },
+        Row {
+            others: &[("f.go", "//go:build linux\n\npackage a\n\nfunc other() {}\n")],
+            ..proved("a constrained file without the name", "uint64(v)")
+        },
+    ]);
+}
+
+#[test]
+fn a_predeclared_name_that_the_package_declares_is_refused() {
+    check_refused(&[
+        Row {
+            body: "int := func(x int) int { return x }",
+            ..proved("a local function, in parentheses", "(int)(v)")
+        },
+        Row {
+            body: "int := func(x int) int { return x }",
+            ..proved("a local function", "int(v)")
+        },
+        Row {
+            params: "v int, string func(int) int",
+            ..proved("a parameter", "string(v)")
+        },
+        typed("a function", "func int(x any) any { return x }", "int(v)"),
+        typed(
+            "a variable",
+            "var int = func(x any) any { return x }",
+            "int(v)",
+        ),
+        typed("a constant", "const int = 1", "int(v)"),
+        typed("a type that is an array", "type int [4]byte", "int(v)"),
+        Row {
+            imports: "import int \"strings\"\n",
+            ..proved("an import of this file", "int(v)")
+        },
+        Row {
+            others: &[("b.go", "package a\n\nfunc uint64(x int) int { return x }\n")],
+            ..proved("a function of another file", "uint64(v)")
+        },
+        Row {
+            others: &[(
+                "f.go",
+                "//go:build linux\n\npackage a\n\nfunc uint64(x int) int { return x }\n",
+            )],
+            ..proved("a function under a constraint", "uint64(v)")
+        },
+        Row {
+            others: &[("f.go", "//go:build linux\n\npackage a\n\nvar uint64 = 1\n")],
+            ..proved("a variable under a constraint", "uint64(v)")
+        },
+        Row {
+            others: &[("a_test.go", "package a\n\ntype uint64 = [2]byte\n")],
+            ..proved("a type of a test file", "uint64(v)")
+        },
+        Row {
+            others: &[("b.go", "package a\n\nfunc broken( {\n")],
+            ..proved("a file with a parse error", "uint64(v)")
+        },
+        Row {
+            others: &[(
+                "b.go",
+                "package a\n\nfunc other() {}\n\nfunc broken() {\n\tx := \n}\n",
+            )],
+            ..proved("an error inside a function of a file", "uint64(v)")
+        },
+        #[cfg(unix)]
+        Row {
+            links: &["l_test.go"],
+            ..proved("a test file that is not read", "uint64(v)")
+        },
+        #[cfg(unix)]
+        Row {
+            others: &[("b\\c.go", "package a\n\nfunc other() {}\n")],
+            ..proved("a path that is not its own spelling", "uint64(v)")
+        },
+    ]);
+}
+
+#[test]
+fn a_written_type_keeps_the_value() {
+    check_proved(&[
+        proved("slice", "[]byte(v)"),
+        proved("slice of arrays", "[][4]byte(v)"),
+        proved("map", "map[string]int(v)"),
+        proved("channel", "chan int(v)"),
+        proved("send channel", "chan<- int(v)"),
+        proved("receive channel", "(<-chan int)(v)"),
+        proved("function", "(func())(v)"),
+        proved("function with a result", "func() int(v)"),
+        proved("struct", "struct{}(v)"),
+        proved("interface", "interface{}(v)"),
+        proved("pointer to a predeclared type", "(*int)(v)"),
+        proved("pointer to a pointer", "(**int)(v)"),
+        proved("pointer to an array", "(*[4]byte)(v)"),
+        proved("pointer to a slice", "(*[]byte)(v)"),
+        proved("pointer to a map", "(*map[string]int)(v)"),
+        proved("pointer to a channel", "(*chan int)(v)"),
+        proved("pointer to a struct", "(*struct{})(v)"),
+        proved("pointer to a function type", "(*func())(v)"),
+        typed(
+            "pointer to a named array",
+            "type Block [4]byte",
+            "(*Block)(v)",
+        ),
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..proved("pointer to an imported array", "(*kinds.Block)(v)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..proved("slice of an imported type", "[]kinds.ID(v)")
+        },
+    ]);
+}
+
+#[test]
+fn what_is_no_type_for_certain_is_refused() {
+    check_refused(&[
+        proved("array", "[4]byte(v)"),
+        proved("array of no element", "[0]byte(v)"),
+        typed("a function", "func conv(x any) any { return x }", "conv(v)"),
+        proved("a builtin", "len(v)"),
+        proved("new", "new(v)"),
+        proved("a name that nothing declares", "Missing(v)"),
+        Row {
+            body: "conv := func(x int) int { return x }",
+            ..proved("a local function", "(conv)(v)")
+        },
+        // What the grammar reads as a pointer to a generic type is a call through `fs[i]`.
+        Row {
+            params: "v int, fs []*func(int) int, i int",
+            ..proved("a call through an element, by a name", "(*fs[i])(v)")
+        },
+        Row {
+            params: "v int, fs []*func(int) int",
+            ..proved("a call through an element, by a number", "(*fs[0])(v)")
+        },
+        Row {
+            params: "v int, p *func(int) int",
+            ..proved("a call through a pointer", "(*p)(v)")
+        },
+        Row {
+            params: "v int, fs []func(int) int, i int",
+            ..proved("a call of an element", "fs[i](v)")
+        },
+        // Without parentheses the operator applies to what the conversion gives.
+        proved("a dereference of a conversion", "*(*[]int)(v)"),
+        proved("a dereference of a written type", "*[]int(v)"),
+        proved("a dereference of a generic type", "*Set[int](v)"),
+        proved("a receive from a conversion", "<-chan int(v)"),
+        typed(
+            "a generic function",
+            "func id[E any](x E) E { return x }",
+            "id[int](v)",
+        ),
+        typed(
+            "a generic type",
+            "type Set[E comparable] []E",
+            "Set[int](v)",
+        ),
+        typed(
+            "a pointer to a generic type",
+            "type Set[E comparable] []E",
+            "(*Set[int])(v)",
+        ),
+    ]);
+}
+
+#[test]
+fn a_named_type_of_the_repository_keeps_the_value() {
+    check_proved(&[
+        typed("a number", "type ID uint64", "ID(v)"),
+        typed("a struct", "type S struct{ n int }", "S(v)"),
+        typed("an alias", "type A = int", "A(v)"),
+        typed(
+            "a slice through two names",
+            "type X Y\ntype Y []int",
+            "X(v)",
+        ),
+        typed("a pointer", "type P *[4]int", "P(v)"),
+        typed(
+            "a group of declarations",
+            "type (\n\t// first\n\tA B\n\tB map[string]int\n)",
+            "A(v)",
+        ),
+        typed(
+            "a name that hides a predeclared one",
+            "type int uint8",
+            "int(v)",
+        ),
+        Row {
+            others: &[("b.go", "package a\n\ntype ID uint64\n")],
+            ..proved("of another file", "ID(v)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..proved("imported", "kinds.ID(v)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..typed(
+                "declared from an imported one",
+                "type ID kinds.List",
+                "ID(v)",
+            )
+        },
+    ]);
+}
+
+#[test]
+fn a_type_that_may_not_keep_the_value_is_refused() {
+    check_refused(&[
+        typed("an array", "type B [4]byte", "B(v)"),
+        typed("an alias of an array", "type B = [0]byte", "B(v)"),
+        typed("two names to an array", "type B [0]byte\ntype E B", "E(v)"),
+        typed("a cycle", "type C D\ntype D C", "C(v)"),
+        typed(
+            "a right side that nothing declares",
+            "type M Missing",
+            "M(v)",
+        ),
+        typed("a generic declaration", "type G[E any] []E", "G(v)"),
+        typed(
+            "from a generic type",
+            "type G[E any] []E\ntype H G[int]",
+            "H(v)",
+        ),
+        Row {
+            imports: "import \"time\"\n",
+            ..proved("of the standard library", "time.Duration(v)")
+        },
+        Row {
+            imports: "import \"time\"\n",
+            ..proved(
+                "a pointer to one of the standard library",
+                "(*time.Duration)(v)",
+            )
+        },
+        Row {
+            imports: "import \"time\"\n",
+            ..typed(
+                "declared from the standard library",
+                "type D time.Duration",
+                "D(v)",
+            )
+        },
+        Row {
+            imports: "import \"C\"\n",
+            ..proved("of cgo", "C.int(v)")
+        },
+        Row {
+            imports: "import . \"example.com/a/kinds\"\n",
+            others: &[GO_MOD, KINDS],
+            ..proved("of a dot import", "ID(v)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..proved("an imported array", "kinds.Block(v)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..typed(
+                "declared from an imported array",
+                "type B kinds.Deep",
+                "B(v)",
+            )
+        },
+        Row {
+            imports: IMPORT,
+            others: &[GO_MOD, KINDS],
+            ..proved("a name the imported package lacks", "kinds.Missing(v)")
+        },
+        Row {
+            body: "type L int",
+            ..proved("declared in the function", "L(v)")
+        },
+        Row {
+            body: "type L int",
+            ..proved("a pointer to one declared in the function", "(*L)(v)")
+        },
+        Row {
+            others: &[
+                ("f.go", "//go:build linux\n\npackage a\n\ntype K int\n"),
+                ("g.go", "//go:build !linux\n\npackage a\n\ntype K int\n"),
+            ],
+            ..proved("one declaration for each build", "K(v)")
+        },
+        Row {
+            others: &[("f.go", "//go:build linux\n\npackage a\n\ntype K int\n")],
+            ..typed("a right side of one build", "type M K", "M(v)")
+        },
+        Row {
+            others: &[("a_test.go", "package a\n\ntype K int\n")],
+            ..proved("of a test file, for another caller", "K(v)")
+        },
+        Row {
+            others: &[
+                ("_gen.go", "package a\n\ntype K int\n"),
+                ("b.go", "package a\n\nfunc K(x int) int { return x }\n"),
+            ],
+            ..proved("of a file that Go does not read", "K(v)")
+        },
+    ]);
+}
+
+#[test]
+fn a_test_file_sees_the_types_of_its_test_files() {
+    let callee = "package a\n\nfunc to(p any) {\n\tprintln(p)\n}\n";
+    let types = "package a\n\ntype K int\n";
+    let caller =
+        |argument: &str| format!("package a\n\nfunc run(v int) {{\n\tto({argument})\n}}\n");
+    let edges = |argument: &str| {
+        let caller = caller(argument);
+        bound(
+            &[
+                ("a.go", callee),
+                ("k_test.go", types),
+                ("run_test.go", &caller),
+            ],
+            &[],
+        )
+    };
+    let plain = edges("v");
+    assert_eq!(plain.len(), 1, "{plain:?}");
+    assert_eq!(edges("K(v)"), plain);
+}
+
+#[test]
+fn only_a_variable_or_a_field_path_is_a_value() {
+    let decls = "type O struct{ n int }";
+    check_refused(&[
+        proved("arithmetic", "uint64(v + 1)"),
+        proved("a literal", "uint64(1)"),
+        proved("a call result", "uint64(len(v))"),
+        Row {
+            params: "v []int",
+            ..proved("an element", "uint64(v[0])")
+        },
+        Row {
+            params: "v *int",
+            ..proved("a dereference", "uint64(*v)")
+        },
+        proved("an address", "[]any(&v)"),
+        Row {
+            imports: "import \"math\"\n",
+            ..proved("a name of a package", "uint64(math.MaxInt)")
+        },
+        Row {
+            imports: "import \"math\"\n",
+            ..proved("a field of a name of a package", "uint64(math.Pi.x)")
+        },
+        proved("two arguments", "uint64(v, v)"),
+        proved("a spread", "uint64(v...)"),
+    ]);
+    let field = |argument: &str| {
+        run(
+            &Row {
+                decls,
+                params: "o O",
+                ..ROW
+            },
+            argument,
+        )
+    };
+    let plain = field("o.n");
+    let paths: Vec<_> = plain.iter().map(|edge| edge.0.as_str()).collect();
+    assert_eq!(paths, ["o", "o.n"], "{plain:?}");
+    assert_eq!(field("uint64((o).n)"), field("(o).n"));
+    assert_eq!(field("uint64(o.n)"), plain);
+}
+
+#[test]
+fn a_build_without_the_inventory_proves_no_predeclared_name() {
+    let source = "package a\n\ntype ID int\n\nfunc to(p any) {\n\tprintln(p)\n}\n\nfunc run(v int) {\n\tto(uint64(v))\n\tto(ID(v))\n}\n";
+    let parsed = crate::ast::ParsedFile::parse("a.go", source, crate::languages::Language::Go);
+    let files = std::collections::BTreeMap::from([("a.go".to_string(), parsed.unwrap())]);
+    let cpg = CodePropertyGraph::build(&files);
+    let second = source.rfind("v))").unwrap();
+    let reads: Vec<usize> = cpg
+        .graph
+        .edge_references()
+        .filter(|edge| {
+            matches!(&cpg.graph[edge.target()],
+                CpgNode::Variable { function, access: VarAccess::Def, .. } if function == "to")
+        })
+        .filter_map(|edge| match &cpg.graph[edge.source()] {
+            CpgNode::Variable { start_byte, .. } => Some(*start_byte),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reads, [second]);
+}
+
+/// `run` calls a method: the arguments are bound only when the receiver is a value.
+fn method_call(imports: &str, decls: &str, body: &str, call: &str) -> Vec<Bound> {
+    let source = format!(
+        "package a\n\n{imports}\ntype T struct{{ next *T }}\n\nfunc (t T) take(a, b any) {{\n\tprintln(a, b)\n}}\n\nfunc (t T) three(a, b, c any) {{\n\tprintln(a, b, c)\n}}\n\n{decls}\n\nfunc run(v int, t T, p *T, l []T, x any) {{\n\t{body}\n\t{call}\n}}\n"
+    );
+    bound(
+        &[
+            GO_MOD,
+            ("a.go", &source),
+            (
+                "kinds/k.go",
+                "package kinds\n\ntype T struct{}\n\nfunc (t T) Take(a, b any) {}\n\nvar V T\n\nfunc Make(a, b any) {}\n",
+            ),
+        ],
+        &[],
+    )
+}
+
+fn formals(edges: &[Bound]) -> Vec<(&str, &str)> {
+    edges
+        .iter()
+        .map(|edge| (edge.0.as_str(), edge.2.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_method_of_a_value_takes_its_converted_argument_at_the_written_slot() {
+    let imports = "import \"example.com/a/kinds\"\n";
+    let decls = "var global T\n\nconst zero Z = 0\n\ntype Z int\n\nfunc (z Z) take(a, b any) {}\n\nfunc mk() T { return T{} }";
+    for receiver in [
+        "t",
+        "(t)",
+        "p",
+        "(*p)",
+        "(&t)",
+        "p.next",
+        "t.next.next",
+        "l[0]",
+        "mk()",
+        "T{}",
+        "T(t)",
+        "x.(T)",
+        "global",
+        "zero",
+        "kinds.V",
+    ] {
+        let method = if receiver.starts_with("kinds") {
+            "Take"
+        } else {
+            "take"
+        };
+        let plain = method_call(imports, decls, "", &format!("{receiver}.{method}(0, v)"));
+        let got = method_call(
+            imports,
+            decls,
+            "",
+            &format!("{receiver}.{method}(0, int(v))"),
+        );
+        assert_eq!(got, plain, "{receiver}");
+        assert!(formals(&got).contains(&("v", "b")), "{receiver}: {got:?}");
+        assert!(!formals(&got).contains(&("v", "a")), "{receiver}: {got:?}");
+    }
+    let function = method_call(imports, "", "", "kinds.Make(0, int(v))");
+    assert_eq!(formals(&function), [("v", "b")]);
+}
+
+#[test]
+fn a_method_expression_takes_no_converted_argument() {
+    let imports = "import \"example.com/a/kinds\"\n";
+    for (decls, body, call) in [
+        ("", "", "T.take(t, int(v), 0)"),
+        ("", "", "(T).take(t, int(v), 0)"),
+        ("", "", "(*T).take(p, int(v), 0)"),
+        ("type A = T", "", "A.take(t, int(v), 0)"),
+        ("", "type L = T", "L.take(t, int(v), 0)"),
+        ("", "", "kinds.T.Take(kinds.V, int(v), 0)"),
+        ("", "", "(*kinds.T).Take(&kinds.V, int(v), 0)"),
+    ] {
+        let got = method_call(imports, decls, body, call);
+        let bare = call.replace("int(v)", "v");
+        let plain = method_call(imports, decls, body, &bare);
+        // What main binds for the receiver written first stays; nothing comes from `int(v)`.
+        let expected: Vec<_> = plain.iter().filter(|edge| edge.0 != "v").cloned().collect();
+        assert_eq!(got, expected, "{call}: bare gives {plain:?}");
+    }
+    // The bare first `v` binds as on main; the converted one gives no edge and no second read.
+    let got = method_call(imports, "", "", "T.three(t, v, int(v), 0)");
+    assert_eq!(formals(&got), [("t", "a"), ("v", "b")]);
+}
+
+#[test]
+fn a_generic_method_expression_takes_no_converted_argument() {
+    let decls = "type S struct{}\n\nfunc (s S) pick[E any](a, b any) {}";
+    let got = method_call("", decls, "", "S.pick[int](S{}, v, int(v))");
+    assert!(!formals(&got).contains(&("v", "b")), "{got:?}");
+}
+
+#[test]
+fn an_interface_method_gives_an_edge_for_each_implementer() {
+    let program = |argument: &str| {
+        format!(
+            "package a\n\ntype I interface{{ take(p []byte) }}\n\ntype A struct{{}}\n\nfunc (A) take(p []byte) {{}}\n\ntype B struct{{}}\n\nfunc (B) take(q []byte) {{}}\n\nfunc run(i I, v string) {{\n\ti.take({argument})\n}}\n"
+        )
+    };
+    let plain = bound(&[("a.go", &program("v"))], &[]);
+    assert_eq!(formals(&plain), [("v", "p"), ("v", "q")]);
+    assert_eq!(bound(&[("a.go", &program("[]byte(v)"))], &[]), plain);
+}
+
+#[test]
+fn a_fixed_parameter_read_again_on_the_line_has_one_edge() {
+    let program = |argument: &str| {
+        format!(
+            "package a\n\nfunc to(a int, p uint64) {{\n\tprintln(a, p)\n}}\n\nfunc run(v int) {{\n\tto(v, {argument})\n}}\n"
+        )
+    };
+    let got = bound(&[("a.go", &program("uint64(v)"))], &[]);
+    assert_eq!(formals(&got), [("v", "a"), ("v", "p")]);
+    assert_eq!(got, bound(&[("a.go", &program("v"))], &[]));
+}

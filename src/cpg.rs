@@ -65,6 +65,10 @@ mod free_single_cha;
 #[cfg(test)]
 mod free_single_label_tests;
 #[cfg(test)]
+mod go_argument_cache_tests;
+#[cfg(test)]
+mod go_argument_values_tests;
+#[cfg(test)]
 mod go_collection_value_tests;
 #[cfg(test)]
 mod go_foreign_embed_value_tests;
