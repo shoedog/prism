@@ -158,3 +158,221 @@ fn programs_the_rule_does_not_admit() {
 fn known_limits_keep_their_answer() {
     check("limit", 20);
 }
+
+// ---- What the fixtures do not show ----------------------------------------------------------
+
+fn answer(source: &str, seeds: &[usize], sink: Option<usize>) -> Value {
+    let fixture = fixture(&[("a.jsx", source)]);
+    let seeds: Vec<_> = seeds.iter().map(|&line| loc("a.jsx", line)).collect();
+    let sinks = sink.map(|line| vec![loc("a.jsx", line)]);
+    let evidence = taint_reaches(&fixture.session, &seeds, sinks.as_deref()).expect("answer");
+    serde_json::to_value(&evidence).unwrap()
+}
+
+/// The `(line, name, marked, seed line)` of the frontier items.
+fn frontier_rows(answer: &Value) -> Vec<(u64, String, bool, u64)> {
+    let mut rows: Vec<_> = answer["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let why = &item["why"][0]["Reasoning"]["TaintedBy"];
+            (
+                item["location"]["start_line"].as_u64().unwrap(),
+                item["symbol"]["Variable"]["path"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                marked(why),
+                why["source"]["Variable"]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn warning_count(answer: &Value, kind: &str) -> usize {
+    answer["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| {
+            let kind_of = &warning["kind"]["Reasoning"];
+            kind_of.as_str() == Some(kind) || kind_of.get(kind).is_some()
+        })
+        .count()
+}
+
+/// The `(from line, to line)` of the witness edges of one kind.
+fn edges(answer: &Value, kind: &str) -> Vec<(u64, u64)> {
+    let nodes = answer["graph"]["nodes"].as_array().expect("graph");
+    let line = |at: &Value| {
+        nodes[at.as_u64().unwrap() as usize]["location"]["start_line"]
+            .as_u64()
+            .unwrap()
+    };
+    answer["graph"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| edge["kind"] == kind)
+        .map(|edge| (line(&edge["from"]), line(&edge["to"])))
+        .collect()
+}
+
+fn goal() -> Row {
+    rows().into_iter().find(|row| row.name == "goal").unwrap()
+}
+
+#[test]
+fn the_witness_of_the_goal_has_one_state_step_from_the_setter_to_the_binding() {
+    let row = goal();
+    let found = answer(&row.source, &[row.seed_line], Some(row.sink_line));
+    // One step for each variable node of the seed line that has a way, all the same.
+    let steps = edges(&found, "StateUpdate");
+    assert!(
+        !steps.is_empty() && steps.iter().all(|&step| step == (6, 3)),
+        "{steps:?}"
+    );
+    assert_eq!(warning_count(&found, "ReactStateUpdate"), 1);
+    let source = &found["reasoning"]["per_sink"][0]["sources"][0];
+    assert_eq!(source["through_state"], true);
+    // Without a way through a state there is no mark, not even a false one.
+    let none = answer(&row.source, &[row.seed_line], Some(row.seed_line));
+    assert!(none["reasoning"]["per_sink"][0]["sources"][0]
+        .get("through_state")
+        .is_none());
+    assert_eq!(warning_count(&none, "ReactStateUpdate"), 0);
+}
+
+#[test]
+fn only_a_root_inside_the_component_enters_its_state() {
+    // `a` of `other` comes into `Page` through its parameter, `b` is of `Page`. Both roots
+    // stand on line 8.
+    let source = "import { useState } from \"react\";
+export function Page(props) {
+  const [x, setX] = useState({ o: \"\" });
+  const [y, setY] = useState({ p: \"\" });
+  setX({ o: props });
+  document.write(x.o);
+  document.write(y.p);
+  const b = window.name; setY({ p: b }); } export function other() { const a = window.name; return Page(a);
+}
+";
+    let found = frontier_rows(&answer(source, &[8], None));
+    let reads = |line| found.iter().filter(move |row| row.0 == line);
+    assert!(reads(5).any(|row| row.1 == "props"), "{found:?}");
+    assert!(reads(7).any(|row| row.2), "{found:?}");
+    assert_eq!(reads(6).count(), 0, "{found:?}");
+    let of_x = found.iter().filter(|row| row.1.starts_with('x'));
+    assert_eq!(of_x.count(), 0, "{found:?}");
+}
+
+#[test]
+fn every_read_of_a_state_is_in_the_answer_and_marked() {
+    let source = "import { useState } from \"react\";
+export function Page(props) {
+  const [x, setX] = useState({ t: \"\" });
+  const v = props.q;
+  setX({ t: v });
+  one(x);
+  two(x);
+  three(x);
+  four(x);
+  five(x);
+  six(x);
+}
+";
+    let found = frontier_rows(&answer(source, &[4], None));
+    let marked_lines: Vec<_> = found.iter().filter(|row| row.2).map(|row| row.0).collect();
+    assert_eq!(marked_lines, [3, 6, 7, 8, 9, 10, 11]);
+}
+
+#[test]
+fn an_ordinary_way_from_a_second_seed_wins() {
+    let source = "import { useState } from \"react\";
+export function Page(props) {
+  const [x, setX] = useState({ t: \"\" });
+  const v = props.q;
+  setX({ t: v });
+  document.write(x.t);
+}
+";
+    let read = |found: &Value| {
+        frontier_rows(found)
+            .into_iter()
+            .find(|row| row.0 == 6)
+            .expect("read")
+    };
+    let through = read(&answer(source, &[4], None));
+    assert_eq!((through.2, through.3), (true, 4));
+    // Line 3 declares the state: from there the read is an ordinary one.
+    let both = answer(source, &[4, 3], None);
+    let ordinary = read(&both);
+    assert_eq!((ordinary.2, ordinary.3), (false, 3));
+}
+
+/// A component with `states` states; `v` is put into each of them and the reads of the state
+/// `read` go into `out`, which also holds the sanitized `v`.
+fn many_states(states: usize, read: usize) -> (String, usize) {
+    let mut source =
+        String::from("import { useState } from \"react\";\nexport function Page(props) {\n");
+    for i in 0..states {
+        source.push_str(&format!(
+            "  const [x{i}, set{i}] = useState({{ v: \"\" }});\n"
+        ));
+    }
+    source.push_str("  const v = props.q;\n");
+    let seed = source.lines().count();
+    source.push_str("  const safe = DOMPurify.sanitize(v);\n");
+    source.push_str("  const run = () => {\n");
+    for i in 0..states {
+        source.push_str(&format!("    set{i}({{ v }});\n"));
+    }
+    source.push_str("  };\n");
+    source.push_str(&format!("  const out = safe + x{read}.v;\n"));
+    source.push_str("  document.write(out);\n  return { run };\n}\n");
+    (source, seed)
+}
+
+#[test]
+fn the_limit_keeps_what_is_found_and_lowers_no_verdict() {
+    let (source, seed) = many_states(33, 32);
+    let sink = source
+        .lines()
+        .position(|l| l.contains("document.write"))
+        .unwrap()
+        + 1;
+    // The frontier: the first 32 states in file and byte order, and one warning for the other.
+    let found = answer(&source, &[seed], None);
+    let entered = frontier_rows(&found)
+        .into_iter()
+        .filter(|row| row.2 && row.0 > 2 && row.0 < seed as u64)
+        .count();
+    assert_eq!(entered, 32);
+    assert_eq!(warning_count(&found, "ReactStatesLeftOut"), 1);
+    let left = found["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|w| w["kind"]["Reasoning"]["ReactStatesLeftOut"]["states"].as_u64());
+    assert_eq!(left, Some(1));
+    // With a sink: the shown way has a sanitizer and the way around goes through the state
+    // that was left out, so the verdict is not lowered to `Sanitized`.
+    let witness = answer(&source, &[seed], Some(sink));
+    assert_eq!(witness["reasoning"]["reachability"], "Reached");
+    assert_eq!(warning_count(&witness, "ReactStatesLeftOut"), 1);
+    // With 32 states nothing is left out: the way around is found through the last state.
+    let (source, seed) = many_states(32, 31);
+    let sink = source
+        .lines()
+        .position(|l| l.contains("document.write"))
+        .unwrap()
+        + 1;
+    let witness = answer(&source, &[seed], Some(sink));
+    assert_eq!(witness["reasoning"]["reachability"], "Reached");
+    let source_result = &witness["reasoning"]["per_sink"][0]["sources"][0];
+    assert_eq!(source_result["through_state"], true);
+    assert_eq!(warning_count(&witness, "ReactStatesLeftOut"), 0);
+}

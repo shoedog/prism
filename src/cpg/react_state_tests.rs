@@ -88,6 +88,43 @@ fn a_state_is_entered_with_the_parsed_file() {
     assert_eq!(states, [(6, 3)]);
 }
 
+/// The order's claim, per root: every variable node of the seed line that reaches the read does
+/// so with one state step, from the setter on line 6 to the binding on line 3.
+#[test]
+fn the_witness_of_each_root_of_the_goal_has_one_state_step() {
+    let built = build();
+    let order = AstOrderView::new(&built.cpg, &built.files);
+    let roots: Vec<_> = built
+        .cpg
+        .nodes_at("a.jsx", 5)
+        .into_iter()
+        .filter(|&node| matches!(built.cpg.node(node), CpgNode::Variable { .. }))
+        .collect();
+    let mut trace = built
+        .cpg
+        .taint_trace_nodes_with_mode(&roots, Some(&order), ReturnFlowMode::On);
+    built
+        .cpg
+        .add_closure_reads(&mut trace, Some(&order), &|_, _, _| false);
+    assert!(add(&built, &mut trace, Some(&built.files)));
+    let read = node(&built, 8, "x", VarAccess::Use);
+    let mut reaching = 0;
+    for root in roots {
+        if !trace.frontier_by_root[&root].contains(&read) {
+            continue;
+        }
+        reaching += 1;
+        let states: Vec<_> = trace
+            .witness_hops(root, read)
+            .into_iter()
+            .filter(|hop| hop.2 == Relation::StateUpdate)
+            .map(|(from, to, _)| (built.cpg.node(from).line(), built.cpg.node(to).line()))
+            .collect();
+        assert_eq!(states, [(6, 3)], "{:?}", built.cpg.node(root));
+    }
+    assert!(reaching >= 2, "{reaching}");
+}
+
 #[test]
 fn nothing_is_added_without_a_view_or_without_the_parsed_file() {
     let built = build();
