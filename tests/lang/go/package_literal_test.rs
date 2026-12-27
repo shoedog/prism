@@ -293,3 +293,47 @@ fn known_limit_a_copy_of_a_function_is_not_followed() {
     };
     assert_eq!((of("func f()"), of("var f = func()")), (1, 0));
 }
+
+/// A literal in a type never runs: the length of an array is a constant.
+#[test]
+fn a_literal_in_a_type_is_no_caller() {
+    let source = "package p\n\nvar x [len([1]struct{ f func() }{{f: func() { serve() }}})]byte\n\n\
+        var y = [1]H{func() { newT() }}\n";
+    let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
+    assert_eq!(callers(&p, "use.go", "serve"), [""; 0]);
+    assert_eq!(callers(&p, "use.go", "newT"), ["<anon@5:14>"]);
+}
+
+/// Known limit: a function that is put into a field inside a literal is no possible target of a
+/// call of that field. A declared function's is.
+#[test]
+fn known_limit_a_function_registered_in_a_literal_is_not_read() {
+    let of = |head: &str| {
+        let source = format!(
+            "package p\n\ntype D struct{{ Run func() }}\n\nfunc a() {{}}\n\n\
+             {head} {{\n\td := D{{Run: a}}\n\td.Run()\n}}\n"
+        );
+        vetted(&[("lib.go", LIB), ("use.go", &source)], &[""]).records("use.go", "", "d.Run()")
+    };
+    let read = |records: Vec<String>| records.iter().any(|r| r.contains("use.go:5"));
+    assert!(read(of("func f()")));
+    assert!(!read(of("var f = func()")));
+}
+
+/// Known limit, the same for a declared function: in a file whose list boundaries are not proven
+/// (#1088), here by a comment over two lines between two fields, a parameter does not hide the
+/// function of the package.
+#[test]
+fn known_limit_a_file_without_proven_boundaries_hides_nothing() {
+    let of = |head: &str, fields: &str| {
+        let source = format!(
+            "package p\n\ntype D struct {{\n\tf func() {fields} T\n}}\n\n\
+             {head}(serve func()) {{ serve() }}\n"
+        );
+        vetted(&[("lib.go", LIB), ("use.go", &source)], &[""]).records("use.go", "", "serve()")
+    };
+    for head in ["func f", "var f = func"] {
+        assert_eq!(of(head, "/*\n*/"), SERVE, "{head}");
+        assert_ne!(of(head, ";"), SERVE, "{head}");
+    }
+}

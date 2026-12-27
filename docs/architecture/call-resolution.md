@@ -724,7 +724,8 @@ A call inside a function literal belongs to the declared function around it. In 
 literals inside it are its own. Its calls are resolved by the rules of a declared Go function and need no JS/TS binding certificate
 (`needs_binding_certificate`). These literals are callers only: they are not in the function table (`nav functions`, the parent function of a
 diff line), and have no data flow and no control flow. Known limits, pinned in `tests/lang/go/package_literal_test.rs`: a call that stands in the value
-outside every literal (`var a = f()`) has no record, and a local that holds a function (`run := serve; run()`) is not followed inside a literal.
+outside every literal (`var a = f()`) has no record, a local that holds a function (`run := serve; run()`)
+is not followed inside a literal, and a function that is put into a struct field there (`D{Run: a}`) is no possible target of `d.Run()`.
 
 ## Go Import Specs & Site-Local Binding
 

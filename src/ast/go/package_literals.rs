@@ -32,7 +32,8 @@ impl ParsedFile {
                     let node = cursor.node();
                     if node.kind() == "func_literal" {
                         spans.insert((node.start_byte(), node.end_byte()));
-                    } else if cursor.goto_first_child() {
+                    // A type runs nothing (`var x [len(..)]byte`).
+                    } else if cursor.field_name() != Some("type") && cursor.goto_first_child() {
                         continue;
                     }
                     while !cursor.goto_next_sibling() {
