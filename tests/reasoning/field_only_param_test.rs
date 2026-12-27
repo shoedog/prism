@@ -494,8 +494,8 @@ same! {
     Reached
 }
 
-/// Truth: no flow, `fixed` ignores its argument. A field read alone on its line has its exact
-/// bytes, and a call into a function that reads nothing of its argument is not certified (#1027),
+/// Truth: no flow, `fixed` ignores its argument. The read on the later line is carried as the whole
+/// path `p.Name`, and a call into a function that reads nothing of its argument is not certified (#1027),
 /// so the read is carried in the caller to the call's result. A store `p.Name = v` before the same call was Reached before this change
 /// and is; for this parameter the answer was NotReached, and is for one with a bare read.
 #[test]
@@ -508,8 +508,8 @@ fn known_limit_constant_callee_over_lines() {
     assert_eq!(verdict(helpers, store, ""), Reached);
 }
 
-/// A read on a later line of its statement has its exact bytes and is carried as on one line; the
-/// whole read of an ordinary parameter is lost there. Truth: `1 + p.Age` is a flow, `0 & p.Age` is
+/// A read on a later line of its statement is carried as on one line, by its whole field path; the
+/// edge of an ordinary parameter ends at the base `p` and is lost there. Truth: `1 + p.Age` is a flow, `0 & p.Age` is
 /// none (no operator is modelled: it is Reached on one line for both kinds of parameter). Before:
 /// NotReached.
 #[test]
@@ -552,8 +552,7 @@ fn known_limit_uncertified_call_in_a_cycle() {
 #[test]
 fn known_limits_shared_with_an_ordinary_parameter() {
     const TYPES: &str =
-        "type V struct {\n\tName, Other string\n\tM map[string]string\n\tL []string\n}\n\n\
-                         func mkv(s V) V { return s }";
+        "type V struct {\n\tName, Other string\n\tM map[string]string\n\tL []string\n\tQ chan V\n}";
     let map = "\tm := p.M\n\tsink(m[\"a\"]) // @K\n";
     let list = "\tl := p.L\n\tsink(l[0]) // @K\n";
     let name = "\tsink(p.Name) // @K\n";
@@ -602,6 +601,31 @@ fn known_limits_shared_with_an_ordinary_parameter() {
             stored("\tw := []V{d}\n\tfor _, e := range w {\n\t\tget(e)\n\t}\n"),
         ),
         (
+            "channel receive",
+            name.into(),
+            stored("\tw := d\n\te := <-w.Q\n\tget(e)\n"),
+        ),
+        (
+            "function value called on a copy",
+            name.into(),
+            stored("\tw := d\n\tf := func(s V) V { return s }\n\te := f(w)\n\tget(e)\n"),
+        ),
+        (
+            "delete before the call",
+            map.into(),
+            "\td := z // @S\n\tdelete(d.M, \"a\")\n\tget(d)\n".into(),
+        ),
+        (
+            "copy before the call",
+            list.into(),
+            "\td := z // @S\n\tcopy(d.L, []string{\"f\"})\n\tget(d)\n".into(),
+        ),
+        (
+            "append before the call",
+            list.into(),
+            "\td := z // @S\n\t_ = append(d.L[:0], \"f\")\n\tget(d)\n".into(),
+        ),
+        (
             "type assertion",
             name.into(),
             stored("\tw := any(d)\n\te := w.(V)\n\tget(e)\n"),
@@ -635,6 +659,25 @@ fn known_limits_shared_with_an_ordinary_parameter() {
             verdict(TYPES, &caller, &ordinary(method)),
             want,
             "from {seed}"
+        );
+    }
+}
+
+/// Truth: no flow, the call returns another value. As `known_limit_constant_callee_over_lines`, for
+/// a callee that returns its other argument and for a function value. Before: NotReached.
+#[test]
+fn known_limit_uncertified_call_over_lines() {
+    let other = "func other(s, t string) string { return t }";
+    let callees = [
+        "func get(p T) {\n\tr := other(\n\t\tp.Name,\n\t\t\"a\",\n\t)\n\tsink(r) // @K\n}",
+        "func get(p T) {\n\tf := func(s string) string { return \"a\" }\n\tr := f(\n\t\tp.Name,\n\t)\n\tsink(r) // @K\n}",
+    ];
+    for callee in callees {
+        assert_eq!(verdict(other, CALLER, callee), Reached, "{callee}");
+        assert_eq!(
+            verdict(other, CALLER, &ordinary(callee)),
+            NotReached,
+            "{callee}"
         );
     }
 }
