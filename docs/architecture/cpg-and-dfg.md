@@ -384,40 +384,43 @@ residual list. `PRISM_RD_CENSUS_TRACE=1` names the owners as
 `rd-census-owner<TAB>param-alias|param-bare<TAB>file<TAB>owner<TAB>first<TAB>last`. See
 `docs/features/language-coverage/js-ts-known-gaps.md` §6.
 
-Go parameter Defs: a formal that is read as a whole has its Def. A **field-only** formal of a function
-or method declaration (#1259, `src/ast/go/field_only_formal.rs`) also gets one, with `Def(p) ->
-Use(p.<path>)` edges to its projected reads, when its name is declared once, the name or a chain that
-starts at it is not the target of an assignment, `++`, `--`, a `range` clause or a receive in a
-`select` case, no `&` stands before a chain that starts at it, and every occurrence is the base of a
-selector chain. A projected read is on one line, is not the called function, is not under an index or
-slice and is the first occurrence of the name on its line. An owner with a parse error or over 1,000
-identifiers is left alone, which keeps the new pairs away from the producer's definition and
+Go parameter Defs come from the producer's existing bare-reference check for ordinary formals. A
+**field-only** formal of a function or method declaration (#1259, `src/ast/go/field_only_formal.rs`)
+also gets one, with `Def(p) -> Use(p.<path>)` edges to its projected reads, when its name is declared
+once, the name or a chain that starts at it is not the target of an assignment, `++`, `--`, a `range`
+clause or a receive in a `select` case, no `&` stands before a chain that starts at it, and every
+occurrence is the base of a selector chain. A projected read is on one line, is not the called
+function, is not under an index or slice and is the first occurrence of the name on its line.
+Field-only projection is skipped when the owner has a parse error or contains more than 1,000
+tree-sitter `identifier` nodes. The count keeps the new pairs away from the producer's definition and
 fallback-pair caps. Step 5b binds an argument to such a formal only when the call has one exact
 target, the argument is `d` or `&d`, each definition of `d` that reaches it brings a whole value or
 none (`var d T`), at least one brings a value, and no name it reads takes a field
 (`src/cpg/go_field_only.rs`; a copy is followed for up to eight steps). The edge certifies no return
 flow and takes no direct call result, so each call keeps the certificate it had. A site that a field
-store of `d` reaches stays unbound. A formal whose name is also that of a field or type declared in
-the body stays an ordinary one. A write in the callee through an alias (`q := p.Inner; q.Name = ..`)
-or by a method called on a field is not seen. A field-only formal also over-approximates what every
-formal does on main (#1304): in a method expression `T.read(recv, item)` the receiver takes the first
-slot, so `recv` arrives in `item` and `item` does not; writes by builtins are not seen, in the callee
-or before the call (`clear`, `delete`, `copy`, an `append` that reuses the backing array); and a field
-store is lost once the value is computed from a copy, because only the names on the right of the
-argument's definition are asked. That is a selector (`d.T.Other = v; w := d; e := w.T; get(e)`), a
-slice or map index, a range, a receive from a channel in a field of the copy (`<-w.Q`), a type
-assertion, a type switch, or a call of a function value. **It is not bounded by the ordinary formal**
-(the same one with a whole read, `_ = p`); two differences are known. First, the certificate: a call
-that main leaves uncertified stays so, while a whole read can certify it, so a value that now arrives
-can go on through `r := get(next)` although `get` returns a constant
-(`known_limit_uncertified_call_in_a_cycle`). Second, a projected read on another line than the target
-of its assignment is carried to that target where the feed across lines admits the assignment
-(`src/cpg/value_feed.rs`, `ast::wrapped_value`), as it is on main after a store `p.Name = v`. The feed
-asks for the whole field path, `p.Count`; the edge of an ordinary formal ends at the base `p`, so the
-flow is lost there, a true one included (`r := 1 +` / `p.Count`). What such an assignment
-over-approximates on one line it over-approximates here too: `0 & p.Count`, and an uncertified call,
-where the read is carried in the caller to the call's result although the callee ignores it, returns
-another argument or is an unknown function value (#1027). Pinned in
+store of `d` reaches stays unbound. A same-name field or type declaration that the bare-reference
+check counts as a bare reference makes the formal ordinary. A same-name type declaration still rules
+out field-only projection when the bare-reference check misses it. A write in the callee through an
+alias (`q := p.Inner; q.Name = ..`) or by a method called on a field is not seen. A field-only formal
+also over-approximates what every formal does on main (#1304): in a method expression `T.read(recv,
+item)` the receiver takes the first slot, so `recv` arrives in `item` and `item` does not, and writes
+by builtins are not seen, in the callee or before the call (`clear`, `delete`, `copy`, an `append`
+that reuses the backing array). A field store on the original name can be missed when the argument is
+computed from a copy (`d.T.Other = v; w := d; e := w.T; get(e)`). For a computed definition, Step 5b
+checks for field stores reaching the reads in the defining expression. It follows plain copy
+definitions recursively. This can happen with a selector, a slice or map index, a range, a receive
+from a channel in a field of the copy (`<-w.Q`), a type assertion, a type switch, or a call of a
+function value. **It is not bounded by the ordinary formal** (the same one with a whole read, `_ =
+p`); two differences are known. First, the certificate: a call that main leaves uncertified stays so,
+while a whole read can certify it, so a value that now arrives can go on through `r := get(next)`
+although `get` returns a constant (`known_limit_uncertified_call_in_a_cycle`). Second, a projected
+read on another line than the target of its assignment is carried to that target where the feed across
+lines admits the assignment (`src/cpg/value_feed.rs`, `ast::wrapped_value`), as it is on main after a
+store `p.Name = v`. The feed asks for the whole field path, `p.Count`; the edge of an ordinary formal
+ends at the base `p`, so the flow is lost there, a true one included (`r := 1 +` / `p.Count`). What
+such an assignment over-approximates on one line it over-approximates here too: `0 & p.Count`, and an
+uncertified call, where the read is carried in the caller to the call's result although the callee
+ignores it, returns another argument or is an unknown function value (#1027). Pinned in
 `tests/reasoning/field_only_param_test.rs` (`known_limit_constant_callee_over_lines`,
 `known_limit_uncertified_call_over_lines`, `a_read_on_a_later_line_of_its_statement`).
 
