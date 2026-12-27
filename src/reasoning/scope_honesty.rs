@@ -26,6 +26,7 @@ pub fn warnings_for_trace(
             .boundary
             .iter()
             .chain(&trace.added.boundary)
+            .chain(&trace.added.state_boundary)
             .flat_map(|boundary| [boundary.from, boundary.to]),
     ) {
         let Some(loc) = cpg.to_var_location(idx) else {

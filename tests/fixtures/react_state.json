@@ -1,0 +1,1807 @@
+[
+ {
+  "name": "goal",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "shorthand",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ v });\n  };\n  document.write(x.v);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "array",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState([]);\n  const run = (e) => {\n    const v = e.target.value;\n    setX([...x, v]);\n  };\n  document.write(x.join());\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    6,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "template",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState(\"\");\n  const run = (e) => {\n    const v = e.target.value;\n    setX(`<b>${v}</b>`);\n  };\n  document.write(x);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "<b>RAW</b>"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "spread_member",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ ...x, text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    6,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "member_value",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    const box = { v };\n    setX({ text: box.v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "nested_display",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ a: [{ text: \"\" }] });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ a: [{ text: v }] });\n  };\n  document.write(x.a[0].text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "template_in_object",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: `${v}!` });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW!"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "arm_of_condition",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v ? v : \"\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "arm_of_or",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: props.other || v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "arm_of_and",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: props.other !== 1 && v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "parentheses",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX(({ text: v }));\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "as_type",
+  "group": "reached",
+  "file": "a.tsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props: any) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e: any) => {\n    const v = e.target.value;\n    setX({ text: v } as { text: string });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "satisfies_nonnull",
+  "group": "reached",
+  "file": "a.tsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props: any) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e: any) => {\n    const v = e.target.value;\n    setX(({ text: v } satisfies { text: string })!);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "name_twice_on_the_line",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v }); props.log(v);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "under_a_condition",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    if (props.log) setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "renamed_import",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState as useS } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useS({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "default_import",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import React from \"react\";\nexport function Page(props) {\n  const [x, setX] = React.useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "namespace_import",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import * as R from \"react\";\nexport function Page(props) {\n  const [x, setX] = R.useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "read_in_effect",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  useEffect(() => {\n    sink(x.text);\n  }, [x]);\n  document.write(\"done\");\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ],
+   [
+    10,
+    "x"
+   ]
+  ],
+  "shown": [
+   "done",
+   "",
+   "done",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "read_in_handler",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  const show = () => {\n    sink(x.text);\n  };\n  document.write(\"done\");\n  return { run, show };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "done",
+   "done",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "read_before_the_handler",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  sink(x.text);\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(\"done\");\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 4,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    4,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "done",
+   "RAW",
+   "done"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "captured_argument",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    Promise.resolve().then(() => {\n      setX({ text: v });\n    });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 10,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    10,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "two_states_one_seed",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const [y, setY] = useState([]);\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n    setY([v]);\n  };\n  document.write(x.text + y[0]);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 10,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    4,
+    "y"
+   ],
+   [
+    10,
+    "x"
+   ],
+   [
+    10,
+    "y"
+   ]
+  ],
+  "shown": [
+   "undefined",
+   "RAWRAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "hook_returns_x",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function useBox(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  return x;\n}\nexport function Page() {\n  const got = useBox({});\n  document.write(got.text);\n}\n",
+  "seed_line": 5,
+  "sink_line": 12,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ],
+   [
+    11,
+    "got"
+   ],
+   [
+    12,
+    "got"
+   ]
+  ],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "child_prop",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(\"page\");\n  return <Child text={x} onClick={run} />;\n}\nfunction Child({ text }) {\n  sink(text.text);\n}\n",
+  "seed_line": 5,
+  "sink_line": 12,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ],
+   [
+    11,
+    "text"
+   ],
+   [
+    12,
+    "text.text"
+   ]
+  ],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "from_an_effect",
+  "group": "reached",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const w = props.q;\n  useEffect(() => {\n    setX({ text: w });\n  }, [w]);\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 12,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    12,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "ordinary_sanitized_state_raw",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    setX({ v });\n  };\n  const out = safe + x.v;\n  document.write(out);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 10,
+  "before": "Sanitized",
+  "after": "Reached",
+  "through_state": true,
+  "sanitized_by": [],
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "clean",
+   "cleanRAW"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "The answer of main is wrong. The shown path is the way through the state."
+ },
+ {
+  "name": "state_sanitized_ordinary_raw",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    setX({ v: safe });\n  };\n  const out = v + x.v;\n  document.write(out);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 10,
+  "before": "Reached",
+  "after": "Reached",
+  "through_state": false,
+  "sanitized_by": [],
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "RAW",
+   "RAWclean"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "The ordinary way wins: no marker."
+ },
+ {
+  "name": "state_both_sanitized",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    setX({ v: safe });\n  };\n  const out = safe + x.v;\n  document.write(out);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 10,
+  "before": "Sanitized",
+  "after": "Sanitized",
+  "through_state": false,
+  "sanitized_by": [
+   "DOMPurify.sanitize"
+  ],
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "clean",
+   "cleanclean"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "state_bypass_boundary",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nfunction h(p) {\n  document.write(p);\n}\nfunction g(p) {\n  h(p);\n}\nfunction f(p) {\n  g(p);\n}\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    setX({ v });\n  };\n  h(safe);\n  f(x.v);\n  return { run };\n}\n",
+  "seed_line": 13,
+  "sink_line": 3,
+  "before": "Sanitized",
+  "after": "BoundaryExited",
+  "through_state": false,
+  "sanitized_by": [],
+  "added": [
+   [
+    5,
+    "p"
+   ],
+   [
+    6,
+    "p"
+   ],
+   [
+    8,
+    "p"
+   ],
+   [
+    9,
+    "p"
+   ],
+   [
+    12,
+    "x"
+   ],
+   [
+    19,
+    "x"
+   ]
+  ],
+  "shown": [
+   "clean",
+   "",
+   "clean",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "The raw way needs a third call; the walk stops after two."
+ },
+ {
+  "name": "state_only_sanitized",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    setX({ v: safe });\n  };\n  document.write(x.v);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "sanitized_by": [],
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "clean"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "Like a sink that only a closure reads. The list of reached reads contains the sink line, marked."
+ },
+ {
+  "name": "no_state_sanitized",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  const run = () => {\n    props.log(v);\n  };\n  document.write(safe);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 9,
+  "before": "Sanitized",
+  "after": "Sanitized",
+  "through_state": false,
+  "sanitized_by": [
+   "DOMPurify.sanitize"
+  ],
+  "added": [],
+  "shown": [
+   "clean"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "Nothing changes without a state."
+ },
+ {
+  "name": "no_state_capture_raw",
+  "group": "sanitizer",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ v: \"\" });\n  const v = props.q;\n  const safe = DOMPurify.sanitize(v);\n  let out = safe;\n  const run = () => {\n    document.write(safe + v);\n  };\n  return { run, out };\n}\n",
+  "seed_line": 4,
+  "sink_line": 8,
+  "before": "Reached",
+  "after": "Reached",
+  "through_state": false,
+  "sanitized_by": [],
+  "added": [],
+  "shown": [
+   "cleanRAW"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "Nothing changes without a state."
+ },
+ {
+  "name": "updater_by_name",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    const next = () => ({ text: \"7\" });\n    setX(next);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "7"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "updater_in_a_condition",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    const next = () => ({ text: \"7\" });\n    setX(v ? next : { text: \"\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "7"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "function_with_a_structural_type",
+  "group": "control",
+  "file": "a.tsx",
+  "source": "import { useState } from \"react\";\nexport function Page(props: any) {\n  const [x, setX] = useState<any>({ text: \"\" });\n  const run = (w: { length: number }) => {\n    setX(w);\n  };\n  const go = () => run((n: number) => ({ text: \"7\" }));\n  document.write(x.text);\n  return { run: go };\n}\n",
+  "seed_line": 4,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "7"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "member_of_a_display",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ next: () => ({ text: \"7\" }), v }.next);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "7"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "tagged_template",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState(\"\");\n  const run = (e) => {\n    const v = e.target.value;\n    setX(props.tag`${v}`);\n  };\n  document.write(x);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "tagged"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "call_in_the_display",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: DOMPurify.sanitize(v) });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "clean"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "constructor_in_the_display",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nclass Other {}\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: new Other(v) });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "{}"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "computed_key",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ [v]: \"1\" });\n  };\n  document.write(x.a);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "undefined",
+   "undefined"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "condition_only",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v ? \"a\" : \"b\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "a"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "compared_only",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v === \"a\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "false"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "function_in_the_display",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: () => v });\n  };\n  document.write(typeof x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "string",
+   "function"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "spread_argument",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX(...[v]);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "undefined"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "callable_first_binding",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState(() => () => 0);\n  const run = (e) => {\n    const v = e.target.value;\n    x({ v });\n  };\n  document.write(typeof x);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "function"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "type_only_import",
+  "group": "control",
+  "file": "a.tsx",
+  "source": "import type { useState } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "preact",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState } from \"preact/hooks\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "own_module",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState } from \"./mine\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "own_function",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "function useState(a) {\n  return [a, () => {}];\n}\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 7,
+  "sink_line": 10,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   ""
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "parameter_useState",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "export function Page({ useState }) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 7,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "react_without_import",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "export function Page(props) {\n  const [x, setX] = React.useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 4,
+  "sink_line": 7,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "shadowed_react",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import React from \"react\";\nexport function Page({ React }) {\n  const [x, setX] = React.useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "shadowed_setter",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e, setX) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   ""
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "default_in_the_pair",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x = { text: \"\" }, setX] = useState();\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "let_pair",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  let [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "two_components",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  return { run };\n}\nexport function Other() {\n  const [x, setX] = useState({ text: \"\" });\n  document.write(x.text);\n  return setX;\n}\n",
+  "seed_line": 5,
+  "sink_line": 12,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [
+   [
+    3,
+    "x"
+   ]
+  ],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "raw_name_beside_a_sanitized_one",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    props.log(v); setX({ text: DOMPurify.sanitize(v) });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "clean"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "effect_of_the_first_render",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  useEffect(() => {\n    sink(x.text);\n  }, []);\n  document.write(\"done\");\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [
+   [
+    3,
+    "x"
+   ]
+  ],
+  "shown": [
+   "done",
+   "",
+   "done"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "The state is entered; this read of it is not added."
+ },
+ {
+  "name": "callback_of_the_first_render",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  const show = useCallback(() => {\n    sink(x.text);\n  }, []);\n  document.write(\"done\");\n  return { run, show };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [
+   [
+    3,
+    "x"
+   ]
+  ],
+  "shown": [
+   "done",
+   "done",
+   ""
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "no_setter_call",
+  "group": "control",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    props.log(v);\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   ""
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "plain_value",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState(\"\");\n  const run = (e) => {\n    const v = e.target.value;\n    setX(v);\n  };\n  document.write(x);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "The next slice: annotations, operators, const initializers."
+ },
+ {
+  "name": "inline_updater",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX((p) => ({ ...p, text: v }));\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "operator",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState(\"\");\n  const run = (e) => {\n    const v = e.target.value;\n    setX(\"\" + v);\n  };\n  document.write(x);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "outer_condition",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX(v ? { text: v } : { text: \"\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "chain_of_two_states",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const [y, setY] = useState([]);\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  useEffect(() => {\n    setY([x.text]);\n  }, [x]);\n  document.write(y[0]);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 12,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    10,
+    "x"
+   ],
+   [
+    11,
+    "x"
+   ]
+  ],
+  "shown": [
+   "undefined",
+   "",
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "One state hop per route."
+ },
+ {
+  "name": "setter_alias",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const put = setX;\n  const run = (e) => {\n    const v = e.target.value;\n    put({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 6,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "setter_as_prop",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page() {\n  const [x, setX] = useState({ text: \"\" });\n  document.write(x.text);\n  return <Child put={setX} />;\n}\nfunction Child({ put }) {\n  const run = (e) => {\n    const v = e.target.value;\n    put({ text: v });\n  };\n  return <input onChange={run} />;\n}\n",
+  "seed_line": 9,
+  "sink_line": 4,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "custom_hook_pair",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nfunction useStored(a) {\n  return useState(a);\n}\nexport function Page(props) {\n  const [x, setX] = useStored({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 8,
+  "sink_line": 11,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": [
+   "",
+   "RAW"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "reducer",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useReducer } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useReducer((s, a) => a, { text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "class_state",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import React from \"react\";\nexport class Page extends React.Component {\n  run(e) {\n    const v = e.target.value;\n    this.setState({ text: v });\n  }\n  render() {\n    document.write(this.state.text);\n  }\n}\n",
+  "seed_line": 4,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run"
+ },
+ {
+  "name": "parent_value",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page() {\n  const q = window.location.search;\n  return <Child value={q} />;\n}\nfunction Child({ value }) {\n  const [x, setX] = useState({ text: \"\" });\n  useEffect(() => {\n    setX({ text: value });\n  }, [value]);\n  document.write(x.text);\n}\n",
+  "seed_line": 3,
+  "sink_line": 11,
+  "before": "NotReached",
+  "after": "NotReached",
+  "through_state": false,
+  "added": [],
+  "shown": null,
+  "how": "reasoned, not run",
+  "note": "Condition 5: the seed is not in the function of the pair."
+ },
+ {
+  "name": "overwritten_in_the_same_run",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n    setX({ text: \"safe\" });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "safe"
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "setter_after_return",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    return;\n    setX({ text: v });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   ""
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "main reaches the dead line already."
+ },
+ {
+  "name": "other_field",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v, n: 1 });\n  };\n  document.write(x.n);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ]
+  ],
+  "shown": [
+   "undefined",
+   "1"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "As in straight code."
+ },
+ {
+  "name": "copy_read_in_the_first_effect",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  const copy = x;\n  useEffect(() => {\n    sink(copy.text);\n  }, []);\n  document.write(\"done\");\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 10,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "copy"
+   ],
+   [
+    8,
+    "x"
+   ],
+   [
+    10,
+    "copy"
+   ]
+  ],
+  "shown": [
+   "done",
+   "",
+   "done"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "Only direct reads of x are withheld."
+ },
+ {
+  "name": "other_member_on_the_line",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    const box = { a: v, b: \"safe\" };\n    setX({ text: box.b });\n  };\n  document.write(x.text);\n  return { run };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "",
+   "safe"
+  ],
+  "how": "ran in Node with a small model of React state",
+  "note": "As in straight code: a definition of an object holds every value in it."
+ },
+ {
+  "name": "callback_with_other_dependencies",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nexport function Page(props) {\n  const [x, setX] = useState({ text: \"\" });\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n  const show = useCallback(() => {\n    sink(x.text);\n  }, [1]);\n  document.write(\"done\");\n  return { run, show };\n}\n",
+  "seed_line": 5,
+  "sink_line": 9,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    9,
+    "x"
+   ]
+  ],
+  "shown": [
+   "done",
+   "done",
+   ""
+  ],
+  "how": "ran in Node with a small model of React state"
+ },
+ {
+  "name": "other_caller_of_the_hook",
+  "group": "limit",
+  "file": "a.jsx",
+  "source": "import { useState, useEffect, useCallback, useRef } from \"react\";\nfunction useBox(on) {\n  const [x, setX] = useState({ text: \"\" });\n  const v = window.name;\n  useEffect(() => {\n    if (on) setX({ text: v });\n  }, [on, v]);\n  return x;\n}\nexport function Page() {\n  const one = useBox(true);\n  return one;\n}\nexport function Other() {\n  const two = useBox(false);\n  document.write(two.text);\n}\n",
+  "seed_line": 4,
+  "sink_line": 16,
+  "before": "NotReached",
+  "after": "Reached",
+  "through_state": true,
+  "added": [
+   [
+    3,
+    "x"
+   ],
+   [
+    8,
+    "x"
+   ],
+   [
+    11,
+    "one"
+   ],
+   [
+    12,
+    "one"
+   ],
+   [
+    15,
+    "two"
+   ],
+   [
+    16,
+    "two"
+   ]
+  ],
+  "shown": null,
+  "how": "reasoned, not run",
+  "note": "Every caller of the hook is reached, as from every function with several callers."
+ }
+]

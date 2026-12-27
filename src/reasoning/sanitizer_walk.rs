@@ -61,7 +61,8 @@ pub struct SanitizerHit {
 /// `window_relations[i]` is the `Relation` labeling the edge `(chain[i], chain[i+1])` — recovered
 /// from `parents_by_root` by the caller (`shape::window_relations`, the SAME recovery the
 /// witness-graph edge-kind labeling uses; see `reasoning::taint_reaches::witness_mode`). A window
-/// whose relation is `Relation::CallDescent` is SKIPPED unconditionally: a descent window is an
+/// whose relation is `Relation::CallDescent` is SKIPPED unconditionally, and so is a
+/// `Relation::StateUpdate` (a setter argument to a state definition): a descent window is an
 /// arg->param hop by construction (P14 §S4) and can never be a same-assignment `x = sanitizer(y)`
 /// transition — the byte-span reconstruction below has no cross-function knowledge and must not be
 /// left to accidentally resolve one. This is the authoritative replacement for Stage A's interim
@@ -75,7 +76,10 @@ pub fn sanitized_hits_on_chain(
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for (window, relation) in chain.windows(2).zip(window_relations.iter().copied()) {
-        if relation == Some(Relation::CallDescent) {
+        if matches!(
+            relation,
+            Some(Relation::CallDescent | Relation::StateUpdate)
+        ) {
             continue;
         }
         let (use_idx, def_idx) = (window[0], window[1]);

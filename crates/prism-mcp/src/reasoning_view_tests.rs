@@ -45,6 +45,7 @@ fn witness() -> Evidence {
         } else {
             0
         },
+        through_state: false,
     };
     // Deliberately put the Reached sink last so counting only visible sinks would lie.
     let per_sink = (20..24)

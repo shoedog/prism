@@ -98,6 +98,9 @@ pub enum Relation {
     ReturnInput,
     /// A callee return endpoint ascends to the exact caller LHS.
     ReturnFlow,
+    /// A React state setter's argument is the state in a later render (`cpg::react_state`).
+    /// Only `taint-reaches` adds it, after its walks.
+    StateUpdate,
 }
 
 /// Kind of crossing refused by the walker.

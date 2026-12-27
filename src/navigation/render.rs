@@ -184,6 +184,15 @@ pub fn render_symbol_spans(result: &SymbolSpans, format: &str) -> String {
     output
 }
 
+/// The mark of a way through a React state, in text.
+pub fn through_state_mark(through_state: bool) -> &'static str {
+    if through_state {
+        " (through React state)"
+    } else {
+        ""
+    }
+}
+
 fn render_reasoning_text(s: &mut String, reasoning: &ReasoningSummary) {
     if !reasoning.per_sink.is_empty() {
         if let Some(aggregate) = reasoning.reachability {
@@ -197,9 +206,10 @@ fn render_reasoning_text(s: &mut String, reasoning: &ReasoningSummary) {
             ));
             for src in &sink_res.sources {
                 s.push_str(&format!(
-                    "    source {}: {:?}\n",
+                    "    source {}: {:?}{}\n",
                     format_symbol_site(&src.source),
-                    src.reachability
+                    src.reachability,
+                    through_state_mark(src.through_state)
                 ));
                 for site in &src.sanitized_by {
                     s.push_str(&format!(
@@ -318,11 +328,13 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                             source,
                             sanitizers_present_in_source_fn,
                             path_proven,
+                            through_state,
                         }) => {
                             let tag = if *path_proven { " (proven)" } else { "" };
                             s.push_str(&format!(
-                                "    tainted by {}{tag}\n",
-                                format_symbol_site(source)
+                                "    tainted by {}{tag}{}\n",
+                                format_symbol_site(source),
+                                through_state_mark(*through_state)
                             ));
                             if !sanitizers_present_in_source_fn.is_empty() && !*path_proven {
                                 s.push_str(&format!(
@@ -516,6 +528,7 @@ mod tests {
                     source: raw_src.clone(),
                     sanitizers_present_in_source_fn: vec!["bleach.clean".into()],
                     path_proven: false,
+                    through_state: false,
                 })],
                 snippet: None,
                 resolution_confidence: None,
@@ -537,6 +550,7 @@ mod tests {
                             sanitizers_present_in_source_fn: vec!["bleach.clean".into()],
                             sanitized_by: vec![],
                             descent_depth: 0,
+                            through_state: false,
                         },
                         SinkSourceResult {
                             source: clean_src,
@@ -551,6 +565,7 @@ mod tests {
                                 line: 4,
                             }],
                             descent_depth: 0,
+                            through_state: false,
                         },
                     ],
                     sources_omitted: 0,

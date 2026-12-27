@@ -2,6 +2,7 @@
 //! React `forwardRef`/`memo` reached through an ESM import of `"react"`. Admission proves
 //! static provenance only (SPEC §3.2): what the callee name denotes, never what the React
 //! module object holds at run time. The fact names the inner function by exact span.
+use super::js_binding::JsBindingCache;
 use super::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -13,6 +14,8 @@ const WRAPPERS: [&str; 2] = ["forwardRef", "memo"];
 struct ReactImports {
     named: BTreeMap<String, String>,
     objects: BTreeSet<String>,
+    /// The named form of a default import, used only for React hook provenance.
+    default_aliases: BTreeSet<String>,
 }
 
 impl ParsedFile {
@@ -128,12 +131,49 @@ impl ParsedFile {
         Ok((name, span.0, span.1))
     }
 
+    /// The export of React that `callee` names: a named value import from exactly `"react"`, or
+    /// a member of its default or namespace import, where that import is the one, unshadowed and
+    /// unwritten binding of the name at `callee` ([`Self::js_ts_wrapper_provenance`]).
+    pub(super) fn js_ts_react_export<'a>(
+        &'a self,
+        callee: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<String> {
+        let (object, member) = match callee.kind() {
+            "identifier" => (callee, None),
+            "member_expression" => (
+                callee.child_by_field_name("object")?,
+                Some(callee.child_by_field_name("property")?),
+            ),
+            _ => return None,
+        };
+        if object.kind() != "identifier" {
+            return None;
+        }
+        let local = self.node_text(&object);
+        let react = self.react_imports();
+        let export = match member {
+            None => react.named.get(local)?.clone(),
+            Some(property) => {
+                if property.kind() != "property_identifier"
+                    || !(react.objects.contains(local) || react.default_aliases.contains(local))
+                {
+                    return None;
+                }
+                self.node_text(&property).to_string()
+            }
+        };
+        self.js_ts_wrapper_provenance(object, local, cache)
+            .then_some(export)
+    }
+
     /// The ESM-only React import table (SPEC §3.1 R5). A hand parser over top-level
     /// `import_statement` nodes, so `require("react")` bindings can never enter it.
     fn react_imports(&self) -> ReactImports {
         let mut out = ReactImports {
             named: BTreeMap::new(),
             objects: BTreeSet::new(),
+            default_aliases: BTreeSet::new(),
         };
         let root = self.tree.root_node();
         let mut rc = root.walk();
@@ -178,10 +218,17 @@ impl ParsedFile {
                                 let Some(n) = spec.child_by_field_name("name") else {
                                     continue;
                                 };
+                                let alias = spec.child_by_field_name("alias");
+                                if let Some(alias) = alias.filter(|alias| {
+                                    alias.kind() == "identifier" && self.node_text(&n) == "default"
+                                }) {
+                                    out.default_aliases
+                                        .insert(self.node_text(&alias).to_string());
+                                }
                                 if n.kind() != "identifier" {
                                     continue;
                                 }
-                                let a = spec.child_by_field_name("alias").unwrap_or(n);
+                                let a = alias.unwrap_or(n);
                                 out.named.insert(
                                     self.node_text(&a).to_string(),
                                     self.node_text(&n).to_string(),

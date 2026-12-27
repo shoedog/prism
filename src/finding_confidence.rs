@@ -361,7 +361,8 @@ impl EvidencePath {
                 Relation::AssignmentPropagation
                 | Relation::RecoveredDefUse
                 | Relation::CallDescent
-                | Relation::ReturnInput => evidence.crossed_unlabeled = true,
+                | Relation::ReturnInput
+                | Relation::StateUpdate => evidence.crossed_unlabeled = true,
             }
             current = parent;
         }
