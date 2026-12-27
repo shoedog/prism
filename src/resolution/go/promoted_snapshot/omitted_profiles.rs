@@ -42,6 +42,7 @@ pub(super) fn extend(
                 comparison: ComparisonKey::default(),
                 unresolved: !has_only_its_own_methods(files.get(file), &owner.name),
                 unread_selectors: BTreeSet::new(),
+                embed_can_rebind: false,
                 kind: RawProfileKind::Omitted,
                 alias_array_methods: BTreeSet::new(),
             });

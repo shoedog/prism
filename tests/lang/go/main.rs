@@ -3,6 +3,7 @@ mod algo_test;
 mod alias_fail_closed_test;
 mod alias_local_local_test;
 mod build_profile_test;
+mod call_answers;
 mod collection_element_receiver_test;
 #[allow(dead_code)]
 #[path = "../../common/mod.rs"]
@@ -26,6 +27,7 @@ mod indexed_builtin_grammar_test;
 mod indexed_value_compat_test;
 mod lang_test;
 mod loader_hygiene_test;
+mod method_result_embed_test;
 mod module_graph_fix2_test;
 mod new_expr_grammar_test;
 mod outside_import_package_var_test;

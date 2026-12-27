@@ -112,8 +112,19 @@ impl CallGraph {
         {
             return before;
         }
-        if ask != GoPromotionAsk::Nothing {
+        let alias_owners = self.go_promoted_selector_snapshot().alias_method_owners(
+            &self.go_declaration_kind_index,
+            &self.go_method_declarations,
+            &promoted.method,
+        );
+        if ask != GoPromotionAsk::Nothing || alias_owners.is_some() {
             let levels = self.go_embed_levels(owner, promoted.depth);
+            // An alias at or above the selected depth can supply the selector.
+            if alias_owners
+                .is_some_and(|aliases| levels.iter().any(|level| aliases.include_one_of(level)))
+            {
+                return before;
+            }
             // A test declaration can hide a method the view found. The selected
             // method itself can come from a test file in the caller's package.
             if caller_file.ends_with("_test.go")
@@ -244,7 +255,7 @@ impl CallGraph {
     }
 
     /// Whether the type itself declares the method or a field of that name.
-    fn go_declares_selector(&self, owner: &GoOwnerIdentity, name: &str) -> bool {
+    pub(super) fn go_declares_selector(&self, owner: &GoOwnerIdentity, name: &str) -> bool {
         self.go_method_declarations
             .get(owner)
             .into_iter()
