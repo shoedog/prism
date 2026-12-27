@@ -51,9 +51,16 @@ fn same_line_assignment_keeps_parent_verdict() {
 fn discarded_return_input_keeps_parent_verdict() {
     let original = include_str!("../taint_parity/s3-js-refused-ascent-one-more/a.js")
         .replace("return x;", "return (x, 'fixed');");
+    assert_distal_miss("a.js", &original, "const t =", "exec(x)");
+    // A callee that returns a constant and reads nothing of `x` gives no return edge, so nothing
+    // stops the argument from feeding `y`: the known limit #1027, wrapped (#1093) as on one line.
     let severed = original.replace("(x, 'fixed')", "('other', 'fixed')");
-    for source in [&original, &severed] {
-        assert_distal_miss("a.js", source, "const t =", "exec(x)");
+    let one_line = severed.replace("leaf(\n    x\n  );", "leaf(x);\n\n");
+    assert_ne!(severed, one_line, "the fixture changed shape");
+    for source in [&severed, &one_line] {
+        let evidence = query("a.js", source, &["const t ="], "exec(x)");
+        let verdict = evidence.reasoning.unwrap().reachability;
+        assert_eq!(verdict, Some(Reachability::Reached), "{source}");
     }
 }
 
