@@ -489,7 +489,7 @@ mod tests {
     }
 
     /// PR-C: a symbol seed resolves the base Def of a member-only formal, in lockstep with
-    /// the DFG classifier; an unused formal and a non-JS field-only formal still do not.
+    /// the DFG classifier; an unused formal and a Python field-only formal still do not.
     #[test]
     fn symbol_seed_resolves_member_only_js_ts_formals_but_not_unused_or_non_js() {
         for (file, source) in [
@@ -497,6 +497,11 @@ mod tests {
             ("h.ts", "function handler(req: any) {\n  a(req.body);\n}\n"),
             ("h.tsx", "function handler(req: any) {\n  a(req.body);\n}\n"),
             ("h.js", "function handler(req) {\n  a(req);\n}\n"),
+            // Go too, since #1259.
+            (
+                "h.go",
+                "package m\nfunc handler(req T) {\n\ta(req.Body)\n}\n",
+            ),
         ] {
             let (_dir, session) = symbol_session(file, source);
             let seeds = symbol_seed(&session, file).unwrap_or_else(|e| panic!("{file}: {e:?}"));

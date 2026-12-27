@@ -114,6 +114,13 @@ pub(super) fn build_reference(
                 unresolved: !methods_uncertain.is_empty()
                     || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
+                embed_can_rebind: embed_can_rebind(
+                    owner,
+                    declaration,
+                    imports.contains_key("."),
+                    type_declarations,
+                    profiles,
+                ),
                 kind: RawProfileKind::Struct,
                 alias_array_methods: BTreeSet::new(),
             });
@@ -177,6 +184,7 @@ pub(super) fn build_reference(
                 },
                 unresolved: !methods_uncertain.is_empty(),
                 unread_selectors: BTreeSet::new(),
+                embed_can_rebind: false,
                 alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
@@ -259,6 +267,7 @@ fn extend_interfaces(
                     || structs.contains_key(owner)
                     || !type_declarations.contains_key(owner),
                 unread_selectors: BTreeSet::new(),
+                embed_can_rebind: false,
                 kind: RawProfileKind::Interface,
             });
         }

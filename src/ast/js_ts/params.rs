@@ -18,8 +18,8 @@ fn field_base(access: Node<'_>) -> Option<Node<'_>> {
 }
 
 impl ParsedFile {
-    /// PR-C: classify how a formal is used. `MemberOnly`
-    /// is JS/TS/TSX only: no bare read (in the body, or in a default of the own
+    /// PR-C: classify how a formal is used. For Go, `MemberOnly` is what
+    /// `go_field_only_reads` admits (#1259). For JS/TS/TSX it is: no bare read (in the body, or in a default of the own
     /// parameter list, #761), at least one `name.<prop>` member
     /// read in the body, callable not parse-recovered, formal not a seam
     /// binding, callable containing no `with` statement and no escaped identifier.
@@ -34,7 +34,10 @@ impl ParsedFile {
             self.language,
             Language::JavaScript | Language::TypeScript | Language::Tsx
         ) {
-            return ParameterUse::Unused;
+            return match self.go_field_only_named(*func_node, var_name) {
+                Some(_) => ParameterUse::MemberOnly,
+                None => ParameterUse::Unused,
+            };
         }
         fn recovered(node: Node<'_>) -> bool {
             if node.is_error() || node.is_missing() {

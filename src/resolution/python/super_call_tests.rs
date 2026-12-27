@@ -187,6 +187,272 @@ fn python_super_call_and_files_that_are_listed_but_not_loaded() {
     assert_eq!(listed_targets(&sources, None), []);
 }
 
+/// The pattern above, for the source of a star import on the way to the base.
+#[test]
+fn python_super_star_source_that_is_listed_but_not_loaded() {
+    let mut sources: BTreeMap<String, String> = [
+        ("pkg/__init__.py", "from .one import *\nfrom .two import *\n"),
+        ("pkg/one.py", "class Root:\n    def go(self, x):\n        return x\n"),
+        ("pkg/two.py", "class Two: pass\n"),
+        (
+            "a.py",
+            "from pkg import Root\nclass A(Root):\n    def go(self, x):\n        super().go(x)\n        super().go(x=x)\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, source)| (path.to_owned(), source.to_owned()))
+    .collect();
+    let root = vec![("pkg/one.py".to_owned(), 2)];
+    assert_eq!(listed_targets(&sources, Some(&[])), root);
+    // The second source can hold another `Root`.
+    sources.remove("pkg/two.py");
+    assert_eq!(listed_targets(&sources, Some(&["pkg/two.py"])), []);
+}
+
+/// Rule 6 of the reading through re-exports: what keeps a module that was asked from being quiet.
+#[test]
+fn python_super_reexport_modules_have_to_be_quiet() {
+    const CLASS: &str = "class Base:\n    def go(self, x):\n        return x\n";
+    let app =
+        "from pkg.api import Base\nclass A(Base):\n    def go(self, x):\n        super().go(x)\n";
+    let target = |init: &str, api: &str, base: &str, other: &str| {
+        let base = format!("{base}{CLASS}");
+        let sources = [
+            ("pkg/__init__.py", init),
+            ("pkg/api.py", api),
+            ("pkg/base.py", base.as_str()),
+            ("other.py", other),
+            ("app.py", app),
+        ];
+        !certain_in(&sources, "app.py", "go").is_empty()
+    };
+    const STAR: &str = "from .base import *\n";
+    // The name `__all__` counts where the syntax tree has it, not in a string or a comment.
+    for base in [
+        "",
+        "'''Has no __all__.'''\nHINT = '__all__'  # __all__\n",
+        "__all__ = ['Base']  # __all__\n",
+        "__all__ = ('Base',)\n",
+    ] {
+        assert!(target("", STAR, base, ""), "{base}");
+    }
+    for base in [
+        "__all__ = ['Base']\n__all__ += ['More']\n",
+        "__all__ = ['Base']\n__all__.append('More')\n",
+        "__all__ = ['Base', '__doc__']\n",
+        "__all__ = list(NAMES)\n",
+        "from .names import __all__\n",
+    ] {
+        assert!(!target("", STAR, base, ""), "{base}");
+    }
+    let written = "from pkg import base\nbase.__all__ = ['Base']\n";
+    assert!(!target("", STAR, "", written), "{written}");
+    // The module asked, its star source and the package above bind none of the module's names.
+    for name in [
+        "__getattr__",
+        "__path__",
+        "__package__",
+        "__spec__",
+        "__name__",
+    ] {
+        let binds = format!("{name} = None\n");
+        let from = format!("from .hooks import {name}\n");
+        let global = format!("def f():\n    global {name}\n");
+        for bound in [binds, from, global] {
+            assert!(!target(&bound, STAR, "", ""), "package: {bound}");
+            assert!(
+                !target("", &format!("{STAR}{bound}"), "", ""),
+                "module: {bound}"
+            );
+            assert!(!target("", STAR, &bound, ""), "source: {bound}");
+        }
+        let write = format!("import pkg\npkg.{name} = None\n");
+        assert!(!target("", STAR, "", &write), "{write}");
+    }
+    // A package above that stars a module has a quiet, loaded source as well.
+    assert!(target("from .base import *\n", STAR, "", ""));
+    assert!(!target("from os.path import *\n", STAR, "", ""));
+}
+
+/// Each fixture runs on Python 3.13 and returns `base` or `alternate`.
+#[test]
+fn python_super_reexports_import_machinery() {
+    const STAR: &str = "from .base import *\n";
+    const BASE: &str = "class Base:\n    def go(self):\n        return 'base'\n";
+    const ALTERNATE: &str = "class Base:\n    def go(self):\n        return 'alternate'\n";
+    const JOB: &str = "class Job(Base):\n    def go(self):\n        return super().go()\n";
+    let rows: &[(_, _, &[(&str, &str)], _)] = &[
+        (
+            "sys_modules",
+            None,
+            &[
+                ("pkg/__init__.py", "import sys\nfrom .base import *\nfrom . import other\nsys.modules[__name__] = other\n"),
+                ("pkg/other.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "sys_modules_class",
+            None,
+            &[
+                ("pkg/__init__.py", "import sys\nfrom types import ModuleType\nfrom .base import *\nfrom .other import Base as Alternate\nclass Package(ModuleType):\n    @property\n    def Base(self):\n        return Alternate\nsys.modules[__name__].__class__ = Package\n"),
+                ("pkg/other.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "from_sys_modules",
+            None,
+            &[
+                ("pkg/__init__.py", "from sys import modules\nfrom .base import *\nfrom . import other\nmodules[__name__] = other\n"),
+                ("pkg/other.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "from_sys_modules_as",
+            None,
+            &[
+                ("pkg/__init__.py", "from sys import (modules as registry)\nfrom .base import *\nfrom . import other\nregistry[__name__] = other\n"),
+                ("pkg/other.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "sys_alias_in_function",
+            None,
+            &[
+                ("pkg/__init__.py", "from .base import *\nfrom . import other\ndef redirect():\n    import sys as runtime\n    (runtime).modules[__name__] = other\nredirect()\n"),
+                ("pkg/other.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "spec_path",
+            None,
+            &[
+                ("pkg/__init__.py", "__spec__.submodule_search_locations.insert(0, 'pkg/compat')\nfrom .base import *\n"),
+                ("pkg/compat/base.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "path_attribute",
+            None,
+            &[
+                ("pkg/__init__.py", "import pkg\npkg.__path__.insert(0, 'pkg/compat')\nfrom .base import *\n"),
+                ("pkg/compat/base.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "relative_origin",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom .api import Base\n")),
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/api.py", "from .base import *\n"),
+                ("alt/__init__.py", ""),
+                ("alt/api.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "relative_origin_qualified",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom . import api\n")),
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/api.py", "from .base import *\n"),
+                ("alt/__init__.py", ""),
+                ("alt/api.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "absolute_origin_qualified",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom pkg import api\n")),
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/api.py", "from .base import *\n"),
+            ],
+            true,
+        ),
+        (
+            "nested_star_ancestor",
+            Some(("app.py", "from pkg.api import Base\n")),
+            &[
+                ("pkg/__init__.py", "from cfg.nested.helper import *\n"),
+                ("pkg/api.py", "from .base import *\n"),
+                ("cfg/__init__.py", "from .overlay import *\n"),
+                ("cfg/overlay/__init__.py", "__all__ = ['__path__']\n"),
+                ("cfg/nested/__init__.py", ""),
+                ("cfg/nested/helper.py", "__all__ = []\n"),
+                ("cfg/overlay/nested/__init__.py", ""),
+                ("cfg/overlay/nested/helper/__init__.py", "__all__ = ['__path__']\n"),
+                ("cfg/overlay/nested/helper/api.py", ALTERNATE),
+            ],
+            false,
+        ),
+        (
+            "import_hook_reads",
+            None,
+            &[
+                ("pkg/__init__.py", "from .base import *\nimport sys\ndef hooks():\n    return (__import__, sys.meta_path)\n"),
+            ],
+            false,
+        ),
+        (
+            "name_and_text",
+            None,
+            &[
+                ("pkg/__init__.py", "import logging\nlogging.getLogger(__name__)\nHINT = 'sys.modules __spec__ __package__ __import__ meta_path __path__'\n# sys.modules, __path__\nfrom .base import *\n"),
+            ],
+            true,
+        ),
+        (
+            "sys_argv",
+            None,
+            &[
+                ("pkg/__init__.py", "import sys\nARGV = sys.argv  # sys.modules\nfrom .base import *\n"),
+            ],
+            true,
+        ),
+        (
+            "absolute_origin",
+            Some(("pkg/job.py", "__package__ = 'alt'\nfrom pkg import Base\n")),
+            &[],
+            true,
+        ),
+        (
+            "unrelated_sys_modules",
+            None,
+            &[
+                ("unrelated.py", "import sys\nSEEN = sys.modules\n"),
+            ],
+            true,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for &(name, caller, overrides, exact) in rows {
+        let (caller, import) = caller.unwrap_or(("app.py", "from pkg import Base\n"));
+        let mut job = format!("{import}{JOB}");
+        if name.ends_with("_qualified") {
+            job = job.replace("(Base)", "(api.Base)");
+        }
+        let mut sources = BTreeMap::from([
+            ("pkg/__init__.py", STAR),
+            ("pkg/base.py", BASE),
+            (caller, job.as_str()),
+        ]);
+        sources.extend(overrides.iter().copied());
+        let found = certain_in(&sources.into_iter().collect::<Vec<_>>(), caller, "go");
+        let expected = exact.then(|| ("pkg/base.py".to_owned(), 2));
+        if found.as_slice() != expected.as_slice() {
+            failures.push(format!("{name}: {found:?} != {expected:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn python_super_subclass_base_writes_are_kept_per_class() {
     let source = concat!(

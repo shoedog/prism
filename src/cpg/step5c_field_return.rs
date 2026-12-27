@@ -179,7 +179,7 @@ fn base_read(
 
 /// Whether a definition of a longer path of the read's own name flows into it: `e.f = v` into
 /// a whole `e`.
-fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: NodeIndex) -> bool {
+pub(in crate::cpg) fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: NodeIndex) -> bool {
     let CpgNode::Variable { path: used, .. } = &graph[read] else {
         return false;
     };

@@ -149,11 +149,20 @@ fn base_class<'a>(
             return (binding.statement.end_byte() <= at).then_some((path, node));
         }
     }
-    let mut exports = Exports::constructors(changes);
-    let found = universe.imported_class(path, text, at, &mut exports);
-    dependencies.extend(exports.dependencies());
-    let (file, name) = found?;
-    Some((file, universe.modules.get(file)?.class(name)?))
+    let (from, member) = universe.imported_origin(path, text, at)?;
+    let mut ask = |mut exports: Exports<'a>| {
+        let found = exports.base(universe, path, &from, &member);
+        dependencies.extend(exports.dependencies());
+        found
+    };
+    // Today's reading first: what it proves stays. Only otherwise the wide one is asked, and
+    // not for a relative import of a file that may have changed where such an import leads.
+    ask(Exports::constructors(changes)).or_else(|| {
+        let (from, ..) = module.import_binding(text, at)?;
+        (!from.starts_with('.') || !module.handles_imports())
+            .then(|| ask(Exports::bases(changes)))
+            .flatten()
+    })
 }
 
 fn plain_new_ancestry<'a>(
@@ -171,9 +180,9 @@ fn plain_new_ancestry<'a>(
         }
         let module = &universe.modules[path];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.mutated(path, owner)
+        if universe.base_writes.mutated(path, owner)
             || changes.is_some_and(|changes| changes.slot(path, owner))
-            || universe.writes.method_slot(path, owner, "__bases__")
+            || universe.base_writes.method_slot(path, owner, "__bases__")
         {
             return None;
         }
@@ -237,7 +246,7 @@ pub(super) fn spells(universe: &Universe<'_>, path: &str, class: Node<'_>, name:
     let module = &universe.modules[path];
     let written = class.child_by_field_name("name").is_some_and(|class| {
         universe
-            .writes
+            .base_writes
             .method_slot(path, module.file.node_text(&class), name)
     });
     let Some(body) = class.child_by_field_name("body") else {
@@ -375,7 +384,11 @@ impl<'a> Way<'_, 'a> {
     fn spelled_bases(&self, path: &str, class: Node<'_>) -> Option<()> {
         let file = self.universe.modules[path].file;
         let spelled = file.node_text(&class.child_by_field_name("name")?);
-        (!self.universe.writes.method_slot(path, spelled, "__bases__")).then_some(())
+        (!self
+            .universe
+            .base_writes
+            .method_slot(path, spelled, "__bases__"))
+        .then_some(())
     }
 
     /// The next class of the way: `Some(None)` when it is proved not to bind the name, the
@@ -395,11 +408,11 @@ impl<'a> Way<'_, 'a> {
         self.classes.push(key);
         let module = &universe.modules[file];
         let owner = module.file.node_text(&class.child_by_field_name("name")?);
-        if universe.mutated(file, owner)
+        if universe.base_writes.mutated(file, owner)
             || self
                 .changes
                 .is_some_and(|changes| changes.slot(file, owner))
-            || universe.writes.method_slot(file, owner, name)
+            || universe.base_writes.method_slot(file, owner, name)
         {
             return None;
         }

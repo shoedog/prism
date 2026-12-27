@@ -24,7 +24,7 @@ promoted-shallower	RED	main.go:88 Mark	main.go:8:Mark	—	—	MultiOwnerCollisio
 own-shadows-promoted	RED	main.go:89 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 interface-own	RED	main.go:108 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 interface-embedded	RED	main.go:110 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
-external-interface-embed	STAY	main.go:111 ForeignMark	external/external.go:6:ForeignMark	—	external/external.go:6:ForeignMark [name_only]	—
+external-interface-embed	RED	main.go:111 ForeignMark	external/external.go:6:ForeignMark	—	—	—
 struct-embeds-interface	RED	main.go:112 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 interface-result	RED	main.go:113 Mark	collision/foreign/api.go:6:Mark, collision/outer/types.go:8:Mark, main.go:131:Mark, main.go:8:Mark, main.go:9:Mark	—	—	MultiOwnerCollision
 same-name-other-owner	RED	main.go:122 Mark	main.go:9:Mark	—	—	MultiOwnerCollision

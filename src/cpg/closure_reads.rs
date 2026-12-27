@@ -124,13 +124,10 @@ impl CodePropertyGraph {
             {
                 continue;
             }
-            // JS/TS additive routes cross a call. The remaining witnesses live in the
-            // ordinary parent map, which the frontier display also uses.
+            // A definition only an additive stage reaches, across a call or through a wrapped
+            // assignment, keeps its witness apart from the ordinary parent map, which this step
+            // and the frontier display read. It is not followed into closures.
             if trace.added.contains(root, definition) {
-                debug_assert!(trace
-                    .witness_hops(root, definition)
-                    .iter()
-                    .any(|hop| crosses_call(hop.2)));
                 continue;
             }
             if crossed_call(trace, root, definition, &mut crossed) {

@@ -314,3 +314,94 @@ fn super_no_edge_behind_an_outside_base() {
     let cpg = CodePropertyGraph::build(&parsed);
     assert_eq!(argument_edges(&cpg), BTreeSet::new());
 }
+
+/// `from pkg import Base` where the package file takes `Base` with a star import.
+fn reexported(body: &str) -> String {
+    format!("from pkg import Base\nclass Job(Base):\n    def run(self, cmd):\n{body}")
+}
+
+const STAR: &str = "from .base import *\n";
+
+#[test]
+fn super_through_a_star_reexport_binds_positional_and_keyword_arguments() {
+    let base = "class Base:\n    def run(self, mode, cmd):\n        return cmd\n";
+    for call in ["super().run(1, cmd)", "super().run(cmd=cmd, mode=1)"] {
+        let app = reexported(&format!("        {call}\n"));
+        let parsed = files(&[
+            ("pkg/__init__.py", STAR),
+            ("pkg/base.py", base),
+            ("app.py", &app),
+        ]);
+        let cpg = CodePropertyGraph::build(&parsed);
+        let expected = (
+            "cmd".into(),
+            "pkg/base.py".into(),
+            "run".into(),
+            "cmd".into(),
+        );
+        assert_eq!(argument_edges(&cpg), BTreeSet::from([expected]), "{call}");
+    }
+}
+
+#[test]
+fn super_through_a_star_reexport_returns_the_result() {
+    // The value starts in the base method: only its return can bring it into `app.py`.
+    let base =
+        "class Base:\n    def run(self, cmd):\n        data = 'tracked'\n        return data\n";
+    let app = reexported("        out = super().run(cmd)\n        print(out)\n");
+    let parsed = files(&[
+        ("pkg/__init__.py", STAR),
+        ("pkg/base.py", base),
+        ("app.py", &app),
+    ]);
+    let cpg = CodePropertyGraph::build(&parsed);
+    let data = cpg
+        .all_defs_of("pkg/base.py", "data")
+        .into_iter()
+        .next()
+        .unwrap();
+    let root = cpg.var_node_for_location(&data).unwrap();
+    let view = AstOrderView::new(&cpg, &parsed);
+    let trace = cpg.taint_trace_nodes_with_mode(&[root], Some(&view), ReturnFlowMode::On);
+    assert!(trace.frontier_by_root[&root]
+        .iter()
+        .filter_map(|&node| cpg.to_var_location(node))
+        .any(|loc| loc.file == "app.py" && loc.line == 5 && loc.path.base == "out"));
+}
+
+#[test]
+fn super_walk_reaches_the_sink_of_a_base_behind_a_star_reexport() {
+    for call in ["super().run(cmd)", "super().run(cmd=cmd)"] {
+        let app = reexported(&format!("        {call}\n"));
+        let parsed = files(&[
+            ("pkg/__init__.py", STAR),
+            ("pkg/base.py", SINK),
+            ("app.py", &app),
+        ]);
+        let cpg = CodePropertyGraph::build(&parsed);
+        let reached = reached(&parsed, &cpg, "run", "cmd", "return_flow");
+        assert!(
+            reached
+                .iter()
+                .any(|loc| loc.file == "pkg/base.py" && loc.line == 4 && loc.path.base == "cmd"),
+            "{call}: {reached:?}"
+        );
+    }
+}
+
+/// Two stars bring two classes of the name: no value goes into either.
+#[test]
+fn super_no_edge_when_two_stars_bring_two_classes() {
+    let app = reexported("        super().run(cmd)\n        super().run(cmd=cmd)\n");
+    let parsed = files(&[
+        (
+            "pkg/__init__.py",
+            "from .base import *\nfrom .other import *\n",
+        ),
+        ("pkg/base.py", SINK),
+        ("pkg/other.py", SINK),
+        ("app.py", &app),
+    ]);
+    let cpg = CodePropertyGraph::build(&parsed);
+    assert_eq!(argument_edges(&cpg), BTreeSet::new());
+}

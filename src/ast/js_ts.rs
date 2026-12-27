@@ -56,3 +56,4 @@ pub(crate) mod react_state;
 mod receiver_evidence;
 mod receiver_writes;
 pub mod returns;
+pub(in crate::ast) mod wrapped_value;

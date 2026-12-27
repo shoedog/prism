@@ -109,3 +109,18 @@ fn leftflow_condition_variable_slice_is_pinned() {
         );
     }
 }
+
+/// Go, where a parameter read only through its fields has a definition since #1259: a diff on
+/// one field read reaches no line that reads a sibling field, and a diff on the parameter's
+/// line reaches every field read.
+#[test]
+fn go_field_only_formal_keeps_sibling_fields_apart() {
+    let src = "package m\n\nfunc h(p T) {\n\ta := p.x\n\tsinkB(p.y)\n\thtml := p.z\n\tsinkC(html)\n\tuse(a)\n}\n";
+    for algorithm in [SlicingAlgorithm::LeftFlow, SlicingAlgorithm::FullFlow] {
+        let lines = |diff| slice_lines(Language::Go, src, "m.go", &[diff], algorithm);
+        assert_eq!(lines(4), BTreeSet::from([3, 4, 8, 9]), "{algorithm:?}");
+        assert_eq!(lines(5), BTreeSet::from([3, 5, 9]), "{algorithm:?}");
+        assert_eq!(lines(6), BTreeSet::from([3, 6, 7, 9]), "{algorithm:?}");
+        assert_eq!(lines(3), (3..=9).collect(), "{algorithm:?}");
+    }
+}

@@ -161,12 +161,10 @@ pub(super) fn promoted_for_profile(
     }
     let mut evidence = WalkEvidence {
         uncertain: false,
-        unread_depth: if !for_interfaces
-            || outer_profile.snapshot.unresolved_embedded_fields.is_empty()
-        {
-            usize::MAX
-        } else {
+        unread_depth: if for_interfaces && outer_profile.has_unread_embed() {
             1
+        } else {
+            usize::MAX
         },
         partial_interface_depth: usize::MAX,
         interface_files: BTreeSet::new(),
@@ -554,12 +552,7 @@ fn walk_target(
             // The underlying shape can compete at this depth, even with no other unread embed.
             evidence.unread_depth = evidence.unread_depth.min(depth);
         }
-        if evidence.for_interfaces
-            && !target_profile
-                .snapshot
-                .unresolved_embedded_fields
-                .is_empty()
-        {
+        if evidence.for_interfaces && target_profile.has_unread_embed() {
             // The written field selector is at this depth. Its unread type
             // can introduce any field or method starting one level deeper.
             evidence.unread_depth = evidence.unread_depth.min(depth + 1);

@@ -4,98 +4,8 @@
 //! implementers of the manifest. Every program compiles with `go vet ./...` but where a comment
 //! says otherwise, and has a type that lacks one method of the interface.
 
-use super::test_support::{build_go_with_module, load_graph};
-use prism::api::{build_context, load_review_inputs, ReviewOptions};
-use prism::call_graph::CallGraph;
-use prism::navigation::queries;
-use prism::resolution::ResolutionConfidence;
-use std::collections::BTreeMap;
-use std::path::Path;
-
-/// `(path, source)` of each file of one program.
-type Files<'a> = &'a [(&'a str, &'a str)];
-
-/// The targets of one call, each as `Type file grade`, then the drop reason.
-type Targets = Vec<String>;
-
-struct Program {
-    sources: BTreeMap<String, String>,
-    graph: CallGraph,
-}
-
-fn program(files: Files) -> Program {
-    Program {
-        sources: files
-            .iter()
-            .map(|(path, source)| (path.to_string(), source.to_string()))
-            .collect(),
-        graph: build_go_with_module(files, "example"),
-    }
-}
-
-/// What prism says of the one call spelled `call` in `file`.
-fn answer(graph: &CallGraph, source: &str, file: &str, call: &str) -> (Targets, Vec<String>) {
-    let mut spelled = source.match_indices(call);
-    let (start, _) = spelled.next().unwrap_or_else(|| panic!("no {call}"));
-    assert!(spelled.next().is_none(), "two calls {call} in {file}");
-    let end = start + call.len();
-    let mut sites = graph.calls.values().flatten().filter(|site| {
-        site.caller.file == file && (site.start_byte, site.end_byte) == (start, end)
-    });
-    let site = sites.next().unwrap_or_else(|| panic!("no site {call}"));
-    assert!(sites.next().is_none(), "two sites {call}");
-    let outcome = graph.resolve_call_site_full(site);
-    let mut targets: Vec<_> = outcome
-        .resolved
-        .iter()
-        .map(|hit| {
-            let grade = match hit.confidence {
-                ResolutionConfidence::Exact => "exact",
-                ResolutionConfidence::NameOnly => "nameonly",
-            };
-            let owner = graph.method_owners.get(hit.target);
-            let owner = owner.map_or("?", String::as_str);
-            format!("{owner} {} {grade}", hit.target.file)
-        })
-        .collect();
-    targets.sort();
-    targets.extend(outcome.drop.map(|drop| format!("drop {drop:?}")));
-    let manifest = queries::interface_dispatch_manifest(graph);
-    let listed = manifest["sites"]
-        .as_array()
-        .expect("manifest sites")
-        .iter()
-        .filter(|row| row["file"] == file && row["start_byte"] == start && row["end_byte"] == end)
-        .flat_map(|row| row["implementers"].as_array().expect("implementers"))
-        .map(|name| name.as_str().expect("implementer name").to_string())
-        .collect();
-    (targets, listed)
-}
-
-impl Program {
-    fn ask(&self, file: &str, call: &str) -> (Targets, Vec<String>) {
-        answer(&self.graph, &self.sources[file], file, call)
-    }
-
-    /// The call has exactly the certain targets `expected`, each as `Type file`, and the
-    /// manifest names their types.
-    #[track_caller]
-    fn certain(&self, file: &str, call: &str, expected: &[&str]) {
-        let targets: Vec<_> = expected.iter().map(|t| format!("{t} exact")).collect();
-        let types: Vec<_> = expected
-            .iter()
-            .map(|t| t.split_once(' ').expect("type and file").0.to_string())
-            .collect();
-        assert_eq!(self.ask(file, call), (targets, types), "{call} in {file}");
-    }
-
-    /// The call has no target, and the manifest no implementer.
-    #[track_caller]
-    fn dropped(&self, file: &str, call: &str, reason: &str) {
-        let expected = (vec![format!("drop {reason}")], Vec::new());
-        assert_eq!(self.ask(file, call), expected, "{call} in {file}");
-    }
-}
+use super::call_answers::{answer, program, reviewed_answer, Program, LINUX, OTHER};
+use super::test_support::load_graph;
 
 const API: (&str, &str) = (
     "api/api.go",
@@ -256,9 +166,6 @@ fn one_method_over_two_paths() {
     );
     program(&[api, other, page, types]).certain(page.0, "x.Make(api.V{})", &[GOOD]);
 }
-
-const LINUX: &str = "//go:build linux\n\n";
-const OTHER: &str = "//go:build !linux\n\n";
 
 #[test]
 fn embed_declared_once_per_platform() {
@@ -545,9 +452,9 @@ fn struct_that_embeds_the_interface_keeps_its_answer() {
     );
 }
 
-/// The result of a method of such an interface is not typed yet.
+/// `T` and `Decoy` both implement `api.Runner`, the result of the method of the embed.
 #[test]
-fn result_of_a_method_of_the_embed_keeps_its_answer() {
+fn result_of_a_method_of_the_embed_is_typed() {
     let api = (
         "api/api.go",
         "package api\n\ntype Runner interface{ Run() }\n\ntype Getter interface{ Get() Runner }\n",
@@ -563,13 +470,14 @@ fn result_of_a_method_of_the_embed_keeps_its_answer() {
          func (Good) Get() api.Runner { return T{} }\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n\
          type Decoy struct{}\n\nfunc (Decoy) Run() {}\n",
     );
-    program(&[api, page, types]).dropped(page.0, "x.Get().Run()", "MultiOwnerCollision");
+    let implementers = ["Decoy page/types.go", "T page/types.go"];
+    program(&[api, page, types]).certain(page.0, "x.Get().Run()", &implementers);
 }
 
-/// A receiver from the result of a plain function has targets. One from the result of a method is
-/// read by another reader (`go_method_result_signatures`), which gives such an interface up.
+/// A receiver from the result of a plain function has targets, and one from the result of a
+/// method too.
 #[test]
-fn result_of_a_function_has_targets_and_of_a_method_not_yet() {
+fn result_of_a_function_and_of_a_method_have_targets() {
     let user = (
         "page/use.go",
         "package page\n\ntype Store interface{ Open() Page }\n\nfunc Make() Page { return Good{} }\n\n\
@@ -578,7 +486,7 @@ fn result_of_a_function_has_targets_and_of_a_method_not_yet() {
     );
     let program = program(&[API, TYPES, PAGE, user]);
     program.certain(user.0, "y.Name()", &[GOOD]);
-    program.dropped(user.0, "z.Name()", "ExternalReceiver");
+    program.certain(user.0, "z.Name()", &[GOOD]);
 }
 
 // A package of the walk that declares a type with a predeclared name.
@@ -720,26 +628,6 @@ fn known_limit_interface_of_an_export_test_file() {
 
 // A review that does not load every file.
 
-/// The answers of `x.Name()` in a review that loads `reviewed` of the files.
-fn reviewed_answer(root: &Path, reviewed: &[&str]) -> (Targets, Vec<String>) {
-    let changed: Vec<_> = reviewed
-        .iter()
-        .map(|file| {
-            serde_json::json!({"file_path": file, "modify_type": "Modified", "diff_lines": [1]})
-        })
-        .collect();
-    let diff = serde_json::json!({ "files": changed }).to_string();
-    let mut options = ReviewOptions::new(root);
-    options.no_cache = true;
-    let inputs = load_review_inputs(&options, &diff).unwrap();
-    for file in ["api/more.go", "page/more.go", "other/more.go"] {
-        let loaded = inputs.sources.contains_key(file);
-        assert_eq!(loaded, reviewed.contains(&file), "{file} loaded");
-    }
-    let built = build_context(&inputs, &options).unwrap();
-    answer(&built.ctx.cpg.call_graph, PAGE.1, PAGE.0, "x.Name()")
-}
-
 #[test]
 fn review_of_a_part_of_the_packages_of_the_walk_refuses() {
     let repo = tempfile::tempdir().unwrap();
@@ -765,7 +653,8 @@ fn review_of_a_part_of_the_packages_of_the_walk_refuses() {
     let with = |more: &[&'static str]| {
         let mut files = loaded.to_vec();
         files.extend_from_slice(more);
-        reviewed_answer(repo.path(), &files)
+        let extra = ["api/more.go", "page/more.go", "other/more.go"];
+        reviewed_answer(repo.path(), &files, &extra, (PAGE.0, PAGE.1, "x.Name()"))
     };
     let refused = (vec!["drop ExternalReceiver".to_string()], Vec::new());
     // Not loaded: a second file of `api`; a second file of the package of `Page`.
