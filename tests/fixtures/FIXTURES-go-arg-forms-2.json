@@ -6392,7 +6392,7 @@
   ]
  },
  {
-  "name": "limit: two calls of one name on a line",
+  "name": "two calls of one name on a line",
   "files": {
    "a.go": "package a\n\nfunc to(p uint64) {\n\tprintln(p)\n}\n\nfunc run(v, w int) {\n\tto(uint64(v)); to(uint64(w))\n}\n"
   },
@@ -6404,8 +6404,8 @@
    "a.go",
    4
   ],
-  "before": "BoundaryExited",
-  "after": "BoundaryExited",
+  "before": "Reached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "v",
@@ -6416,7 +6416,7 @@
     "use",
     40,
     41,
-    "BoundaryExited"
+    "Reached"
    ],
    [
     "w",
@@ -6427,7 +6427,7 @@
     "use",
     40,
     41,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -6440,7 +6440,7 @@
     "use",
     40,
     41,
-    "BoundaryExited"
+    "Reached"
    ],
    [
     "w",
@@ -6451,7 +6451,7 @@
     "use",
     40,
     41,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "added": [],
@@ -6551,8 +6551,8 @@
    "a.go",
    4
   ],
-  "before": "BoundaryExited",
-  "after": "BoundaryExited",
+  "before": "Reached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "v",
@@ -6563,7 +6563,7 @@
     "use",
     37,
     38,
-    "BoundaryExited"
+    "Reached"
    ],
    [
     "w",
@@ -6574,7 +6574,7 @@
     "use",
     37,
     38,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -6587,7 +6587,7 @@
     "use",
     37,
     38,
-    "BoundaryExited"
+    "Reached"
    ],
    [
     "w",
@@ -6598,7 +6598,7 @@
     "use",
     37,
     38,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "added": [],

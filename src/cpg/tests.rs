@@ -852,7 +852,7 @@ fn test_self_call_param_stays_boundary() {
 }
 
 #[test]
-fn test_later_same_line_same_name_call_descends_at_its_own_site() {
+fn test_same_line_same_name_calls_descend_at_their_own_sites() {
     let src = r#"def g(p):
     sink(p)
 
@@ -871,12 +871,10 @@ def f():
     };
     let g_param = find_def("p");
     let root = find_def("user");
-    let (actual, relation) = trace.parents_by_root[&(root, g_param)];
-    assert!(cpg.is_later_argument_read(actual));
+    let (_, relation) = trace.parents_by_root[&(root, g_param)];
     assert_eq!(relation, Relation::CallDescent);
-    assert!(trace.boundary.iter().any(|be| be.to == g_param
-        && be.kind == BoundaryKind::CrossFunction
-        && !cpg.is_later_argument_read(be.from)));
+    // Neither read is refused (#1325); trace_pair_sites_tests pins the call of each.
+    assert!(trace.boundary.is_empty());
 }
 
 #[test]

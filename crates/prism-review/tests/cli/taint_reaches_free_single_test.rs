@@ -2,7 +2,8 @@
 //! the reported call grade; every DataFlow edge, its label and every walk decision is main's.
 //! Each row's expectation is the merge base's JSON (reached variables as `file:line path` and
 //! every boundary warning as `file:line reason`) in all three walk modes: framed (default),
-//! node-keyed (`PRISM_TAINT_WALK_PROOFS_REAL=off`) and `return_flow`.
+//! node-keyed (`PRISM_TAINT_WALK_PROOFS_REAL=off`) and `return_flow`. #1325 changed the rows with
+//! two calls of one name around the argument: the walk enters the call that holds it.
 
 const LIB: &str = "function id(v) {\n  sink(v);\n}\n";
 
@@ -85,10 +86,10 @@ fn check_reach(files: &[(&str, &str)], source: &str, reached: &[&str], want: &[&
     }
 }
 
-/// Sol round 5: `obj.id()` beside the demoted `id(input)` on one line. Main's Exact edge
-/// meets two nominees (`ambiguous_site`).
+/// Sol round 5: `obj.id()` beside the demoted `id(input)` on one line. The argument is in the
+/// second call only, so the walk enters it (#1325).
 #[test]
-fn a_member_call_on_the_same_line_keeps_mains_ambiguous_site() {
+fn a_member_call_on_the_same_line_does_not_stop_the_descent() {
     let app = "function run(input, obj) {\n  id(input); obj.id();\n}\n";
     check_reach(
         &[("lib.js", LIB), ("app.js", app)],
@@ -98,8 +99,10 @@ fn a_member_call_on_the_same_line_keeps_mains_ambiguous_site() {
             "app.js:1 obj",
             "app.js:2 input",
             "app.js:2 obj.id",
+            "lib.js:1 v",
+            "lib.js:2 v",
         ],
-        &["lib.js:1 ambiguous_site"],
+        &[],
     );
 }
 
@@ -190,26 +193,18 @@ fn a_literal_leaf_beside_a_callback_call_keeps_mains_target_not_binding() {
     );
 }
 
-/// The member call encloses the argument from another line (the byte rule nominates it).
+/// The member call encloses the argument from another line; the inner call takes it (#1325).
 #[test]
-fn an_enclosing_member_call_on_another_line_keeps_mains_ambiguous_site() {
+fn an_enclosing_member_call_on_another_line_leaves_the_argument_to_the_inner_call() {
     let app = "function run(input, obj) {\n  obj.id(\n    id(input));\n}\n";
-    check(
-        &[("lib.js", LIB), ("app.js", app)],
-        "app.js:1",
-        &["lib.js:1 ambiguous_site"],
-    );
+    check(&[("lib.js", LIB), ("app.js", app)], "app.js:1", &[]);
 }
 
 /// Parallel edges: two demoted calls and a member call of the spelling on one line.
 #[test]
-fn parallel_demoted_edges_beside_a_member_call_keep_mains_ambiguous_site() {
+fn parallel_demoted_edges_beside_a_member_call_descend_at_their_own_sites() {
     let app = "function run(input, obj) {\n  id(input); id(input); obj.id(input);\n}\n";
-    check(
-        &[("lib.js", LIB), ("app.js", app)],
-        "app.js:1",
-        &["lib.js:1 ambiguous_site"],
-    );
+    check(&[("lib.js", LIB), ("app.js", app)], "app.js:1", &[]);
 }
 
 /// A literal leaf into the callee's read (a Use): main's gate refuses it as
@@ -226,7 +221,7 @@ fn a_literal_leaf_beside_a_member_call_keeps_mains_target_not_binding() {
 }
 
 /// Controls, passing before and after the fold: the member call on another line is no
-/// nominee (main descends); two demoted calls on one line (parallel edges); a demoted call
+/// nominee (main descends); two demoted calls on one line (parallel edges, each entered); a demoted call
 /// beside a genuinely NameOnly bare call (`free_multi`, sharing the argument); an Exact
 /// namespace call of the same callee beside the demoted call (an Exact parallel edge); and a
 /// genuinely NameOnly `id` (`free_multi`) beside the member call keeps `not_exact`.
@@ -235,11 +230,7 @@ fn controls_keep_mains_reasons() {
     let other_line = "function run(input, obj) {\n  id(input);\n  obj.id();\n}\n";
     check(&[("lib.js", LIB), ("app.js", other_line)], "app.js:1", &[]);
     let twice = "function run(input) {\n  id(input); id(input);\n}\n";
-    check(
-        &[("lib.js", LIB), ("app.js", twice)],
-        "app.js:1",
-        &["lib.js:1 ambiguous_site"],
-    );
+    check(&[("lib.js", LIB), ("app.js", twice)], "app.js:1", &[]);
     let dup = "function dup(w) {\n  sink(w);\n}\n";
     let multi = "function run(input) {\n  id(input); dup(input);\n}\n";
     check(
@@ -255,11 +246,7 @@ fn controls_keep_mains_reasons() {
     let lib = "export function id(v) {\n  sink(v);\n}\n";
     let ns = "import * as lib from './lib.js';\nfunction run(input) {\n  lib.id(input); \
         id(input);\n}\nexport { run };\n";
-    check(
-        &[("lib.js", lib), ("app.js", ns)],
-        "app.js:2",
-        &["lib.js:1 ambiguous_site"],
-    );
+    check(&[("lib.js", lib), ("app.js", ns)], "app.js:2", &[]);
     let member = "function run(input, obj) {\n  id(input); obj.id();\n}\n";
     check(
         &[("lib.js", LIB), ("dup.js", LIB), ("app.js", member)],

@@ -142,7 +142,8 @@ fn shared_boundary_keeps_each_roots_reason_on_the_wire() {
   const t = acquire();
   h1(t);
   const s = acquire();
-  g(s) + g(1);
+  const h = g;
+  h(s);
 }
 function h1(x) { h2(x); }
 function h2(y) { g(y); }
@@ -185,7 +186,7 @@ function unrelated(q) {
             };
             let expected = match path.as_str() {
                 "t" => "depth_cap",
-                "s" => "ambiguous_site",
+                "s" => "no_matching_site",
                 _ => panic!("unexpected root {path}"),
             };
             assert_eq!(pair.reachability, Reachability::BoundaryExited);

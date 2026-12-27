@@ -61,5 +61,6 @@ shadow-formal bound:extra-sink-1-inside-inline,bound:extra-sink-1-outside-inline
 shadow-package bound:literal-only-nodes,callback:literal-only-nodes
 swap bound:literal-only-pairs,callback:literal-only-pairs,iife:literal-only-pairs
 switch-assignment bound:literal-only-nodes,callback:literal-only-nodes
+two-calls-on-line bound:extra-sink-2-inside-inline,bound:extra-sink-2-inside-separate,bound:extra-sink-2-outside-inline,bound:extra-sink-2-outside-separate,callback:extra-sink-2-inside-inline,callback:extra-sink-2-inside-separate,callback:extra-sink-2-outside-inline,callback:extra-sink-2-outside-separate,iife:extra-sink-2-inside-inline,iife:extra-sink-2-inside-separate,iife:extra-sink-2-outside-inline,iife:extra-sink-2-outside-separate,plain:extra-sink-2-inside-inline,plain:extra-sink-2-inside-separate,plain:extra-sink-2-outside-inline,plain:extra-sink-2-outside-separate
 var-empty bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-pairs
 var-group bound:literal-only-nodes,bound:literal-only-pairs,callback:literal-only-nodes,callback:literal-only-pairs,iife:literal-only-pairs

@@ -237,18 +237,16 @@ fn a_go_input_is_judged_by_its_label_too() {
 
 const L07: &str = include_str!("../../tests/taint_parity/l07/a.js");
 
-/// Rule (v) never refuses, so it no longer refines a base refusal's reason (the old l07
-/// refinement needed a kill verdict): the boundary and the reached set are the unswitched walk's.
+/// Rule (v) never refuses: the boundary and the reached set are the unswitched walk's. Both calls
+/// of the line are entered (#1325); that the second `t` holds the constant is not seen on one line,
+/// as with two functions of different names.
 #[test]
-fn rule_v_leaves_a_base_refusal_and_its_reason_alone() {
+fn rule_v_leaves_the_walk_alone() {
     let case = Case::js(L07);
     let root = occurrence(&case.cpg, 80, VarAccess::Def);
     let off = case.walk(None, root);
     let on = case.walk(Some("v"), root);
     assert_eq!(off.frontier_by_root, on.frontier_by_root);
     assert_eq!(off.boundary, on.boundary);
-    assert!(off
-        .boundary
-        .iter()
-        .any(|hop| hop.reason == super::LossReason::AmbiguousSite));
+    assert!(off.boundary.is_empty());
 }

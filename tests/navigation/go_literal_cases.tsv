@@ -86,10 +86,10 @@ parallel-overwrite|int|a := 0~a, a = x, 0|a|1,b2
 parenthesized-result|int|a, b := (pair(x))|a~b|1,2,b1
 commented-result|int|a, b := /* call */ pair(x)|a~b|1,b1
 nested-map-result|int|m := map[int]any{}~m[0] = id(id(x))|m[0]|b2
-nested-parallel-result|int|a, b := id(id(x)), 0|a~b|2,b1
+nested-parallel-result|int|a, b := id(id(x)), 0|a~b|1,2,b1
 selector-result|int|t := &T{}~var a any~t.f, a = pair(x)|t.f~a|1,2,b3
 map-result|int|m := map[int]any{}~var err any~m[0], err = pair(x)|m[0]~err|2,b3
-two-calls-on-line|int|a := id(x); b := id(0)|a~b|b1
+two-calls-on-line|int|a := id(x); b := id(0)|a~b|1,b1
 distinct-calls-on-line|int|a := id(x); b := other(0)|a~b|1,2,b1
 same-line-old-use|int|a := 0~use(a); a = x|a|1,b2
 same-line-new-use|int|a := 0~a = x; use(a)|a|1,b2
