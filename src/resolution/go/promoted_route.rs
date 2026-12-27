@@ -248,7 +248,7 @@ impl CallGraph {
         })
     }
 
-    pub(in crate::resolution) fn go_same_package(&self, file: &str, caller: &str) -> bool {
+    pub(crate) fn go_same_package(&self, file: &str, caller: &str) -> bool {
         let clause = |file| {
             self.go_file_profiles
                 .get(file)

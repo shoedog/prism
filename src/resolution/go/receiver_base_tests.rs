@@ -71,7 +71,7 @@ fn outcome_of(cg: &CallGraph, site: &CallSite) -> String {
 #[test]
 fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     let (expected, actual) = table("RED");
-    assert_eq!(expected.len(), 35);
+    assert_eq!(expected.len(), 36);
     assert_eq!(actual, expected);
 }
 
@@ -249,7 +249,7 @@ fn control_a_method_declared_once_per_build_gives_no_exact_edge() {
 /// `T` is a field of the embedded `lib.Base`: promoted, so the owner's own struct has no such
 /// field. The spelled hop through `Base` is one.
 #[test]
-fn a_field_promoted_from_another_package_is_withheld_and_its_spelled_hop_is_proved() {
+fn a_field_promoted_from_another_package_is_proved_as_its_spelled_hop_is() {
     let cg = graph(&[(
         "app/use.go",
         "package app
@@ -264,7 +264,7 @@ func (s *Svc) Spelled() { s.Base.T.M() }
 ",
     )]);
     let found = edges(&cg, "app/use.go", "s.T.M");
-    assert!(exact(&found).is_empty(), "{found:?}");
+    assert_eq!(found, [A_M]);
     assert_eq!(edges(&cg, "app/use.go", "s.Base.T.M"), [A_M]);
 }
 
@@ -1097,7 +1097,7 @@ func (s *S) F() { s.h.M() }
             "a promoted field",
             &[("app/app.go", &promoted_field)],
             "r.T.M",
-            "drop MultiOwnerCollision [receiver_base_field]",
+            Q_M,
         ),
         row("a local", &[("app/app.go", &elsewhere)], "l.h.M", Q_M),
         row(

@@ -12,6 +12,7 @@ pub(crate) mod import_sites;
 mod method_result_receiver;
 mod method_results;
 pub(crate) mod module_graph;
+mod promoted_field;
 mod receiver_admission;
 pub(crate) mod receiver_declaration;
 pub(crate) mod receiver_index;
