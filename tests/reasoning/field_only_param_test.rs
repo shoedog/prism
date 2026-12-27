@@ -4,7 +4,7 @@
 //! Rows as in `keyed_common.rs`: seed `@S`, sink `@K`, default walk. Every row runs twice: as
 //! written, and with `use(p)` as the last statement of the callee, which makes `p` an ordinary
 //! parameter. In these rows a sink that is Reached as written must be Reached there too; the
-//! known exceptions are the last three tests of the file. The certification rows are excused:
+//! known exceptions are pinned at the end of the file. The certification rows are excused:
 //! there `use(p)` changes whether the call is certified. Each doc comment states the verdict of
 //! the tree before this change.
 
@@ -545,4 +545,96 @@ fn known_limit_uncertified_call_in_a_cycle() {
     let verdict = |whole: &str| verdict_at("m.go", &source(whole), "@K", None);
     assert_eq!(verdict(""), Reached);
     assert_eq!(verdict("\t_ = p\n"), NotReached);
+}
+
+/// Truth: no flow in any row. Every parameter has these answers (#1304), so both kinds are asked.
+/// Before: NotReached as written, Reached with a whole read.
+#[test]
+fn known_limits_shared_with_an_ordinary_parameter() {
+    const TYPES: &str =
+        "type V struct {\n\tName, Other string\n\tM map[string]string\n\tL []string\n}\n\n\
+                         func mkv(s V) V { return s }";
+    let map = "\tm := p.M\n\tsink(m[\"a\"]) // @K\n";
+    let list = "\tl := p.L\n\tsink(l[0]) // @K\n";
+    let name = "\tsink(p.Name) // @K\n";
+    let plain = "\td := z // @S\n\tget(d)\n";
+    let stored = |rest: &str| format!("\td := z\n\td.Other = v // @S\n{rest}");
+    let rows: Vec<(&str, String, String)> = vec![
+        ("clear a map", format!("\tclear(p.M)\n{map}"), plain.into()),
+        (
+            "delete",
+            format!("\tdelete(p.M, \"a\")\n{map}"),
+            plain.into(),
+        ),
+        (
+            "clear a slice",
+            format!("\tclear(p.L)\n{list}"),
+            plain.into(),
+        ),
+        (
+            "copy",
+            format!("\tcopy(p.L, []string{{\"f\"}})\n{list}"),
+            plain.into(),
+        ),
+        (
+            "append",
+            format!("\t_ = append(p.L[:0], \"f\")\n{list}"),
+            plain.into(),
+        ),
+        (
+            "clear before the call",
+            map.into(),
+            "\td := z // @S\n\tclear(d.M)\n\tget(d)\n".into(),
+        ),
+        (
+            "slice index",
+            name.into(),
+            stored("\tw := []V{d}\n\te := w[0]\n\tget(e)\n"),
+        ),
+        (
+            "map index",
+            name.into(),
+            stored("\tw := map[string]V{\"a\": d}\n\te := w[\"a\"]\n\tget(e)\n"),
+        ),
+        (
+            "range",
+            name.into(),
+            stored("\tw := []V{d}\n\tfor _, e := range w {\n\t\tget(e)\n\t}\n"),
+        ),
+        (
+            "type assertion",
+            name.into(),
+            stored("\tw := any(d)\n\te := w.(V)\n\tget(e)\n"),
+        ),
+        (
+            "type switch",
+            name.into(),
+            stored("\tw := any(d)\n\tswitch e := w.(type) {\n\tcase V:\n\t\tget(e)\n\t}\n"),
+        ),
+    ];
+    for (row, callee, caller) in rows {
+        let caller = format!("func c(z V, v string) {{\n{caller}}}");
+        let callee = format!("func get(p V) {{\n{callee}}}");
+        assert_eq!(verdict(TYPES, &caller, &callee), Reached, "{row}");
+        assert_eq!(
+            verdict(TYPES, &caller, &ordinary(&callee)),
+            Reached,
+            "{row}"
+        );
+    }
+    let method = "func (r V) read(p V) {\n\tsink(p.Name) // @K\n}";
+    for (seed, want) in [("d", Reached), ("e", NotReached)] {
+        let mark = |name: &str| if name == seed { " // @S" } else { "" };
+        let caller = format!(
+            "func c(y, z V) {{\n\td := y{}\n\te := z{}\n\tV.read(d, e)\n}}",
+            mark("d"),
+            mark("e")
+        );
+        assert_eq!(verdict(TYPES, &caller, method), want, "from {seed}");
+        assert_eq!(
+            verdict(TYPES, &caller, &ordinary(method)),
+            want,
+            "from {seed}"
+        );
+    }
 }

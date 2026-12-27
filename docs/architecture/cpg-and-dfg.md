@@ -397,19 +397,22 @@ whole value and no name it reads takes a field (`src/cpg/go_field_only.rs`; a co
 up to eight steps). The edge certifies no return flow and takes no direct call result, so each call
 keeps the certificate it had. A site with a field store before the call stays unbound.
 A formal whose name is also that of a field or type declared in the body stays an ordinary one.
-A field-only formal is read as an ordinary one is, so what every formal over-approximates it
-over-approximates too: the receiver slot of a method expression, builtins that write (`clear`,
-`delete`, `copy`), a store that passes through a container (#1304), and a store that stands in a name
-on the right of the argument's definition only through a copy (`d.T.Other = v; w := d; e := w.T;
-get(e)`). **It is not bounded by the ordinary formal** (the same one with a whole read, `_ = p`); two
+A field-only formal over-approximates what every formal does on main (#1304): in a method expression
+`T.read(recv, item)` the receiver takes the first slot, so `recv` arrives in `item` and `item` does
+not; writes by builtins are not seen, in the callee or before the call (`clear`, `delete`, `copy`, an
+`append` that reuses the backing array); and a field store is lost once the value is computed from a
+copy, because only the names on the right of the argument's definition are asked. That is a selector
+(`d.T.Other = v; w := d; e := w.T; get(e)`), a slice or map index, a range, a channel receive, a type
+assertion, a type switch, or a call. **It is not bounded by the ordinary formal** (the same one with a whole read, `_ = p`); two
 differences are known. First, the certificate: a call that main leaves uncertified stays so, while a
 whole read can certify it, so a value that now arrives can go on through `r := get(next)` although
 `get` returns a constant (`known_limit_uncertified_call_in_a_cycle`). Second, a projected
 read on a later line than its statement begins has its exact bytes, so the statement carries it as
 it does on one line and as main does after a store `p.Name = v`; the whole read of an ordinary formal
 has only its line and is lost there, true flows included (`r := 1 +` / `p.Count`). What the statement
-over-approximates on one line it over-approximates here too: a callee that ignores the argument
-(#1027), `0 & p.Count`. Pinned in `tests/reasoning/field_only_param_test.rs`
+over-approximates on one line it over-approximates here too: `0 & p.Count`, and an uncertified call,
+where the read is carried in the caller to the call's result although the callee ignores it, returns
+another argument or is an unknown function value (#1027). Pinned in `tests/reasoning/field_only_param_test.rs`
 (`known_limit_constant_callee_over_lines`, `a_read_on_a_later_line_of_its_statement`).
 
 JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
