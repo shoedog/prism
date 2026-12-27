@@ -209,6 +209,71 @@ fn python_super_star_source_that_is_listed_but_not_loaded() {
     assert_eq!(listed_targets(&sources, Some(&["pkg/two.py"])), []);
 }
 
+/// Rule 6 of the reading through re-exports: what keeps a module that was asked from being quiet.
+#[test]
+fn python_super_reexport_modules_have_to_be_quiet() {
+    const CLASS: &str = "class Base:\n    def go(self, x):\n        return x\n";
+    let app =
+        "from pkg.api import Base\nclass A(Base):\n    def go(self, x):\n        super().go(x)\n";
+    let target = |init: &str, api: &str, base: &str, other: &str| {
+        let base = format!("{base}{CLASS}");
+        let sources = [
+            ("pkg/__init__.py", init),
+            ("pkg/api.py", api),
+            ("pkg/base.py", base.as_str()),
+            ("other.py", other),
+            ("app.py", app),
+        ];
+        !certain_in(&sources, "app.py", "go").is_empty()
+    };
+    const STAR: &str = "from .base import *\n";
+    // The name `__all__` counts where the syntax tree has it, not in a string or a comment.
+    for base in [
+        "",
+        "'''Has no __all__.'''\nHINT = '__all__'  # __all__\n",
+        "__all__ = ['Base']  # __all__\n",
+        "__all__ = ('Base',)\n",
+    ] {
+        assert!(target("", STAR, base, ""), "{base}");
+    }
+    for base in [
+        "__all__ = ['Base']\n__all__ += ['More']\n",
+        "__all__ = ['Base']\n__all__.append('More')\n",
+        "__all__ = ['Base', '__doc__']\n",
+        "__all__ = list(NAMES)\n",
+        "from .names import __all__\n",
+    ] {
+        assert!(!target("", STAR, base, ""), "{base}");
+    }
+    let written = "from pkg import base\nbase.__all__ = ['Base']\n";
+    assert!(!target("", STAR, "", written), "{written}");
+    // The module asked, its star source and the package above bind none of the module's names.
+    for name in [
+        "__getattr__",
+        "__path__",
+        "__package__",
+        "__spec__",
+        "__name__",
+    ] {
+        let binds = format!("{name} = None\n");
+        let from = format!("from .hooks import {name}\n");
+        let global = format!("def f():\n    global {name}\n");
+        for bound in [binds, from, global] {
+            assert!(!target(&bound, STAR, "", ""), "package: {bound}");
+            assert!(
+                !target("", &format!("{STAR}{bound}"), "", ""),
+                "module: {bound}"
+            );
+            assert!(!target("", STAR, &bound, ""), "source: {bound}");
+        }
+        let write = format!("import pkg\npkg.{name} = None\n");
+        assert!(!target("", STAR, "", &write), "{write}");
+    }
+    // A package above that stars a module has a quiet, loaded source as well.
+    assert!(target("from .base import *\n", STAR, "", ""));
+    assert!(!target("from os.path import *\n", STAR, "", ""));
+}
+
 #[test]
 fn python_super_subclass_base_writes_are_kept_per_class() {
     let source = concat!(

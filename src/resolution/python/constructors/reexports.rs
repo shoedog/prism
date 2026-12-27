@@ -122,7 +122,7 @@ impl<'a> Universe<'a> {
         let Some(absolute) = import_path(path, module) else {
             return Lookup::Unknown;
         };
-        match self.from_route(path, module, &absolute, exports) {
+        match self.route_from(path, module, &absolute, exports) {
             Route::File(path) => self.exported(&path, name, exports),
             Route::Outside
                 if !exports.constructor
@@ -136,7 +136,7 @@ impl<'a> Universe<'a> {
     }
 
     /// The route of `from module import ..` in `path`, `absolute` being the module it spells.
-    fn from_route(
+    fn route_from(
         &self,
         path: &str,
         module: &str,
@@ -288,7 +288,7 @@ impl<'a> Universe<'a> {
                 let Some(absolute) = import_path(&path, from) else {
                     return false;
                 };
-                let Route::File(source) = self.from_route(&path, from, &absolute, exports) else {
+                let Route::File(source) = self.route_from(&path, from, &absolute, exports) else {
                     return false;
                 };
                 exports.files.insert(source.clone());
