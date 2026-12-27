@@ -37,44 +37,80 @@ pub(super) fn recover_method_result(
     if !ctx.parsed.go_boundary_agreed() {
         return None;
     }
-    let reader = ResultReader { facts, var_local };
-    let (call, slot) = reader.result_source(ctx)?;
-    let (owner, evidence) = reader.method_result(ctx, call, slot, METHOD_RESULT_DEPTH)?;
-    // The post-merge resolver treats this spelling as shadowed in the caller.
-    // Its fallback would bypass the selector proved for the returned owner.
-    if ctx
-        .parsed
-        .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
-    {
-        return None;
-    }
-    let supplier = facts.satisfiers.graph().go_method_result_signatures(
-        facts,
-        &owner,
-        method,
-        ctx.caller_file,
-    )?;
-    // Split bodies can agree on a result type, but the existing concrete
-    // dispatch emits a single body only when one declaration is visible.
-    if matches!(&supplier, MethodSignatures::Direct(signatures) if signatures.len() != 1)
-        || !signatures_cover_caller(facts, ctx.caller_file, supplier.as_slice())
-    {
-        return None;
-    }
-    let recovery = if matches!(supplier, MethodSignatures::Promoted(_)) {
-        ReceiverRecovery::GoPromotedMethodResult
-    } else {
-        ReceiverRecovery::ReturnTyped
-    };
-    Some((typed(owner.name.clone(), Some(owner), recovery), evidence))
+    // A receiver that is found without reading a method of an interface by itself stays. Only
+    // where there is none, the second run reads so.
+    [false, true].into_iter().find_map(|by_method| {
+        let reader = ResultReader {
+            facts,
+            var_local,
+            by_method,
+        };
+        reader.recover(ctx, method)
+    })
+}
+
+/// What a signature is read for.
+enum Reading<'e> {
+    /// A result of the chain, in either run.
+    Result { by_method: bool },
+    /// The selector on the recovered receiver, in the first run.
+    Selector,
+    /// The same in the second run: where it is on an interface, the whole interface has to be
+    /// read, whatever reads the selector.
+    WholeSelector(&'e mut GoPartitionEvidence),
 }
 
 struct ResultReader<'a, 'f> {
     facts: &'a GoReceiverFacts<'f>,
     var_local: bool,
+    /// Whether this is the second run.
+    by_method: bool,
 }
 
 impl ResultReader<'_, '_> {
+    fn recover(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        method: &str,
+    ) -> Option<(ReceiverClassification, GoPartitionEvidence)> {
+        let facts = self.facts;
+        let (call, slot) = self.result_source(ctx)?;
+        let (owner, mut evidence) = self.method_result(ctx, call, slot, METHOD_RESULT_DEPTH)?;
+        // The post-merge resolver treats this spelling as shadowed in the caller.
+        // Its fallback would bypass the selector proved for the returned owner.
+        if ctx
+            .parsed
+            .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
+        {
+            return None;
+        }
+        let reading = if self.by_method {
+            Reading::WholeSelector(&mut evidence)
+        } else {
+            Reading::Selector
+        };
+        let supplier = facts.satisfiers.graph().go_method_result_signatures(
+            facts,
+            &owner,
+            method,
+            ctx.caller_file,
+            reading,
+        )?;
+        // Split bodies can agree on a result type, but the existing concrete
+        // dispatch emits a single body only when one declaration is visible.
+        if matches!(&supplier, MethodSignatures::Direct(signatures) if signatures.len() != 1)
+            || !signatures_cover_caller(facts, ctx.caller_file, supplier.as_slice())
+        {
+            return None;
+        }
+        let recovery = if matches!(supplier, MethodSignatures::Promoted(_)) {
+            ReceiverRecovery::GoPromotedMethodResult
+        } else {
+            ReceiverRecovery::ReturnTyped
+        };
+        Some((typed(owner.name.clone(), Some(owner), recovery), evidence))
+    }
+
     fn result_source<'p>(&self, ctx: &GoReceiverCtx<'p>) -> Option<(Node<'p>, (usize, usize))> {
         if ctx.receiver_expr.kind() == "call_expression" {
             return Some((ctx.receiver_expr, (0, 1)));
@@ -125,8 +161,16 @@ impl ResultReader<'_, '_> {
         };
         let owner = self.receiver_owner(&inner, remaining)?;
         let graph = self.facts.satisfiers.graph();
-        let signatures =
-            graph.go_method_result_signatures(self.facts, &owner, method, ctx.caller_file)?;
+        let reading = Reading::Result {
+            by_method: self.by_method,
+        };
+        let signatures = graph.go_method_result_signatures(
+            self.facts,
+            &owner,
+            method,
+            ctx.caller_file,
+            reading,
+        )?;
         let answer = select_result_position(
             ctx,
             self.facts,
@@ -294,6 +338,7 @@ impl CallGraph {
         receiver: &GoOwnerIdentity,
         method: &str,
         caller: &str,
+        reading: Reading<'_>,
     ) -> Option<MethodSignatures<'a>> {
         if !covered_owner(facts, caller, receiver) {
             return None;
@@ -338,9 +383,27 @@ impl CallGraph {
                 }
                 Some(MethodSignatures::Direct(signatures))
             }
-            GoConcreteReceiverRoute::InterfaceDispatch { owner, .. } => self
-                .go_interface_result_signatures(facts, owner, method, caller, None)
-                .map(MethodSignatures::Interface),
+            GoConcreteReceiverRoute::InterfaceDispatch { owner, .. } => {
+                let by_method = match reading {
+                    Reading::Result { by_method } => by_method,
+                    Reading::Selector => false,
+                    Reading::WholeSelector(evidence) => {
+                        if !self.go_interface_is_whole(owner, caller, evidence) {
+                            return None;
+                        }
+                        true
+                    }
+                };
+                self.go_interface_result_signatures(facts, owner, method, caller, None, by_method)
+                    .map(MethodSignatures::Interface)
+            }
+            // An interface reached through an embed of a struct has no new reading, and the
+            // second run does not take it up again.
+            GoConcreteReceiverRoute::EmbeddedInterfaceDispatch { .. }
+                if matches!(reading, Reading::WholeSelector(_)) =>
+            {
+                None
+            }
             GoConcreteReceiverRoute::ConcretePromoted { owner }
             | GoConcreteReceiverRoute::ConcretePromotedDeferred { owner }
             | GoConcreteReceiverRoute::EmbeddedInterfaceDispatch { owner, .. } => {
@@ -384,6 +447,7 @@ impl CallGraph {
                             method,
                             caller,
                             Some(promoted),
+                            false,
                         )
                         .map(MethodSignatures::Interface)
                     }
@@ -401,40 +465,53 @@ impl CallGraph {
         method: &str,
         caller: &str,
         promoted: Option<&BTreeSet<GoEmbeddedInterfaceMethod>>,
+        by_method: bool,
     ) -> Option<Vec<Signature<'a>>> {
-        let mode = self.go_owner_reference_mode(owner, caller);
         let mut origins = BTreeSet::new();
-        let selection = select_interface_signatures_recording_files(
-            owner,
-            caller,
-            mode,
-            &self.go_interface_declarations,
-            facts.names.profiles,
-            |supplier, name, file, _| {
-                if name == method {
-                    origins.insert((supplier.clone(), file));
+        // The second run reads the method alone, always: the reading of the whole interface can
+        // be sure and still miss an embed that is another type in some build.
+        if by_method && promoted.is_none() {
+            origins = self
+                .go_interface_method_origins(owner, method, caller)?
+                .into_iter()
+                .map(|(owner, file)| {
+                    let (file, _) = facts.files.get_key_value(&file)?;
+                    Some((owner, file.as_str()))
+                })
+                .collect::<Option<_>>()?;
+        } else {
+            let selection = select_interface_signatures_recording_files(
+                owner,
+                caller,
+                self.go_owner_reference_mode(owner, caller),
+                &self.go_interface_declarations,
+                facts.names.profiles,
+                |supplier, name, file, _| {
+                    if name == method {
+                        origins.insert((supplier.clone(), file));
+                    }
+                },
+            );
+            let signature = selection.value?.remove(method)?;
+            // The routing lane supplies an interface name. The snapshot proves which
+            // declaration supplied the selector, including at a shallower foreign embed.
+            if let Some(promoted) = promoted {
+                let selected_files: BTreeSet<_> = origins.iter().map(|(_, file)| *file).collect();
+                let promoted_files = promoted
+                    .iter()
+                    .map(|entry| entry.defining_file.as_str())
+                    .collect();
+                if selected_files != promoted_files
+                    || promoted.iter().any(|entry| entry.signature != signature)
+                    || !paths_cover_caller(
+                        facts.names.profiles,
+                        &facts.names.import_facts.index,
+                        caller,
+                        promoted.iter().map(|entry| &entry.required_profiles),
+                    )
+                {
+                    return None;
                 }
-            },
-        );
-        let signature = selection.value?.remove(method)?;
-        // The routing lane supplies an interface name. The snapshot proves which
-        // declaration supplied the selector, including at a shallower foreign embed.
-        if let Some(promoted) = promoted {
-            let selected_files: BTreeSet<_> = origins.iter().map(|(_, file)| *file).collect();
-            let promoted_files = promoted
-                .iter()
-                .map(|entry| entry.defining_file.as_str())
-                .collect();
-            if selected_files != promoted_files
-                || promoted.iter().any(|entry| entry.signature != signature)
-                || !paths_cover_caller(
-                    facts.names.profiles,
-                    &facts.names.import_facts.index,
-                    caller,
-                    promoted.iter().map(|entry| &entry.required_profiles),
-                )
-            {
-                return None;
             }
         }
         origins

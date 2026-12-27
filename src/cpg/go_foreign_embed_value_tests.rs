@@ -126,3 +126,71 @@ fn a_refused_call_gives_no_witness() {
     let (case, types) = program(1, &[("api/shadow.go", shadow)]);
     assert_eq!(flows(&case, &types), (false, false));
 }
+
+/// `Page` has `Get` by the embed, and the call on its result goes to `T` of `api`.
+const SOURCE_API: &str = r#"package api
+
+type T struct{}
+
+func (T) Take(taken string) string {
+	println(taken)
+	secret := "secret"
+	return secret
+}
+
+type Source interface{ Get() T }
+"#;
+
+const SOURCE_PAGE: &str = r#"package page
+
+import "example/api"
+
+type Page interface {
+	api.Source
+	Kind()
+}
+
+type T struct{}
+
+func (T) Take(other string) string { return other }
+
+func argument(x Page) {
+	user := "tainted"
+	x.Get().Take(user)
+}
+
+func returned(x Page) {
+	got := x.Get().Take("clean")
+	println(got)
+}
+"#;
+
+/// Whether the argument reaches `api.T.Take`, and whether what it returns reaches `println`.
+fn result_flows(extra: &[(&str, &str)]) -> (bool, bool) {
+    let mut files = vec![("api/api.go", SOURCE_API), ("page/page.go", SOURCE_PAGE)];
+    files.extend_from_slice(extra);
+    let case = case(&files);
+    let reaches = |from: NodeIndex, to: NodeIndex| case.walk(true, true, &[from]).in_frontier(to);
+    let user = at(&case, "page/page.go", SOURCE_PAGE, ("user :=", 0), false);
+    let taken = at(&case, "api/api.go", SOURCE_API, ("println(taken)", 8), true);
+    let secret = at(&case, "api/api.go", SOURCE_API, ("secret :=", 0), false);
+    let got = at(
+        &case,
+        "page/page.go",
+        SOURCE_PAGE,
+        ("println(got)", 8),
+        true,
+    );
+    (reaches(user, taken), reaches(secret, got))
+}
+
+#[test]
+fn a_value_goes_into_the_result_of_a_method_of_the_embed_and_comes_back() {
+    assert_eq!(result_flows(&[]), (true, true));
+}
+
+#[test]
+fn a_refused_result_gives_no_witness() {
+    let shadow = "//go:build special\n\npackage api\n\ntype string = int\n";
+    assert_eq!(result_flows(&[("api/shadow.go", shadow)]), (false, false));
+}

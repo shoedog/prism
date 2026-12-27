@@ -459,7 +459,9 @@ mod stream;
 ///   out (#1180); call edges and their flows change. Same layout.
 /// - v279: a call on a Go interface that embeds one of another package has targets (#1180);
 ///   call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 274;
+/// - v280: a receiver that is the result of an interface method, past an embed that its package
+///   does not declare, is typed (#1180); call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 280;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1009,7 +1011,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 274);
+        assert_eq!(super::CACHE_VERSION, 280);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
