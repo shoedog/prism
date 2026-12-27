@@ -642,7 +642,7 @@ receiver is a name with any number of written fields and elements after it, and 
 to the value that its `:=`, untyped `var` or range clause gives it, with at most 4 declarations in
 all. At least one element must be on the way. The first name is the method's receiver, a parameter
 (`...T` is `[]T`), a named result, a `var` with a type, or a local from a literal or from the
-built-in `make`. A slice expression has the elements of its operand; `[][]T` and `map[K][]T` are read
+built-in `make`; one `&` or `*` before a local's value is passed. A slice expression has the elements of its operand; `[][]T` and `map[K][]T` are read
 step by step. A field is one that its struct writes, or that exactly one of its embeds writes. An
 element's type is read inside the type that writes the collection, in the file that writes it; it
 is a plain or qualified name with or without `*`. Every type name on the way means the same
@@ -650,7 +650,7 @@ declaration in every build, and the packages of the collection and of its elemen
 completely. The last type must be concrete (an interface keeps the answer of
 `collection_receiver.rs`), and it passes the same admission as a field local, published as
 `FieldTyped`. The elements of a type with a name of its own (`type L []*T`) are not read; nor are
-those of a package variable, a pointer to a collection or a collection that a call gives; and
+those of a package variable, a written pointer to a collection (`p *[3]T`) or a collection that a call gives; and
 anonymous, function, channel and generic elements have no name to read.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package

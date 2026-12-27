@@ -145,6 +145,10 @@ fn a_path_starts_at_each_kind_of_written_type() {
                 "s.Run()",
                 Is::Direct("St a/case17.go"),
             ),
+            // `&` and `*` before the value of a local are passed, whatever they point to.
+            ("func V(ts [1]q.T) {\n\tp := &ts\n\tp[0].Run()\n}", "p[0].Run()", T_RUN),
+            ("func W(ts [1]q.T) {\n\tp := &ts\n\tfor _, t := range p {\n\t\tt.Run()\n\t}\n}", "t.Run()", T_RUN),
+            ("func X(ts []**q.T) {\n\tt := *ts[0]\n\tt.Run()\n}", "t.Run()", T_RUN),
             // The element is a named collection with a method of its own.
             ("func U(ls map[string]q.List) { ls[\"a\"].Len() }", "ls[\"a\"].Len()", Is::Direct("List q/q.go")),
         ],
