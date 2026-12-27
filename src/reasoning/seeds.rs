@@ -399,13 +399,9 @@ fn loc_seed_nodes(
             _ => false,
         })
         .collect();
-    variables.sort_by_key(|&node| match cpg.node(node) {
-        CpgNode::Variable {
-            start_byte,
-            end_byte,
-            ..
-        } => (*start_byte, *end_byte),
-        _ => unreachable!("line seeds are variable occurrences"),
+    variables.sort_by_key(|&node| {
+        cpg.to_var_location(node)
+            .map(|read| (read.start_byte, read.end_byte))
     });
 
     if role == SeedRole::Source {
