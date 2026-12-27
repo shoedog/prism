@@ -390,10 +390,6 @@ fn non_js_languages_keep_field_only_formals_without_a_def() {
     for (language, source) in [
         (Language::Python, "def h(p):\n    a(p.x)\n    b(p.y)\n"),
         (
-            Language::Go,
-            "package m\nfunc h(p T) {\n\ta(p.x)\n\tb(p.y)\n}\n",
-        ),
-        (
             Language::C,
             "void h(struct S *p) {\n  a(p->x);\n  b(p->y);\n}\n",
         ),
@@ -413,6 +409,24 @@ fn non_js_languages_keep_field_only_formals_without_a_def() {
             base_defs(&g, "p")
         );
     }
+}
+
+/// Go projects the same reads where the formal is read only through them (#1259).
+#[test]
+fn a_go_field_only_formal_has_a_def_and_field_edges() {
+    let source = "package m\nfunc h(p T) {\n\ta(p.x)\n\tb(p.y)\n}\n";
+    let parsed = parse(Language::Go, source);
+    let function = parsed.all_functions()[0];
+    assert_eq!(
+        parsed.classify_parameter_use(&function, "p"),
+        ParameterUse::MemberOnly
+    );
+    let g = graph(Language::Go, source);
+    assert_eq!(base_defs(&g, "p").len(), 1, "{:?}", base_defs(&g, "p"));
+    assert_eq!(
+        field_edges(&g, "p"),
+        BTreeSet::from([edge("p", 2, "p.x", 3), edge("p", 2, "p.y", 4)])
+    );
 }
 
 #[test]
