@@ -552,7 +552,8 @@ fn known_limit_uncertified_call_in_a_cycle() {
 #[test]
 fn known_limits_shared_with_an_ordinary_parameter() {
     const TYPES: &str =
-        "type V struct {\n\tName, Other string\n\tM map[string]string\n\tL []string\n\tQ chan V\n}";
+        "type V struct {\n\tName, Other string\n\tM map[string]string\n\tL []string\n\tQ chan V\n}\n\n\
+         func (r *V) reset() { r.Name = \"fixed\" }\n\nfunc hand(d V) { get(d) }";
     let map = "\tm := p.M\n\tsink(m[\"a\"]) // @K\n";
     let list = "\tl := p.L\n\tsink(l[0]) // @K\n";
     let name = "\tsink(p.Name) // @K\n";
@@ -624,6 +625,21 @@ fn known_limits_shared_with_an_ordinary_parameter() {
             "append before the call",
             list.into(),
             "\td := z // @S\n\t_ = append(d.L[:0], \"f\")\n\tget(d)\n".into(),
+        ),
+        (
+            "a write through an alias before the call",
+            name.into(),
+            "\td := z // @S\n\ta := &d\n\ta.Name = \"fixed\"\n\tget(d)\n".into(),
+        ),
+        (
+            "a method that writes before the call",
+            name.into(),
+            "\td := z // @S\n\td.reset()\n\tget(d)\n".into(),
+        ),
+        (
+            "a store of another field, handed on by a function",
+            name.into(),
+            stored("\thand(d)\n"),
         ),
         (
             "type assertion",
