@@ -239,27 +239,89 @@ fn test_value_feed_js_wrapped_sanitizer_through_a_callee_stays_sanitized() {
     }
 }
 
-/// The closure-read step (#1256) starts from the first walk's definitions only, so a `const` that
-/// only a wrapped assignment reaches is not found where a closure reads it (a known limit, as
-/// before the hop). Its one-line twin is.
+fn assert_limit_verdict(file: &str, source: &str, want: Reachability) {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(dir.path().join(file), source).unwrap();
+    let line_of = |mark: &str| source.lines().position(|l| l.ends_with(mark)).unwrap() + 1;
+    let summary = reasoning(
+        &session_of(dir.path()),
+        file,
+        line_of("@SRC"),
+        line_of("@SINK"),
+    );
+    assert_eq!(summary.reachability, Some(want), "{source}");
+}
+
+/// Known limit: a value feed admits both arguments, while the sanitizer proof covers its first
+/// argument. A wrapped second occurrence reaches the sink without that proof in both languages.
 #[test]
-fn test_value_feed_js_a_wrapped_const_is_not_followed_into_a_closure() {
+fn test_value_feed_known_limit_repeated_sanitizer_argument() {
+    use Reachability::{Reached, Sanitized};
+    for (value, want) in [
+        ("escapeHtml(x, x)", Sanitized),
+        ("escapeHtml(x,\n    x\n  )", Reached),
+        ("escapeHtml(\n    x\n  )", Sanitized),
+    ] {
+        let source = format!(
+            "async function f() {{\n  const x = source(); // @SRC\n  const t = {value};\n  sink(t); // @SINK\n}}\n"
+        );
+        assert_limit_verdict("a.js", &source, want);
+    }
+    for (value, want) in [
+        ("html.escape(x, x)", Sanitized),
+        ("html.escape(x,\n        x\n    )", Reached),
+    ] {
+        let source = format!(
+            "import html\n\ndef f():\n    x = input()  # @SRC\n    t = {value}\n    sink(t)  # @SINK\n"
+        );
+        assert_limit_verdict("a.py", &source, want);
+    }
+}
+
+/// Known limit (#1256): the closure-read step starts from definitions reached by the first walk.
+/// A wrapped call result reached only by a value feed is absent at its closure read.
+#[test]
+fn test_value_feed_js_known_limit_wrapped_result_read_in_a_closure() {
     use Reachability::{NotReached, Reached};
     let body = |value: &str| {
-        format!("function f(p) {{\n  const src = source();\n  const t = {value};\n  const later = () => {{\n    sink(t);\n  }};\n  return later;\n}}\n")
+        format!("function f(p) {{\n  const x = source(); // @SRC\n  const t = {value};\n  const later = () => {{\n    sink(t); // @SINK\n  }};\n  return later;\n}}\n")
     };
-    for (value, want) in [("wrap(src)", Reached), ("wrap(\n    src\n  )", NotReached)] {
-        let source = body(value);
-        let dir = tempfile::TempDir::new().unwrap();
-        std::fs::write(dir.path().join("a.js"), &source).unwrap();
-        let line_of = |mark: &str| source.lines().position(|l| l.contains(mark)).unwrap() + 1;
-        let summary = reasoning(
-            &session_of(dir.path()),
-            "a.js",
-            line_of("source()"),
-            line_of("sink("),
+    for (value, want) in [("format(x)", Reached), ("format(\n    x\n  )", NotReached)] {
+        assert_limit_verdict("a.js", &body(value), want);
+    }
+}
+
+/// Known limit: the definition's edge goes to the first occurrence of the name on the line.
+/// An earlier key or spread can leave the certified argument without an incoming edge.
+#[test]
+fn test_value_feed_js_known_limit_earlier_key_or_spread_on_argument_line() {
+    use Reachability::{NotReached, Reached};
+    for (value, want) in [
+        (r#"format({ x: "fixed" }, x)"#, Reached),
+        ("format(\n    { x: \"fixed\" }, x\n  )", NotReached),
+        ("format(...x, x)", Reached),
+        ("format(\n    ...x, x\n  )", NotReached),
+    ] {
+        let source = format!(
+            "function f() {{\n  const x = source(); // @SRC\n  const t = {value};\n  sink(t); // @SINK\n}}\n"
         );
-        assert_eq!(summary.reachability, Some(want), "{source}");
+        assert_limit_verdict("a.js", &source, want);
+    }
+}
+
+/// Known limit: a callback read of the argument's name on the same line makes the certificate
+/// refuse that argument.
+#[test]
+fn test_value_feed_js_known_limit_callback_reads_name_on_argument_line() {
+    use Reachability::{NotReached, Reached};
+    for (value, want) in [
+        ("format(x, () => x)", Reached),
+        ("format(\n    x, () => x\n  )", NotReached),
+    ] {
+        let source = format!(
+            "function f() {{\n  const x = source(); // @SRC\n  const t = {value};\n  sink(t); // @SINK\n}}\n"
+        );
+        assert_limit_verdict("a.js", &source, want);
     }
 }
 
