@@ -1,6 +1,6 @@
 //! What the post-merge receiver pass writes to one call site.
 
-use super::method_results::recover_method_result;
+use super::method_results::{recover_method_result, settled_method_result};
 use super::receiver_index::{
     classify_go_receiver_expanded_with_partition, screen_go_receiver_prerequisites, GoReceiverCtx,
     GoReceiverFacts, GoReceiverPrereqDrop, GoReceiverPrereqOrigin,
@@ -9,7 +9,9 @@ use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use crate::resolution::go::owner_partition::GoPartitionEvidence;
 use crate::resolution::go::receiver_base::GoReceiverBase;
-use crate::resolution::{ReceiverClassification, ReceiverClassifier, ResolutionConfidence};
+use crate::resolution::{
+    ReceiverClassification, ReceiverClassifier, ReceiverRecovery, ResolutionConfidence,
+};
 
 impl CallGraph {
     /// The classification of the site's receiver: the certificate of a field chain on the
@@ -95,9 +97,18 @@ impl CallGraph {
                     return Some((recovered, method_evidence, None));
                 }
             }
+            let admit = |owner, recovery| {
+                self.admit_new_receiver(owner, recovery, &classification, ctx, facts, site)
+            };
             if let Some(admitted) = self
                 .go_field_local_owner(ctx, facts, var_local)
-                .and_then(|owner| self.admit_new_receiver(owner, &classification, ctx, facts, site))
+                .and_then(|owner| admit(owner, ReceiverRecovery::FieldTyped))
+            {
+                return Some((admitted, Default::default(), None));
+            }
+            // Last: the result of a method, promoted ones included.
+            if let Some(admitted) = settled_method_result(ctx, facts, var_local)
+                .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
             {
                 return Some((admitted, Default::default(), None));
             }

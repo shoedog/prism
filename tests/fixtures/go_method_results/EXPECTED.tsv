@@ -33,7 +33,7 @@ alias-owner	RED	main.go:136 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 defined-owner-and-result	RED	main.go:137 Mark	main.go:131:Mark	—	—	MultiOwnerCollision
 result-alias	RED	main.go:139 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 use-after-assignment	RED	main.go:145 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
-unread-copy	STAY	main.go:149 Mark	main.go:9:Mark	—	—	ExternalReceiver
+unread-copy	RED	main.go:149 Mark	main.go:9:Mark	—	—	ExternalReceiver
 inner-scope	RED	main.go:154 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 captured-result	RED	main.go:157 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 captured-and-reassigned-receiver	RED	main.go:160 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
