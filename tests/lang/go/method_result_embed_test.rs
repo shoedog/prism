@@ -648,7 +648,7 @@ fn reassigned_local_keeps_its_answer() {
         other,
         ("page/use.go", &user),
     ]);
-    built.possible("page/use.go", "w.Run()", &["T api/api.go"]);
+    built.direct("page/use.go", "w.Run()", "T api/api.go");
 }
 
 // A review that does not load every file.

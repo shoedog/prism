@@ -21,6 +21,8 @@ pub(crate) mod anon_guard_tests;
 mod asserted_member_tests;
 pub(crate) mod binding_facts;
 #[cfg(test)]
+mod go_field_local_walk_tests;
+#[cfg(test)]
 mod go_promoted_walk_tests;
 pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
