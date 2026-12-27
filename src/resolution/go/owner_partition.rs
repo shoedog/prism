@@ -6,6 +6,7 @@
 
 mod visibility;
 
+use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::resolution::GoOwnerIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,6 +176,13 @@ impl<T> Default for GoPartitionSelection<T> {
     }
 }
 
+/// Whether `file` declares nothing that code in `caller_file` can see: Go never reads `_x.go`
+/// and `.x.go`, whatever their build tags, though prism indexes them. A call inside such a file
+/// keeps its answer.
+pub(crate) fn go_ignores(caller_file: &str, file: &str) -> bool {
+    !go_reads(base_of(file)) && go_reads(base_of(caller_file))
+}
+
 /// Apply the one exactness floor shared by every owner-declaration consult.
 /// Qualified references rewrite only the caller's package namespace to the
 /// resolved target identity; test-file and build constraints remain intact.
@@ -185,6 +193,9 @@ pub(crate) fn exact_declaration_visibility(
     defining_file: &str,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
 ) -> (bool, bool) {
+    if go_ignores(caller_file, defining_file) {
+        return (false, false);
+    }
     let (Some(caller), Some(defining)) = (profiles.get(caller_file), profiles.get(defining_file))
     else {
         return (true, false); // potentially visible but unprovable: fail closed.
@@ -462,6 +473,9 @@ pub(crate) fn reference_cross_package_visibility(
     defining_file: &str,
     profiles: &BTreeMap<String, super::build_profile::GoBuildProfile>,
 ) -> (bool, bool) {
+    if go_ignores(caller_file, defining_file) {
+        return (false, false);
+    }
     let (Some(caller), Some(defining)) = (profiles.get(caller_file), profiles.get(defining_file))
     else {
         return (true, false);

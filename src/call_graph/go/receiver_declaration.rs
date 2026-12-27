@@ -13,7 +13,7 @@ use super::receiver_index_visibility::{
 };
 use super::receiver_results::resolve_positional_result;
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
-use crate::resolution::go::owner_partition::GoPartitionEvidence;
+use crate::resolution::go::owner_partition::{go_ignores, GoPartitionEvidence};
 use crate::resolution::{
     dir_of, owner_key, peel_type, resolve_go_receiver_owner_identity, ReceiverClassification,
     ReceiverRecovery, RecoveredReceiver,
@@ -202,7 +202,11 @@ pub(super) fn classify_package_var(
         dir_of(ctx.caller_file).to_string(),
         ctx.qualifier.to_string(),
     );
-    let entries = facts.package_vars.get(&key)?;
+    let entries = facts.package_vars.get(&key).filter(|entries| {
+        entries
+            .iter()
+            .any(|entry| !go_ignores(ctx.caller_file, &entry.defining_file))
+    })?;
     let selection = unique_visible_package_var_type(ctx.caller_file, entries, facts.names);
     Some(match selection.value {
         None => (

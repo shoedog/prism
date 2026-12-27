@@ -173,6 +173,25 @@ pub(super) fn local_result_source(
     at: usize,
     var_local: bool,
 ) -> Option<(GoCallRhs, usize, usize)> {
+    result_source_of(parsed, at, var_local, false)
+}
+
+/// The same, with only the names of a `var` counted: the commas between them are children of
+/// its name field too.
+pub(super) fn named_result_source(
+    parsed: &ParsedFile,
+    at: usize,
+    var_local: bool,
+) -> Option<(GoCallRhs, usize, usize)> {
+    result_source_of(parsed, at, var_local, true)
+}
+
+fn result_source_of(
+    parsed: &ParsedFile,
+    at: usize,
+    var_local: bool,
+    named_only: bool,
+) -> Option<(GoCallRhs, usize, usize)> {
     let name = parsed.tree.root_node().descendant_for_byte_range(at, at)?;
     if name.kind() != "identifier" {
         return None;
@@ -196,7 +215,8 @@ pub(super) fn local_result_source(
         "var_spec" if var_local && parent.child_by_field_name("type").is_none() => {
             let mut cursor = parent.walk();
             let names = parent.children_by_field_name("name", &mut cursor);
-            let (position, arity) = name_position(names, name)?;
+            let (position, arity) =
+                name_position(names.filter(|n| !named_only || n.is_named()), name)?;
             (parent.child_by_field_name("value")?, position, arity)
         }
         _ => return None,

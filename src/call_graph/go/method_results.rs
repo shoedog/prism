@@ -7,7 +7,8 @@ use super::method_result_receiver::{
 use super::receiver_declaration::typed;
 use super::receiver_index::{decompose_go_selector_chain, GoReceiverCtx, GoReceiverFacts};
 use super::receiver_results::{
-    function_result_declarations, function_results, local_result_source, select_result_position,
+    function_result_declarations, function_results, local_result_source, named_result_source,
+    select_result_position,
 };
 use crate::ast::{go::declared_local::GoCallRhs, ParsedFile};
 use crate::call_graph::CallGraph;
@@ -24,6 +25,9 @@ use crate::resolution::go::promoted_snapshot::{
 use crate::resolution::{dir_of, GoOwnerIdentity, ReceiverClassification, ReceiverRecovery};
 use std::collections::BTreeSet;
 use tree_sitter::{Node, Point};
+
+mod settled;
+pub(super) use settled::settled_method_result;
 
 /// One unit per method result followed. A package function can start the chain.
 const METHOD_RESULT_DEPTH: usize = 8;
@@ -44,6 +48,7 @@ pub(super) fn recover_method_result(
             facts,
             var_local,
             by_method,
+            settled: false,
         };
         reader.recover(ctx, method)
     })
@@ -65,6 +70,8 @@ struct ResultReader<'a, 'f> {
     var_local: bool,
     /// Whether this is the second run.
     by_method: bool,
+    /// Whether this is the third run (`settled.rs`), which reads like the second.
+    settled: bool,
 }
 
 impl ResultReader<'_, '_> {
@@ -125,7 +132,13 @@ impl ResultReader<'_, '_> {
         else {
             return None;
         };
-        let (rhs, position, arity) = local_result_source(ctx.parsed, *at, self.var_local)?;
+        // Only the third run counts the names of a `var` without the commas between them.
+        let read = if self.settled {
+            named_result_source
+        } else {
+            local_result_source
+        };
+        let (rhs, position, arity) = read(ctx.parsed, *at, self.var_local)?;
         let call = ctx
             .parsed
             .tree
@@ -161,16 +174,20 @@ impl ResultReader<'_, '_> {
         };
         let owner = self.receiver_owner(&inner, remaining)?;
         let graph = self.facts.satisfiers.graph();
-        let reading = Reading::Result {
-            by_method: self.by_method,
+        let signatures = if self.settled {
+            self.settled_step_signatures(ctx.caller_file, owner, method)?
+        } else {
+            let reading = Reading::Result {
+                by_method: self.by_method,
+            };
+            graph.go_method_result_signatures(
+                self.facts,
+                &owner,
+                method,
+                ctx.caller_file,
+                reading,
+            )?
         };
-        let signatures = graph.go_method_result_signatures(
-            self.facts,
-            &owner,
-            method,
-            ctx.caller_file,
-            reading,
-        )?;
         let answer = select_result_position(
             ctx,
             self.facts,
@@ -222,6 +239,9 @@ impl ResultReader<'_, '_> {
                 // result. Reusing a method result through a field would enlarge
                 // the old field reader's admitted receiver set.
                 let owner = self.identifier_owner(&base_ctx, binding, None)?;
+                if self.settled {
+                    return self.settled_path(&base_ctx, owner, &fields);
+                }
                 fields.iter().try_fold(owner, |owner, field| {
                     field_owner(self.facts, ctx.caller_file, &owner, field, method_receiver)
                 })
@@ -243,6 +263,9 @@ impl ResultReader<'_, '_> {
                         Some(depth) => self.inner_result(ctx, call, slot, depth),
                         None => self.package_function_result(ctx, call, slot),
                     };
+                }
+                if self.settled {
+                    return self.settled_name(ctx);
                 }
                 written_owner(ctx, self.facts, *at, self.var_local)
             }

@@ -3,6 +3,7 @@
 //! last segment of a path.
 
 use super::build_profile::GoBuildProfile;
+use super::owner_partition::go_ignores;
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::call_graph::go::import_index::{plain_import_path, GoCoverage, GoLookupKind};
 use crate::call_graph::go::import_sites::{
@@ -225,7 +226,7 @@ impl<'a> GoTypeNames<'a> {
         let named = self.functions.get(name).into_iter().flatten();
         named
             .filter(|id| dir_of(&id.file) == dir_of(file))
-            .any(|id| !self.method_owners.contains_key(id))
+            .any(|id| !go_ignores(file, &id.file) && !self.method_owners.contains_key(id))
     }
 
     /// Whether the call is `F(..)` of a local `F`.

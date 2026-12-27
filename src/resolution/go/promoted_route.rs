@@ -12,6 +12,7 @@ use super::build_profile::{
     active_profile_partitions, build_profile_implies, GoBuildImplication, GoBuildProfile,
 };
 use super::concrete_receiver::GoConcreteReceiverRoute;
+use super::owner_partition::go_ignores;
 use super::promoted_snapshot::{
     consult_promoted_snapshot_call, GoPromotedMethodSnapshot,
     GoPromotedSnapshotMethodConsult as Consult,
@@ -258,20 +259,28 @@ impl CallGraph {
     }
 
     /// Whether the type itself declares the method or a field of that name.
-    pub(super) fn go_declares_selector(&self, owner: &GoOwnerIdentity, name: &str) -> bool {
+    pub(super) fn go_declares_selector(
+        &self,
+        owner: &GoOwnerIdentity,
+        name: &str,
+        caller_file: &str,
+    ) -> bool {
         self.go_method_declarations
             .get(owner)
             .into_iter()
             .flatten()
-            .any(|method| method.method_name == name)
+            .any(|method| {
+                method.method_name == name && !go_ignores(caller_file, &method.defining_file)
+            })
             || self
                 .go_field_types
                 .get(owner)
                 .into_iter()
                 .flatten()
                 .any(|declaration| {
-                    declaration.fields.contains_key(name)
-                        || declaration.embedded_fields.contains_key(name)
+                    !go_ignores(caller_file, &declaration.defining_file)
+                        && (declaration.fields.contains_key(name)
+                            || declaration.embedded_fields.contains_key(name))
                 })
     }
 
@@ -305,7 +314,7 @@ impl CallGraph {
         method: &str,
         caller_file: &str,
     ) -> ResolutionOutcome<'a> {
-        if self.go_declares_selector(owner, method) {
+        if self.go_declares_selector(owner, method, caller_file) {
             return today;
         }
         let before = today.resolved.clone();
@@ -365,7 +374,7 @@ impl CallGraph {
             _ => Vec::new(),
         };
         let there: BTreeSet<&FunctionId> = before.iter().map(|callee| callee.target).collect();
-        let (resolved, consult) = if self.go_declares_selector(owner, method) {
+        let (resolved, consult) = if self.go_declares_selector(owner, method, &site.caller.file) {
             (before, Consult::Miss)
         } else {
             self.go_promoted_target(owner, method, &site.caller.file, before, ask)

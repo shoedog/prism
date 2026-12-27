@@ -8,9 +8,12 @@
 //! pass too, and so does every other name of that type.
 
 use super::concrete_receiver::GoDeclarationKind;
+use super::owner_partition::go_ignores;
+use crate::ast::ParsedFile;
 use crate::call_graph::go::receiver_index::{GoReceiverCtx, GoReceiverFacts};
 use crate::call_graph::CallGraph;
-use crate::resolution::{dir_of, GoOwnerIdentity};
+use crate::resolution::{dir_of, resolve_go_owner_identity, GoOwnerIdentity};
+use std::collections::BTreeSet;
 
 /// A type whose name, as written, means this declaration in every build. Only `settle_owner`
 /// makes one.
@@ -60,7 +63,9 @@ impl CallGraph {
             .ok_or("receiver_base_build")?;
         let settled = free(&written)
             && (*target == written
-                || free(target)
+                || self
+                    .go_prove_alias_path(&written, target, caller_file, facts)
+                    .is_some()
                     && facts
                         .declaration_kinds
                         .iter()
@@ -76,6 +81,50 @@ impl CallGraph {
         settled
             .then_some(GoSettledOwner(written))
             .ok_or("receiver_base_build")
+    }
+
+    /// The kind index flattens aliases and can resolve a qualifier by basename. Re-read
+    /// the declarations along the indexed path and require import identity at each hop.
+    fn go_prove_alias_path(
+        &self,
+        written: &GoOwnerIdentity,
+        target: &GoOwnerIdentity,
+        caller_file: &str,
+        facts: &GoReceiverFacts<'_>,
+    ) -> Option<()> {
+        let mut owner = written.clone();
+        let mut from = caller_file;
+        let mut seen = BTreeSet::new();
+        loop {
+            let entry = facts.declaration_kinds.get(&owner)?;
+            let file = entry.declaring_file.as_deref()?;
+            if !seen.insert(owner.clone())
+                || !self.go_declaration_in_every_build(file, caller_file)
+                || !self.go_declaration_in_every_build(file, from)
+            {
+                return None;
+            }
+            if pointed_at(&entry.kind)? == &owner {
+                return (&owner == target).then_some(());
+            }
+            let text = alias_target(facts.files.get(file)?, &owner.name)?;
+            let next = resolve_go_owner_identity(
+                text,
+                file,
+                facts.names.imports,
+                facts.names.package_basenames,
+                facts.names.profiles,
+            )?;
+            if text.contains('.') && facts.names.owner(text, file).flatten().as_ref() != Some(&next)
+            {
+                return None;
+            }
+            // The index only follows a bare name inside the declaring package. The next
+            // iteration proves that its declaration is visible in every build of this file,
+            // so a dot import cannot supply this name in any of those builds.
+            owner = next;
+            from = file;
+        }
     }
 
     /// The written field `name` of `from`, one hop. A promoted field is an error.
@@ -95,7 +144,8 @@ impl CallGraph {
     pub(crate) fn go_declaration_in_every_build(&self, file: &str, caller_file: &str) -> bool {
         let profiles = &self.go_file_profiles;
         profiles.get(file).is_some_and(|profile| {
-            !profile.is_constrained()
+            !go_ignores(caller_file, file)
+                && !profile.is_constrained()
                 && !profile.build_unparsed
                 && (!profile.is_test_file
                     || dir_of(file) == dir_of(caller_file)
@@ -104,4 +154,23 @@ impl CallGraph {
                             .is_some_and(|caller| caller.is_test_file))
         })
     }
+}
+
+/// The original RHS of a package type alias or a defined interface that names another type.
+fn alias_target<'a>(parsed: &'a ParsedFile, name: &str) -> Option<&'a str> {
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    let target = root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "type_declaration")
+        .find_map(|declaration| {
+            let mut cursor = declaration.walk();
+            let spec = declaration.named_children(&mut cursor).find(|spec| {
+                spec.child_by_field_name("name")
+                    .is_some_and(|node| parsed.node_text(&node) == name)
+            })?;
+            let ty = spec.child_by_field_name("type")?;
+            Some(parsed.node_text(&ty).trim())
+        });
+    target
 }
