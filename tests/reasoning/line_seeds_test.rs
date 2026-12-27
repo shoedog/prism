@@ -144,6 +144,18 @@ def run():
     show(name, name, item.name())
     show(
         name, name, item.name())
+    show(name,
+        name, item.name())
+    show(
+        name, item.name(), "")
+    show("",
+        (name), item.name())
+    show(a=name, b=name, c=item.name())
+    show(a=(name), b=(name), c=item.name())
+    show(item.name(), name, name)
+    x = name + item.name()
+    dict(name=item.name())
+    x = {name: item.name()}
 "#;
 
 #[test]
@@ -162,38 +174,114 @@ fn python_selector_spelling_keeps_both_line_arguments() {
 }
 
 #[test]
-fn python_continuation_keeps_the_certified_argument_read() {
+fn python_continuation_keeps_both_argument_reads() {
     let file = "app.py";
     let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
-    // The outer call starts on the previous row. Only the certified later
-    // read bypasses the spelling check on this row.
     assert_argument_offsets(
         &fixture.session,
         file,
         "name, name, item.name())",
         "name",
-        &[6],
+        &[0, 6],
     );
 }
 
 #[test]
-fn go_selector_spelling_keeps_both_line_arguments() {
-    let file = "app.go";
-    let source = r#"package p
+fn python_split_arguments_are_line_seeds() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    for (row, offsets) in [("show(name,", &[5][..]), ("name, item.name())", &[0][..])] {
+        assert_argument_offsets(&fixture.session, file, row, "name", offsets);
+    }
+}
+
+#[test]
+fn python_single_continuation_argument_is_a_line_seed() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        r#"name, item.name(), "")"#,
+        "name",
+        &[0],
+    );
+    assert_argument_offsets(&fixture.session, file, "(name), item.name())", "name", &[1]);
+}
+
+#[test]
+fn python_keyword_values_are_line_seeds() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        "show(a=name, b=name, c=item.name())",
+        "name",
+        &[7, 15],
+    );
+}
+
+#[test]
+fn python_parenthesized_keyword_value_is_a_line_seed() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    // The graph has an ordinary read for the first value and no later read.
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        "show(a=(name), b=(name), c=item.name())",
+        "name",
+        &[8],
+    );
+}
+
+#[test]
+fn python_non_argument_names_keep_the_callee_filter() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    for row in [
+        "show(item.name(), name, name)",
+        "x = name + item.name()",
+        "dict(name=item.name())",
+        "x = {name: item.name()}",
+    ] {
+        assert_argument_offsets(&fixture.session, file, row, "name", &[]);
+    }
+}
+
+const GO_SELECTOR: &str = r#"package p
 type obj struct{}
 func (o obj) name() string { return "" }
+type record struct{ name string }
 func show(a, b, c string) {
     println(a)
     println(b)
 }
-func run(o obj) {
+func run(item obj) {
     name := "raw"
-    show(name, name, o.name())
+    show(name, name, item.name())
+    show(
+        name, name, item.name())
+    show(name,
+        name, item.name())
+    show(
+        name, item.name(), "")
+    show("",
+        (name), item.name())
+    show(item.name(), name, name)
+    x := name + item.name()
+    y := record{name: item.name()}
+    _, _ = x, y
 }
 "#;
-    let fixture = fixture(&[(file, source)]);
+
+#[test]
+fn go_selector_spelling_keeps_both_line_arguments() {
+    let file = "app.go";
+    let fixture = fixture(&[(file, GO_SELECTOR)]);
     let session = &fixture.session;
-    let call = "show(name, name, o.name())";
+    let call = "show(name, name, item.name())";
     assert_argument_offsets(session, file, call, "name", &[5, 11]);
     check_source(
         session,
@@ -204,7 +292,9 @@ func run(o obj) {
         &["println(a)", "println(b)"],
     )
     .unwrap();
-    let evidence = taint_reaches(session, &[at(file, 9)], Some(&[at(file, 10)])).unwrap();
+    let source = at(file, line_of(GO_SELECTOR, r#"name := "raw""#));
+    let sink = at(file, line_of(GO_SELECTOR, call));
+    let evidence = taint_reaches(session, &[source], Some(&[sink])).unwrap();
     assert_eq!(
         evidence.reasoning.unwrap().reachability,
         Some(Reachability::Reached)
@@ -212,27 +302,95 @@ func run(o obj) {
 }
 
 #[test]
-fn javascript_selector_spelling_keeps_projected_reads() {
-    let file = "app.js";
-    let fixture = fixture(&[(
-        file,
-        r#"function show(a, b, c) {
-  console.log(a);
-  console.log(b);
-}
-function run(item, name) {
-  show(name, name, item.name());
-}
-"#,
-    )]);
-    // JavaScript projects both argument tokens and the selector's `name` token.
+fn go_continuation_keeps_both_argument_reads() {
+    let file = "app.go";
+    let fixture = fixture(&[(file, GO_SELECTOR)]);
     assert_argument_offsets(
         &fixture.session,
         file,
-        "show(name, name, item.name());",
+        "name, name, item.name())",
         "name",
-        &[5, 11, 22],
+        &[0, 6],
     );
+}
+
+#[test]
+fn go_split_arguments_are_line_seeds() {
+    let file = "app.go";
+    let fixture = fixture(&[(file, GO_SELECTOR)]);
+    for (row, offsets) in [("show(name,", &[5][..]), ("name, item.name())", &[0][..])] {
+        assert_argument_offsets(&fixture.session, file, row, "name", offsets);
+    }
+}
+
+#[test]
+fn go_single_continuation_argument_is_a_line_seed() {
+    let file = "app.go";
+    let fixture = fixture(&[(file, GO_SELECTOR)]);
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        r#"name, item.name(), "")"#,
+        "name",
+        &[0],
+    );
+    assert_argument_offsets(&fixture.session, file, "(name), item.name())", "name", &[1]);
+}
+
+#[test]
+fn go_non_argument_names_keep_the_callee_filter() {
+    let file = "app.go";
+    let fixture = fixture(&[(file, GO_SELECTOR)]);
+    for row in [
+        "show(item.name(), name, name)",
+        "x := name + item.name()",
+        "y := record{name: item.name()}",
+    ] {
+        assert_argument_offsets(&fixture.session, file, row, "name", &[]);
+    }
+}
+
+fn assert_js_line_seeds_match_base(file: &str) {
+    let source = r#"function run(item) {
+  let name = process.argv[2];
+  show(item.name(), name = "public", name);
+  console.log(name);
+}
+"#;
+    let fixture = fixture(&[(file, source)]);
+    let session = &fixture.session;
+    let call = at(file, 3);
+    let receiver = source.find("item.name()").unwrap();
+    let assignment = source.find(r#"name = "public""#).unwrap();
+    for (role, expected) in [
+        (SeedRole::Source, &[receiver, receiver, assignment][..]),
+        (SeedRole::Sink, &[receiver, receiver][..]),
+    ] {
+        let seeds = resolve(session, std::slice::from_ref(&call), role).unwrap();
+        let offsets: Vec<_> = seeds.seeds[0]
+            .locations
+            .iter()
+            .map(|loc| loc.start_byte)
+            .collect();
+        assert_eq!(offsets, expected, "{file}: {role:?}");
+    }
+    // At 4a277c044 the assignment is already a source and reaches console.log.
+    let evidence = taint_reaches(session, &[call], Some(&[at(file, 4)])).unwrap();
+    assert_eq!(
+        evidence.reasoning.unwrap().reachability,
+        Some(Reachability::Reached),
+        "{file}"
+    );
+}
+
+#[test]
+fn javascript_line_seeds_match_base() {
+    assert_js_line_seeds_match_base("app.js");
+}
+
+#[test]
+fn typescript_line_seeds_match_base() {
+    assert_js_line_seeds_match_base("app.ts");
 }
 
 #[test]

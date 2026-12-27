@@ -5,6 +5,7 @@ use tree_sitter::Node;
 
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
+use crate::cpg::later_reads::is_bare_argument_read;
 use crate::cpg::{CpgNode, StmtKind, VarAccess};
 use crate::data_flow::{VarAccessKind, VarLocation};
 use crate::navigation::types::{
@@ -368,7 +369,7 @@ fn loc_seed_nodes(
         })
         .collect();
     let parsed = session.repo.files.get(file);
-    let mut argument_bases = std::collections::BTreeSet::new();
+    let mut same_name_argument_bases = std::collections::BTreeSet::new();
     for sites in cpg.call_graph.calls.values() {
         for site in sites {
             if site.caller.file == file && site.line == line {
@@ -376,7 +377,10 @@ fn loc_seed_nodes(
                 callees.push(source_callee.to_string());
                 if let Some(parsed) = parsed {
                     for arg_text in parsed.call_argument_texts_at(site.start_byte, source_callee) {
-                        argument_bases.insert(AccessPath::from_expr(&arg_text).base);
+                        let path = AccessPath::from_expr(&arg_text);
+                        if path.base == source_callee {
+                            same_name_argument_bases.insert(path.base);
+                        }
                     }
                 }
             }
@@ -387,10 +391,19 @@ fn loc_seed_nodes(
     let mut variables: Vec<NodeIndex> = nodes
         .into_iter()
         .filter(|&node| match cpg.node(node) {
-            CpgNode::Variable { access, path, .. } => {
+            CpgNode::Variable {
+                access,
+                path,
+                start_byte,
+                end_byte,
+                ..
+            } => {
                 !(*access == VarAccess::Use
                     && callees.iter().any(|callee| callee == &path.base)
-                    && !argument_bases.contains(&path.base))
+                    && !same_name_argument_bases.contains(&path.base)
+                    && !parsed.is_some_and(|parsed| {
+                        is_bare_argument_read(parsed, (*start_byte, *end_byte))
+                    }))
             }
             _ => false,
         })

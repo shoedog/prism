@@ -5,8 +5,7 @@ mod facts;
 use self::facts::{writes_pointer_receiver, Facts};
 use super::go_loop_cycles::GoLoopCycles;
 use super::var_index::VarIndex;
-use super::walk_proofs::syntax::ancestors;
-use super::walk_proofs::syntax::{args, receiver};
+use super::walk_proofs::syntax::{ancestors, args, at, receiver, span};
 use super::{CodePropertyGraph, CpgEdge, CpgNode, DfgLabelStats, VarAccess};
 use crate::access_path::AccessPath;
 use crate::ast::go::qualifier_scope::GoFileBindings;
@@ -432,6 +431,27 @@ fn loop_carried(
 
 fn go_package<'a>(file: &'a str, parsed: &ParsedFile) -> Option<(&'a Path, String)> {
     Some((Path::new(file).parent()?, package_clause(parsed)?))
+}
+
+/// Whether these bytes are the bare value of a Go or Python call argument.
+pub(crate) fn is_bare_argument_read(parsed: &ParsedFile, bounds: (usize, usize)) -> bool {
+    if !supported(parsed.language) {
+        return false;
+    }
+    let Some(read) = at(parsed, bounds).filter(|node| span(*node) == bounds) else {
+        return false;
+    };
+    let Some((arg, list)) = ancestors(Some(read)).find_map(|arg| {
+        let list = arg.parent()?;
+        (list.kind() == "argument_list").then_some((arg, list))
+    }) else {
+        return false;
+    };
+    bare(arg) == Some(read)
+        && list.parent().is_some_and(|call| {
+            parsed.language.is_call_node(call.kind())
+                && parsed.language.call_arguments(&call) == Some(list)
+        })
 }
 
 fn bare(mut node: Node<'_>) -> Option<Node<'_>> {
