@@ -9,6 +9,8 @@
 use super::call_answers::{program, reviewed_answer, Files, Program};
 use super::test_support::load_graph;
 
+mod interface_embeds;
+
 const API: (&str, &str) = (
     "api/api.go",
     "package api\n\ntype T struct{ N int }\n\nfunc (*T) Run() {}\n\ntype R interface{ Do() }\n\n\
@@ -55,19 +57,12 @@ fn certain_of(answer: (Vec<String>, Vec<String>)) -> Vec<String> {
 
 // The programs of the reviews.
 
-fn vetted_program(files: Files, tags: &[&str]) -> Program {
+fn vet(root: &std::path::Path, files: Files, tags: &[&str]) {
     if std::env::var_os("PRISM_GO_VET").is_some() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
-        for (path, source) in files {
-            let path = root.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, source).unwrap();
-        }
         for tag in tags {
             let output = std::process::Command::new("go")
                 .args(["vet", "-tags", tag, "./..."])
-                .current_dir(root.path())
+                .current_dir(root)
                 .env("GOPROXY", "off")
                 .env("GOSUMDB", "off")
                 .env("GOTOOLCHAIN", "local")
@@ -80,6 +75,19 @@ fn vetted_program(files: Files, tags: &[&str]) -> Program {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+}
+
+fn vetted_program(files: Files, tags: &[&str]) -> Program {
+    if std::env::var_os("PRISM_GO_VET").is_some() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
+        for (path, source) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        vet(root.path(), files, tags);
     }
     program(files)
 }
@@ -172,6 +180,130 @@ fn slices_maps_type_arguments_and_number_lengths_keep_their_certain_targets() {
         let built = vetted_program(&[("p/p.go", &source)], &[""]);
         built.certain("p/p.go", "x.M(seed)", &["Good p/p.go"]);
     }
+}
+
+const INFO_OTHER: (&str, &str) = (
+    "q/other.go",
+    "//go:build !special\n\npackage q\n\ntype Hidden = More\n\n\
+     type Decoy struct{}\n\nfunc (Decoy) Meta() {}\n",
+);
+
+const INFO_SPECIAL: (&str, &str) = (
+    "q/special.go",
+    "//go:build special\n\npackage q\n\ntype Hidden interface{}\n",
+);
+
+fn hidden_embed(info: &str, use_go: &str, special: bool) -> Program {
+    let types = format!(
+        "package q\n\n{info}\n\ntype More interface{{ Extra() }}\n\n\
+         type Good struct{{}}\n\nfunc (Good) Meta() {{}}\nfunc (Good) Extra() {{}}\n\n\
+         var _ Info = Good{{}}\n"
+    );
+    let user =
+        format!("package a\n\nimport \"example/q\"\n\ntype S struct{{ i q.Info }}\n\n{use_go}");
+    let mut files = vec![("q/q.go", types.as_str()), INFO_OTHER, ("a/a.go", &user)];
+    let tags: &[&str] = if special {
+        files.push(INFO_SPECIAL);
+        &["", "special"]
+    } else {
+        &[""]
+    };
+    vetted_program(&files, tags)
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n\ts.i.Meta()\n}\n\n\
+         func Written(j q.Info) { j.Meta() }\n",
+        true,
+    );
+    // Known limits (#1299): written field selectors and interface parameters keep both targets.
+    let written = ["Decoy q/other.go", "Good q/q.go"];
+    built.certain("a/a.go", "s.i.Meta()", &written);
+    built.certain("a/a.go", "j.Meta()", &written);
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_copied_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Copy() {\n\tt := s.i\n\tu := t\n\tu.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "u.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_parameter_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func Local(s *S) {\n\tt := s.i\n\tt.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_one_level_deeper_refuses_a_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Mid }\ntype Mid interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn without_the_alternative_interface_declaration_the_field_local_stays_dropped() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n",
+        false,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn field_local_interfaces_with_readable_embeds_stay_certain() {
+    let user = "package a\n\nimport \"example/q\"\n\ntype S struct{ i q.Info }\n\n\
+                func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n";
+    let more = "package more\n\ntype More interface{ Extra() }\n";
+    for (import, declarations) in [
+        ("", "type Info interface{ More; Meta() }"),
+        (
+            "import \"example/more\"",
+            "type Info interface{ more.More; Meta() }",
+        ),
+        (
+            "import \"example/more\"",
+            "type Info interface{ Mid }\ntype Mid interface{ more.More; Meta() }",
+        ),
+    ] {
+        let q = format!(
+            "package q\n\n{import}\n\n{declarations}\n\ntype More interface{{ Extra() }}\n\n\
+             type Good struct{{}}\n\nfunc (Good) Meta() {{}}\nfunc (Good) Extra() {{}}\n\n\
+             type Decoy struct{{}}\n\nfunc (Decoy) Meta() {{}}\n\nvar _ Info = Good{{}}\n"
+        );
+        let built = vetted_program(
+            &[("a/a.go", user), ("q/q.go", &q), ("more/more.go", more)],
+            &[""],
+        );
+        built.certain("a/a.go", "t.Meta()", &["Good q/q.go"]);
+    }
+}
+
+#[test]
+fn a_field_local_with_a_standard_library_embed_keeps_the_earlier_answer() {
+    let source = "package p\n\nimport \"fmt\"\n\ntype Info interface{ fmt.Stringer; Meta() }\n\n\
+                  type Good struct{}\n\nfunc (Good) String() string { return \"\" }\n\
+                  func (Good) Meta() {}\n\nvar _ Info = Good{}\n\n\
+                  type Decoy struct{}\n\nfunc (Decoy) String() string { return \"\" }\n\n\
+                  type S struct{ i Info }\n\nfunc (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n";
+    let built = vetted_program(&[("p/p.go", source)], &[""]);
+    built.possible("p/p.go", "t.Meta()", &["Good p/p.go"]);
 }
 
 const PROMOTED_FIELD_CALLS: &str = "package p\n\ntype S struct{ Mid }\n\n\
@@ -781,4 +913,69 @@ fn partial_review_never_names_another_certain_target() {
         let found = certain_of(reviewed_answer(root.path(), reviewed, &[], ask));
         assert!(found.is_empty() || found == full, "{reviewed:?}: {found:?}");
     }
+}
+
+#[test]
+fn diff_scoped_review_requires_a_loaded_package_only_for_an_embed() {
+    use prism::api::{build_context, load_review_inputs, ReviewOptions};
+
+    let root = tempfile::tempdir().unwrap();
+    let body = "package p\ntype Good struct{}\nfunc (Good) Meta(s string) {\n\tprintln(s)\n}\n\
+                type Decoy struct{}\nfunc (Decoy) Meta(int) {}\nvar _ Info = Good{}\n";
+    let sibling = "package p\nconst defaultSize = 42\n";
+    let mut options = ReviewOptions::new(root.path());
+    options.no_cache = true;
+    let mut observed = Vec::new();
+    for embed in ["", "Hidden;"] {
+        let user = format!(
+            "package p\ntype Info interface{{ {embed} Meta(string) }}\ntype Hidden interface{{}}\n\
+             type S struct{{ i Info }}\nfunc Run(s S) {{\n\tx := \"marker\"\n\tt := s.i\n\tt.Meta(x)\n}}\n"
+        );
+        let files = [
+            ("go.mod", "module example\n\ngo 1.22\n"),
+            ("use.go", user.as_str()),
+            ("body.go", body),
+            ("untouched.go", sibling),
+        ];
+        for (path, source) in files {
+            std::fs::write(root.path().join(path), source).unwrap();
+        }
+        vet(root.path(), &files, &[""]);
+        for full in [true, false] {
+            let mut changed = vec![
+                serde_json::json!({"file_path": "use.go", "modify_type": "Modified", "diff_lines": [6]}),
+                serde_json::json!({"file_path": "body.go", "modify_type": "Modified", "diff_lines": [4]}),
+            ];
+            if full {
+                changed.push(serde_json::json!({"file_path": "untouched.go", "modify_type": "Modified", "diff_lines": []}));
+            }
+            let diff = serde_json::json!({"files": changed}).to_string();
+            let inputs = load_review_inputs(&options, &diff).unwrap();
+            assert_eq!(inputs.sources.contains_key("untouched.go"), full);
+            let built = build_context(&inputs, &options).unwrap();
+            let cpg = &built.ctx.cpg;
+            let targets = certain_of(super::call_answers::answer(
+                &cpg.call_graph,
+                &user,
+                "use.go",
+                "t.Meta(x)",
+            ));
+            let flow = cpg
+                .taint_forward(&[("use.go".to_string(), 6)])
+                .iter()
+                .flat_map(|path| &path.edges)
+                .any(|edge| edge.to.file == "body.go" && edge.to.line == 4);
+            observed.push((embed, full, targets, flow));
+        }
+    }
+    let good = vec!["Good body.go exact".to_string()];
+    assert_eq!(
+        observed,
+        [
+            ("", true, good.clone(), true),
+            ("", false, good.clone(), true),
+            ("Hidden;", true, good, true),
+            ("Hidden;", false, vec![], false),
+        ]
+    );
 }

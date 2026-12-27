@@ -593,7 +593,13 @@ same way), with at most 4 declarations in all. Every type name on the way means 
 declaration in every build (`src/resolution/go/settled_owner.rs`). The type is published only when
 the call had no `Exact` target and gets one (`src/call_graph/go/receiver_admission.rs`): one method,
 declared or promoted, in a file that every build of the caller compiles, or the targets of a named
-interface that keep every earlier one. Other values, such as a call result, an element, an
+interface that keep every earlier one. The requirement reader must succeed and every embedded
+name at every depth must resolve to at least one interface literal in a fully loaded package.
+Every declaration of that name across builds must be a literal the reader used, and those literals
+must cover the builds of the file that embeds the name. An interface with no embeds adds no
+package-loading requirement. A predeclared type is refused when it is the embedded name (#1315).
+An array length in a signature of the interface must be a number.
+Other values, such as a call result, an element, an
 assertion, a range variable, a package variable or a promoted field, keep the earlier answer. So a
 local copied from a promoted field keeps it too, although the written call can have a target (below).
 

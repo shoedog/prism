@@ -1,6 +1,7 @@
 //! Go satisfier memo scoped to a borrowed call graph.
 use super::asserted_operand::{OperandMethodCache, OperandMethods};
 use super::interface_methods::same_package;
+use super::owner_partition_s4::GoInterfaceReads;
 use crate::resolution::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -37,19 +38,21 @@ fn unexported_of_another_package(required: &Requirements, owner: &GoOwnerIdentit
 type PromotedRequirementFiles<'a> = BTreeMap<&'a str, Option<BTreeSet<&'a str>>>;
 
 impl CallGraph {
-    /// Whether the full method set used for dispatch has no array length but plain numbers,
-    /// including lengths introduced by aliases in signatures.
-    pub(super) fn go_interface_requirements_have_fixed_lengths(
+    /// Field-local dispatch needs every embedded requirement. Declared suppliers also
+    /// compare named array lengths by spelling, even on methods other than the one called.
+    pub(super) fn go_field_local_interface_requirements_are_safe(
         &self,
         owner: &GoOwnerIdentity,
         caller_file: &str,
     ) -> bool {
-        let (selection, files) = self.go_satisfier_requirements(owner, caller_file, true);
+        let mut reads = GoInterfaceReads::new();
+        let (selection, files) =
+            self.go_satisfier_requirements(owner, caller_file, true, Some(&mut reads));
         selection.value.is_some_and(|methods| {
             methods.into_iter().all(|(name, method)| {
                 !array_lengths::has_named_array_length(&method.signature)
                     && files.get(name.as_str()).is_some_and(Option::is_some)
-            })
+            }) && self.go_interface_embeds_were_read(caller_file, &reads)
         })
     }
 
@@ -58,6 +61,7 @@ impl CallGraph {
         owner: &GoOwnerIdentity,
         caller_file: &str,
         include_promoted: bool,
+        mut reads: Option<&mut GoInterfaceReads<'a>>,
     ) -> (
         go::owner_partition::GoPartitionSelection<Requirements>,
         PromotedRequirementFiles<'a>,
@@ -80,11 +84,16 @@ impl CallGraph {
                     }
                 }
             },
+            reads.as_deref_mut(),
         );
         // Only an interface that this reading gives up is read by identity, so no other one
         // can change.
         if selection.evidence.uncertain {
-            if let Some(read) = self.go_embedding_requirements(owner, caller_file, include_promoted)
+            if let Some(reads) = &mut reads {
+                reads.clear();
+            }
+            if let Some(read) =
+                self.go_embedding_requirements(owner, caller_file, include_promoted, reads)
             {
                 return read;
             }
@@ -109,12 +118,18 @@ impl CallGraph {
         owner: &GoOwnerIdentity,
         caller_file: &str,
         include_promoted: bool,
+        reads: Option<&mut GoInterfaceReads<'a>>,
     ) -> Option<(
         go::owner_partition::GoPartitionSelection<Requirements>,
         PromotedRequirementFiles<'a>,
     )> {
         let mut evidence = go::owner_partition::GoPartitionEvidence::default();
-        let methods = self.go_interface_methods(owner, caller_file, &mut evidence)?;
+        let methods = self.go_interface_methods_recording_declarations(
+            owner,
+            caller_file,
+            &mut evidence,
+            reads,
+        )?;
         evidence.recovered |= evidence.filtered_declarations > 0;
         let mut files = PromotedRequirementFiles::new();
         let mut requirements = Requirements::new();
