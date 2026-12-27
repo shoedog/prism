@@ -505,7 +505,7 @@ The remaining embedding cases are tracked in #1179.
 - A review that loads only one of several platform declarations can misjudge target uniqueness and lose return flow.
 - Selector comparison uses the spelling of private names, and inherited private interface requirements can lose their declaring package.
 - Methods in `_test.go` can supply or hide promotions in a Go test build that the selector snapshot misses.
-- A method declared on a receiver alias can be missed when that alias is indexed apart from the receiver type.
+- Interface satisfaction can miss a method indexed under a receiver alias.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
@@ -547,8 +547,8 @@ admits the arguments. An empty set keeps the earlier answer and counts `receiver
 The last type can also supply a method promoted from an embedded type (#1257), when the one promotion
 decision below, asked with no older answer and every condition of a new certain target, names one
 `Exact` target and the type declares no method or field of that name in any build or test file.
-A method that the type declares under an alias of its name (`type Old = H; func (Old) M()`) is not
-seen here, as for a parameter of the type (#1280).
+As for a parameter of the type, a method indexed under a receiver alias (`type Old = H;
+func (Old) M()`) at or above the selected depth prevents a new `Exact` promotion (#1280).
 Every declaration used, including the last type and any intervening alias or defined interface,
 must be the only one of its name in any build. The declaration must be in a file without a build
 constraint or every file of its directory must have been read.
@@ -587,6 +587,10 @@ smaller depth. At the same depth a second supplier would make the call ambiguous
 paths stop when they revisit an owner. The call view compares build variants by selector, so
 unrelated build-tagged methods do not weaken a stable target. Alternative bodies for the
 requested method remain `NameOnly`.
+
+If the package declarations of an unqualified embedded name leave a gap in the embedding
+file's builds, a predeclared name or a dot import in that file can supply a different type.
+Its method set is unread at the embed's depth (#1216).
 
 A function that was not the certain answer before also needs files on the way (the type,
 each struct passed and the method) that cover the caller's build, with a `_test.go` file among

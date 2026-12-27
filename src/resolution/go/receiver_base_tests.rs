@@ -671,16 +671,194 @@ func (s *S) F() { s.k.Same() }
     ]);
 }
 
-/// Truth: Go runs `Old.M`, a method of `H`. It is filed under the alias (#1280), so `H` seems to
-/// have none and the embedded `q.D.M` is taken. A parameter `h H` had that answer before the rule
-/// for fields; both change when #1280 files the method under `H`.
+/// A method filed under a receiver alias can hide a promotion at that depth or below.
 #[test]
-fn known_limit_a_method_declared_on_an_alias_of_the_type() {
+fn a_method_declared_on_an_alias_of_the_type() {
     let old = "type Old = H\n\nfunc (Old) M() {}\n\nfunc typed(h H) { h.M() }\n";
     let aliased = app(&format!("{HQ}{CALL}\n{old}"));
+    let pointer = app(&format!("{HQ}type P = *H\nfunc (P) M() {{}}\n{CALL}"));
+    let chain = app(&format!(
+        "{HQ}type Old = H\ntype Older = Old\nfunc (Older) M() {{}}\n{CALL}"
+    ));
+    let shallow = app(
+        "type Mid struct{ *q.D }\ntype Old = Mid\nfunc (Old) M() {}\ntype H struct{ Mid }\ntype In struct{ h H }\ntype S struct{ in In }\nfunc (s *S) F() { s.in.h.M() }\n",
+    );
+    let types = app(HQ);
+    let test = "package app\ntype Old = H\nfunc (Old) M() {}\nfunc (s *S) F() { s.h.M() }\n";
+    let tagged = "//go:build alt\n\npackage app\ntype Old = H\nfunc (Old) M() {}\n";
+    let dot_import = [
+        (
+            "app/app.go",
+            "package app\nimport . \"example.test/r/p\"\nfunc (s *S) F() { s.h.M() }\nfunc typed(h H) { h.M() }\n",
+        ),
+        (
+            "app/s.go",
+            "package app\nimport \"example.test/r/p\"\ntype S struct{ h p.H }\n",
+        ),
+        (
+            "p/p.go",
+            "package p\nimport \"example.test/r/q\"\ntype H struct{ *q.D }\ntype Old = H\nfunc (Old) M() {}\n",
+        ),
+    ];
     check(&[
-        row("a field", &[("app/app.go", &aliased)], "s.h.M", Q_M),
-        row("a parameter", &[("app/app.go", &aliased)], "h.M", Q_M),
+        row(
+            "a field",
+            &[("app/app.go", &aliased)],
+            "s.h.M",
+            "name_only/r6_single_owner app/app.go:13 [receiver_base_method]",
+        ),
+        row(
+            "a parameter",
+            &[("app/app.go", &aliased)],
+            "h.M",
+            "drop ConcreteReceiverNoSelector [receiver_base_method]",
+        ),
+        row(
+            "pointer alias",
+            &[("app/app.go", &pointer)],
+            "s.h.M",
+            "name_only/r6_single_owner app/app.go:10 [receiver_base_method]",
+        ),
+        row(
+            "alias chain",
+            &[("app/app.go", &chain)],
+            "s.h.M",
+            "name_only/r6_single_owner app/app.go:11 [receiver_base_method]",
+        ),
+        row(
+            "shallower alias",
+            &[("app/app.go", &shallow)],
+            "s.in.h.M",
+            "name_only/r6_single_owner app/app.go:7 [receiver_base_method]",
+        ),
+        Row {
+            file: "app/app_test.go",
+            ..row(
+                "test alias method",
+                &[("app/app.go", &types), ("app/app_test.go", test)],
+                "s.h.M",
+                "name_only/r6_single_owner app/app_test.go:3 [receiver_base_method]",
+            )
+        },
+        row(
+            "tagged alias method",
+            &[
+                ("app/app.go", &app(&format!("{HQ}{CALL}"))),
+                ("app/alt.go", tagged),
+            ],
+            "s.h.M",
+            METHOD,
+        ),
+        row(
+            "dot-imported parameter type, field",
+            &dot_import,
+            "s.h.M",
+            METHOD,
+        ),
+        row(
+            "dot-imported parameter type, parameter",
+            &dot_import,
+            "h.M",
+            "drop ExternalReceiver [receiver_base_method]",
+        ),
+    ]);
+}
+
+#[test]
+fn control_aliases_that_do_not_declare_the_selector() {
+    for (name, declaration) in [
+        ("alias without a method", "type Old = H"),
+        ("another method", "type Old = H\nfunc (Old) N() {}"),
+        (
+            "unrelated alias",
+            "type T struct{}\ntype Old = T\nfunc (Old) M() {}",
+        ),
+        ("defined type", "type Old H\nfunc (Old) M() {}"),
+    ] {
+        let source = app(&format!("{HQ}{declaration}\n{CALL}"));
+        check(&[row(name, &[("app/app.go", &source)], "s.h.M", Q_M)]);
+    }
+}
+
+#[test]
+fn a_build_can_change_the_binding_of_an_embed() {
+    let builtin = [
+        (
+            "app/app.go",
+            "package app\ntype Deep struct{}\nfunc (Deep) Error() string { return \"deep\" }\ntype Mid struct{ Deep }\ntype H struct{ error; Mid }\ntype S struct{ h H }\nfunc (s *S) F() string { return s.h.Error() }\nfunc typed(h H) string { return h.Error() }\n",
+        ),
+        ("app/error.go", "//go:build myerror\n\npackage app\ntype error int\n"),
+    ];
+    let rebinding = [
+        (
+            "app/app.go",
+            "package app\nimport . \"example.test/r/support\"\nimport \"example.test/r/q\"\nvar _ = Exported\ntype Mid struct{ *q.D }\ntype H struct{ Near; Mid }\ntype In struct{ h H }\ntype S struct{ in In }\nfunc (s *S) F() { s.in.h.M() }\n",
+        ),
+        ("app/near.go", "//go:build alt\n\npackage app\ntype Near struct{}\n"),
+        ("support/support.go", "package support\nconst Exported = 0\n"),
+        (
+            "support/near.go",
+            "//go:build !alt\n\npackage support\ntype Near struct{}\nfunc (Near) M() {}\n",
+        ),
+    ];
+    let stable = app(&format!(
+        "type Near struct{{ *q.D }}\ntype H struct{{ Mid }}\ntype S struct{{ h H }}\n{CALL}"
+    ));
+    let split = [
+        ("app/app.go", stable.as_str()),
+        (
+            "app/mid.go",
+            "//go:build alt\n\npackage app\ntype Mid struct{ Near }\n",
+        ),
+        (
+            "app/mid_other.go",
+            "//go:build !alt\n\npackage app\ntype Mid struct{ Near }\n",
+        ),
+    ];
+    let tagged_caller = [
+        (
+            "app/app.go",
+            "//go:build fast || alternate\n\npackage app\nfunc (s *S) F() { s.h.M() }\n",
+        ),
+        (
+            "app/host.go",
+            "//go:build fast || alternate || extra\n\npackage app\ntype H struct{ Mid }\ntype S struct{ h H }\n",
+        ),
+        (
+            "app/fast.go",
+            "//go:build fast\n\npackage app\nimport \"example.test/r/q\"\ntype Mid struct{ *q.D }\n",
+        ),
+        (
+            "app/alternate.go",
+            "//go:build !fast && alternate\n\npackage app\nimport \"example.test/r/q\"\ntype Mid struct{ *q.D }\n",
+        ),
+    ];
+    check(&[
+        row(
+            "predeclared type, field",
+            &builtin,
+            "s.h.Error",
+            "name_only/r6_single_owner app/app.go:3 [receiver_base_method]",
+        ),
+        row(
+            "predeclared type, parameter",
+            &builtin,
+            "h.Error",
+            "name_only/embedded_promotion app/app.go:3 [receiver_base_method]",
+        ),
+        row(
+            "dot-imported embed, field path",
+            &rebinding,
+            "s.in.h.M",
+            METHOD,
+        ),
+        row("same embed shape in every build", &split, "s.h.M", Q_M),
+        row(
+            "tagged caller with a package-local embed",
+            &tagged_caller,
+            "s.h.M",
+            Q_M,
+        ),
     ]);
 }
 

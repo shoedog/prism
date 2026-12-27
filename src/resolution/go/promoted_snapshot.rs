@@ -3,8 +3,8 @@
 //! Resolution consults this serialized snapshot for concrete promoted selectors
 //! that the existing promotion indexes defer.
 
-use super::build_profile::GoBuildProfile;
-use super::concrete_receiver::GoDeclarationKindIndex;
+use super::build_profile::{build_profile_implies_any, GoBuildImplication, GoBuildProfile};
+use super::concrete_receiver::{GoDeclarationKind, GoDeclarationKindIndex};
 use super::owner_partition::{
     exact_declaration_visibility, GoInterfaceDeclarations, GoMethodDeclaration,
     GoMethodDeclarations, GoOwnerReferenceMode, GoStructDeclarations,
@@ -13,6 +13,7 @@ use crate::ast::ParsedFile;
 use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::FunctionId;
 use crate::resolution::GoOwnerIdentity;
+use crate::type_providers::go::type_alias::predeclared;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -36,6 +37,48 @@ pub struct GoPromotedSelectorSnapshot {
     pub(super) assertion_index: super::assertion_proof::AssertionIndexCache,
     #[serde(skip)]
     duplicate_methods: DuplicateMethodIds,
+    #[serde(skip)]
+    alias_methods: AliasMethods,
+}
+
+/// Written receiver aliases indexed by selector and the owner behind the alias.
+#[derive(Debug, Clone, Default)]
+struct AliasMethods(OnceLock<BTreeMap<String, BTreeSet<GoOwnerIdentity>>>);
+
+impl PartialEq for AliasMethods {
+    fn eq(&self, _: &Self) -> bool {
+        true // Derived state is independent of whether the snapshot came from the cache.
+    }
+}
+
+impl Eq for AliasMethods {}
+
+impl AliasMethods {
+    fn get(
+        &self,
+        kinds: &GoDeclarationKindIndex,
+        methods: &GoMethodDeclarations,
+    ) -> &BTreeMap<String, BTreeSet<GoOwnerIdentity>> {
+        self.0.get_or_init(|| {
+            let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
+            for (owner, declarations) in methods {
+                let Some(entry) = kinds.get(owner) else {
+                    continue;
+                };
+                if let GoDeclarationKind::AliasToConcrete { target }
+                | GoDeclarationKind::AliasToInterface { target } = &entry.kind
+                {
+                    for method in declarations {
+                        aliases
+                            .entry(method.method_name.clone())
+                            .or_default()
+                            .insert(target.owner.clone());
+                    }
+                }
+            }
+            aliases
+        })
+    }
 }
 
 /// Derived from the method declarations after build or cache load.
@@ -94,7 +137,17 @@ impl GoPromotedSelectorSnapshot {
             assertion_carrier_embeds: BTreeSet::new(),
             assertion_index: Default::default(),
             duplicate_methods: Default::default(),
+            alias_methods: Default::default(),
         }
+    }
+
+    pub(super) fn alias_method_owners(
+        &self,
+        kinds: &GoDeclarationKindIndex,
+        methods: &GoMethodDeclarations,
+        method: &str,
+    ) -> Option<&BTreeSet<GoOwnerIdentity>> {
+        self.alias_methods.get(kinds, methods).get(method)
     }
 
     pub(super) fn assertion_generic_owner(&self, owner: &GoOwnerIdentity) -> bool {
@@ -366,8 +419,59 @@ struct RawProfile {
     comparison: ComparisonKey,
     unresolved: bool,
     unread_selectors: BTreeSet<String>,
+    embed_can_rebind: bool,
     kind: RawProfileKind,
     alias_array_methods: BTreeSet<String>,
+}
+
+impl RawProfile {
+    fn has_unread_embed(&self) -> bool {
+        self.embed_can_rebind || !self.snapshot.unresolved_embedded_fields.is_empty()
+    }
+}
+
+fn embed_can_rebind(
+    owner: &GoOwnerIdentity,
+    declaration: &super::owner_partition::GoStructDeclaration,
+    has_dot_import: bool,
+    type_declarations: &BTreeMap<GoOwnerIdentity, BTreeSet<String>>,
+    profiles: &BTreeMap<String, GoBuildProfile>,
+) -> bool {
+    let file = &declaration.defining_file;
+    declaration
+        .embedded_fields
+        .iter()
+        .any(|(selector, raw_type)| {
+            if GoOwnerReferenceMode::from_type_text(raw_type) == GoOwnerReferenceMode::Qualified
+                || !(has_dot_import || predeclared(selector).is_some())
+            {
+                return false;
+            }
+            // Test coverage of the written name, which may resolve through an alias.
+            let mut written_owner = owner.clone();
+            written_owner.name.clone_from(selector);
+            let covering: Vec<_> = type_declarations
+                .get(&written_owner)
+                .into_iter()
+                .flatten()
+                .filter(|target_file| go_reads(base_of(target_file)) || !go_reads(base_of(file)))
+                .filter(|target_file| {
+                    exact_declaration_visibility(
+                        &written_owner,
+                        file,
+                        GoOwnerReferenceMode::Bare,
+                        target_file,
+                        profiles,
+                    )
+                    .1
+                })
+                .filter_map(|target_file| profiles.get(target_file))
+                .collect();
+            covering.is_empty()
+                || profiles.get(file).is_none_or(|consumer| {
+                    build_profile_implies_any(consumer, &covering) != GoBuildImplication::Proven
+                })
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,6 +592,13 @@ pub(crate) fn build(
                 unresolved: !methods_uncertain.is_empty()
                     || !declaration.unresolved_embedded_fields.is_empty(),
                 unread_selectors,
+                embed_can_rebind: embed_can_rebind(
+                    owner,
+                    declaration,
+                    file_imports.contains_key("."),
+                    type_declarations,
+                    profiles,
+                ),
                 kind: RawProfileKind::Struct,
                 alias_array_methods: BTreeSet::new(),
             });
@@ -550,6 +661,7 @@ pub(crate) fn build(
                 },
                 unresolved: !methods_uncertain.is_empty(),
                 unread_selectors: BTreeSet::new(),
+                embed_can_rebind: false,
                 alias_array_methods: BTreeSet::new(),
                 kind: RawProfileKind::Defined {
                     fieldless: declaration_kinds
@@ -562,6 +674,7 @@ pub(crate) fn build(
 
     omitted_profiles::extend(&mut raw, files, type_declarations, methods, profiles);
     let mut snapshot = publish(&mut raw, structs, methods, profiles);
+    snapshot.alias_methods.get(declaration_kinds, methods);
     snapshot.assertion_carrier_embeds = assertion_carriers::embeds(
         files,
         &imports,
