@@ -141,6 +141,14 @@ pub(super) fn has_array_length(signature: &str) -> bool {
     signature.contains('[') && array_shape(signature).is_none_or(|(_, lengths)| !lengths.is_empty())
 }
 
+/// An array length that is no plain number: its spelling can mean another value in another
+/// package. `[3]byte` is one type everywhere.
+pub(super) fn has_named_array_length(signature: &str) -> bool {
+    signature.contains('[')
+        && array_shape(signature)
+            .is_none_or(|(_, lengths)| lengths.into_iter().any(|length| !is_length_literal(length)))
+}
+
 pub(crate) fn is_length_literal(text: &str) -> bool {
     // Go permits integer-valued floating-point and rune constants as array lengths too.
     static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
