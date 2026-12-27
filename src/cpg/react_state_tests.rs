@@ -283,7 +283,11 @@ fn the_refusals_and_warnings_of_a_state_walk_are_taken_once_for_the_seed_root() 
     take_boundaries(&mut target, root, &walk);
     take_warnings(&mut target, &walk);
 
-    assert_eq!(target.added.boundary, BTreeSet::from([refusal(1, 22)]));
+    assert!(target.added.boundary.is_empty());
+    assert_eq!(
+        target.added.state_boundary,
+        BTreeSet::from([refusal(1, 22)])
+    );
     assert_eq!(target.warnings, ["first", "second"]);
     assert_eq!(target.added.ordering_warnings, [ordering(2)]);
     assert!(target.degraded);

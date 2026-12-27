@@ -194,7 +194,6 @@ fn witness_mode(
     states: &mut StateHops<'_>,
 ) -> Result<Evidence, QueryError> {
     let order = states.view();
-    let ordinary_added_boundaries = trace.added.boundary.clone();
     states.add_state_reach(trace, None, &|_, _, _| false, false);
     let mut warnings = seed_warnings.to_vec();
     warnings.extend(trace_warnings(trace));
@@ -228,7 +227,7 @@ fn witness_mode(
                 &mut ordering_warnings,
             );
             warnings.extend(ordering_warnings.iter().map(ordering_warning));
-            warn_through_state |= is_state_boundary(trace, &ordinary_added_boundaries, boundary);
+            warn_through_state |= is_state_boundary(trace, boundary);
 
             // P10: derive the ordered chain first, run the sanitizer-window check and settle the
             // FINAL verdict BEFORE the witness-graph gate below — the graph (for Reached|Sanitized)
@@ -290,7 +289,6 @@ fn witness_mode(
                             session.index.cpg.add_closure_reads(&mut copy, order, &cut);
                             copy
                         });
-                        let ordinary_added_boundaries = rewalk.added.boundary.clone();
                         let complete =
                             states.add_state_reach(&mut rewalk, with_closures.as_ref(), &cut, true);
                         let mut bypass_ordering_warnings = Vec::new();
@@ -314,11 +312,7 @@ fn witness_mode(
                             Reachability::BoundaryExited => {
                                 reachability = Reachability::BoundaryExited;
                                 reason = bypass_boundary.map(|edge| edge.reason);
-                                warn_through_state |= is_state_boundary(
-                                    &rewalk,
-                                    &ordinary_added_boundaries,
-                                    bypass_boundary,
-                                );
+                                warn_through_state |= is_state_boundary(&rewalk, bypass_boundary);
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
@@ -471,14 +465,8 @@ fn witness_mode(
 }
 
 /// A refusal published by the state step can decide a verdict without a shown route.
-fn is_state_boundary(
-    trace: &Trace,
-    ordinary_added_boundaries: &BTreeSet<BoundaryEdge>,
-    boundary: Option<&BoundaryEdge>,
-) -> bool {
-    boundary.is_some_and(|edge| {
-        trace.added.boundary.contains(edge) && !ordinary_added_boundaries.contains(edge)
-    })
+fn is_state_boundary(trace: &Trace, boundary: Option<&BoundaryEdge>) -> bool {
+    boundary.is_some_and(|edge| trace.added.state_boundary.contains(edge))
 }
 
 fn concrete_seeds(seeds: &[ResolvedSeed]) -> Vec<ConcreteSeed> {

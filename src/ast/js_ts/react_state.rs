@@ -346,24 +346,18 @@ impl ParsedFile {
     ) -> bool {
         std::iter::successors(Some(read), Node::parent)
             .take_while(|&node| node != component)
-            .filter(|&node| {
-                is_js_ts_function_like(node.kind()) && !self.js_ts_is_local_hook(node, cache)
-            })
+            .filter(|&node| is_js_ts_function_like(node.kind()) && !self.js_ts_is_local_hook(node))
             .last()
             .is_some_and(|function| self.js_ts_first_render_callback(function, cache))
     }
 
-    fn js_ts_is_local_hook<'a>(
-        &'a self,
-        function: Node<'a>,
-        cache: &mut JsBindingCache<'a>,
-    ) -> bool {
+    fn js_ts_is_local_hook(&self, function: Node<'_>) -> bool {
         let name = match function.kind() {
             "function_declaration" | "generator_function_declaration" => {
                 function.child_by_field_name("name")
             }
             "function_expression" | "arrow_function" | "generator_function" => {
-                self.js_ts_local_function_binding(function, cache)
+                Self::js_ts_local_function_binding(function)
             }
             _ => None,
         };
@@ -373,19 +367,9 @@ impl ParsedFile {
             .is_some_and(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
     }
 
-    /// The binding that holds the function, possibly through React's `useCallback`.
-    fn js_ts_local_function_binding<'a>(
-        &'a self,
-        function: Node<'a>,
-        cache: &mut JsBindingCache<'a>,
-    ) -> Option<Node<'a>> {
-        let mut value = outer_transparent_wrappers(function);
-        while let Some((call, _)) = first_argument_call(value) {
-            if self.js_ts_react_call_export(call, cache).as_deref() != Some("useCallback") {
-                return None;
-            }
-            value = outer_transparent_wrappers(call);
-        }
+    /// The `const` or `let` binding whose initializer is the function itself.
+    fn js_ts_local_function_binding(function: Node<'_>) -> Option<Node<'_>> {
+        let value = outer_transparent_wrappers(function);
         let declarator = value.parent()?;
         if declarator.kind() != "variable_declarator"
             || declarator.child_by_field_name("value") != Some(value)
@@ -406,10 +390,11 @@ impl ParsedFile {
         function: Node<'a>,
         cache: &mut JsBindingCache<'a>,
     ) -> bool {
-        let Some((call, arguments)) = first_argument_call(outer_transparent_wrappers(function))
-        else {
+        let argument = outer_transparent_wrappers(function);
+        let Some(list) = argument.parent().filter(|list| list.kind() == "arguments") else {
             return false;
         };
+        let arguments = expressions(list);
         let Some(dependencies) = arguments
             .get(1)
             .copied()
@@ -418,7 +403,8 @@ impl ParsedFile {
             return false;
         };
         let mut cursor = dependencies.walk();
-        if dependencies.kind() != "array"
+        if arguments.first() != Some(&argument)
+            || dependencies.kind() != "array"
             || !dependencies
                 .children(&mut cursor)
                 .filter(|child| !child.is_extra())
@@ -427,20 +413,17 @@ impl ParsedFile {
         {
             return false;
         }
-        self.js_ts_react_call_export(call, cache)
+        list.parent()
+            .filter(|call| call.kind() == "call_expression")
+            .and_then(|call| call.child_by_field_name("function"))
+            .and_then(|mut callee| {
+                while callee.kind() == "parenthesized_expression" {
+                    callee = *expressions(callee).first()?;
+                }
+                Some(callee)
+            })
+            .and_then(|callee| self.js_ts_react_export(callee, cache))
             .is_some_and(|hook| FIRST_RENDER_HOOKS.contains(&hook.as_str()))
-    }
-
-    fn js_ts_react_call_export<'a>(
-        &'a self,
-        call: Node<'a>,
-        cache: &mut JsBindingCache<'a>,
-    ) -> Option<String> {
-        let mut callee = call.child_by_field_name("function")?;
-        while callee.kind() == "parenthesized_expression" {
-            callee = *expressions(callee).first()?;
-        }
-        self.js_ts_react_export(callee, cache)
     }
 }
 
@@ -452,17 +435,6 @@ fn outer_transparent_wrappers(operand: Node<'_>) -> Node<'_> {
         outer = parent;
     }
     outer
-}
-
-fn first_argument_call(argument: Node<'_>) -> Option<(Node<'_>, Vec<Node<'_>>)> {
-    let list = argument
-        .parent()
-        .filter(|list| list.kind() == "arguments")?;
-    let call = list
-        .parent()
-        .filter(|call| call.kind() == "call_expression")?;
-    let arguments = expressions(list);
-    (arguments.first() == Some(&argument)).then_some((call, arguments))
 }
 
 /// The named children of `node` that are not comments.

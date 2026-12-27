@@ -357,6 +357,7 @@ fn take_boundaries(target: &mut Trace, root: NodeIndex, walk: &Trace) {
         .boundary
         .iter()
         .chain(&target.added.boundary)
+        .chain(&target.added.state_boundary)
         .filter(|edge| edge.root == root)
         .map(|edge| (edge.from, edge.to))
         .collect();
@@ -365,6 +366,7 @@ fn take_boundaries(target: &mut Trace, root: NodeIndex, walk: &Trace) {
         .boundary
         .iter()
         .chain(&walk.added.boundary)
+        .chain(&walk.added.state_boundary)
         .filter(|edge| !known.contains(&(edge.from, edge.to)))
         .filter(|edge| reached.is_some_and(|reached| !reached.contains(&edge.to)))
         .map(|edge| BoundaryEdge {
@@ -372,7 +374,7 @@ fn take_boundaries(target: &mut Trace, root: NodeIndex, walk: &Trace) {
             ..edge.clone()
         })
         .collect();
-    target.added.boundary.extend(new);
+    target.added.state_boundary.extend(new);
 }
 
 /// The warnings of one state walk, once.

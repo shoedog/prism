@@ -162,9 +162,13 @@ fn known_limits_keep_their_answer() {
 // ---- What the fixtures do not show ----------------------------------------------------------
 
 fn answer(source: &str, seeds: &[usize], sink: Option<usize>) -> Value {
-    let fixture = fixture(&[("a.jsx", source)]);
-    let seeds: Vec<_> = seeds.iter().map(|&line| loc("a.jsx", line)).collect();
-    let sinks = sink.map(|line| vec![loc("a.jsx", line)]);
+    answer_in("a.jsx", source, seeds, sink)
+}
+
+fn answer_in(file: &str, source: &str, seeds: &[usize], sink: Option<usize>) -> Value {
+    let fixture = fixture(&[(file, source)]);
+    let seeds: Vec<_> = seeds.iter().map(|&line| loc(file, line)).collect();
+    let sinks = sink.map(|line| vec![loc(file, line)]);
     let evidence = taint_reaches(&fixture.session, &seeds, sinks.as_deref()).expect("answer");
     serde_json::to_value(&evidence).unwrap()
 }
@@ -640,7 +644,7 @@ fn review_round_two_wrapped_local_hook_names() {
         (
             "",
             "const useLog = (useCallback((() => { EFFECT }), [1]));",
-            "NotReached",
+            "Reached",
         ),
         (
             "  const useCallback = (fn) => fn;\n",
@@ -702,4 +706,81 @@ fn review_round_two_ordinary_boundary_in_the_first_walk() {
     let found = raw_state_boundary("f(v);");
     assert_eq!(warning_count(&found, "InterproceduralBoundary"), 1);
     assert_eq!(warning_count(&found, "ReactStateUpdate"), 0);
+}
+
+#[test]
+fn a_memoized_handler_with_a_hook_name_keeps_the_first_render() {
+    let row = goal();
+    let mut failures = Vec::new();
+    for (file, callback) in [
+        ("a.jsx", "() => { document.write(x.text); }"),
+        (
+            "a.tsx",
+            "((() => { document.write(x.text); }) as () => void)",
+        ),
+    ] {
+        let source = row
+            .source
+            .replace(
+                "document.write(x.text);",
+                &format!("const useCoupon = useCallback({callback}, []);"),
+            )
+            .replace(
+                "return { run };",
+                "return <input onChange={run} onBlur={useCoupon} />;",
+            );
+        let found = answer_in(file, &source, &[row.seed_line], Some(row.sink_line));
+        let verdict = &found["reasoning"]["reachability"];
+        if verdict != "NotReached" {
+            failures.push(format!("{callback}: {verdict}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+const COMPETING_REFUSALS: &str = r#"import { useState } from "react";
+function h(p) { console.log(p); }
+function a(p) { h(p); }
+function b(p) { a(p); }
+function identity(p) { return p; }
+export function Page(props) {
+  const [x, setX] = useState("");
+  const v = props.input;
+  const run = () => {
+    setX(`${v}`);
+  };
+  b(x);
+  h(identity(v));
+  return <input onChange={run} />;
+}
+"#;
+
+fn check_competing_refusals(source: &str) {
+    let state_only = source.replace("  h(identity(v));\n", "");
+    for (program, react_warnings) in [(state_only.as_str(), 1), (source, 0)] {
+        let found = answer(program, &[8], Some(2));
+        assert_eq!(found["reasoning"]["reachability"], "BoundaryExited");
+        assert_eq!(
+            warning_count(&found, "ReactStateUpdate"),
+            react_warnings,
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn an_added_ordinary_refusal_wins_in_the_first_walk() {
+    check_competing_refusals(COMPETING_REFUSALS);
+}
+
+#[test]
+fn an_added_ordinary_refusal_wins_in_the_sanitizer_rewalk() {
+    let source = COMPETING_REFUSALS.replace(
+        "  b(x);",
+        "  const safe = DOMPurify.sanitize(v);\n  h(safe);\n  b(x);",
+    );
+    let sanitized_only = source.replace("  b(x);\n  h(identity(v));\n", "");
+    let found = answer(&sanitized_only, &[8], Some(2));
+    assert_eq!(found["reasoning"]["reachability"], "Sanitized");
+    check_competing_refusals(&source);
 }
