@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use petgraph::graph::NodeIndex;
 
 use crate::cpg::react_state::{StateHops, MAX_STATES};
-use crate::cpg::{OrderingWarning, Relation, ReturnFlowMode, SameLineOrderView, Trace};
+use crate::cpg::{OrderingWarning, Relation, ReturnFlowMode, Trace};
 use crate::data_flow::VarLocation;
 use crate::navigation::types::{
     Evidence, EvidenceItem, GraphEdge, GraphNode, GraphPayload, Location, QueryError, Reason,
@@ -76,7 +76,6 @@ pub fn taint_reaches(
                 &sink_nodes,
                 &trace,
                 &captures,
-                Some(&order),
                 &mut states,
             )
         }
@@ -184,9 +183,9 @@ fn witness_mode(
     sinks: &[ConcreteSeed],
     trace: &Trace,
     captures: &BTreeSet<(NodeIndex, NodeIndex)>,
-    order: Option<&dyn SameLineOrderView>,
     states: &mut StateHops<'_>,
 ) -> Result<Evidence, QueryError> {
+    let order = states.view();
     let mut warnings = seed_warnings.to_vec();
     warnings.extend(trace_warnings(trace));
     warnings.extend(boundary_warnings(&session.index.cpg, trace));

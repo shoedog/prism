@@ -1,13 +1,17 @@
 //! The parts of the React state step that a navigation answer does not show: what it needs, the
 //! evidence class of a route through a state, and the walks that do not take it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use petgraph::graph::NodeIndex;
 
-use super::StateHops;
+use super::{take_boundaries, take_warnings, Reached, StateHops};
+use crate::ast::js_ts::react_state::SetterName;
 use crate::ast::ParsedFile;
-use crate::cpg::{CodePropertyGraph, CpgNode, Relation, ReturnFlowMode, Trace, VarAccess};
+use crate::cpg::{
+    BoundaryEdge, BoundaryKind, CodePropertyGraph, CpgNode, LossReason, OrderingUnavailableReason,
+    OrderingWarning, Relation, ReturnFlowMode, Trace, VarAccess,
+};
 use crate::finding_confidence::{
     classify_with_evidence, EvidencePath, FindingConfidence, FindingTier, MinConfidence,
     ParseQuality,
@@ -173,4 +177,85 @@ fn the_public_walks_do_not_take_a_state() {
             .values()
             .all(|parent| parent.1 != Relation::StateUpdate));
     }
+}
+
+#[test]
+fn a_reached_read_is_a_name_by_its_path_on_a_line_with_one_binding() {
+    let node = NodeIndex::new;
+    let (a, b): (Vec<String>, Vec<String>) = (vec!["a".into()], vec!["b".into()]);
+    let reached = Reached {
+        by_bytes: BTreeMap::from([((40, 41), vec![node(9)])]),
+        by_line: BTreeMap::from([(
+            3,
+            vec![
+                (node(1), "o", &a[..]),
+                (node(2), "o", &b[..]),
+                (node(3), "p", &a[..]),
+            ],
+        )]),
+    };
+    let name = |bytes, fields: &[String], one_binding| SetterName {
+        bytes,
+        line: 3,
+        base: "o".to_string(),
+        fields: fields.to_vec(),
+        one_binding,
+    };
+    let matched = |name: SetterName| reached.matching(&name).copied().collect::<Vec<_>>();
+    assert_eq!(matched(name((0, 1), &a, true)), [node(1)]);
+    assert_eq!(matched(name((0, 1), &[], true)), [node(1), node(2)]);
+    assert_eq!(matched(name((0, 1), &a, false)), []);
+    assert_eq!(matched(name((40, 41), &a, false)), [node(9)]);
+}
+
+fn refusal(root: usize, to: usize) -> BoundaryEdge {
+    BoundaryEdge {
+        root: NodeIndex::new(root),
+        from: NodeIndex::new(7),
+        to: NodeIndex::new(to),
+        kind: BoundaryKind::CrossFunction,
+        reason: LossReason::NotExact,
+        relation: Relation::DataFlow,
+        site: None,
+        depth: 0,
+    }
+}
+
+fn ordering(line: usize) -> OrderingWarning {
+    OrderingWarning {
+        file: "a.jsx".into(),
+        line,
+        path: "x".into(),
+        reason: OrderingUnavailableReason::UnsupportedSyntax,
+    }
+}
+
+#[test]
+fn the_refusals_and_warnings_of_a_state_walk_are_taken_once_for_the_seed_root() {
+    let root = NodeIndex::new(1);
+    let mut target = Trace::default();
+    target
+        .frontier_by_root
+        .insert(root, BTreeSet::from([NodeIndex::new(20)]));
+    target.boundary.insert(refusal(1, 21));
+    target.warnings.push("first".into());
+    target.ordering_warnings.push(ordering(1));
+    let mut walk = Trace {
+        degraded: true,
+        warnings: vec!["first".into(), "second".into()],
+        ordering_warnings: vec![ordering(1), ordering(2)],
+        ..Trace::default()
+    };
+    // Reached already, refused already, and new.
+    walk.boundary
+        .extend([refusal(5, 20), refusal(5, 21), refusal(5, 22)]);
+    walk.added.ordering_warnings.push(ordering(2));
+
+    take_boundaries(&mut target, root, &walk);
+    take_warnings(&mut target, &walk);
+
+    assert_eq!(target.added.boundary, BTreeSet::from([refusal(1, 22)]));
+    assert_eq!(target.warnings, ["first", "second"]);
+    assert_eq!(target.added.ordering_warnings, [ordering(2)]);
+    assert!(target.degraded);
 }

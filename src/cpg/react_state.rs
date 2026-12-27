@@ -67,6 +67,11 @@ impl<'a> StateHops<'a> {
         }
     }
 
+    /// The parsed files and the same-line order the state walks use.
+    pub(crate) fn view(&self) -> Option<&'a dyn SameLineOrderView> {
+        self.view
+    }
+
     /// How many states the limit left out of the query.
     pub(crate) fn left_out(&self) -> usize {
         self.left_out.len()
@@ -238,10 +243,13 @@ impl<'a> StateHops<'a> {
     }
 }
 
+/// A reached read: its node, and the base and fields of its path.
+type Read<'a> = (NodeIndex, &'a str, &'a [String]);
+
 /// The reads of one file that a root reached, by their bytes and by their line.
 struct Reached<'a> {
     by_bytes: BTreeMap<(usize, usize), Vec<NodeIndex>>,
-    by_line: BTreeMap<usize, Vec<(NodeIndex, &'a str, &'a [String])>>,
+    by_line: BTreeMap<usize, Vec<Read<'a>>>,
 }
 
 impl<'a> Reached<'a> {

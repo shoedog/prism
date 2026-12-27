@@ -398,9 +398,8 @@ fn two_identifiers(pattern: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
         .map(|child| (child.kind(), child))
         .collect();
     match parts.as_slice() {
-        [("[", _), ("identifier", first), (",", _), ("identifier", second), rest @ ..]
-            if matches!(rest, [("]", _)] | [(",", _), ("]", _)]) =>
-        {
+        [("[", _), ("identifier", first), (",", _), ("identifier", second), ("]", _)]
+        | [("[", _), ("identifier", first), (",", _), ("identifier", second), (",", _), ("]", _)] => {
             Some((*first, *second))
         }
         _ => None,
@@ -492,3 +491,7 @@ fn values_of<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "react_state_tests.rs"]
+mod tests;
