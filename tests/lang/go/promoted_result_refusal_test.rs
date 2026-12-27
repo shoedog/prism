@@ -195,13 +195,11 @@ fn a_result_name_that_changes_with_the_build_keeps_the_answer() {
         ),
         ("q/noflip.go", item("!flip", "Item", "")),
         ("q/flip.go", item("flip", "Item", " n int ")),
+        (
+            "q/result.go",
+            "package q\n\ntype Result = Choice\n".to_string(),
+        ),
     ];
-    let alias = (
-        "q/result.go",
-        "package q\n\ntype Result = Choice\n".to_string(),
-    );
-    let mut files = files.to_vec();
-    files.push(alias);
     let client = "package a\n\nimport \"example/q\"\n\ntype Client struct{ *q.Base }\n";
     all(
         &tagged_result_name(("a/types.go", client), &files, &["", "flip"]),
