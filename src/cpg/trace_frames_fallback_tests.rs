@@ -847,20 +847,20 @@ function other() {
 ";
 
 #[test]
-fn a_late_depth_zero_arrival_never_witnesses_a_read_past_the_cfg_gate() {
+fn fallback_keeps_a_positive_witness_for_a_read_past_the_cfg_gate() {
     let row = Row::new(SHARED_RETURN_CLOSURE);
     row.assert_falls_back();
     let (base, head) = (row.base(), row.head());
     assert_every_chain(&row, &head);
-    let closure_read = |t: &Trace| {
-        t.frontier_by_root[&row.root].iter().any(|&n| {
-            matches!(row.case.cpg.node(n), CpgNode::Variable { path, line: 17, .. } if path.base == "join")
+    let closure_read = |trace: &Trace| {
+        trace.frontier_by_root[&row.root].iter().copied().find(|&node| {
+            matches!(row.case.cpg.node(node), CpgNode::Variable { path, line: 17, .. } if path.base == "join")
         })
     };
-    // The depth-zero witness of `join` is the one under the cap, so the read the relay's return
-    // reached past the gate has no witness left; main does not reach it either.
+    // The vetoes change the first arrival. The restored closure witness must go through
+    // the relay's return to pass the CFG gate.
     assert!(
-        !closure_read(&base),
+        closure_read(&base).is_none(),
         "precondition: main prunes the closure read"
     );
     assert!(
@@ -871,10 +871,14 @@ fn a_late_depth_zero_arrival_never_witnesses_a_read_past_the_cfg_gate() {
         row.reached(&head, "result = take"),
         "the replay lost result"
     );
-    assert!(!closure_read(&head), "a closure read with no valid witness");
+    let closure = closure_read(&head).expect("the first-arrival replay reaches the closure");
+    assert!(head
+        .witness_hops(row.root, closure)
+        .iter()
+        .any(|hop| hop.2 == super::Relation::ReturnFlow));
 }
 
-/// `SHARED_RETURN` plus a sink `exec(s)` (`known_limit_replay_lane_publication_drops_recorded_sink`). The caller's `join` is first reached by the relay's
+/// `SHARED_RETURN` plus a sink `exec(s)`. The caller's `join` is first reached by the relay's
 /// return at two crossings, and through it the closure's write `s = join`, a local hop the
 /// depth-zero CFG gate prunes, reaches the sink. A longer chain `e1..e8` from `t` records the
 /// sink at depth zero, but only after the positive arrival. `take(join)` needs the join's late
@@ -967,17 +971,10 @@ function other() {
 }
 ";
 
-/// KNOWN LIMIT (#1113, owner decision on #1097): publication selects each node's witness lane
-/// before it validates the chains. Here `take(join)` needs the join's late depth-zero lane, so the
-/// join is published at depth zero; the sink `exec(s)` was first reached through the closure write
-/// `s = join` (a hop the depth-zero CFG gate prunes), has no dependent that asks for its own late
-/// lane, and so keeps that positive-lane parent, which now fails the gate. The sink is dropped
-/// although the walk recorded a valid depth-zero route to it (`let s = e8`, a longer chain that
-/// arrives after the positive one). Main's node-keyed walk and the same fixture without the
-/// `take(join)` call both reach the sink. This test pins today's drop and turns red when #1113
-/// is fixed.
+/// Replay chooses the depth-zero lane of `join` for `take(join)`. The closure write
+/// `s = join` fails the CFG gate through that lane. The first-arrival witness keeps the sink.
 #[test]
-fn known_limit_replay_lane_publication_drops_recorded_sink() {
+fn fallback_keeps_a_sink_that_needs_the_first_arrival_witness() {
     let src = LATE_LANE_SINK;
     let row = Row::new(src);
     row.assert_falls_back();
@@ -1006,11 +1003,8 @@ fn known_limit_replay_lane_publication_drops_recorded_sink() {
         reaches_in(&ctl_row, &ctl_row.head(), ctl_sink),
         "precondition: the control keeps the sink"
     );
-    // Today's behaviour: the sink is dropped.
-    assert!(
-        !reaches(&head, sink),
-        "the replay now keeps the sink: #1113 is fixed"
-    );
+    assert!(reaches(&head, sink), "fallback lost the recorded sink");
+    assert_every_chain(&row, &head);
 }
 
 fn reaches_in(row: &Row, trace: &Trace, node: NodeIndex) -> bool {

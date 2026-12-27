@@ -9,7 +9,7 @@ use crate::call_graph::FunctionId;
 use crate::cpg::trace::{walk_root, ReturnFlowMode, SameLineOrderView, Trace};
 use crate::cpg::trace_descent::{DescentGateKey, LossReason};
 use crate::cpg::trace_frames::FramedState;
-use crate::cpg::trace_vetoes::{ReplayState, ReturnVetoes};
+use crate::cpg::trace_vetoes::ReturnVetoes;
 use crate::cpg::trace_walk::{ExcludedHops, NodeState};
 use crate::cpg::walk_proofs::ProofCache;
 use crate::cpg::{CodePropertyGraph, CpgEdge, Relation, TaintCrossingPolicy};
