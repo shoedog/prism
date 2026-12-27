@@ -479,7 +479,9 @@ mod stream;
 ///   Go ignores is not seen (#1257); sites, call edges and their flows change. Same layout.
 /// - v288: a converted Go argument, `f(T(x))`, binds the value to the parameter (#1223);
 ///   argument edges change. Same layout.
-const CACHE_VERSION: u32 = 288;
+/// - v289: a spread Go argument, `f(a, xs...)`, binds the value to the variadic parameter
+///   (#1223); argument edges change. Same layout.
+const CACHE_VERSION: u32 = 289;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1029,7 +1031,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 288);
+        assert_eq!(super::CACHE_VERSION, 289);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
