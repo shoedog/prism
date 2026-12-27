@@ -257,3 +257,64 @@ fn converted_arguments() {
         29,
     );
 }
+
+#[test]
+fn converted_fields_and_computed_receivers_follow_the_plain_walk() {
+    let mut differences = Vec::new();
+    for (params, before, operand) in [
+        ("p *P", "to(0, ", "(*p).N"),
+        ("p **P", "to(0, ", "(**p).N"),
+        ("p P", "to(0, ", "(&p).N"),
+        ("p any", "to(0, ", "p.(P).N"),
+        ("xs []P, i int", "to(0, ", "xs[i].N"),
+        ("m map[int]P, k int", "to(0, ", "m[k].N"),
+        ("xs []P, a, b int", "to(0, ", "xs[a:b][0].N"),
+        ("p P", "to(0, ", "(*p.Inner).N"),
+        ("xs []P, i int", "to(xs[i].N, ", "xs[i].N"),
+        ("a, b N, x int", "(a + b).M(0, ", "x"),
+    ] {
+        let program = |conversion: &str| {
+            let source = format!(
+                "package a\n\ntype P struct {{ N int; Inner *P }}\ntype N int\n\nfunc to(a, p any) {{\n\tprintln(a, p)\n}}\n\nfunc (N) M(a, p any) {{\n\tprintln(a, p)\n}}\n\nfunc run({params}) {{\n\t{before}{conversion})\n}}\n"
+            );
+            Program {
+                name: format!("{params}: {before}{conversion})"),
+                files: BTreeMap::from([("a.go".into(), source)]),
+                seed: ("a.go".into(), 15),
+                sink: ("a.go".into(), if before.starts_with("to") { 7 } else { 11 }),
+                before: String::new(),
+                after: String::new(),
+                occurrences_before: Vec::new(),
+                occurrences_after: Vec::new(),
+                added: Vec::new(),
+                edges_after: Vec::new(),
+            }
+        };
+        // Padding keeps the operand and all other variable occurrences at the same bytes.
+        let cast = if before == "to(xs[i].N, " {
+            "uint64"
+        } else {
+            "int"
+        };
+        let plain = answer(&program(&format!(
+            "{}{operand} ",
+            " ".repeat(cast.len() + 1)
+        )));
+        let converted = answer(&program(&format!("{cast}({operand})")));
+        let bindings = |answer: Answer| {
+            answer
+                .edges
+                .into_iter()
+                .filter(|e| e.from_owner == "run@14" && e.to_owner != e.from_owner)
+                .collect::<Vec<_>>()
+        };
+        let same_walk =
+            plain.verdict == converted.verdict && plain.occurrences == converted.occurrences;
+        let plain_edges = bindings(plain);
+        let converted_edges = bindings(converted);
+        if plain_edges.is_empty() || !same_walk || plain_edges != converted_edges {
+            differences.push(format!("{params}: {before}{operand}) plain {plain_edges:?}, converted {converted_edges:?}, same walk: {same_walk}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

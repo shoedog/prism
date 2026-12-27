@@ -6,17 +6,19 @@
 //! end of its declarations. A call whose receiver may be a type (`T.m(t, x)`) writes its
 //! arguments one slot late and gives nothing at all. Whatever is not proved is refused.
 //!
-//! Step 5b reads each file once; the crossing evidence of a walk asks the same reader again.
+//! Step 5b reads each file once. Crossing evidence uses a retained later read's stored slot;
+//! otherwise it asks this reader for the slot of the converted value.
 
 use super::walk_proofs::syntax;
 use crate::ast::go::qualifier_scope::{Descent, GoBindingKind, GoFileBindings, GoTopKind};
 use crate::ast::ParsedFile;
-use crate::call_graph::go::import_index::{go_reads, GoInventoryFile, GoMemberKind};
+use crate::call_graph::go::import_index::{base_of, go_reads, GoInventoryFile, GoMemberKind};
 use crate::call_graph::CallGraph;
 use crate::resolution::go::build_profile::package_clause;
 use crate::resolution::go::type_name::GoTypePackage;
 use crate::resolution::{dir_of, GoOwnerIdentity};
 use crate::type_providers::go::type_alias::predeclared;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
@@ -75,6 +77,13 @@ fn owner(dir: &str, clause: &str, name: &str) -> GoOwnerIdentity {
         package_dir: dir.to_string(),
         package_clause: clause.to_string(),
         name: name.to_string(),
+    }
+}
+
+fn in_dir(dir: &str, base: &str) -> String {
+    match dir {
+        "" => base.to_string(),
+        dir => format!("{dir}/{base}"),
     }
 }
 
@@ -169,25 +178,56 @@ impl<'a, 'g> Types<'a, 'g> {
         }
     }
 
-    /// The file of the one declaration of `named`, when every build that sees `writer` has it.
-    /// Go then allows no second declaration of the name.
-    fn declared_in(&self, named: &GoOwnerIdentity, writer: &str) -> Option<&'g str> {
-        let cg = self.cg;
-        let file = cg
-            .go_declaration_kind_index
-            .get(named)?
-            .declaring_file
-            .as_deref()?;
-        let base = file.rsplit('/').next().unwrap_or(file);
-        (go_reads(base) && cg.go_declaration_in_every_build(file, writer)).then_some(file)
+    /// The file of the sole type declaration, or whether the name has none.
+    fn type_file(&self, named: &GoOwnerIdentity) -> Result<Option<Cow<'g, str>>, Refused> {
+        let Some(entry) = self.cg.go_declaration_kind_index.get(named) else {
+            return Ok(None);
+        };
+        let indexed = entry.declaring_file.as_deref();
+        if let Some(file) = indexed.filter(|file| go_reads(base_of(file))) {
+            return Ok(Some(Cow::Borrowed(file)));
+        }
+        // The shared index counts Go-ignored files. Recount only a name one of them declares.
+        let dir = &named.package_dir;
+        let clause = &named.package_clause;
+        let count = |file: &GoInventoryFile| {
+            file.members
+                .iter()
+                .filter(|member| member.name == named.name && member.kind == GoMemberKind::Type)
+                .count()
+        };
+        let ignored = self
+            .cg
+            .go_import_facts
+            .index
+            .dirs
+            .get(dir)
+            .is_some_and(|facts| {
+                facts.files.iter().any(|file| {
+                    !go_reads(&file.base)
+                        && file.clause.as_deref() == Some(clause)
+                        && count(file) > 0
+                })
+            });
+        proved((indexed.is_some() || ignored) && self.directory_complete(dir))?;
+        let mut declared = None;
+        for file in self.package_files(dir, clause) {
+            proved(!file.parse_error)?;
+            let declarations = count(file);
+            if declarations > 0 {
+                proved(declarations == 1 && declared.is_none())?;
+                declared = Some(Cow::Owned(in_dir(dir, &file.base)));
+            }
+        }
+        Ok(declared)
     }
 
     /// `name` without a qualifier, as `writer` means it. `whole`: the value itself is converted,
     /// not a pointer to it, so the shape of the type counts.
     fn plain(&mut self, writer: &str, clause: &str, name: &str, whole: bool) -> Proof {
         let named = owner(dir_of(writer), clause, name);
-        if self.cg.go_declaration_kind_index.contains_key(&named) {
-            return self.declared(&named, writer, whole);
+        if let Some(file) = self.type_file(&named)? {
+            return self.declared(&named, &file, writer, whole);
         }
         proved(predeclared(name).is_some() && self.unhidden(named))
     }
@@ -196,14 +236,22 @@ impl<'a, 'g> Types<'a, 'g> {
     fn qualified(&mut self, writer: &str, qualifier: &str, name: &str, whole: bool) -> Proof {
         match self.cg.go_type_names().package_of(writer, qualifier) {
             GoTypePackage::Package { dir, clause } => {
-                self.declared(&owner(&dir, &clause, name), writer, whole)
+                let named = owner(&dir, &clause, name);
+                let file = self.type_file(&named)?.ok_or(Refused)?;
+                self.declared(&named, &file, writer, whole)
             }
             _ => Err(Refused),
         }
     }
 
-    fn declared(&mut self, named: &GoOwnerIdentity, writer: &str, whole: bool) -> Proof {
-        let file = self.declared_in(named, writer).ok_or(Refused)?;
+    fn declared(
+        &mut self,
+        named: &GoOwnerIdentity,
+        file: &str,
+        writer: &str,
+        whole: bool,
+    ) -> Proof {
+        proved(self.cg.go_declaration_in_every_build(file, writer))?;
         if !whole {
             return Ok(());
         }
@@ -256,13 +304,30 @@ impl<'a, 'g> Types<'a, 'g> {
         }
     }
 
-    /// The files of `dir` that Go reads.
-    fn package_files(&self, dir: &str) -> impl Iterator<Item = &'g GoInventoryFile> {
-        let facts = self.cg.go_import_facts.index.dirs.get(dir);
-        facts
+    /// The files of this package that Go reads, including files with an unknown clause.
+    fn package_files<'s>(
+        &'s self,
+        dir: &str,
+        clause: &'s str,
+    ) -> impl Iterator<Item = &'g GoInventoryFile> + Clone + 's {
+        self.cg
+            .go_import_facts
+            .index
+            .dirs
+            .get(dir)
             .into_iter()
             .flat_map(|facts| &facts.files)
-            .filter(|file| go_reads(&file.base))
+            .filter(move |file| {
+                go_reads(&file.base) && file.clause.as_deref().is_none_or(|found| found == clause)
+            })
+    }
+
+    fn directory_complete(&self, dir: &str) -> bool {
+        let index = &self.cg.go_import_facts.index;
+        // A test file sees every loss of the directory, so ask as one.
+        index.directory_is_read(dir)
+            && index.lossy_paths == 0
+            && !index.package_incomplete_for(&in_dir(dir, "x_test.go"))
     }
 
     /// Whether the whole package was read and no file of it, of any build and tests included,
@@ -271,26 +336,13 @@ impl<'a, 'g> Types<'a, 'g> {
         if let Some(&known) = self.unhidden.get(&named) {
             return known;
         }
-        let (cg, index) = (self.cg, &self.cg.go_import_facts.index);
+        let cg = self.cg;
         let (dir, name) = (named.package_dir.as_str(), named.name.as_str());
-        let in_dir = |base: &str| match dir {
-            "" => base.to_string(),
-            dir => format!("{dir}/{base}"),
-        };
-        let mut files = self
-            .package_files(dir)
-            .filter(|file| {
-                let clause = file.clause.as_ref();
-                clause.is_none_or(|clause| *clause == named.package_clause)
-            })
-            .peekable();
-        // A test file sees every loss of the directory, so ask as one.
-        let answer = index.directory_is_read(dir)
-            && index.lossy_paths == 0
-            && !index.package_incomplete_for(&in_dir("x_test.go"))
+        let mut files = self.package_files(dir, &named.package_clause).peekable();
+        let answer = self.directory_complete(dir)
             && files.peek().is_some()
             && files.all(|file| {
-                let path = in_dir(&file.base);
+                let path = in_dir(dir, &file.base);
                 let outside = file.outside.as_ref();
                 let mut functions = cg.functions.get(name).into_iter().flatten();
                 !file.parse_error
@@ -298,14 +350,18 @@ impl<'a, 'g> Types<'a, 'g> {
                     && !outside.is_some_and(|functions| functions.contains(name))
                     && !functions.any(|id| id.file == path && !cg.method_owners.contains_key(id))
             });
+        drop(files);
         self.unhidden.insert(named, answer);
         answer
     }
 
     /// Whether the package declares `name` as a variable or constant, and never as a type.
     fn is_package_variable(&self, dir: &str, clause: &str, name: &str) -> bool {
-        let mut kinds = self
-            .package_files(dir)
+        let files = self.package_files(dir, clause);
+        if !self.directory_complete(dir) || files.clone().any(|file| file.parse_error) {
+            return false;
+        }
+        let mut kinds = files
             .filter(|file| file.clause.as_deref() == Some(clause))
             .flat_map(|file| &file.members)
             .filter(|member| member.name == name)
@@ -450,15 +506,26 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
 
     /// A variable, or fields of one: not `pkg.Name` and not `T.method`.
     fn is_path(&mut self, node: Node<'a>) -> bool {
+        match node.kind() {
+            "identifier" => return true,
+            "selector_expression" => {}
+            _ => return false,
+        }
         let mut base = node;
-        while base.kind() == "selector_expression" {
-            let operand = base.child_by_field_name("operand");
+        loop {
+            let operand = match base.kind() {
+                "identifier" => return self.is_variable(base),
+                "selector_expression"
+                | "index_expression"
+                | "slice_expression"
+                | "type_assertion_expression" => base.child_by_field_name("operand"),
+                _ => below(base, &["*", "&"]),
+            };
             let Some(operand) = operand.and_then(unparenthesized) else {
                 return false;
             };
             base = operand;
         }
-        base.kind() == "identifier" && (base == node || self.is_variable(base))
     }
 
     /// Whether the written arguments start at the first slot: a plain function, a function of a
@@ -483,8 +550,14 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
         let Some(operand) = callee.child_by_field_name("operand") else {
             return false;
         };
-        operand.kind() == "identifier" && self.is_import(operand) == Some(true)
-            || self.is_value(operand)
+        if operand.kind() == "identifier" {
+            match self.is_import(operand) {
+                Some(true) => return true,
+                Some(false) => {}
+                None => return false,
+            }
+        }
+        self.is_value(operand)
     }
 
     /// Whether the expression before `.m` is a value: proved, so a type or an unknown name is
@@ -503,7 +576,8 @@ impl<'a, 'g, 't> Reader<'a, 'g, 't> {
                 operand.is_some_and(|operand| self.is_value(operand))
             }
             "selector_expression" => self.is_field_value(node),
-            "call_expression"
+            "binary_expression"
+            | "call_expression"
             | "type_assertion_expression"
             | "composite_literal"
             | "type_conversion_expression"

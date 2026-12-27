@@ -822,3 +822,120 @@ fn a_function_of_an_aliased_import_takes_its_converted_argument() {
     assert_eq!(formals(&unknown), [("k", "b")]);
     assert_eq!(method_call(imports, "", "", "k.Make(0, int(v))"), plain);
 }
+
+#[test]
+fn an_ignored_file_cannot_hide_or_duplicate_a_conversion_type() {
+    check_proved(&[
+        Row {
+            others: &[("_other.go", "package a\n\ntype K [0]byte\n")],
+            ..typed("one real K", "type K int", "K(v)")
+        },
+        Row {
+            others: &[("_other.go", "package a\n\ntype int [0]byte\n")],
+            ..proved("predeclared int", "int(v)")
+        },
+    ]);
+}
+
+#[test]
+fn only_fields_rooted_in_proved_variables_are_converted() {
+    for row in [
+        Row {
+            params: "v *int",
+            ..proved("a bare dereference", "int(*v)")
+        },
+        Row {
+            params: "v []int",
+            ..proved("a bare element", "int(v[0])")
+        },
+        Row {
+            params: "v any",
+            ..proved("a bare assertion", "int(v.(int))")
+        },
+        typed(
+            "a field of a call",
+            "func mk() struct{ N int } { return struct{ N int }{} }",
+            "int(mk().N)",
+        ),
+        typed(
+            "a method expression",
+            "type T int\nfunc (T) method() {}",
+            "(func(T))(T.method)",
+        ),
+        typed(
+            "a pointer method expression",
+            "type T int\nfunc (*T) method() {}",
+            "(func(*T))((*T).method)",
+        ),
+        Row {
+            imports: IMPORT,
+            others: &[
+                GO_MOD,
+                ("kinds/k.go", "package kinds\n\nvar V struct { N int }\n"),
+            ],
+            ..proved("a qualified variable", "(struct{ N int })(kinds.V)")
+        },
+        Row {
+            imports: IMPORT,
+            others: &[
+                GO_MOD,
+                ("kinds/k.go", "package kinds\n\nvar V struct { N int }\n"),
+            ],
+            ..proved("a field of a qualified variable", "int(kinds.V.N)")
+        },
+    ] {
+        let got = run(&row, row.argument);
+        assert!(got.is_empty(), "{}: {got:?}", row.label);
+    }
+}
+
+#[test]
+fn a_receiver_declared_in_a_sibling_needs_complete_package_facts() {
+    const SIBLING: &str =
+        "package a\n\ntype T int\n\nfunc (T) M(a, b any) { println(a, b) }\n\nvar X T\n";
+    let program =
+        |value: &str| format!("package a\n\nfunc run(x int, v string) {{\n\tX.M(x, {value})\n}}\n");
+    let plain = program("v");
+    let converted = program("[]byte(v)");
+    let complete = bound(&[("a.go", &plain), ("b.go", SIBLING)], &[]);
+    assert_eq!(formals(&complete), [("v", "b"), ("x", "a")]);
+    assert_eq!(
+        bound(&[("a.go", &converted), ("b.go", SIBLING)], &[]),
+        complete
+    );
+
+    let partial = |source: &str| {
+        let files = [("a.go", source), ("b.go", SIBLING)]
+            .into_iter()
+            .map(|(path, source)| {
+                (
+                    path.to_string(),
+                    crate::ast::ParsedFile::parse(path, source, crate::languages::Language::Go)
+                        .unwrap(),
+                )
+            })
+            .collect();
+        bound_in(&CodePropertyGraph::build(&files))
+    };
+    let damage = |source: &str| {
+        bound(
+            &[
+                ("a.go", source),
+                ("b.go", SIBLING),
+                ("c.go", "package a\n\nfunc broken() { x := }\n"),
+            ],
+            &[],
+        )
+    };
+    let mut differences = Vec::new();
+    for (case, plain, converted) in [
+        ("partial inventory", partial(&plain), partial(&converted)),
+        ("sibling parse error", damage(&plain), damage(&converted)),
+    ] {
+        let remaining: Vec<_> = plain.iter().filter(|edge| edge.0 != "v").cloned().collect();
+        if plain != complete || converted != remaining {
+            differences.push(format!("{case}: plain {plain:?}, converted {converted:?}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
