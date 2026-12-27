@@ -86,7 +86,7 @@ Algorithms fall into two categories:
 
 ## CLI Usage
 
-`--format callers` marks a caller with `"match": "name"` when every path to it relies on a same-named call that Prism could neither show runs the function nor rule out.
+`--format callers` marks a caller with `"match": "name"` when every path to it relies on a call with the function's name that Prism did not resolve to it. No call of the name is left out: a target, even an exact one, does not prove that nothing else can run there.
 
 ```bash
 # Single algorithm

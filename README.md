@@ -435,7 +435,7 @@ prism --repo . --diff /tmp/diff.patch -a delta --old-repo /path/to/old/version
 | JSON | `json` | Full `SliceResult`/`MultiReviewOutput` — algorithm name, blocks, line maps, diff metadata |
 | Paper | `paper` | Paper-format JSON for a single algorithm. Multiple algorithms use the per-algorithm text output. |
 | Review | `review` | Compact, findings-first JSON for code-review agents (severity floor + block retention; see `--review-*` flags) |
-| Callers | `callers` | Reverse call graph for changed functions. `"match": "name"` means every path relies on a same-named call that Prism could neither show runs the function nor rule out. |
+| Callers | `callers` | Reverse call graph for changed functions. `"match": "name"` means that every path relies on a call with the function's name that Prism did not resolve to it, so it may call another function. |
 | Mermaid | `mermaid` | Mermaid flowchart diagrams of the slice graph |
 | SARIF | `sarif` | [SARIF](https://sarifweb.azurewebsites.net/) 2.1 — upload as GitHub code-scanning annotations |
 

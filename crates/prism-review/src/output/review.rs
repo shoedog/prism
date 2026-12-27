@@ -10,11 +10,10 @@
 //! ```
 
 use prism::ast::ParsedFile;
-use prism::call_graph::{CallGraph, CallSite, FunctionId};
+use prism::call_graph::{CallGraph, FunctionId};
 use prism::cpg::CpgContext;
 use prism::diff::{DiffBlock, DiffInput};
 use prism::languages::Language;
-use prism::resolution::ResolutionConfidence;
 use prism::slice::{
     AlgorithmError, DiagramWarning, FileParseQuality, SliceFinding, SliceGraph, SliceResult,
 };
@@ -347,8 +346,8 @@ pub struct CallerRef {
     pub file: String,
     pub call_line: usize,
     pub depth: usize,
-    /// "name" when every path relies on a same-named site where Prism could
-    /// neither show that the call runs the function nor exclude it.
+    /// "name" when every path relies on a call that has the function's name but that Prism
+    /// did not resolve to it: it may call another function of that name.
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     pub match_kind: Option<&'static str>,
     /// If this caller reaches the function via an IPC dispatch mechanism
@@ -412,43 +411,23 @@ fn detect_glib_callbacks(
 
 type CallerSite<'a> = (&'a FunctionId, usize);
 
-fn is_statically_bound_name(language: Language, site: &CallSite) -> bool {
-    // Go dispatch is represented by the resolver. In the listed languages a bare
-    // name uses lexical binding. Qualified calls can dispatch to overrides, Java
-    // can do so even with an implicit receiver, and Prism does not decide C++ overloads.
-    language == Language::Go
-        || (site.qualifier.is_none()
-            && matches!(
-                language,
-                Language::C
-                    | Language::Python
-                    | Language::JavaScript
-                    | Language::TypeScript
-                    | Language::Tsx
-                    | Language::Rust
-            ))
-}
-
 struct CallerSites<'a> {
     resolved: BTreeMap<&'a FunctionId, Vec<CallerSite<'a>>>,
     by_name: BTreeMap<&'a str, Vec<CallerSite<'a>>>,
 }
 
 impl<'a> CallerSites<'a> {
-    fn new(graph: &'a CallGraph, files: &BTreeMap<String, ParsedFile>) -> Self {
+    fn new(graph: &'a CallGraph) -> Self {
         let mut resolved: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut by_name: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (spelling, sites) in &graph.callers {
             for site in sites {
                 let targets = graph.resolve_call_site(site);
                 let caller = (&site.caller, site.line);
-                let exact_static = targets
-                    .iter()
-                    .any(|t| t.confidence == ResolutionConfidence::Exact)
-                    && files
-                        .get(&site.caller.file)
-                        .is_some_and(|file| is_statically_bound_name(file.language, site));
-                if !exact_static && !graph.js_ts_alias_route_hit(site) {
+                // A target, even an exact one, does not prove that the call runs nothing else:
+                // an override, a generic implementation, a conditional import or definition.
+                // A followed alias is indexed by its target, never by its spelling.
+                if !graph.js_ts_alias_route_hit(site) {
                     by_name.entry(spelling.as_str()).or_default().push(caller);
                 }
                 // Index by target identity even when a followed alias spells it differently.
@@ -513,25 +492,33 @@ impl<'a> CallerSites<'a> {
 
 fn touched_caller_seeds(ctx: &CpgContext<'_>, diff: &DiffInput) -> Vec<FunctionId> {
     let mut seeds: Vec<FunctionId> = Vec::new();
-    let mut positions = BTreeMap::new();
+    let mut positions: BTreeMap<_, Vec<usize>> = BTreeMap::new();
     for changed in &diff.files {
-        let is_cpp = ctx
-            .files
-            .get(&changed.file_path)
-            .is_some_and(|file| file.language == Language::Cpp);
+        let file = ctx.files.get(&changed.file_path);
+        let cpp = file.filter(|file| file.language == Language::Cpp);
+        // A C++ template and its definition are two nodes with one name and one last line.
+        let is_template = |line: usize| {
+            cpp.and_then(|file| file.source.lines().nth(line.saturating_sub(1)))
+                .is_some_and(|text| text.trim_start().starts_with("template"))
+        };
         for &line in &changed.diff_lines {
             let Some((_, seed)) = ctx.cpg.function_at(&changed.file_path, line) else {
                 continue;
             };
-            // A C++ template wrapper and its definition share the file, name and
-            // end line. Keep the wider range when both appear among the seeds.
-            let start = (!is_cpp).then_some(seed.start_line);
-            let key = (&changed.file_path, seed.name.clone(), start, seed.end_line);
-            let position = *positions.entry(key).or_insert(seeds.len());
-            if position == seeds.len() {
-                seeds.push(seed);
-            } else if seed.start_line < seeds[position].start_line {
-                seeds[position] = seed;
+            let key = (&changed.file_path, seed.name.clone(), seed.end_line);
+            let same_end = positions.entry(key).or_default();
+            let known = same_end.iter().copied().find(|&at| {
+                let start = seeds[at].start_line;
+                start == seed.start_line || is_template(start.min(seed.start_line))
+            });
+            match known {
+                None => {
+                    same_end.push(seeds.len());
+                    seeds.push(seed);
+                }
+                // Keep the wider range.
+                Some(at) if seed.start_line < seeds[at].start_line => seeds[at] = seed,
+                Some(_) => {}
             }
         }
     }
@@ -564,7 +551,7 @@ pub fn try_to_callers_output(
         );
     }
     let glib_callbacks = detect_glib_callbacks(ctx.files);
-    let sites = CallerSites::new(&ctx.cpg.call_graph, ctx.files);
+    let sites = CallerSites::new(&ctx.cpg.call_graph);
     let mut entries = Vec::new();
 
     for seed in touched_caller_seeds(ctx, diff) {

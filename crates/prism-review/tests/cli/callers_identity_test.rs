@@ -79,7 +79,11 @@ fn go_methods_keep_separate_touched_and_visited_identities() {
     assert_eq!(
         out["callers"],
         json!([
-            {"function": "Run", "file": "run.go", "line_range": [2, 2], "callers": []},
+            {"function": "Run", "file": "run.go", "line_range": [2, 2], "callers": [
+                {"name": "start", "file": "run.go", "call_line": 4, "depth": 1, "match": "name"},
+                {"name": "Launch", "file": "run.go", "call_line": 5, "depth": 2, "match": "name"},
+                {"name": "Launch", "file": "run.go", "call_line": 6, "depth": 2, "match": "name"}
+            ]},
             {"function": "Run", "file": "run.go", "line_range": [3, 3], "callers": [
                 {"name": "start", "file": "run.go", "call_line": 4, "depth": 1},
                 {"name": "Launch", "file": "run.go", "call_line": 5, "depth": 2},
@@ -289,7 +293,7 @@ fn fold_java_super_in_another_file_keeps_caller() {
 }
 
 #[test]
-fn fold_go_plain_call_to_a_local_function_excludes_other_package() {
+fn fold_go_call_to_a_local_function_marks_the_other_package() {
     let out = callers(
         &[
             ("lib/lib.go", "package lib\nfunc Run() {}\n"),
@@ -301,7 +305,10 @@ fn fold_go_plain_call_to_a_local_function_excludes_other_package() {
         &[("lib/lib.go", &[2]), ("use.go", &[2])],
         1,
     );
-    assert_eq!(out["callers"][0]["callers"], json!([]));
+    assert_eq!(
+        out["callers"][0]["callers"],
+        json!([name_match("caller", "use.go", 3)])
+    );
     assert_eq!(
         out["callers"][1]["callers"],
         json!([
@@ -311,7 +318,7 @@ fn fold_go_plain_call_to_a_local_function_excludes_other_package() {
 }
 
 #[test]
-fn fold_py_import_excludes_other_function_but_self_call_keeps_other_method() {
+fn fold_py_calls_resolved_elsewhere_are_marked() {
     let out = callers(
         &[
             ("lib.py", "def run(): pass\n"),
@@ -321,7 +328,10 @@ fn fold_py_import_excludes_other_function_but_self_call_keeps_other_method() {
         &[("changed.py", &[1, 3]), ("lib.py", &[1])],
         1,
     );
-    assert_eq!(out["callers"][0]["callers"], json!([]));
+    assert_eq!(
+        out["callers"][0]["callers"],
+        json!([name_match("plain", "use.py", 5)])
+    );
     assert_eq!(
         out["callers"][1]["callers"],
         json!([name_match("caller", "use.py", 4)])
@@ -335,7 +345,7 @@ fn fold_py_import_excludes_other_function_but_self_call_keeps_other_method() {
 }
 
 #[test]
-fn fold_ts_import_excludes_other_function_but_this_call_keeps_other_method() {
+fn fold_ts_calls_resolved_elsewhere_are_marked() {
     let out = callers(
         &[
             ("lib.ts", "export function run() {}\n"),
@@ -345,7 +355,10 @@ fn fold_ts_import_excludes_other_function_but_this_call_keeps_other_method() {
         &[("changed.ts", &[1, 3]), ("lib.ts", &[1])],
         1,
     );
-    assert_eq!(out["callers"][0]["callers"], json!([]));
+    assert_eq!(
+        out["callers"][0]["callers"],
+        json!([name_match("plain", "use.ts", 6)])
+    );
     assert_eq!(
         out["callers"][1]["callers"],
         json!([name_match("caller", "use.ts", 4)])
@@ -465,4 +478,89 @@ fn fold_cpp_overloads_specializations_and_same_named_methods_stay_separate() {
         ],
         "{out}"
     );
+}
+
+/// Programs in which the call runs the changed function although Prism resolves it, as exact, to
+/// another one. A target is no proof against a caller, so each stays, with the mark.
+#[test]
+fn fold_an_exact_target_elsewhere_drops_no_caller() {
+    let programs: [(&[(&str, &str)], (&str, usize), Value); 6] = [
+        // A generic type implements the interface.
+        (
+            &[("a.go", "package p\ntype Runner interface{ Run() }\ntype Plain struct{}\nfunc (Plain) Run() {}\ntype Box[T any] struct{}\nfunc (Box[T]) Run() {}\nfunc execute(r Runner) { r.Run() }\nfunc use() { execute(Box[int]{}) }\n")],
+            ("a.go", 6),
+            name_match("execute", "a.go", 7),
+        ),
+        // A conditional import.
+        (
+            &[
+                ("fast.py", "def parse(x): return x\n"),
+                ("app.py", "try:\n    from fast import parse\nexcept ImportError:\n    def parse(x): return x\ndef caller(x): return parse(x)\n"),
+            ],
+            ("fast.py", 1),
+            name_match("caller", "app.py", 5),
+        ),
+        // A name that is written again.
+        (
+            &[
+                ("fast.js", "export function run() {}\n"),
+                ("app.js", "import * as fast from './fast.js';\nfunction run() {}\nrun = fast.run;\nfunction caller() { run(); }\n"),
+            ],
+            ("fast.js", 1),
+            name_match("caller", "app.js", 4),
+        ),
+        // A static function of a header beside an external one.
+        (
+            &[
+                ("common.h", "static inline void init(void) {}\n"),
+                ("use.c", "#include \"common.h\"\nvoid driver(void) { init(); }\n"),
+                ("other.c", "void init(void) {}\n"),
+            ],
+            ("common.h", 1),
+            name_match("driver", "use.c", 2),
+        ),
+        // A weak definition that the linker replaces.
+        (
+            &[
+                ("weak.c", "__attribute__((weak)) int run(void) { return 1; }\nint caller(void) { return run(); }\n"),
+                ("strong.c", "int run(void) { return 2; }\n"),
+            ],
+            ("strong.c", 1),
+            name_match("caller", "weak.c", 2),
+        ),
+        // A module file that one platform replaces.
+        (
+            &[
+                ("src/lib.rs", "#[cfg_attr(target_os = \"macos\", path = \"mac.rs\")]\nmod implementation;\nuse implementation::run;\npub fn caller() { run() }\n"),
+                ("src/implementation.rs", "pub fn run() {}\n"),
+                ("src/mac.rs", "pub fn run() {}\n"),
+            ],
+            ("src/mac.rs", 1),
+            name_match("caller", "src/lib.rs", 4),
+        ),
+    ];
+    for (sources, (file, line), expected) in programs {
+        let out = callers(sources, &[(file, &[line])], 1);
+        assert_eq!(out["callers"][0]["callers"], json!([expected]), "{file}");
+    }
+}
+
+/// Two functions with one name and one last line that are no template and its definition.
+#[test]
+fn fold_cpp_function_and_method_of_a_local_class_stay_separate() {
+    let out = callers(
+        &[(
+            "a.cpp",
+            "int run()\n{\n struct L { int\n  run() { return 1; } }; return L().run(); }\n",
+        )],
+        &[("a.cpp", &[1, 4])],
+        1,
+    );
+    let ranges: Vec<_> = out["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["line_range"].clone())
+        .collect();
+    assert_eq!(ranges, [json!([1, 4]), json!([3, 4])]);
 }
