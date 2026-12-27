@@ -1,4 +1,4 @@
-//! Crossing evidence and assembly order of the converted Go arguments (#1223).
+//! Crossing evidence and assembly order of the converted and spread Go arguments (#1223).
 
 use super::{insert_edges, Late};
 use crate::access_path::AccessPath;
@@ -116,6 +116,45 @@ fn a_base_of_a_converted_field_has_no_slot_proof() {
     assert_eq!(base[0].2, None);
 }
 
+const ALL: &str = "package a\n\ntype T struct{}\n\nfunc all(a int, opts ...string) {\n\tprintln(opts)\n}\n\nfunc (t T) by(a int, opts ...string) {\n\tprintln(opts)\n}\n";
+
+#[test]
+fn a_spread_has_the_slot_of_the_variadic_parameter() {
+    for argument in ["l...", "(l)...", "[]string(l)..."] {
+        let call = format!("all(0, {argument})");
+        let source = format!("{ALL}\nfunc run(l []string) {{\n\t{call}\n}}\n");
+        let read = source.rfind('l').unwrap();
+        assert_eq!(
+            crossings(&source, "l", "all"),
+            [(read, "opts".into(), at(&source, &call, 1))],
+            "{argument}"
+        );
+    }
+    // The second read on the line keeps the slot of its own argument.
+    let source = format!("{ALL}\nfunc run(l []string) {{\n\tall(len(l), l...)\n}}\n");
+    let read = source.rfind("l...").unwrap();
+    assert_eq!(
+        crossings(&source, "l", "all"),
+        [(read, "opts".into(), at(&source, "all(len(l), l...)", 1))]
+    );
+}
+
+#[test]
+fn an_unproved_spread_has_no_slot_proof() {
+    // A method has none, as for a plain argument.
+    let source = format!("{ALL}\nfunc run(t T, l []string) {{\n\tt.by(0, l...)\n}}\n");
+    let found = crossings(&source, "l", "by");
+    assert_eq!(found.iter().map(|row| &row.2).collect::<Vec<_>>(), [&None]);
+    // The base of a spread field reaches the parameter and is not the value itself.
+    let source =
+        format!("{ALL}\ntype O struct{{ l []string }}\n\nfunc run(o O) {{\n\tall(0, o.l...)\n}}\n");
+    let field = crossings(&source, "o.l", "all");
+    assert_eq!(field[0].2, at(&source, "all(0, o.l...)", 1));
+    let base = crossings(&source, "o", "all");
+    assert_eq!(base.len(), 1);
+    assert_eq!(base[0].2, None);
+}
+
 /// Every node and edge, without the node numbers.
 fn graph_of(cpg: &CodePropertyGraph) -> (Vec<String>, Vec<String>) {
     let mut nodes: Vec<_> = cpg
@@ -155,17 +194,15 @@ fn reference_builds_add_the_same_edges() {
     check_reference_builds(source);
 }
 
-/// Step 5c appends the node of the returned field; the compaction of the dropped second reads
-/// must be over by then.
-#[test]
-fn a_kept_second_read_stands_beside_a_returned_field() {
-    let source = "package a\n\ntype P struct{ Name string }\n\ntype Q P\n\nfunc use(v ...any) {}\n\nfunc get(p P, q Q) string {\n\tuse(p)\n\tuse(q)\n\treturn p.Name\n}\n\nfunc run(src P) {\n\td := src\n\tprintln(d, d)\n\ta := get(d, Q(d))\n\tprintln(a)\n}\n";
+/// The read of `d` at `read` feeds `get`'s parameter `formal`, and the returned field of `get`
+/// keeps its input and its flow.
+fn check_returned_field(source: &str, read: &str, formal: &str) {
     let files = files(source);
     let cpg = CodePropertyGraph::build(&files);
-    let read = source.find("d))\n\tprintln").unwrap();
+    let read = source.find(read).unwrap();
     let kept = crossings(source, "d", "get");
     assert!(
-        kept.iter().any(|row| row.0 == read && row.1 == "q"),
+        kept.iter().any(|row| row.0 == read && row.1 == formal),
         "{kept:?}"
     );
     let returned: Vec<_> = cpg
@@ -204,6 +241,27 @@ fn a_kept_second_read_stands_beside_a_returned_field() {
         "{out:?}"
     );
     check_reference_builds(source);
+}
+
+/// Step 5c appends the node of the returned field; the compaction of the dropped second reads
+/// must be over by then.
+#[test]
+fn a_kept_second_read_stands_beside_a_returned_field() {
+    let source = "package a\n\ntype P struct{ Name string }\n\ntype Q P\n\nfunc use(v ...any) {}\n\nfunc get(p P, q Q) string {\n\tuse(p)\n\tuse(q)\n\treturn p.Name\n}\n\nfunc run(src P) {\n\td := src\n\tprintln(d, d)\n\ta := get(d, Q(d))\n\tprintln(a)\n}\n";
+    check_returned_field(source, "d))\n\tprintln", "q");
+}
+
+#[test]
+fn reference_builds_add_the_same_spread_edges() {
+    let source = "package a\n\ntype Names []string\n\ntype O struct{ l []string }\n\nfunc all(a int, opts ...string) {\n\tprintln(a, opts)\n}\n\nfunc run(l []string, o O) {\n\tall(len(l), l...)\n\tall(0, Names(l)...)\n\tall(0, o.l...)\n}\n";
+    check_reference_builds(source);
+}
+
+/// The same order with a spread as the kept second read.
+#[test]
+fn a_kept_spread_read_stands_beside_a_returned_field() {
+    let source = "package a\n\ntype P struct{ Name string }\n\nfunc use(v ...any) {}\n\nfunc get(p P, rest ...P) string {\n\tuse(p)\n\tuse(rest)\n\treturn p.Name\n}\n\nfunc run(src []P) {\n\td := src\n\tprintln(d, d)\n\ta := get(d[0], d...)\n\tprintln(a)\n}\n";
+    check_returned_field(source, "d...)", "rest");
 }
 
 /// Several deferred pairs with the same ends after the remap keep the best label, and a pair

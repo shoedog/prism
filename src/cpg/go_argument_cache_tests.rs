@@ -1,5 +1,6 @@
 //! Cached and incremental builds after an edit that changes a converted Go argument (#1223):
-//! of the caller alone, of the callee alone, and of a third file that decides the proof.
+//! of the caller alone, of the callee alone, and of a third file that decides the proof; and the
+//! same for a spread argument.
 
 use super::fallback_lifetime_tests::assert_incremental_without_fallback;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, VarAccess};
@@ -122,12 +123,67 @@ fn owned(rows: &[(usize, &str, &str)]) -> Vec<Bound> {
 }
 
 fn sources() -> BTreeMap<&'static str, String> {
+    module(caller("uint64(v)"), callee("p"), THIRD)
+}
+
+fn module(caller: String, callee: String, third: &str) -> BTreeMap<&'static str, String> {
     BTreeMap::from([
         ("go.mod", "module example.com/a\n\ngo 1.22\n".to_string()),
-        ("caller.go", caller("uint64(v)")),
-        ("callee.go", callee("p")),
-        ("third.go", THIRD.to_string()),
+        ("caller.go", caller),
+        ("callee.go", callee),
+        ("third.go", third.to_string()),
     ])
+}
+
+fn spread_caller(first: &str) -> String {
+    format!("package a\n\nimport \"strings\"\n\nfunc run(v []string) {{\n\tprintln(strings.ToUpper(\"\"))\n\tto({first})\n\tto(0, List(v)...)\n}}\n")
+}
+
+fn spread_callee(parameters: &str) -> String {
+    format!("package a\n\nfunc to({parameters}) {{\n\tprintln()\n}}\n")
+}
+
+const LIST: &str = "package a\n\ntype List []string\n";
+
+fn spread_sources() -> BTreeMap<&'static str, String> {
+    module(
+        spread_caller("0, v..."),
+        spread_callee("n int, p ...string"),
+        LIST,
+    )
+}
+
+/// One edit of one file each, for a spread.
+fn spread_steps() -> Vec<Step> {
+    let both = |formal| vec![(7, "to", formal), (8, "to", formal)];
+    let third = |more: &str| format!("{LIST}{more}");
+    vec![
+        (
+            "caller.go",
+            spread_caller("0, v[1:]..."),
+            vec![(8, "to", "p")],
+        ),
+        ("caller.go", spread_caller("0, v..."), both("p")),
+        ("callee.go", spread_callee("n int, q ...string"), both("q")),
+        // No variadic parameter, then one at another slot: no spread reaches it.
+        ("callee.go", spread_callee("n int, q []string"), vec![]),
+        ("callee.go", spread_callee("q ...string"), vec![]),
+        ("callee.go", spread_callee("n int, q ...string"), both("q")),
+        // A third file makes `List(v)` a call of a function.
+        (
+            "third.go",
+            "package a\n\nfunc List(x []string) []string {\n\treturn x\n}\n".to_string(),
+            vec![(7, "to", "q"), (8, "List", "x")],
+        ),
+        ("third.go", LIST.to_string(), both("q")),
+        // It gets a build constraint: `List` is no type of every build of the caller.
+        (
+            "third.go",
+            format!("//go:build linux\n\n{LIST}"),
+            vec![(7, "to", "q")],
+        ),
+        ("third.go", third("\ntype Other int\n"), both("q")),
+    ]
 }
 
 fn write(root: &Path, files: &BTreeMap<&'static str, String>) {
@@ -140,11 +196,21 @@ fn seed() -> Vec<Bound> {
     owned(&[(7, "to", "p"), (8, "to", "p")])
 }
 
+type Program = (BTreeMap<&'static str, String>, Vec<Step>);
+
 #[test]
 fn cached_and_partial_review_builds_follow_each_edit() {
+    follow_review_builds((sources(), steps()));
+}
+
+#[test]
+fn cached_and_partial_review_builds_follow_each_edit_of_a_spread() {
+    follow_review_builds((spread_sources(), spread_steps()));
+}
+
+fn follow_review_builds((mut files, steps): Program) {
     let repo = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let mut files = sources();
     write(repo.path(), &files);
     let changed: Vec<_> = ["caller.go", "callee.go", "third.go"]
         .iter()
@@ -161,7 +227,7 @@ fn cached_and_partial_review_builds_follow_each_edit() {
     assert_eq!(bound(&first.ctx.cpg), seed());
     drop(first);
 
-    for (index, (path, source, expected)) in steps().into_iter().enumerate() {
+    for (index, (path, source, expected)) in steps.into_iter().enumerate() {
         let step = format!("step {index} ({path})");
         files.insert(path, source);
         write(repo.path(), &files);
@@ -199,15 +265,23 @@ fn cached_and_partial_review_builds_follow_each_edit() {
 
 #[test]
 fn incremental_and_cached_navigation_builds_follow_each_edit() {
+    follow_navigation_builds((sources(), steps()));
+}
+
+#[test]
+fn incremental_and_cached_navigation_builds_follow_each_edit_of_a_spread() {
+    follow_navigation_builds((spread_sources(), spread_steps()));
+}
+
+fn follow_navigation_builds((mut files, steps): Program) {
     let repo_dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
-    let mut files = sources();
     write(repo_dir.path(), &files);
     let repo = load_repo(repo_dir.path()).unwrap();
     let mut previous = NavigationIndex::build(&repo);
     assert_eq!(bound(previous.cpg()), seed());
 
-    for (index, (path, source, expected)) in steps().into_iter().enumerate() {
+    for (index, (path, source, expected)) in steps.into_iter().enumerate() {
         let step = format!("step {index} ({path})");
         files.insert(path, source);
         write(repo_dir.path(), &files);
