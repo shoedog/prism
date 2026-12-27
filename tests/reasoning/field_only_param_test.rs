@@ -3,8 +3,8 @@
 //!
 //! Rows as in `keyed_common.rs`: seed `@S`, sink `@K`, default walk. Every row runs twice: as
 //! written, and with `use(p)` as the last statement of the callee, which makes `p` an ordinary
-//! parameter. **A field-only parameter never reaches what an ordinary one does not**, so a sink
-//! that is Reached as written must be Reached there too. The certification rows are excused:
+//! parameter. In these rows a sink that is Reached as written must be Reached there too; the
+//! known exceptions are the last three tests of the file. The certification rows are excused:
 //! there `use(p)` changes whether the call is certified. Each doc comment states the verdict of
 //! the tree before this change.
 
@@ -528,4 +528,21 @@ fn a_read_on_a_later_line_of_its_statement() {
             "{operand}"
         );
     }
+}
+
+/// Truth: no flow, `get` returns 7. The calls of `get` keep the certificate they had, which is none;
+/// a whole read of `p` certifies them. The value that now comes into `get` therefore goes on to `r`.
+/// Before: NotReached.
+#[test]
+fn known_limit_uncertified_call_in_a_cycle() {
+    let source = |whole: &str| {
+        format!(
+            "package main\n\ntype N struct{{ Next *N }}\n\nfunc get(p *N) int {{\n{whole}\tnext := p.Next\n\trelay(next)\n\treturn 7\n}}\n\n\
+             func relay(next *N) {{\n\tif next != nil {{\n\t\tr := get(next)\n\t\tsink(r) // @K\n\t}}\n}}\n\n\
+             func c(z *N) {{\n\td := z // @S\n\tget(d)\n}}\n"
+        )
+    };
+    let verdict = |whole: &str| verdict_at("m.go", &source(whole), "@K", None);
+    assert_eq!(verdict(""), Reached);
+    assert_eq!(verdict("\t_ = p\n"), NotReached);
 }

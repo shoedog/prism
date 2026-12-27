@@ -397,12 +397,15 @@ whole value and no name it reads takes a field (`src/cpg/go_field_only.rs`; a co
 up to eight steps). The edge certifies no return flow and takes no direct call result, so each call
 keeps the certificate it had. A site with a field store before the call stays unbound.
 A formal whose name is also that of a field or type declared in the body stays an ordinary one.
-**Contract:** a field-only formal takes no more than the same formal with one whole read (`_ = p`)
-would. What every formal over-approximates it over-approximates too: the receiver slot of a method
-expression, builtins that write (`clear`, `delete`, `copy`), a store that passes through a container
-(#1304), and a store that stands in a name on the right of the argument's definition only through a
-copy (`d.T.Other = v; w := d; e := w.T; get(e)`). One class goes further: a projected
-read on a later line than its statement begins. It has its exact bytes, so the statement carries it as
+A field-only formal is read as an ordinary one is, so what every formal over-approximates it
+over-approximates too: the receiver slot of a method expression, builtins that write (`clear`,
+`delete`, `copy`), a store that passes through a container (#1304), and a store that stands in a name
+on the right of the argument's definition only through a copy (`d.T.Other = v; w := d; e := w.T;
+get(e)`). **It is not bounded by the ordinary formal** (the same one with a whole read, `_ = p`); two
+differences are known. First, the certificate: a call that main leaves uncertified stays so, while a
+whole read can certify it, so a value that now arrives can go on through `r := get(next)` although
+`get` returns a constant (`known_limit_uncertified_call_in_a_cycle`). Second, a projected
+read on a later line than its statement begins has its exact bytes, so the statement carries it as
 it does on one line and as main does after a store `p.Name = v`; the whole read of an ordinary formal
 has only its line and is lost there, true flows included (`r := 1 +` / `p.Count`). What the statement
 over-approximates on one line it over-approximates here too: a callee that ignores the argument
