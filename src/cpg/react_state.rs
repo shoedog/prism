@@ -382,3 +382,7 @@ fn take_warnings(target: &mut Trace, walk: &Trace) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "react_state_tests.rs"]
+mod tests;
