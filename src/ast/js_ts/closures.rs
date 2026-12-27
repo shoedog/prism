@@ -271,7 +271,7 @@ impl ParsedFile {
 
     /// Whether the identifier reads a value: not a declared name, a pattern target, a type
     /// position, an import or export name, or an intrinsic JSX tag.
-    fn js_ts_is_value_read(&self, ident: Node<'_>) -> bool {
+    pub(super) fn js_ts_is_value_read(&self, ident: Node<'_>) -> bool {
         let erased = std::iter::successors(Some(ident), Node::parent)
             .zip(std::iter::successors(ident.parent(), Node::parent))
             .any(|(child, node)| {

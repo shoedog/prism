@@ -148,12 +148,16 @@ fn registration_reason(reason: &Reason, registration: bool) -> ViewReason {
             source,
             sanitizers_present_in_source_fn,
             path_proven,
+            through_state,
         }) => {
             let target = symbol_label(source);
             let (file, line) = symbol_file_line(source);
             ViewReason {
                 kind: "reasoning".into(),
-                label: format!("tainted by {target}"),
+                label: format!(
+                    "tainted by {target}{}",
+                    prism::navigation::render::through_state_mark(*through_state)
+                ),
                 detail: Some(format!(
                     "path_proven={} sanitizers={}",
                     path_proven,

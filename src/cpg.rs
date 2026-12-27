@@ -56,6 +56,7 @@ mod entry_scope;
 mod exact_parameter_binding_tests;
 #[cfg(test)]
 pub(crate) mod fallback_lifetime_tests;
+pub(crate) mod react_state;
 pub(crate) use direct_results::DirectResults;
 mod flow_confidence;
 mod free_single_cha;

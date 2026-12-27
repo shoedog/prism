@@ -32,6 +32,7 @@ fn tainted(path_proven: bool, sanitizers: &[&str]) -> Reason {
         source: function("read", 1, 2),
         sanitizers_present_in_source_fn: sanitizers.iter().map(|s| s.to_string()).collect(),
         path_proven,
+        through_state: false,
     })
 }
 

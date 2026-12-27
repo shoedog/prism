@@ -70,7 +70,7 @@ impl ParsedFile {
     /// `js_ts_classify_call` through a self- or cycle-referential call-valued declarator).
     /// Mirrors `js_ts_scope_binding`'s B0/B1/B2/unbound prefix, stopping before the final
     /// `js_ts_classify` call that prefix guards.
-    fn js_ts_wrapper_provenance<'a>(
+    pub(super) fn js_ts_wrapper_provenance<'a>(
         &'a self,
         ident: Node<'a>,
         name: &str,

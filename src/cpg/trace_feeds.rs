@@ -33,8 +33,8 @@ use super::trace_walk::{ExcludedHops, NodeState, Walk, WalkState};
 use super::walk_proofs::ProofCache;
 use super::{CodePropertyGraph, Relation, TaintCrossingPolicy, Trace};
 
-/// The routes added by wrapped assignments, Go interface returns and Python constructors. The first walk's
-/// parents stay in the trace. Added nodes have their own full witness routes.
+/// The routes added by wrapped assignments, Go interface returns, Python constructors and React
+/// state. The first walk's parents stay in the trace. Added nodes have their own full witness routes.
 #[derive(Debug, Clone, Default)]
 pub struct AddedReach {
     /// `(root, node)`: reached only by an additive stage. The
@@ -46,6 +46,8 @@ pub struct AddedReach {
     /// Refused hops of the second stage whose target the root does not reach and the first walk
     /// has no refusal for.
     pub boundary: BTreeSet<BoundaryEdge>,
+    /// Refused hops of the React state walk, considered after ordinary refusals.
+    pub(crate) state_boundary: BTreeSet<BoundaryEdge>,
     /// Ordering warnings of the second stage that the first walks did not give.
     pub ordering_warnings: Vec<OrderingWarning>,
 }
@@ -95,6 +97,19 @@ impl AddedReach {
         go_return: (NodeIndex, NodeIndex),
         prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
     ) {
+        if self.keep_route(reached, path, prefixes) {
+            self.go_returns.insert(reached, go_return);
+        }
+    }
+
+    /// Keeps `path`, root first, as the route of `reached`, sharing identical prefixes. False
+    /// for an empty path.
+    pub(super) fn keep_route(
+        &mut self,
+        reached: (NodeIndex, NodeIndex),
+        path: &[WitnessHop],
+        prefixes: &mut BTreeMap<(Option<usize>, WitnessHop), usize>,
+    ) -> bool {
         let mut before = None;
         for &hop in path {
             let index = *prefixes.entry((before, hop)).or_insert_with(|| {
@@ -105,8 +120,8 @@ impl AddedReach {
         }
         if let Some(last) = before {
             self.nodes.insert(reached, last);
-            self.go_returns.insert(reached, go_return);
         }
+        before.is_some()
     }
 
     /// Keeps the route that ends at `last` in the walk's own record, in which `up` gives the hop
@@ -436,6 +451,7 @@ impl CodePropertyGraph {
                 .boundary
                 .iter()
                 .chain(&trace.added.boundary)
+                .chain(&trace.added.state_boundary)
                 .filter(|edge| edge.root == root)
                 .map(|edge| (edge.from, edge.to))
                 .collect();
