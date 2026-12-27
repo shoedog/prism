@@ -28,6 +28,7 @@ mod indexed_builtin_grammar_test;
 mod indexed_value_compat_test;
 mod lang_test;
 mod loader_hygiene_test;
+mod local_callee_test;
 mod method_result_embed_test;
 mod module_graph_fix2_test;
 mod new_expr_grammar_test;

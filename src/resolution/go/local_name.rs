@@ -1,14 +1,34 @@
 //! What a Go qualifier that is proved a local rules out in the ladder (#1088, #1157).
 
 use crate::call_graph::go::import_sites::GoSiteBinding;
-use crate::call_graph::{CallGraph, CallSite};
-use crate::resolution::{dir_of, ResolutionConfidence, ResolvedCallee};
+use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
+use crate::resolution::go::bare_call::declares_for;
+use crate::resolution::{dir_of, free, ResolutionConfidence, ResolvedCallee};
 
 impl CallGraph {
     /// `q` of `q.F(..)` is a local, so it is no import.
     pub(in crate::resolution) fn go_is_local(&self, site: &CallSite) -> bool {
         let binding = self.go_import_facts.site_binding(site);
         matches!(binding, Some(GoSiteBinding::Local(..)))
+    }
+
+    /// The written call `F(..)` calls a local `F` (a parameter, a variable, a local type) that
+    /// hides a function `F` of the caller's package. `ids` are the functions of that name. The
+    /// record of an indirect call has the same span, but it names the function that the value
+    /// is, so it is not asked.
+    pub(in crate::resolution) fn go_local_hides_function(
+        &self,
+        site: &CallSite,
+        ids: &[FunctionId],
+    ) -> bool {
+        let caller = &site.caller.file;
+        let span = (site.start_byte, site.end_byte);
+        let facts = self.go_import_facts.files.get(caller);
+        site.origin == CallSiteOrigin::Source
+            && facts.is_some_and(|file| file.local_callees.contains(&span))
+            && free::candidates(ids, &self.method_owners)
+                .iter()
+                .any(|id| declares_for(caller, &id.file))
     }
 
     /// `q` is a local other than the enclosing method's receiver, whatever its spelling.
