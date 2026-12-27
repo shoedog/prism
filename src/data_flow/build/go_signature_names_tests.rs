@@ -46,13 +46,15 @@ fn go(source: &str, name: &str, line: usize) -> (usize, usize) {
     without_and_with("a.go", source, name, line)
 }
 
+/// Definition line, name, access, use line, name, access, confidence, doubt.
+type Edge = (usize, String, String, usize, String, String, String, String);
+
 #[derive(Deserialize)]
 struct Program {
     name: String,
     file: String,
     source: String,
-    /// Definition line, name, access, use line, name, access, confidence, doubt.
-    removed: Vec<(usize, String, String, usize, String, String, String, String)>,
+    removed: Vec<Edge>,
 }
 
 /// The Use that each removed edge ended in is made without the rule and not with it.
