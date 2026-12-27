@@ -376,3 +376,57 @@ fn the_limit_keeps_what_is_found_and_lowers_no_verdict() {
     assert_eq!(source_result["through_state"], true);
     assert_eq!(warning_count(&witness, "ReactStatesLeftOut"), 0);
 }
+
+/// Conditions of the rule in forms the fixtures do not have. The seed is `const v = ..`, the
+/// sink the last read of `x`.
+#[test]
+fn further_forms_of_the_conditions() {
+    const HEAD: &str = "import { useState, useEffect } from \"react\";\n";
+    let rows = [
+        // The value stands on the line of its own declaration.
+        (
+            "one_line",
+            "  const [x, setX] = useState({});\n  const run = (e) => { const v = e.target.value; setX({ text: v }); };\n",
+            true,
+        ),
+        ("method_beside_it", "  const [x, setX] = useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ size() { return 1; }, text: v });\n  };\n", true),
+        ("only_in_a_method", "  const [x, setX] = useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text() { return v; } });\n  };\n", false),
+        ("member_of_a_call", "  const [x, setX] = useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: size(v).n });\n  };\n", false),
+        ("written_setter", "  let [x, setX] = useState({});\n  setX = other;\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n", false),
+        ("one_name_for_both", "  var [x, x] = useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    x({ text: v });\n  };\n", false),
+        ("hook_of_a_member", "  const [x, setX] = hooks.react.useState({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n", false),
+        ("hook_of_a_call", "  const [x, setX] = hooks()({});\n  const run = (e) => {\n    const v = e.target.value;\n    setX({ text: v });\n  };\n", false),
+    ];
+    let mut wrong = Vec::new();
+    for (name, body, reached) in rows {
+        let source = format!(
+            "{HEAD}export function Page(props) {{\n{body}  document.write(x.text);\n  return {{ run }};\n}}\n"
+        );
+        let line = |text: &str| source.lines().position(|line| line.contains(text)).unwrap() + 1;
+        let answer = answer(&source, &[line("const v =")], Some(line("document.write")));
+        let verdict = &answer["reasoning"]["reachability"];
+        if verdict != if reached { "Reached" } else { "NotReached" } {
+            wrong.push(format!("{name}: {verdict}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A callback in parentheses keeps the first render's value like a bare one; a setter named
+/// outside the component is another name.
+#[test]
+fn a_callback_in_parentheses_and_a_setter_outside() {
+    let source = |effect: &str, outside: &str| {
+        format!("import {{ useState, useEffect }} from \"react\";\nexport function Page(props) {{\n  const [x, setX] = useState({{}});\n  const run = (e) => {{\n    const v = e.target.value;\n    setX({{ text: v }});\n  }};\n  {effect}\n  return {{ run }};\n}}\n{outside}\n")
+    };
+    let read = "document.write(x.text);";
+    for (effect, reached) in [
+        (format!("useEffect((() => {{ {read} }}), []);"), false),
+        (format!("useEffect((() => {{ {read} }}), [x]);"), true),
+        (format!("useEffect(() => {{ {read} }});"), true),
+    ] {
+        let answer = answer(&source(&effect, "setX({ text: 1 });"), &[5], Some(8));
+        let want = if reached { "Reached" } else { "NotReached" };
+        assert_eq!(answer["reasoning"]["reachability"], want, "{effect}");
+    }
+}
