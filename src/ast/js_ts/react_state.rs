@@ -296,7 +296,8 @@ impl ParsedFile {
     /// Condition 7: the lines on which every read of the state at `state` (the bytes of its name
     /// in the pattern) lies in a callback that keeps the first render's value: the first argument
     /// of `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo` or `useCallback` of
-    /// React with a literal `[]`, as the outermost function between the component and the read.
+    /// React with a literal `[]`, as the outermost function between the component and the read
+    /// after skipping locally defined hooks.
     pub(crate) fn js_ts_first_render_lines(&self, state: (usize, usize)) -> BTreeSet<usize> {
         let mut kept = BTreeSet::new();
         let root = self.tree.root_node();
@@ -345,9 +346,59 @@ impl ParsedFile {
     ) -> bool {
         std::iter::successors(Some(read), Node::parent)
             .take_while(|&node| node != component)
-            .filter(|node| is_js_ts_function_like(node.kind()))
+            .filter(|&node| {
+                is_js_ts_function_like(node.kind()) && !self.js_ts_is_local_hook(node, cache)
+            })
             .last()
             .is_some_and(|function| self.js_ts_first_render_callback(function, cache))
+    }
+
+    fn js_ts_is_local_hook<'a>(
+        &'a self,
+        function: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> bool {
+        let name = match function.kind() {
+            "function_declaration" | "generator_function_declaration" => {
+                function.child_by_field_name("name")
+            }
+            "function_expression" | "arrow_function" | "generator_function" => {
+                self.js_ts_local_function_binding(function, cache)
+            }
+            _ => None,
+        };
+        name.filter(|name| name.kind() == "identifier")
+            .and_then(|name| self.node_text(&name).strip_prefix("use"))
+            .and_then(|suffix| suffix.bytes().next())
+            .is_some_and(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+    }
+
+    /// The binding that holds the function, possibly through React's `useCallback`.
+    fn js_ts_local_function_binding<'a>(
+        &'a self,
+        function: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<Node<'a>> {
+        let mut value = outer_transparent_wrappers(function);
+        while let Some((call, _)) = first_argument_call(value) {
+            if self.js_ts_react_call_export(call, cache).as_deref() != Some("useCallback") {
+                return None;
+            }
+            value = outer_transparent_wrappers(call);
+        }
+        let declarator = value.parent()?;
+        if declarator.kind() != "variable_declarator"
+            || declarator.child_by_field_name("value") != Some(value)
+            || !declarator.parent().is_some_and(|list| {
+                list.kind() == "lexical_declaration"
+                    && list
+                        .child_by_field_name("kind")
+                        .is_some_and(|kind| matches!(kind.kind(), "const" | "let"))
+            })
+        {
+            return None;
+        }
+        declarator.child_by_field_name("name")
     }
 
     fn js_ts_first_render_callback<'a>(
@@ -355,17 +406,10 @@ impl ParsedFile {
         function: Node<'a>,
         cache: &mut JsBindingCache<'a>,
     ) -> bool {
-        let mut argument = function;
-        while let Some(parent) = argument
-            .parent()
-            .filter(|parent| is_transparent_wrapper(parent.kind()))
-        {
-            argument = parent;
-        }
-        let Some(list) = argument.parent().filter(|list| list.kind() == "arguments") else {
+        let Some((call, arguments)) = first_argument_call(outer_transparent_wrappers(function))
+        else {
             return false;
         };
-        let arguments = expressions(list);
         let Some(dependencies) = arguments
             .get(1)
             .copied()
@@ -374,9 +418,7 @@ impl ParsedFile {
             return false;
         };
         let mut cursor = dependencies.walk();
-        if arguments.first() != Some(&argument)
-            || strip_transparent_wrappers(argument) != Some(function)
-            || dependencies.kind() != "array"
+        if dependencies.kind() != "array"
             || !dependencies
                 .children(&mut cursor)
                 .filter(|child| !child.is_extra())
@@ -385,18 +427,42 @@ impl ParsedFile {
         {
             return false;
         }
-        list.parent()
-            .filter(|call| call.kind() == "call_expression")
-            .and_then(|call| call.child_by_field_name("function"))
-            .and_then(|mut callee| {
-                while callee.kind() == "parenthesized_expression" {
-                    callee = *expressions(callee).first()?;
-                }
-                Some(callee)
-            })
-            .and_then(|callee| self.js_ts_react_export(callee, cache))
+        self.js_ts_react_call_export(call, cache)
             .is_some_and(|hook| FIRST_RENDER_HOOKS.contains(&hook.as_str()))
     }
+
+    fn js_ts_react_call_export<'a>(
+        &'a self,
+        call: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<String> {
+        let mut callee = call.child_by_field_name("function")?;
+        while callee.kind() == "parenthesized_expression" {
+            callee = *expressions(callee).first()?;
+        }
+        self.js_ts_react_export(callee, cache)
+    }
+}
+
+fn outer_transparent_wrappers(operand: Node<'_>) -> Node<'_> {
+    let mut outer = operand;
+    while let Some(parent) = outer.parent().filter(|&parent| {
+        is_transparent_wrapper(parent.kind()) && strip_transparent_wrappers(parent) == Some(operand)
+    }) {
+        outer = parent;
+    }
+    outer
+}
+
+fn first_argument_call(argument: Node<'_>) -> Option<(Node<'_>, Vec<Node<'_>>)> {
+    let list = argument
+        .parent()
+        .filter(|list| list.kind() == "arguments")?;
+    let call = list
+        .parent()
+        .filter(|call| call.kind() == "call_expression")?;
+    let arguments = expressions(list);
+    (arguments.first() == Some(&argument)).then_some((call, arguments))
 }
 
 /// The named children of `node` that are not comments.

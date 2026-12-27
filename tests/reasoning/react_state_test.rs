@@ -574,3 +574,132 @@ fn review_round_one_state_boundary_in_a_sanitizer_rewalk() {
         }
     }
 }
+
+#[test]
+fn review_round_two_local_hooks_keep_the_first_render() {
+    let row = goal();
+    let mut failures = Vec::new();
+    for hook in ["useEffect", "useMemo", "useCallback"] {
+        for (start, end) in [
+            ("const useLog = () => {", "};"),
+            ("function useLog() {", "}"),
+        ] {
+            let read = format!(
+                "{start}\n    {hook}(() => document.write(x.text), []);\n  {end}\n  useLog();"
+            );
+            let source = row
+                .source
+                .replace("useEffect,", "useEffect, useMemo,")
+                .replace("document.write(x.text);", &read);
+            let found = answer(&source, &[row.seed_line], Some(row.sink_line + 1));
+            let verdict = &found["reasoning"]["reachability"];
+            if verdict != "NotReached" {
+                failures.push(format!("{start} {hook}: {verdict}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn review_round_two_only_local_hooks_are_skipped() {
+    let row = goal();
+    for (body, verdict) in [
+        (
+            "const Child = () => { useEffect(() => document.write(x.text), []); return null; };\n  return <Child />;",
+            "Reached",
+        ),
+        (
+            "const useLog = () => { useEffect(() => document.write(x.text), [x]); };\n  useLog();\n  return <input onChange={run} />;",
+            "Reached",
+        ),
+        (
+            "useEffect(() => { const read = () => document.write(x.text); read(); }, []);\n  return <input onChange={run} />;",
+            "NotReached",
+        ),
+        (
+            "const useLog = () => { const Child = () => { useEffect(() => document.write(x.text), []); return null; }; return <Child />; };\n  return useLog();",
+            "Reached",
+        ),
+    ] {
+        let source = row
+            .source
+            .replace("document.write(x.text);\n  return { run };", body);
+        let sink = source.lines().position(|line| line.contains("document.write")).unwrap() + 1;
+        let found = answer(&source, &[row.seed_line], Some(sink));
+        assert_eq!(found["reasoning"]["reachability"], verdict, "{body}");
+    }
+}
+
+#[test]
+fn review_round_two_wrapped_local_hook_names() {
+    let row = goal();
+    let mut failures = Vec::new();
+    for (before, declaration, verdict) in [
+        ("", "let use2Log = ((() => { EFFECT }));", "NotReached"),
+        (
+            "",
+            "const useLog = (useCallback((() => { EFFECT }), [1]));",
+            "NotReached",
+        ),
+        (
+            "  const useCallback = (fn) => fn;\n",
+            "const useLog = useCallback(() => { EFFECT }, [1]);",
+            "Reached",
+        ),
+    ] {
+        let declaration =
+            declaration.replace("EFFECT", "useEffect(() => document.write(x.text), []);");
+        let source = row.source.replace(
+            "  document.write(x.text);",
+            &format!("{before}  {declaration}"),
+        );
+        let found = answer(
+            &source,
+            &[row.seed_line],
+            Some(row.sink_line + before.lines().count()),
+        );
+        let actual = &found["reasoning"]["reachability"];
+        if actual != verdict {
+            failures.push(format!("{before}{declaration}: {actual}, want {verdict}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn raw_state_boundary(ordinary_call: &str) -> Value {
+    let row = rows()
+        .into_iter()
+        .find(|row| row.name == "state_bypass_boundary")
+        .unwrap();
+    // Removing the direct sanitized route forces the first walk to decide the verdict.
+    let source = row.source.replace("h(safe);", ordinary_call);
+    let found = answer(&source, &[row.seed_line], Some(row.sink_line));
+    assert_eq!(found["reasoning"]["reachability"], "BoundaryExited");
+    assert!(found["graph"].is_null(), "{found}");
+    for source in found["reasoning"]["per_sink"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|sink| sink["sources"].as_array().unwrap())
+    {
+        assert_eq!(source["reason"], "depth_cap", "{found}");
+        assert!(source.get("through_state").is_none(), "{found}");
+    }
+    found
+}
+
+#[test]
+fn review_round_two_state_boundary_in_the_first_walk() {
+    assert_eq!(
+        warning_count(&raw_state_boundary(""), "ReactStateUpdate"),
+        1
+    );
+}
+
+#[test]
+fn review_round_two_ordinary_boundary_in_the_first_walk() {
+    let found = raw_state_boundary("f(v);");
+    assert_eq!(warning_count(&found, "InterproceduralBoundary"), 1);
+    assert_eq!(warning_count(&found, "ReactStateUpdate"), 0);
+}

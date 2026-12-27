@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use petgraph::graph::NodeIndex;
 
 use crate::cpg::react_state::{StateHops, MAX_STATES};
-use crate::cpg::{OrderingWarning, Relation, ReturnFlowMode, Trace};
+use crate::cpg::{BoundaryEdge, OrderingWarning, Relation, ReturnFlowMode, Trace};
 use crate::data_flow::VarLocation;
 use crate::navigation::types::{
     Evidence, EvidenceItem, GraphEdge, GraphNode, GraphPayload, Location, QueryError, Reason,
@@ -61,9 +61,7 @@ pub fn taint_reaches(
         .index
         .cpg
         .add_closure_reads(&mut trace, Some(&order), &|_, _, _| false);
-    // What a React state setter takes is found at the reads of the state.
     let mut states = StateHops::new(&session.index.cpg, Some(&order));
-    states.add_state_reach(&mut trace, None, &|_, _, _| false, false);
 
     match sinks {
         Some(sinks) => {
@@ -74,18 +72,21 @@ pub fn taint_reaches(
                 &source_set.warnings,
                 &source_roots,
                 &sink_nodes,
-                &trace,
+                &mut trace,
                 &captures,
                 &mut states,
             )
         }
-        None => Ok(frontier_mode(
-            session,
-            &source_set.warnings,
-            &source_roots,
-            &trace,
-            &states,
-        )),
+        None => {
+            states.add_state_reach(&mut trace, None, &|_, _, _| false, false);
+            Ok(frontier_mode(
+                session,
+                &source_set.warnings,
+                &source_roots,
+                &trace,
+                &states,
+            ))
+        }
     }
 }
 
@@ -188,11 +189,13 @@ fn witness_mode(
     seed_warnings: &[Warning],
     sources: &[ConcreteSeed],
     sinks: &[ConcreteSeed],
-    trace: &Trace,
+    trace: &mut Trace,
     captures: &BTreeSet<(NodeIndex, NodeIndex)>,
     states: &mut StateHops<'_>,
 ) -> Result<Evidence, QueryError> {
     let order = states.view();
+    let ordinary_added_boundaries = trace.added.boundary.clone();
+    states.add_state_reach(trace, None, &|_, _, _| false, false);
     let mut warnings = seed_warnings.to_vec();
     warnings.extend(trace_warnings(trace));
     warnings.extend(boundary_warnings(&session.index.cpg, trace));
@@ -225,6 +228,7 @@ fn witness_mode(
                 &mut ordering_warnings,
             );
             warnings.extend(ordering_warnings.iter().map(ordering_warning));
+            warn_through_state |= is_state_boundary(trace, &ordinary_added_boundaries, boundary);
 
             // P10: derive the ordered chain first, run the sanitizer-window check and settle the
             // FINAL verdict BEFORE the witness-graph gate below — the graph (for Reached|Sanitized)
@@ -310,12 +314,11 @@ fn witness_mode(
                             Reachability::BoundaryExited => {
                                 reachability = Reachability::BoundaryExited;
                                 reason = bypass_boundary.map(|edge| edge.reason);
-                                // A refusal added by the state walk can decide the verdict even
-                                // though there is no route to display.
-                                warn_through_state |= bypass_boundary.is_some_and(|edge| {
-                                    rewalk.added.boundary.contains(edge)
-                                        && !ordinary_added_boundaries.contains(edge)
-                                });
+                                warn_through_state |= is_state_boundary(
+                                    &rewalk,
+                                    &ordinary_added_boundaries,
+                                    bypass_boundary,
+                                );
                                 descent_depth = 0;
                                 skip_graph = true;
                             }
@@ -464,6 +467,17 @@ fn witness_mode(
                 .count(),
             sinks_omitted: 0,
         }),
+    })
+}
+
+/// A refusal published by the state step can decide a verdict without a shown route.
+fn is_state_boundary(
+    trace: &Trace,
+    ordinary_added_boundaries: &BTreeSet<BoundaryEdge>,
+    boundary: Option<&BoundaryEdge>,
+) -> bool {
+    boundary.is_some_and(|edge| {
+        trace.added.boundary.contains(edge) && !ordinary_added_boundaries.contains(edge)
     })
 }
 
