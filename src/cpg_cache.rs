@@ -452,6 +452,9 @@ mod stream;
 ///   their flows change.
 /// - v274: a Go parameter read only through its fields has a definition, edges to the reads and
 ///   the edge from a whole-value argument (#1259); data-flow edges change. Same layout.
+/// - v275: a Go method promoted from an embedded type is proved on a field of the method's own
+///   receiver, `s.h.M()` (#1257); the sites get that type, and call edges and their flows change.
+///   Same layout.
 /// - v276: the arguments of a call in a chain, `db.QueryRow(id).Scan(&x)`, give a parameter its
 ///   definition, are handed back by `return wrap(id).x` and feed a wrapped assignment (#1285);
 ///   data-flow, return and value-feed edges change. Same layout.
@@ -461,7 +464,7 @@ mod stream;
 ///   call edges and their flows change. Same layout.
 /// - v280: a receiver that is the result of an interface method, past an embed that its package
 ///   does not declare, is typed (#1180); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 280;
+const CACHE_VERSION: u32 = 275;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1011,7 +1014,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 280);
+        assert_eq!(super::CACHE_VERSION, 275);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
