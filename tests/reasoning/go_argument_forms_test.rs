@@ -1,10 +1,11 @@
 //! Go arguments that hand their value on without being the bare actual (#1223): complete programs
 //! with their data-flow edges, the verdict of one walk and the answer for each occurrence.
 //!
-//! `tests/fixtures/FIXTURES-go-arg-forms-1.json` holds the converted arguments (`f(T(x))`).
-//! `before`/`occurrences_before` are the answers of the tree without the edges of `added`;
-//! `after`/`occurrences_after`/`edges_after` are the answers checked here. The programs are
-//! loaded from disk: without the inventory of a directory no predeclared name is proved.
+//! `tests/fixtures/FIXTURES-go-arg-forms-2.json` holds the converted (`f(T(x))`) and the spread
+//! (`f(a, xs...)`) arguments. `before`/`occurrences_before` are the answers of the tree without
+//! the edges of `added`, which are the spread edges; `after`/`occurrences_after`/`edges_after`
+//! are the answers checked here. The programs are loaded from disk: without the inventory of a
+//! directory no predeclared name is proved.
 
 use prism::cpg::{CpgEdge, CpgNode, VarAccess};
 use prism::navigation::types::SymbolRef;
@@ -248,13 +249,13 @@ fn check(json: &str, programs: usize, gaining: usize, verdicts: usize, occurrenc
 }
 
 #[test]
-fn converted_arguments() {
+fn converted_and_spread_arguments() {
     check(
-        include_str!("../fixtures/FIXTURES-go-arg-forms-1.json"),
+        include_str!("../fixtures/FIXTURES-go-arg-forms-2.json"),
         124,
-        33,
-        27,
-        29,
+        9,
+        7,
+        7,
     );
 }
 

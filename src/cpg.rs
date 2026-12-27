@@ -24,6 +24,8 @@ pub(crate) mod binding_facts;
 mod go_field_local_walk_tests;
 #[cfg(test)]
 mod go_promoted_walk_tests;
+#[cfg(test)]
+mod go_spread_argument_tests;
 pub(crate) use build::spread_args::dense_array_length;
 #[cfg(test)]
 mod bare_arrow_cross_file_tests;

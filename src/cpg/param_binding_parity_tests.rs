@@ -171,6 +171,12 @@ fn assert_js_comment_binding(comment: &str) {
     );
 }
 
+/// `build` moves to the build pool, where the switches of the reference builders are not set.
+fn assemble_here(files: &BTreeMap<String, ParsedFile>) -> CodePropertyGraph {
+    let (calls, flows) = (CallGraph::build(files), DataFlowGraph::build(files));
+    CodePropertyGraph::assemble_graph(calls, flows, files, None)
+}
+
 #[test]
 fn html_open_comment_does_not_shift_spread_binding() {
     assert_js_comment_binding("<!-- ignored");
@@ -323,8 +329,8 @@ fn bare_literal_leaves_respect_outgoing_free_single_reachability() {
         }
         let files = parse(&sources);
         let cold = CodePropertyGraph::build(&files);
-        let legacy = with_legacy(|| CodePropertyGraph::build(&files));
-        let serial = super::step5b_reference::with_serial(|| CodePropertyGraph::build(&files));
+        let legacy = with_legacy(|| assemble_here(&files));
+        let serial = super::step5b_reference::with_serial(|| assemble_here(&files));
         for (assembly, cpg) in [("production", cold), ("legacy", legacy), ("serial", serial)] {
             let context = format!("{assembly} with {route:?}");
             let site = bare::site(&cpg, &files["m.js"], "parseInt(p.a)", "parseInt");
@@ -524,8 +530,8 @@ fn builtin_label_and_endpoints_are_identical_across_every_route() {
     assert_labels(&cold);
     let cold_edges = edge_multiset(&cold);
     assert_step5b_parity(&files, &cold, &cold_edges);
-    let legacy = with_legacy(|| CodePropertyGraph::build(&files));
-    let serial = super::step5b_reference::with_serial(|| CodePropertyGraph::build(&files));
+    let legacy = with_legacy(|| assemble_here(&files));
+    let serial = super::step5b_reference::with_serial(|| assemble_here(&files));
     for twin in [&legacy, &serial] {
         assert_eq!(edge_multiset(twin), cold_edges);
         assert_eq!(twin.dfg_label_stats, cold.dfg_label_stats);

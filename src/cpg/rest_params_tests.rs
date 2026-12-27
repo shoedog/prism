@@ -100,7 +100,11 @@ fn bindings(
 fn build_both(files: &BTreeMap<String, ParsedFile>) -> [CodePropertyGraph; 2] {
     [
         CodePropertyGraph::build(files),
-        with_legacy(|| CodePropertyGraph::build(files)),
+        // `build` runs on the build pool, where the legacy switch is not set.
+        with_legacy(|| {
+            let (calls, flows) = (CallGraph::build(files), DataFlowGraph::build(files));
+            CodePropertyGraph::assemble_graph(calls, flows, files, None)
+        }),
     ]
 }
 

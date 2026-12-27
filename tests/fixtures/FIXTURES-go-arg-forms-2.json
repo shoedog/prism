@@ -12,7 +12,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -24,7 +24,7 @@
     "use",
     70,
     71,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -40,24 +40,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    105,
-    106,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -154,7 +137,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -166,7 +149,7 @@
     "use",
     70,
     71,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -182,24 +165,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    108,
-    109,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -296,7 +262,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -308,7 +274,7 @@
     "use",
     70,
     71,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -324,24 +290,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    108,
-    109,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -438,7 +387,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -450,7 +399,7 @@
     "use",
     70,
     71,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -466,24 +415,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    111,
-    112,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -580,7 +512,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -592,7 +524,7 @@
     "use",
     70,
     71,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -608,24 +540,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    108,
-    109,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -722,7 +637,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -734,7 +649,7 @@
     "use",
     83,
     84,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -750,24 +665,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    116,
-    117,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    67,
-    68,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -864,7 +762,7 @@
    "a.go",
    9
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -876,7 +774,7 @@
     "use",
     107,
     108,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -892,24 +790,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@12",
-    "v",
-    "use",
-    143,
-    144,
-    "a.go",
-    "to@8",
-    "p",
-    "def",
-    91,
-    92,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1006,7 +887,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1018,7 +899,7 @@
     "use",
     97,
     98,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1034,40 +915,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "o",
-    "use",
-    133,
-    134,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    78,
-    79,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@11",
-    "o.n",
-    "use",
-    133,
-    136,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    78,
-    79,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1180,7 +1028,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1192,7 +1040,7 @@
     "use",
     67,
     68,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1208,24 +1056,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    99,
-    100,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    52,
-    53,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1324,7 +1155,7 @@
    "a.go",
    4
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1336,7 +1167,7 @@
     "use",
     38,
     39,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1352,24 +1183,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    71,
-    72,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1436,7 +1250,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1448,7 +1262,7 @@
     "use",
     60,
     61,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1464,24 +1278,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    95,
-    96,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    39,
-    40,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1562,7 +1359,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1574,7 +1371,7 @@
     "use",
     63,
     64,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1590,24 +1387,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    105,
-    106,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    42,
-    43,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1672,7 +1452,7 @@
    "a.go",
    4
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -1684,7 +1464,7 @@
     "use",
     47,
     48,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -1700,40 +1480,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "def",
-    62,
-    63,
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    85,
-    86,
-    "nameonly",
-    "cfg_incomplete"
-   ],
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    85,
-    86,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    26,
-    27,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -1864,40 +1611,7 @@
     "NotReached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@8",
-    "w",
-    "use",
-    108,
-    109,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@8",
-    "x",
-    "use",
-    119,
-    120,
-    "a.go",
-    "to@3",
-    "q",
-    "def",
-    29,
-    30,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -3664,7 +3378,7 @@
    4
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -3688,10 +3402,27 @@
     "use",
     53,
     57,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    92,
+    93,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -3708,6 +3439,22 @@
     93,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    92,
+    93,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -3818,7 +3565,7 @@
    4
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "o",
@@ -3842,10 +3589,43 @@
     "use",
     53,
     57,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@7",
+    "o",
+    "use",
+    104,
+    105,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ],
+   [
+    "a.go",
+    "run@7",
+    "o.l",
+    "use",
+    104,
+    107,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -3862,6 +3642,38 @@
     107,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "o",
+    "use",
+    104,
+    105,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ],
+   [
+    "a.go",
+    "run@7",
+    "o.l",
+    "use",
+    104,
+    107,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -3972,7 +3784,7 @@
    4
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -3996,10 +3808,27 @@
     "use",
     53,
     57,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    101,
+    102,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -4016,6 +3845,22 @@
     102,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    101,
+    102,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -4416,7 +4261,24 @@
     "NotReached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "to@3",
+    "opts",
+    "use",
+    50,
+    54,
+    "a.go",
+    "last@11",
+    "end",
+    "def",
+    106,
+    109,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -4465,6 +4327,22 @@
     54,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "to@3",
+    "opts",
+    "use",
+    50,
+    54,
+    "a.go",
+    "last@11",
+    "end",
+    "def",
+    106,
+    109,
+    "exact",
+    ""
    ]
   ]
  },
@@ -4936,7 +4814,7 @@
    "a.go",
    12
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -4948,7 +4826,7 @@
     "use",
     153,
     154,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -4964,40 +4842,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@15",
-    "s",
-    "use",
-    195,
-    196,
-    "a.go",
-    "to@11",
-    "q",
-    "def",
-    132,
-    133,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@15",
-    "s",
-    "use",
-    195,
-    196,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    91,
-    92,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -6212,24 +6057,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@10",
-    "v",
-    "use",
-    142,
-    143,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -6495,24 +6323,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@8",
-    "v",
-    "use",
-    97,
-    98,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -6593,7 +6404,7 @@
    "a.go",
    4
   ],
-  "before": "NotReached",
+  "before": "BoundaryExited",
   "after": "BoundaryExited",
   "occurrences_before": [
    [
@@ -6605,7 +6416,7 @@
     "use",
     40,
     41,
-    "NotReached"
+    "BoundaryExited"
    ],
    [
     "w",
@@ -6616,7 +6427,7 @@
     "use",
     40,
     41,
-    "NotReached"
+    "BoundaryExited"
    ]
   ],
   "occurrences_after": [
@@ -6643,40 +6454,7 @@
     "BoundaryExited"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    78,
-    79,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@7",
-    "w",
-    "use",
-    93,
-    94,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -6932,7 +6710,7 @@
     "use",
     47,
     48,
-    "NotReached"
+    "BoundaryExited"
    ],
    [
     "p",
@@ -6970,40 +6748,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "to@3",
-    "n",
-    "def",
-    19,
-    20,
-    "a.go",
-    "to@3",
-    "n",
-    "use",
-    66,
-    67,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "to@3",
-    "n",
-    "use",
-    66,
-    67,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    26,
-    27,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -8992,7 +8737,7 @@
    "a.go",
    4
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -9004,7 +8749,7 @@
     "use",
     37,
     38,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -9020,24 +8765,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    67,
-    68,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -9414,7 +9142,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -9426,7 +9154,7 @@
     "use",
     53,
     54,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -9442,24 +9170,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "C",
-    "use",
-    83,
-    84,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    32,
-    33,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -9585,7 +9296,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -9608,7 +9319,7 @@
     "use",
     99,
     102,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -9635,24 +9346,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    139,
-    140,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    81,
-    82,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -9930,6 +9624,17 @@
     "Reached"
    ],
    [
+    "v",
+    "def",
+    71,
+    72,
+    "v",
+    "use",
+    100,
+    101,
+    "Reached"
+   ],
+   [
     "w",
     "use",
     76,
@@ -9938,6 +9643,17 @@
     "use",
     89,
     90,
+    "Reached"
+   ],
+   [
+    "w",
+    "use",
+    76,
+    77,
+    "v",
+    "use",
+    100,
+    101,
     "Reached"
    ]
   ],
@@ -9987,56 +9703,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "def",
-    71,
-    72,
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    100,
-    101,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    100,
-    101,
-    "a.go",
-    "to@3",
-    "q",
-    "def",
-    22,
-    23,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    89,
-    90,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    19,
-    20,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -10166,7 +9833,7 @@
    6
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -10190,10 +9857,27 @@
     "use",
     76,
     80,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@11",
+    "l",
+    "use",
+    147,
+    148,
+    "a.go",
+    "to@5",
+    "opts",
+    "def",
+    49,
+    53,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -10210,6 +9894,22 @@
     148,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@11",
+    "l",
+    "use",
+    147,
+    148,
+    "a.go",
+    "to@5",
+    "opts",
+    "def",
+    49,
+    53,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -10604,7 +10304,7 @@
    4
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -10628,10 +10328,27 @@
     "use",
     56,
     60,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    98,
+    99,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    29,
+    33,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -10648,6 +10365,22 @@
     99,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    98,
+    99,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    29,
+    33,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -10758,7 +10491,7 @@
    4
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -10782,10 +10515,43 @@
     "use",
     53,
     57,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "def",
+    71,
+    72,
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    97,
+    98,
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    97,
+    98,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -10802,6 +10568,38 @@
     94,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "def",
+    71,
+    72,
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    97,
+    98,
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@7",
+    "l",
+    "use",
+    97,
+    98,
+    "a.go",
+    "to@3",
+    "opts",
+    "def",
+    26,
+    30,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -10993,7 +10791,24 @@
     "NotReached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@15",
+    "l",
+    "use",
+    212,
+    213,
+    "a.go",
+    "to@7",
+    "xs",
+    "def",
+    104,
+    106,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -11010,6 +10825,22 @@
     213,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@15",
+    "l",
+    "use",
+    212,
+    213,
+    "a.go",
+    "to@7",
+    "xs",
+    "def",
+    104,
+    106,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -11074,7 +10905,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -11086,7 +10917,7 @@
     "use",
     49,
     50,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -11102,24 +10933,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@9",
-    "v",
-    "use",
-    109,
-    110,
-    "a.go",
-    "to@5",
-    "p",
-    "def",
-    31,
-    32,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -11739,7 +11553,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -11751,7 +11565,7 @@
     "use",
     71,
     72,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -11767,24 +11581,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    107,
-    108,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    53,
-    54,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -11849,7 +11646,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -11861,7 +11658,7 @@
     "use",
     71,
     72,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -11877,24 +11674,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    104,
-    105,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    53,
-    54,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -11959,7 +11739,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -11971,7 +11751,7 @@
     "use",
     72,
     73,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -11987,24 +11767,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    110,
-    111,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    54,
-    55,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -12166,7 +11929,7 @@
    "a.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -12178,7 +11941,7 @@
     "use",
     77,
     78,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -12194,24 +11957,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@11",
-    "v",
-    "use",
-    110,
-    111,
-    "a.go",
-    "to@7",
-    "p",
-    "def",
-    59,
-    60,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -13265,7 +13011,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -13277,7 +13023,7 @@
     "use",
     68,
     69,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -13293,40 +13039,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@10",
-    "x",
-    "def",
-    100,
-    101,
-    "a.go",
-    "run@10",
-    "x",
-    "use",
-    124,
-    125,
-    "nameonly",
-    "cfg_incomplete"
-   ],
-   [
-    "a.go",
-    "run@10",
-    "x",
-    "use",
-    124,
-    125,
-    "a.go",
-    "take@5",
-    "b",
-    "def",
-    47,
-    48,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -13423,7 +13136,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -13435,7 +13148,7 @@
     "use",
     68,
     69,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -13451,24 +13164,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@10",
-    "x",
-    "use",
-    129,
-    130,
-    "a.go",
-    "take@5",
-    "b",
-    "def",
-    47,
-    48,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -13549,7 +13245,7 @@
    "a.go",
    6
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -13561,7 +13257,7 @@
     "use",
     68,
     69,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -13577,24 +13273,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@12",
-    "x",
-    "use",
-    133,
-    134,
-    "a.go",
-    "take@5",
-    "b",
-    "def",
-    47,
-    48,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -13677,7 +13356,7 @@
    "b.go",
    8
   ],
-  "before": "NotReached",
+  "before": "Reached",
   "after": "Reached",
   "occurrences_before": [
    [
@@ -13689,7 +13368,7 @@
     "use",
     77,
     78,
-    "NotReached"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -13705,24 +13384,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@3",
-    "x",
-    "use",
-    44,
-    45,
-    "b.go",
-    "take@7",
-    "b",
-    "def",
-    56,
-    57,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",
@@ -13903,7 +13565,7 @@
    6
   ],
   "before": "NotReached",
-  "after": "NotReached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "l",
@@ -13927,10 +13589,43 @@
     "use",
     81,
     85,
-    "NotReached"
+    "Reached"
    ]
   ],
-  "added": [],
+  "added": [
+   [
+    "a.go",
+    "run@9",
+    "l",
+    "def",
+    104,
+    105,
+    "a.go",
+    "run@9",
+    "l",
+    "use",
+    127,
+    128,
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@9",
+    "l",
+    "use",
+    127,
+    128,
+    "a.go",
+    "to@5",
+    "opts",
+    "def",
+    54,
+    58,
+    "exact",
+    ""
+   ]
+  ],
   "edges_after": [
    [
     "a.go",
@@ -13947,6 +13642,38 @@
     125,
     "nameonly",
     "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@9",
+    "l",
+    "def",
+    104,
+    105,
+    "a.go",
+    "run@9",
+    "l",
+    "use",
+    127,
+    128,
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    "a.go",
+    "run@9",
+    "l",
+    "use",
+    127,
+    128,
+    "a.go",
+    "to@5",
+    "opts",
+    "def",
+    54,
+    58,
+    "exact",
+    ""
    ],
    [
     "a.go",
@@ -14007,40 +13734,7 @@
     "Reached"
    ]
   ],
-  "added": [
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "def",
-    67,
-    68,
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    95,
-    96,
-    "exact",
-    ""
-   ],
-   [
-    "a.go",
-    "run@7",
-    "v",
-    "use",
-    95,
-    96,
-    "a.go",
-    "to@3",
-    "p",
-    "def",
-    26,
-    27,
-    "exact",
-    ""
-   ]
-  ],
+  "added": [],
   "edges_after": [
    [
     "a.go",

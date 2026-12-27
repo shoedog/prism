@@ -21,7 +21,7 @@ pub(in crate::cpg) mod callee_returns;
 mod e5_trace;
 
 #[path = "go_argument_forms.rs"]
-mod go_argument_forms;
+pub(super) mod go_argument_forms;
 
 #[path = "go_field_only.rs"]
 mod go_field_only;
@@ -1971,6 +1971,11 @@ impl CodePropertyGraph {
                     |slot| {
                         let target = param_nodes.get(slot)?.as_ref()?;
                         Some((target.resolve(var_index, graph)?, target.field_only))
+                    },
+                    || {
+                        let rest =
+                            shared_params.rest(callee_id, callee_parsed, var_index, graph)?;
+                        Some((rest.0, rest.1.resolve(var_index, graph)?))
                     },
                     later,
                 );
