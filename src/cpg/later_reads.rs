@@ -43,7 +43,15 @@ impl CodePropertyGraph {
     }
 
     /// Physical argument-only reads on this line, in byte order.
-    pub(crate) fn later_argument_reads_at(&self, file: &str, line: usize) -> Vec<NodeIndex> {
+    pub(crate) fn later_argument_reads_at(
+        &self,
+        file: &str,
+        line: usize,
+        language: Language,
+    ) -> Vec<NodeIndex> {
+        if !supported(language) || self.later_reads.is_empty() {
+            return Vec::new();
+        }
         let mut reads: Vec<_> = self
             .later_reads
             .keys()

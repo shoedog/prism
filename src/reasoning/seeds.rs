@@ -368,7 +368,7 @@ fn loc_seed_nodes(
         })
         .collect();
     let parsed = session.repo.files.get(file);
-    let mut same_name_argument_bases = std::collections::BTreeSet::new();
+    let mut argument_bases = std::collections::BTreeSet::new();
     for sites in cpg.call_graph.calls.values() {
         for site in sites {
             if site.caller.file == file && site.line == line {
@@ -376,10 +376,7 @@ fn loc_seed_nodes(
                 callees.push(source_callee.to_string());
                 if let Some(parsed) = parsed {
                     for arg_text in parsed.call_argument_texts_at(site.start_byte, source_callee) {
-                        let path = AccessPath::from_expr(&arg_text);
-                        if path.base == source_callee {
-                            same_name_argument_bases.insert(path.base);
-                        }
+                        argument_bases.insert(AccessPath::from_expr(&arg_text).base);
                     }
                 }
             }
@@ -389,16 +386,19 @@ fn loc_seed_nodes(
     callees.dedup();
     let mut variables: Vec<NodeIndex> = nodes
         .into_iter()
-        .chain(cpg.later_argument_reads_at(file, line))
         .filter(|&node| match cpg.node(node) {
             CpgNode::Variable { access, path, .. } => {
                 !(*access == VarAccess::Use
                     && callees.iter().any(|callee| callee == &path.base)
-                    && !same_name_argument_bases.contains(&path.base))
+                    && !argument_bases.contains(&path.base))
             }
             _ => false,
         })
         .collect();
+    // These reads already represent certified argument occurrences.
+    if let Some(parsed) = parsed {
+        variables.extend(cpg.later_argument_reads_at(file, line, parsed.language));
+    }
     variables.sort_by_key(|&node| {
         cpg.to_var_location(node)
             .map(|read| (read.start_byte, read.end_byte))

@@ -1,6 +1,6 @@
 use super::taint_reaches_test::fixture;
 use prism::cpg::ReturnFlowMode;
-use prism::navigation::types::Reachability;
+use prism::navigation::types::{QueryError, Reachability};
 use prism::navigation::{NavigationIndex, NavigationSession};
 use prism::reasoning::order::AstOrderView;
 use prism::reasoning::seeds::{resolve, SeedRole, SeedSpec};
@@ -86,6 +86,211 @@ fn check_repeated_sources(
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn assert_argument_offsets(
+    session: &NavigationSession,
+    file: &str,
+    row: &str,
+    name: &str,
+    expected: &[usize],
+) {
+    let source = &session.repo.files[file].source;
+    let line = line_of(source, row);
+    let mut rows = source.split_inclusive('\n');
+    let preceding_bytes: usize = rows.by_ref().take(line - 1).map(str::len).sum();
+    let start = preceding_bytes + rows.next().unwrap().find(row).unwrap();
+    for role in [SeedRole::Source, SeedRole::Sink] {
+        let seeds = resolve(session, &[at(file, line)], role)
+            .unwrap_or_else(|error| panic!("{file}: {row}: {role:?} failed to resolve: {error:?}"));
+        let actual: Vec<_> = seeds.seeds[0]
+            .locations
+            .iter()
+            .filter(|loc| loc.path.base == name)
+            .map(|loc| loc.start_byte - start)
+            .collect();
+        assert_eq!(actual, expected, "{file}: {row}: {role:?}");
+    }
+}
+
+#[test]
+fn python_reviewer_positional_self_arguments_are_line_seeds() {
+    let file = "app.py";
+    let source = "def f(a,b):\n    print(a)\n    print(b)\ndef run():\n    f(f, f)\nrun()\n";
+    let fixture = fixture(&[(file, source)]);
+    let session = &fixture.session;
+    let first_arg = source.find("f(f, f)").unwrap() + 2;
+    for role in [SeedRole::Source, SeedRole::Sink] {
+        let seeds = resolve(session, &[at(file, 5)], role).unwrap();
+        let arguments: Vec<_> = seeds.seeds[0]
+            .locations
+            .iter()
+            .filter(|loc| loc.path.base == "f" && loc.start_byte >= first_arg)
+            .map(|loc| loc.start_byte)
+            .collect();
+        assert_eq!(arguments, [first_arg, first_arg + 3], "{role:?}");
+    }
+}
+
+const PYTHON_SELECTOR: &str = r#"class Item:
+    def name(self):
+        return ""
+def show(a, b, c):
+    print(a)
+    print(b)
+def run():
+    item = Item()
+    name = input()
+    show(name, name, item.name())
+    show(
+        name, name, item.name())
+"#;
+
+#[test]
+fn python_selector_spelling_keeps_both_line_arguments() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    let session = &fixture.session;
+    let call = "show(name, name, item.name())";
+    assert_argument_offsets(session, file, call, "name", &[5, 11]);
+    check_source(session, file, call, "name", 2, &["print(a)", "print(b)"]).unwrap();
+    let evidence = taint_reaches(session, &[at(file, 9)], Some(&[at(file, 10)])).unwrap();
+    assert_eq!(
+        evidence.reasoning.unwrap().reachability,
+        Some(Reachability::Reached)
+    );
+}
+
+#[test]
+fn python_continuation_keeps_the_certified_argument_read() {
+    let file = "app.py";
+    let fixture = fixture(&[(file, PYTHON_SELECTOR)]);
+    // The outer call starts on the previous row. Only the certified later
+    // read bypasses the spelling check on this row.
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        "name, name, item.name())",
+        "name",
+        &[6],
+    );
+}
+
+#[test]
+fn go_selector_spelling_keeps_both_line_arguments() {
+    let file = "app.go";
+    let source = r#"package p
+type obj struct{}
+func (o obj) name() string { return "" }
+func show(a, b, c string) {
+    println(a)
+    println(b)
+}
+func run(o obj) {
+    name := "raw"
+    show(name, name, o.name())
+}
+"#;
+    let fixture = fixture(&[(file, source)]);
+    let session = &fixture.session;
+    let call = "show(name, name, o.name())";
+    assert_argument_offsets(session, file, call, "name", &[5, 11]);
+    check_source(
+        session,
+        file,
+        call,
+        "name",
+        2,
+        &["println(a)", "println(b)"],
+    )
+    .unwrap();
+    let evidence = taint_reaches(session, &[at(file, 9)], Some(&[at(file, 10)])).unwrap();
+    assert_eq!(
+        evidence.reasoning.unwrap().reachability,
+        Some(Reachability::Reached)
+    );
+}
+
+#[test]
+fn javascript_selector_spelling_keeps_projected_reads() {
+    let file = "app.js";
+    let fixture = fixture(&[(
+        file,
+        r#"function show(a, b, c) {
+  console.log(a);
+  console.log(b);
+}
+function run(item, name) {
+  show(name, name, item.name());
+}
+"#,
+    )]);
+    // JavaScript projects both argument tokens and the selector's `name` token.
+    assert_argument_offsets(
+        &fixture.session,
+        file,
+        "show(name, name, item.name());",
+        "name",
+        &[5, 11, 22],
+    );
+}
+
+#[test]
+fn callee_only_name_is_not_a_line_seed() {
+    for (file, source, row) in [
+        ("app.py", "def run(name):\n    name()\n", "name()"),
+        (
+            "app.go",
+            "package p\nfunc run(name func()) {\n    name()\n}\n",
+            "name()",
+        ),
+        ("app.js", "function run(name) {\n  name();\n}\n", "name();"),
+    ] {
+        let fixture = fixture(&[(file, source)]);
+        for role in [SeedRole::Source, SeedRole::Sink] {
+            let result = resolve(&fixture.session, &[at(file, line_of(source, row))], role);
+            assert!(
+                matches!(result, Err(QueryError::SymbolNotFound { .. })),
+                "{file}: {role:?}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_sanitized_line_sink_preserves_public_verdicts() {
+    let file = "app.py";
+    let source = r#"import html
+def show(a, b):
+    print(a)
+    print(b)
+def run():
+    x = input()
+    other = input()
+    y = html.escape(x)
+    show(html.escape(x), y)
+    show(y, y)
+"#;
+    let fixture = fixture(&[(file, source)]);
+    let session = &fixture.session;
+    assert_argument_offsets(session, file, "show(y, y)", "y", &[5, 8]);
+    let sink = at(file, line_of(source, "show(y, y)"));
+    for (row, expected) in [
+        ("x = input()", Reachability::Sanitized),
+        ("other = input()", Reachability::NotReached),
+    ] {
+        let evidence = taint_reaches(
+            session,
+            &[at(file, line_of(source, row))],
+            Some(std::slice::from_ref(&sink)),
+        )
+        .unwrap();
+        assert_eq!(
+            evidence.reasoning.unwrap().reachability,
+            Some(expected),
+            "{row}"
+        );
+    }
 }
 
 #[test]
