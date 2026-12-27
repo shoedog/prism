@@ -1,11 +1,15 @@
 //! Crossing evidence and assembly order of the converted Go arguments (#1223).
 
+use super::{insert_edges, Late};
+use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
 use crate::cpg::build::{callee_legacy, step5b_reference};
 use crate::cpg::trace_cuts::CrossingSite;
 use crate::cpg::{CodePropertyGraph, CpgEdge, CpgNode, Relation, VarAccess};
+use crate::cpg::{DfgLabelStats, FlowConfidence, FlowDoubt};
 use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
+use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use std::collections::BTreeMap;
 
@@ -200,4 +204,54 @@ fn a_kept_second_read_stands_beside_a_returned_field() {
         "{out:?}"
     );
     check_reference_builds(source);
+}
+
+/// Several deferred pairs with the same ends after the remap keep the best label, and a pair
+/// that has an edge keeps its own and is not counted.
+#[test]
+fn a_deferred_edge_keeps_the_best_label_and_never_replaces_one() {
+    let mut graph = DiGraph::<CpgNode, CpgEdge>::new();
+    let node = |graph: &mut DiGraph<CpgNode, CpgEdge>| {
+        graph.add_node(CpgNode::Variable {
+            path: AccessPath::simple("v"),
+            file: "a.go".into(),
+            function: "run".into(),
+            function_start_line: 1,
+            line: 1,
+            access: VarAccess::Use,
+            start_byte: 0,
+            end_byte: 1,
+        })
+    };
+    let [from, second, to, bound] = std::array::from_fn(|_| node(&mut graph));
+    let possible = FlowConfidence::NameOnly(FlowDoubt::CallNameOnly);
+    graph.add_edge(from, bound, CpgEdge::DataFlow(possible));
+    let pair = |a: NodeIndex, b: NodeIndex| (a.index(), b.index());
+    let late = Late::from([
+        (pair(from, to), possible),
+        // `99` is the old number of `second`, which is remapped onto `from`.
+        ((99, to.index()), FlowConfidence::Exact),
+        (pair(from, bound), FlowConfidence::Exact),
+        (pair(second, to), possible),
+    ]);
+    let mut stats = DfgLabelStats::default();
+    insert_edges(
+        late,
+        &BTreeMap::from([(99, from.index())]),
+        &mut graph,
+        &mut stats,
+    );
+    let labels = |a, b| {
+        graph
+            .edges_connecting(a, b)
+            .map(|edge| edge.weight().clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(from, to), [CpgEdge::DataFlow(FlowConfidence::Exact)]);
+    assert_eq!(labels(from, bound), [CpgEdge::DataFlow(possible)]);
+    assert_eq!(labels(second, to), [CpgEdge::DataFlow(possible)]);
+    let mut expected = DfgLabelStats::default();
+    expected.record_label(FlowConfidence::Exact);
+    expected.record_label(possible);
+    assert_eq!(format!("{stats:?}"), format!("{expected:?}"));
 }

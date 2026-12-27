@@ -739,3 +739,60 @@ fn a_fixed_parameter_read_again_on_the_line_has_one_edge() {
     assert_eq!(formals(&got), [("v", "a"), ("v", "p")]);
     assert_eq!(got, bound(&[("a.go", &program("v"))], &[]));
 }
+
+/// Main draws no edge from a variable with the name of the called method, and a conversion
+/// around it adds none.
+#[test]
+fn a_variable_with_the_name_of_the_called_method_gets_no_edge() {
+    let program = |argument: &str| {
+        format!(
+            "package a\n\ntype S struct{{}}\n\nfunc (S) limit(p int) {{\n\tprintln(p)\n}}\n\nfunc run(s S, limit int) {{\n\ts.limit({argument})\n}}\n"
+        )
+    };
+    let plain = bound(&[("a.go", &program("limit"))], &[]);
+    let converted = bound(&[("a.go", &program("int(limit)"))], &[]);
+    let of_limit = |edges: Vec<Bound>| {
+        edges
+            .into_iter()
+            .filter(|edge| edge.0 == "limit")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of_limit(plain), []);
+    assert_eq!(of_limit(converted), []);
+}
+
+/// The package name of `kinds.ID(v)` is read as an argument on main; the second read of `v` on
+/// the line still binds.
+#[test]
+fn a_second_read_below_an_imported_type_has_its_edge() {
+    let source = "package a\n\nimport \"example.com/a/kinds\"\n\nfunc to(a, p any) {\n\tprintln(a, p)\n}\n\nfunc run(v uint64) {\n\tto(v, kinds.ID(v))\n}\n";
+    let edges = bound(&[GO_MOD, KINDS, ("a.go", source)], &[]);
+    let of_v: Vec<_> = formals(&edges)
+        .into_iter()
+        .filter(|edge| edge.0 == "v")
+        .collect();
+    assert_eq!(of_v, [("v", "a"), ("v", "p")]);
+}
+
+/// A parameter that is read only through its fields takes a converted argument exactly where it
+/// takes the bare one: a whole value, not one that came out of a field.
+#[test]
+fn a_field_only_parameter_admits_a_converted_argument_as_the_bare_one() {
+    let program = |from: &str, argument: &str| {
+        format!(
+            "package a\n\ntype P struct {{\n\tName string\n\tInner *P\n}}\n\nfunc get(p P) {{\n\tprintln(p.Name)\n}}\n\nfunc run(src P) {{\n\td := {from}\n\tget({argument})\n}}\n"
+        )
+    };
+    let of_d = |from: &str, argument: &str| {
+        let edges = bound(&[("a.go", &program(from, argument))], &[]);
+        edges
+            .into_iter()
+            .filter(|edge| edge.0 == "d")
+            .collect::<Vec<_>>()
+    };
+    let whole = of_d("src", "d");
+    assert_eq!(formals(&whole), [("d", "p")]);
+    assert_eq!(of_d("src", "P(d)"), whole);
+    assert_eq!(of_d("*src.Inner", "d"), []);
+    assert_eq!(of_d("*src.Inner", "P(d)"), []);
+}
