@@ -30,6 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::resolution) enum GoPromotionAsk {
     /// The builds, the packages and the test files of the way.
     Everything,
+    /// The same checks, including test declarations when the caller is an ordinary file.
+    FieldLocal,
     /// The older walk found a method for this type in its package, so a hit counts as the
     /// answer of before. Only the test files are asked.
     TestFiles,
@@ -127,17 +129,18 @@ impl CallGraph {
             }
             // A test declaration can hide a method the view found. The selected
             // method itself can come from a test file in the caller's package.
-            if caller_file.ends_with("_test.go")
+            let field_local = ask == GoPromotionAsk::FieldLocal;
+            if (field_local || caller_file.ends_with("_test.go"))
                 && self.go_test_file_declares(
                     &levels,
                     &promoted.method,
-                    self.go_same_package(&target.file, caller_file)
+                    (field_local || self.go_same_package(&target.file, caller_file))
                         .then_some(target),
                 )
             {
                 return before;
             }
-            if ask == GoPromotionAsk::Everything
+            if (field_local || ask == GoPromotionAsk::Everything)
                 && !(self.go_way_covers_caller(caller_file, promoted)
                     && self.go_embeds_are_read(&levels))
             {

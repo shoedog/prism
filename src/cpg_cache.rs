@@ -468,7 +468,9 @@ mod stream;
 ///   classes its name can stand for are one (#1087); call edges and their flows change. Same layout.
 /// - v282: a call argument on another line than the target feeds it in JS, TS and TSX (#1093);
 ///   value-feed edges change. Same layout.
-const CACHE_VERSION: u32 = 282;
+/// - v283: a Go local taken from a field, or copied from a local, has the declared type of the
+///   value (#1257); the sites get that type, and call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 283;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1018,7 +1020,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 282);
+        assert_eq!(super::CACHE_VERSION, 283);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

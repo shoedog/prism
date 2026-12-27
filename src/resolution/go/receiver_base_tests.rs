@@ -71,7 +71,7 @@ fn outcome_of(cg: &CallGraph, site: &CallSite) -> String {
 #[test]
 fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     let (expected, actual) = table("RED");
-    assert_eq!(expected.len(), 30);
+    assert_eq!(expected.len(), 35);
     assert_eq!(actual, expected);
 }
 

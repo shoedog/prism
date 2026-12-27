@@ -568,9 +568,6 @@ fn control_local_hides_the_receiver() {
     let cg = beside_b(
         "type Q struct{}\n\nfunc (Q) Get() {}\n\nfunc (p *P) Own(o Q) {\n\t{\n\t\tp := o\n\t\tp.Get()\n\t}\n}",
     );
-    // `p := o` gives the local no type: the guess by the receiver's spelling stays.
-    assert_eq!(
-        answer(&cg, "a/a.go", "Get"),
-        ["a/a.go:5 nameonly", "b/b.go:5 nameonly"]
-    );
+    // `p := o` is a copy of a parameter, so the local has its type (#1257): `Q.Get` alone.
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/a.go:9 exact"]);
 }

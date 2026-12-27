@@ -135,7 +135,7 @@ fn indexed_initializer(parsed: &ParsedFile, at: usize) -> Option<(Node<'_>, bool
     Some((value.child_by_field_name("operand")?, names.len() == 2))
 }
 
-fn list_items(list: Node<'_>) -> Vec<Node<'_>> {
+pub(super) fn list_items(list: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = list.walk();
     list.named_children(&mut cursor)
         .filter(|node| node.kind() != "comment")

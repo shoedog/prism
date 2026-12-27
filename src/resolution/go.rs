@@ -19,4 +19,5 @@ pub mod promoted_snapshot;
 pub(crate) mod receiver_base;
 pub(crate) mod satisfiers;
 pub(crate) mod selector_supply;
+pub(crate) mod settled_owner;
 pub(crate) mod type_name;

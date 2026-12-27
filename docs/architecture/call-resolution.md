@@ -584,6 +584,18 @@ file of the package that a review did not load, even one without declarations, a
 collection's element at its earlier answer (known limit): the file could declare another type that
 implements the interface, or change the interface.
 
+A local taken from a field, or copied from another local, has the declared type of that value
+(#1257, `src/call_graph/go/field_local.rs`): after `t := s.t`, `u := t` or `t := T{}`, the call
+`t.M()` can be answered as `s.t.M()` is. The value of the `:=` or untyped `var` is a name with up
+to two written fields, with or without one `&` or `*`, or a literal of a named type. The first name
+is bound where it stands (the method's receiver, a parameter or result, or another local read the
+same way), with at most 4 declarations in all. Every type name on the way means the same
+declaration in every build (`src/resolution/go/settled_owner.rs`). The type is published only when
+the call had no `Exact` target and gets one (`src/call_graph/go/receiver_admission.rs`): one method,
+declared or promoted, in a file that every build of the caller compiles, or the targets of a named
+interface that keep every earlier one. Other values, such as a call result, an element, an
+assertion, a range variable, a package variable or a promoted field, keep the earlier answer.
+
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
 that `p` is the receiver and the identity must list the enclosing method; otherwise, and for a receiver
