@@ -467,22 +467,10 @@ impl CallGraph {
         promoted: Option<&BTreeSet<GoEmbeddedInterfaceMethod>>,
         by_method: bool,
     ) -> Option<Vec<Signature<'a>>> {
-        let mode = self.go_owner_reference_mode(owner, caller);
         let mut origins = BTreeSet::new();
-        let selection = select_interface_signatures_recording_files(
-            owner,
-            caller,
-            mode,
-            &self.go_interface_declarations,
-            facts.names.profiles,
-            |supplier, name, file, _| {
-                if name == method {
-                    origins.insert((supplier.clone(), file));
-                }
-            },
-        );
-        // Only what the reading of the whole interface gives up is read for the method alone.
-        if by_method && promoted.is_none() && selection.evidence.uncertain {
+        // The second run reads the method alone, always: the reading of the whole interface can
+        // be sure and still miss an embed that is another type in some build.
+        if by_method && promoted.is_none() {
             origins = self
                 .go_interface_method_origins(owner, method, caller)?
                 .into_iter()
@@ -492,6 +480,18 @@ impl CallGraph {
                 })
                 .collect::<Option<_>>()?;
         } else {
+            let selection = select_interface_signatures_recording_files(
+                owner,
+                caller,
+                self.go_owner_reference_mode(owner, caller),
+                &self.go_interface_declarations,
+                facts.names.profiles,
+                |supplier, name, file, _| {
+                    if name == method {
+                        origins.insert((supplier.clone(), file));
+                    }
+                },
+            );
             let signature = selection.value?.remove(method)?;
             // The routing lane supplies an interface name. The snapshot proves which
             // declaration supplied the selector, including at a shallower foreign embed.

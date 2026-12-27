@@ -564,6 +564,37 @@ fn embed_that_is_an_alias_on_another_platform_keeps_its_answer() {
     keeps_possible(&files, &BOTH);
 }
 
+/// `Mid` embeds `Shared` in one build only; in the other it is another interface, whose `Get`
+/// returns `B`. The reading of the whole interface is sure of `A` for both. The results embed an
+/// interface of another package, so only the second run finds a receiver.
+#[test]
+fn embed_that_is_another_type_in_one_build_keeps_its_answer() {
+    let types = (
+        "api/api.go",
+        "package api\n\ntype Runner interface{ Run() }\n",
+    );
+    let user = "package page\n\nimport \"example/api\"\n\ntype Start interface{ Mid }\n\n\
+                type Shared interface{ Get() A }\n\n\
+                type A interface {\n\tapi.Runner\n\tInA()\n}\n\n\
+                type B interface {\n\tapi.Runner\n\tInB()\n}\n\n\
+                type OfA struct{}\n\nfunc (OfA) Run() {}\n\nfunc (OfA) InA() {}\n\n\
+                type OfB struct{}\n\nfunc (OfB) Run() {}\n\nfunc (OfB) InB() {}\n\n\
+                func use(x Start) {\n\tx.Get().Run()\n}\n";
+    let special = "//go:build special\n\npackage page\n\ntype Mid interface{ Shared }\n";
+    for other in ["type Mid = Actual", "type Mid Actual"] {
+        let other = format!(
+            "//go:build !special\n\npackage page\n\n{other}\n\ntype Actual interface{{ Get() B }}\n"
+        );
+        program(&[
+            types,
+            ("page/page.go", user),
+            ("page/mid_special.go", special),
+            ("page/mid_other.go", &other),
+        ])
+        .dropped("page/page.go", "x.Get().Run()", "MultiOwnerCollision");
+    }
+}
+
 #[test]
 fn error_embed_keeps_the_answer_of_the_last_selector() {
     let interface = "package page\n\ntype Page interface {\n\terror\n\tKind()\n}\n\n\

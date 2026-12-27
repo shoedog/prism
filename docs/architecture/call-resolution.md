@@ -406,8 +406,9 @@ positional reader. The receiver needs a proved type and the selector needs a vis
 method, or a declaration from the receiver's interface or its same-package embeds (the second run,
 below, reads further). The interface declaration supplies its result types. Where this finds no
 receiver, the recovery runs a second time (`recover_method_result`, #1180), so a receiver that is
-found keeps its answer. In that run, a method of an interface whose reading by package is uncertain,
-and that is not reached through an embed of a struct, is read by itself: what a method returns needs
+found keeps its answer. In that run, every method of an interface that is not reached through an
+embed of a struct is read by itself, also where the reading by package is sure (it can miss an embed
+that is another type in some build): what a method returns needs
 only one of its declarations, because Go demands that every other one in the method set has the
 identical type (`go_interface_method_origins`, `src/resolution/go/interface_methods.rs`). The walk
 follows the embeds by identity and passes over one it cannot read (the standard library, a third
