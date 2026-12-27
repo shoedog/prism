@@ -132,7 +132,10 @@ fn check(name: &str) {
         let twins: Value =
             serde_json::from_str(include_str!("../fixtures/go_blank/twin_defs.json")).unwrap();
         let removed = twins[name].as_array().cloned().unwrap_or_default();
-        let mut expected = nonblank(&baseline[name]);
+        let mut expected = nonblank(&super::signature_reads::without_signature_reads_of(
+            case["file"].as_str().unwrap(),
+            baseline[name].clone(),
+        ));
         for def in &removed {
             assert!(expected["defs"].as_array().unwrap().contains(def));
             if actual["defs"].as_array().unwrap().contains(def) {

@@ -292,7 +292,6 @@ UNLISTED           m_if2.go:if2CommaOk                       v        (67->68) p
 UNLISTED           m_if2.go:if2NamedResult                   err      (74->76) prism ['killed@75'] to=['err']
 UNLISTED           m_if2.go:if2NamedResultEntry              err      (82->84) prism ['killed@83'] to=['err']
 UNLISTED           m_if2.go:if2Formal                        x        (90->92) prism ['killed@91'] to=['x']
-UNLISTED           m_if2.go:if2Formal                        x        (91->90) prism ['cfg_incomplete'] to=['x']
 UNLISTED           m_if2.go:if2Loop                          x        (98->101) prism ['killed@100'] to=['x']
 UNLISTED           m_if2.go:if2Loop                          x        (102->101) prism ['killed@100'] to=['x']
 UNLISTED           m_if2.go:if2Loop                          x        (104->101) prism ['killed@100'] to=['x']
@@ -735,5 +734,4 @@ ok                 m_typeswitch.go:typeSwitchDefault                r        d2>
 ok                 m_typeswitch.go:typeSwitchDefault                r        d3>u1 (52->54) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u2 (47->49) truth +  prism ['exact']
 ok                 m_typeswitch.go:typeSwitchDefault                v        d4>u3 (47->51) truth +  prism ['exact']
-UNLISTED           m_typeswitch.go:typeSwitchSelf                   v        (15->14) prism ['cfg_incomplete'] to=['v']
---- FALSE-KILLED=6 MISSING=20 UNLISTED=54 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4
+--- FALSE-KILLED=6 MISSING=20 UNLISTED=52 WRONG-EXACT=35 WRONG-EXACT(model)=2 doubt=116 false-edge=89 indirect:edge=1 indirect:none=1 ok=388 ok-killed=22 report=4

@@ -133,7 +133,9 @@ fn go_jump_labels_and_edge_keys() {
             wanted["stats"] = stats["stats"].clone();
             wanted["availability"] = stats["availability"].clone();
         }
-        let wanted = super::recall_frozen::without_literal_write_targets(wanted);
+        let wanted = super::signature_reads::without_signature_reads(
+            super::recall_frozen::without_literal_write_targets(wanted),
+        );
         assert_eq!(
             a["edges"], wanted["edges"],
             "label-stripped edge multiset: {}",

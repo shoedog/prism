@@ -86,7 +86,9 @@ fn go_fold_r2_complete_receipts() {
     assert_eq!(base.len(), rows().len());
     assert_eq!(expected.len(), base.len());
     let mut failures = Vec::new();
-    for (base, expected) in base.iter().zip(&expected) {
+    for (base, expected) in base.into_iter().zip(expected) {
+        let base = super::signature_reads::without_signature_reads(base);
+        let expected = super::signature_reads::without_signature_reads(expected);
         let file = base["file"].as_str().unwrap();
         let actual = super::go_branches_test::snapshot(&root().join(file));
         for key in ["file", "edges", "cfg", "statements", "availability"] {
