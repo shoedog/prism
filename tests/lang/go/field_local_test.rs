@@ -9,6 +9,8 @@
 use super::call_answers::{program, reviewed_answer, Files, Program};
 use super::test_support::load_graph;
 
+mod interface_embeds;
+
 const API: (&str, &str) = (
     "api/api.go",
     "package api\n\ntype T struct{ N int }\n\nfunc (*T) Run() {}\n\ntype R interface{ Do() }\n\n\
@@ -55,19 +57,12 @@ fn certain_of(answer: (Vec<String>, Vec<String>)) -> Vec<String> {
 
 // The programs of the reviews.
 
-fn vetted_program(files: Files, tags: &[&str]) -> Program {
+fn vet(root: &std::path::Path, files: Files, tags: &[&str]) {
     if std::env::var_os("PRISM_GO_VET").is_some() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
-        for (path, source) in files {
-            let path = root.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, source).unwrap();
-        }
         for tag in tags {
             let output = std::process::Command::new("go")
                 .args(["vet", "-tags", tag, "./..."])
-                .current_dir(root.path())
+                .current_dir(root)
                 .env("GOPROXY", "off")
                 .env("GOSUMDB", "off")
                 .env("GOTOOLCHAIN", "local")
@@ -80,6 +75,19 @@ fn vetted_program(files: Files, tags: &[&str]) -> Program {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+}
+
+fn vetted_program(files: Files, tags: &[&str]) -> Program {
+    if std::env::var_os("PRISM_GO_VET").is_some() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
+        for (path, source) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        vet(root.path(), files, tags);
     }
     program(files)
 }
@@ -173,6 +181,7 @@ const INFO_OTHER: (&str, &str) = (
     "//go:build !special\n\npackage q\n\ntype Hidden = More\n\n\
      type Decoy struct{}\n\nfunc (Decoy) Meta() {}\n",
 );
+
 const INFO_SPECIAL: (&str, &str) = (
     "q/special.go",
     "//go:build special\n\npackage q\n\ntype Hidden interface{}\n",
@@ -897,4 +906,69 @@ fn partial_review_never_names_another_certain_target() {
         let found = certain_of(reviewed_answer(root.path(), reviewed, &[], ask));
         assert!(found.is_empty() || found == full, "{reviewed:?}: {found:?}");
     }
+}
+
+#[test]
+fn diff_scoped_review_requires_a_loaded_package_only_for_an_embed() {
+    use prism::api::{build_context, load_review_inputs, ReviewOptions};
+
+    let root = tempfile::tempdir().unwrap();
+    let body = "package p\ntype Good struct{}\nfunc (Good) Meta(s string) {\n\tprintln(s)\n}\n\
+                type Decoy struct{}\nfunc (Decoy) Meta(int) {}\nvar _ Info = Good{}\n";
+    let sibling = "package p\nconst defaultSize = 42\n";
+    let mut options = ReviewOptions::new(root.path());
+    options.no_cache = true;
+    let mut observed = Vec::new();
+    for embed in ["", "Hidden;"] {
+        let user = format!(
+            "package p\ntype Info interface{{ {embed} Meta(string) }}\ntype Hidden interface{{}}\n\
+             type S struct{{ i Info }}\nfunc Run(s S) {{\n\tx := \"marker\"\n\tt := s.i\n\tt.Meta(x)\n}}\n"
+        );
+        let files = [
+            ("go.mod", "module example\n\ngo 1.22\n"),
+            ("use.go", user.as_str()),
+            ("body.go", body),
+            ("untouched.go", sibling),
+        ];
+        for (path, source) in files {
+            std::fs::write(root.path().join(path), source).unwrap();
+        }
+        vet(root.path(), &files, &[""]);
+        for full in [true, false] {
+            let mut changed = vec![
+                serde_json::json!({"file_path": "use.go", "modify_type": "Modified", "diff_lines": [6]}),
+                serde_json::json!({"file_path": "body.go", "modify_type": "Modified", "diff_lines": [4]}),
+            ];
+            if full {
+                changed.push(serde_json::json!({"file_path": "untouched.go", "modify_type": "Modified", "diff_lines": []}));
+            }
+            let diff = serde_json::json!({"files": changed}).to_string();
+            let inputs = load_review_inputs(&options, &diff).unwrap();
+            assert_eq!(inputs.sources.contains_key("untouched.go"), full);
+            let built = build_context(&inputs, &options).unwrap();
+            let cpg = &built.ctx.cpg;
+            let targets = certain_of(super::call_answers::answer(
+                &cpg.call_graph,
+                &user,
+                "use.go",
+                "t.Meta(x)",
+            ));
+            let flow = cpg
+                .taint_forward(&[("use.go".to_string(), 6)])
+                .iter()
+                .flat_map(|path| &path.edges)
+                .any(|edge| edge.to.file == "body.go" && edge.to.line == 4);
+            observed.push((embed, full, targets, flow));
+        }
+    }
+    let good = vec!["Good body.go exact".to_string()];
+    assert_eq!(
+        observed,
+        [
+            ("", true, good.clone(), true),
+            ("", false, good.clone(), true),
+            ("Hidden;", true, good, true),
+            ("Hidden;", false, vec![], false),
+        ]
+    );
 }

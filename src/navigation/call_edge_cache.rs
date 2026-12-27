@@ -168,7 +168,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // CPG v280).
 // v131: Python super() finds a base class through star imports and re-exports (#1087, CPG v281).
 // v133: a Go local taken from a field, or copied, has its type (#1257, CPG v283).
-// v134: Go field locals require every embedded interface to be readable (#1315, CPG v284).
+// v134: Go field locals require each embed's declarations to be literals used by the requirement
+// reader in a fully loaded package (#1315, CPG v284).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 134;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";

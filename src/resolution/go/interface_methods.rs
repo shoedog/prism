@@ -14,12 +14,15 @@
 
 use super::asserted_operand::Requirement;
 use super::build_profile::{build_profile_implies_any, GoBuildImplication};
+use super::concrete_receiver::GoDeclarationKind;
 use super::owner_partition::{
     exact_declaration_visibility, GoInterfaceDeclaration, GoOwnerReferenceMode, GoPartitionEvidence,
 };
-use crate::call_graph::go::import_index::{base_of, go_reads};
+use super::owner_partition_s4::GoInterfaceReads;
+use crate::call_graph::go::import_index::{base_of, go_reads, GoMemberKind};
 use crate::call_graph::CallGraph;
 use crate::resolution::{dir_of, GoOwnerIdentity};
+use crate::type_providers::go::type_alias::predeclared;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,6 +62,7 @@ struct Walk<'graph, 'walk> {
     caller: &'walk str,
     visiting: BTreeSet<GoOwnerIdentity>,
     evidence: &'walk mut GoPartitionEvidence,
+    reads: Option<&'walk mut GoInterfaceReads<'graph>>,
 }
 
 impl CallGraph {
@@ -70,11 +74,22 @@ impl CallGraph {
         caller: &str,
         evidence: &mut GoPartitionEvidence,
     ) -> Option<GoInterfaceMethods<'a>> {
+        self.go_interface_methods_recording_declarations(owner, caller, evidence, None)
+    }
+
+    pub(super) fn go_interface_methods_recording_declarations<'a>(
+        &'a self,
+        owner: &GoOwnerIdentity,
+        caller: &str,
+        evidence: &mut GoPartitionEvidence,
+        reads: Option<&mut GoInterfaceReads<'a>>,
+    ) -> Option<GoInterfaceMethods<'a>> {
         let mut walk = Walk {
             graph: self,
             caller,
             visiting: BTreeSet::new(),
             evidence,
+            reads,
         };
         walk.interface(owner, self.go_owner_reference_mode(owner, caller))
             .filter(|methods| !methods.is_empty())
@@ -176,6 +191,90 @@ impl CallGraph {
         let mode = self.go_owner_reference_mode(&target, caller);
         Some((target, mode))
     }
+
+    /// Check the embeds of every declaration used by the successful requirement reader.
+    /// Both readers already reject cycles and decide whether the requirements agree.
+    pub(super) fn go_interface_embeds_were_read(
+        &self,
+        caller: &str,
+        reads: &GoInterfaceReads<'_>,
+    ) -> bool {
+        reads.iter().all(|(owner, declarations)| {
+            let mode = self.go_owner_reference_mode(owner, caller);
+            declarations.iter().all(|declaration| {
+                let file = &declaration.defining_file;
+                declaration.embedded_types.iter().all(|embedded| {
+                    self.go_interface_embed(owner, mode, embedded, file, caller)
+                        .and_then(|(target, _)| {
+                            let read = reads.get(&target)?;
+                            self.go_embed_declarations_were_read(&target, file, read)
+                        })
+                        == Some(())
+                })
+            })
+        })
+    }
+
+    fn go_embed_declarations_were_read(
+        &self,
+        target: &GoOwnerIdentity,
+        writing_file: &str,
+        read: &BTreeSet<&GoInterfaceDeclaration>,
+    ) -> Option<()> {
+        let kind = self.go_declaration_kind_index.get(target)?;
+        if predeclared(&target.name).is_some()
+            || !match &kind.kind {
+                GoDeclarationKind::Interface { interface_of } => interface_of.owner == *target,
+                GoDeclarationKind::AmbiguousProfileConflict => !kind.unread_alias,
+                _ => false,
+            }
+        {
+            return None;
+        }
+        let index = &self.go_import_facts.index;
+        if !index.package_loaded(&read.first()?.defining_file) {
+            return None;
+        }
+        // The kind index collapses multiple files to one conflict. Match the directory's
+        // type declarations to the literals actually read, including names in other builds.
+        let mut count = 0;
+        for file in &index.dirs.get(&target.package_dir)?.files {
+            if !go_reads(&file.base)
+                || file
+                    .clause
+                    .as_ref()
+                    .is_some_and(|clause| clause != &target.package_clause)
+            {
+                continue;
+            }
+            let declarations = file
+                .members
+                .iter()
+                .filter(|member| member.kind == GoMemberKind::Type && member.name == target.name)
+                .count();
+            if file.outside.is_some()
+                || declarations
+                    != read
+                        .iter()
+                        .filter(|declaration| base_of(&declaration.defining_file) == file.base)
+                        .count()
+            {
+                return None;
+            }
+            count += declarations;
+        }
+        if count != read.len() {
+            return None;
+        }
+        // A literal must be present in every build of the writing file. This also rules
+        // out a dot import supplying the bare name in a build without a local declaration.
+        let profiles = read
+            .iter()
+            .map(|declaration| self.go_file_profiles.get(&declaration.defining_file))
+            .collect::<Option<Vec<_>>>()?;
+        let writing = self.go_file_profiles.get(writing_file)?;
+        (build_profile_implies_any(writing, &profiles) == GoBuildImplication::Proven).then_some(())
+    }
 }
 
 impl<'graph> Walk<'graph, '_> {
@@ -197,6 +296,9 @@ impl<'graph> Walk<'graph, '_> {
         )?;
         let mut methods: Option<GoInterfaceMethods<'graph>> = None;
         for declaration in declarations {
+            if let Some(reads) = &mut self.reads {
+                reads.entry(owner.clone()).or_default().insert(declaration);
+            }
             let found = self.declaration(owner, mode, declaration)?;
             match &mut methods {
                 None => methods = Some(found),

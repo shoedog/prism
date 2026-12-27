@@ -470,7 +470,8 @@ mod stream;
 ///   value-feed edges change. Same layout.
 /// - v283: a Go local taken from a field, or copied from a local, has the declared type of the
 ///   value (#1257); the sites get that type, and call edges and their flows change. Same layout.
-/// - v284: Go field locals require a readable interface method set, including embeds (#1315).
+/// - v284: Go field locals require every declaration of each embedded interface name to be a
+///   literal used by the requirement reader in a fully loaded package (#1315).
 ///   Call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 284;
 
