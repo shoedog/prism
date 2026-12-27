@@ -490,39 +490,48 @@ impl<'a> CallerSites<'a> {
     }
 }
 
+/// The function on a changed line, with the identity that the call graph gives it.
+fn touched_function(ctx: &CpgContext<'_>, file: &str, line: usize) -> Option<FunctionId> {
+    let parsed = ctx.files.get(file)?;
+    let named = parsed
+        .enclosing_function(line)
+        .and_then(|node| Some((node, parsed.language.function_name(&node)?)));
+    let Some((node, name)) = named else {
+        // An anonymous function has no callers by name; the named one around it may have.
+        return ctx.cpg.function_at(file, line).map(|(_, seed)| seed);
+    };
+    // A C++ template and its definition are one function.
+    let whole = node
+        .parent()
+        .filter(|parent| parent.kind() == "template_declaration")
+        .unwrap_or(node);
+    let (start_line, end_line) = parsed.node_line_range(&whole);
+    let name = parsed.node_text(&name);
+    // The graph may count decorators to the function, so its range can be a little wider.
+    let same_name = ctx.cpg.call_graph.functions.get(name);
+    let known = same_name
+        .into_iter()
+        .flatten()
+        .filter(|id| id.file == file && id.start_line <= start_line && id.end_line >= end_line);
+    let closest = known.min_by_key(|id| (id.end_line - id.start_line, id.start_line));
+    Some(closest.cloned().unwrap_or_else(|| FunctionId {
+        file: file.to_string(),
+        name: name.to_string(),
+        start_line,
+        end_line,
+    }))
+}
+
 fn touched_caller_seeds(ctx: &CpgContext<'_>, diff: &DiffInput) -> Vec<FunctionId> {
-    let mut seeds: Vec<FunctionId> = Vec::new();
-    let mut positions: BTreeMap<_, Vec<usize>> = BTreeMap::new();
-    for changed in &diff.files {
-        let file = ctx.files.get(&changed.file_path);
-        let cpp = file.filter(|file| file.language == Language::Cpp);
-        // A C++ template and its definition are two nodes with one name and one last line.
-        let is_template = |line: usize| {
-            cpp.and_then(|file| file.source.lines().nth(line.saturating_sub(1)))
-                .is_some_and(|text| text.trim_start().starts_with("template"))
-        };
-        for &line in &changed.diff_lines {
-            let Some((_, seed)) = ctx.cpg.function_at(&changed.file_path, line) else {
-                continue;
-            };
-            let key = (&changed.file_path, seed.name.clone(), seed.end_line);
-            let same_end = positions.entry(key).or_default();
-            let known = same_end.iter().copied().find(|&at| {
-                let start = seeds[at].start_line;
-                start == seed.start_line || is_template(start.min(seed.start_line))
-            });
-            match known {
-                None => {
-                    same_end.push(seeds.len());
-                    seeds.push(seed);
-                }
-                // Keep the wider range.
-                Some(at) if seed.start_line < seeds[at].start_line => seeds[at] = seed,
-                Some(_) => {}
-            }
-        }
-    }
-    seeds
+    let mut seen = BTreeSet::new();
+    let lines = diff
+        .files
+        .iter()
+        .flat_map(|file| file.diff_lines.iter().map(|&line| (&file.file_path, line)));
+    lines
+        .filter_map(|(file, line)| touched_function(ctx, file, line))
+        .filter(|seed| seen.insert(seed.clone()))
+        .collect()
 }
 
 /// Emit the reverse call graph for every function touched by the diff.

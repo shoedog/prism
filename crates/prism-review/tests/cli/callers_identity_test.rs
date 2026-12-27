@@ -564,3 +564,71 @@ fn fold_cpp_function_and_method_of_a_local_class_stay_separate() {
         .collect();
     assert_eq!(ranges, [json!([1, 4]), json!([3, 4])]);
 }
+
+fn entries(out: &Value) -> Vec<(String, Value, usize)> {
+    let entries = out["callers"].as_array().unwrap().iter();
+    entries
+        .map(|entry| {
+            let resolved = entry["callers"].as_array().unwrap().iter();
+            (
+                entry["function"].as_str().unwrap().to_string(),
+                entry["line_range"].clone(),
+                resolved.filter(|row| row.get("match").is_none()).count(),
+            )
+        })
+        .collect()
+}
+
+/// A diff knows only the line. With several functions on it, the one that the syntax tree gives
+/// for the line is listed, with its own callers.
+#[test]
+fn fold_functions_that_share_a_line_keep_their_callers() {
+    for (source, line, expected) in [
+        (
+            "function z() { return 1; } function a() { return 2; }\nfunction caller() { return z(); }\n",
+            1,
+            ("z", json!([1, 1])),
+        ),
+        (
+            "function a() {\n  return 1;\n} function z() { return 2; }\nfunction caller() { return a(); }\n",
+            2,
+            ("a", json!([1, 3])),
+        ),
+        (
+            "class A { run() { return 1; } } class B { run() {\n  return 2;\n} }\nfunction callA() { const a = new A(); return a.run(); }\n",
+            1,
+            ("run", json!([1, 1])),
+        ),
+    ] {
+        let out = callers(&[("a.js", source)], &[("a.js", &[line])], 1);
+        let (name, range) = expected;
+        assert_eq!(entries(&out), [(name.to_string(), range, 1)], "{source}");
+    }
+}
+
+#[test]
+fn fold_cpp_template_is_one_entry_wherever_it_begins() {
+    for (source, lines, expected) in [
+        // After a comment, and in a namespace on the same line.
+        (
+            "/* doc */ template<class T>\nint run(T x) {\n  return x;\n}\nint caller() { return run(1); }\n",
+            &[1, 3][..],
+            vec![json!([1, 4])],
+        ),
+        (
+            "namespace N { template<class T>\nint run(T x) {\n  return x;\n} }\nint caller() { return N::run(1); }\n",
+            &[1, 3][..],
+            vec![json!([1, 4])],
+        ),
+        // A method of a local class is a function of its own.
+        (
+            "template<class T>\nint run(T x) { struct Local {\n  int run() {\n    return 1; } }; return Local().run(); }\nint caller() { return run(1); }\n",
+            &[1, 2, 4][..],
+            vec![json!([1, 4]), json!([3, 4])],
+        ),
+    ] {
+        let out = callers(&[("a.cpp", source)], &[("a.cpp", lines)], 1);
+        let ranges: Vec<_> = entries(&out).into_iter().map(|entry| entry.1).collect();
+        assert_eq!(ranges, expected, "{source}");
+    }
+}

@@ -86,7 +86,7 @@ Algorithms fall into two categories:
 
 ## CLI Usage
 
-`--format callers` marks a caller with `"match": "name"` when every path to it relies on a call with the function's name that Prism did not resolve to it. No call of the name is left out: a target, even an exact one, does not prove that nothing else can run there.
+`--format callers` marks a caller with `"match": "name"` when every path to it relies on a call with the function's name that Prism did not resolve to it. The paths are those within `--caller-depth`. No call of the name is left out, except a followed JS/TS alias, which is listed under its target: a target, even an exact one, does not prove that nothing else can run there. The synthetic `g_signal_connect` rows go by the callback's name alone and say so with `caller_type`.
 
 ```bash
 # Single algorithm
