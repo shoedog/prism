@@ -91,9 +91,9 @@ fn only_a_sound_go_function_or_method_withholds() {
     assert_eq!(go(broken, "x", 2), (1, 1));
     let broken_elsewhere = "package p\nfunc f(x int) {\n\tx = get()\n}\nfunc g() {\n\ty = (\n}\n";
     assert_eq!(go(broken_elsewhere, "x", 2), (1, 0));
-    // JavaScript has a `function_declaration` too.
-    let script = "function f(x) {\n  x = get();\n}\n";
-    assert_eq!(without_and_with("a.js", script, "x", 1), (1, 1));
+    // JavaScript has a `function_declaration` too, with the function's own `name`.
+    let script = "function f() {\n  f = get();\n}\n";
+    assert_eq!(without_and_with("a.js", script, "f", 1), (1, 1));
 }
 
 /// Condition 2: the write is in the body of the owner and in no function literal.
@@ -148,6 +148,10 @@ fn a_line_with_a_read_keeps_the_pair() {
             .count()
     };
     assert!(width(&base) > 0);
+    assert!(base
+        .edges
+        .iter()
+        .any(|edge| edge.to.line == 2 && edge.to.path.to_string() == "T"));
     assert_eq!(width(&head), width(&base));
     assert_eq!(head.edges, base.edges);
     assert_eq!(anchors(&head, 2), anchors(&base, 2));

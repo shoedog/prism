@@ -486,7 +486,9 @@ mod stream;
 /// - v292: a Go receiver whose value comes out of a written slice, array or map has the concrete
 ///   type of the element (#1257); the sites get that type, and call edges and their flows change.
 ///   Same layout.
-const CACHE_VERSION: u32 = 292;
+/// - v293: a Go parameter list declares its names, it does not read them (#1310): a write in the
+///   body makes no Use and no edge on a signature line; data-flow edges change. Same layout.
+const CACHE_VERSION: u32 = 293;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1036,7 +1038,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 292);
+        assert_eq!(super::CACHE_VERSION, 293);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
