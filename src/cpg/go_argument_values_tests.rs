@@ -796,3 +796,29 @@ fn a_field_only_parameter_admits_a_converted_argument_as_the_bare_one() {
     assert_eq!(of_d("*src.Inner", "d"), []);
     assert_eq!(of_d("*src.Inner", "P(d)"), []);
 }
+
+/// Method expressions whose receiver is written as something other than a name: a generic method
+/// in parentheses and a method of a written struct type.
+#[test]
+fn a_written_method_expression_takes_no_converted_argument() {
+    let decls = "type S struct{}\n\nfunc (s S) pick[E any](a, b, c any) {\n\tprintln(a, b, c)\n}";
+    for call in [
+        "(S.pick[int])(S{}, v, int(v), 0)",
+        "struct{ T }.three(struct{ T }{}, v, int(v), 0)",
+        "interface{ three(a, b, c any) }.three(t, v, int(v), 0)",
+    ] {
+        let got = method_call("", decls, "", call);
+        assert!(!formals(&got).contains(&("v", "c")), "{call}: {got:?}");
+    }
+}
+
+#[test]
+fn a_function_of_an_aliased_import_takes_its_converted_argument() {
+    let imports = "import k \"example.com/a/kinds\"\n";
+    let plain = method_call(imports, "", "", "k.Make(0, v)");
+    assert_eq!(formals(&plain), [("v", "b")]);
+    // `kinds` declares no `ID`; the package name itself binds as on main.
+    let unknown = method_call(imports, "", "", "k.Make(0, k.ID(v))");
+    assert_eq!(formals(&unknown), [("k", "b")]);
+    assert_eq!(method_call(imports, "", "", "k.Make(0, int(v))"), plain);
+}
