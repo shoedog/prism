@@ -230,6 +230,24 @@ fn a_value_inside_a_receiver_belongs_to_the_outer_call() {
     }
 }
 
+/// In Rust the free call `f(a)` is stored with the receiver `self`, because `self.f` stands on its
+/// line: that is no text of the call, so `a` is still its argument.
+#[test]
+fn a_receiver_that_is_not_in_the_text_takes_no_argument() {
+    let head = "struct S;\nfn f(q: i32) -> i32 {\n    q\n}\nimpl S {\n    fn f(&self, p: i32) -> i32 {\n        p\n    }\n    fn run(&self, a: i32) -> i32 {\n        ";
+    let marked = format!("{head}self.f(f(«a))\n    }}\n}}\n");
+    let source = marked.replace('«', "");
+    let files = parse_files(Language::Rust, &[("a", &source)], "rs");
+    let cpg = CodePropertyGraph::build(&files);
+    let from = read_at(&cpg, marked.find('«').unwrap());
+    let free = head.len() + "self.f(".len();
+    let stored = cpg.call_graph.calls.values().flatten();
+    let inner = stored.clone().find(|site| site.start_byte == free).unwrap();
+    assert_eq!(inner.qualifier.as_deref(), Some("self"));
+    let to = occurrence(&cpg, source.find("q:").unwrap(), VarAccess::Def);
+    assert_eq!(cpg.binding_site(from, to).unwrap().start_byte, free);
+}
+
 /// One name, two functions: each value enters the function of its own call only.
 #[test]
 fn two_targets_of_one_name_stay_apart() {
