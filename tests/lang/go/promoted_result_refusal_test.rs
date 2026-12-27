@@ -534,7 +534,7 @@ fn a_method_in_an_ignored_file_supplies_no_interface() {
     all(&ignored_supplier(full), cases);
 }
 
-/// (k) Known limit, not repaired here (#1299): the joint check of builds stops at eight tags.
+/// (j) Known limit, not repaired here (#1299): the joint check of builds stops at eight tags.
 /// `Decoy` has `Meta` only under eight tags and `Accept(int)` only under others, so no build
 /// makes it an implementer; with a ninth tag prism cannot tell and keeps it certain.
 fn split_builds(accept_tags: &str) -> Program {

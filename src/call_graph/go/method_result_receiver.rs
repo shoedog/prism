@@ -1,6 +1,6 @@
 //! Declaration proofs for the value that starts a method-result chain.
 
-use super::import_index::{base_of, go_reads, GoLookupKind};
+use super::import_index::GoLookupKind;
 use super::import_sites::GoStoredName;
 use super::receiver_declaration::typed;
 use super::receiver_index::{
@@ -13,6 +13,7 @@ use super::receiver_index_visibility::{
 use crate::resolution::go::build_profile::{
     build_profile_implies, build_profile_implies_any, go_same_package_visible, GoBuildImplication,
 };
+use crate::resolution::go::owner_partition::go_ignores;
 use crate::resolution::{dir_of, GoOwnerIdentity, ReceiverRecovery};
 use tree_sitter::Node;
 
@@ -78,12 +79,7 @@ pub(super) fn package_var_owner(
         .package_vars
         .get(&(dir_of(file).to_owned(), ctx.qualifier.to_owned()))?;
     let caller = facts.names.profiles.get(file)?;
-    if !complete_package(facts, file)
-        || entries
-            .iter()
-            .any(|entry| !go_reads(base_of(&entry.defining_file)))
-        || import_may_bind(facts, file, ctx.qualifier)
-    {
+    if !complete_package(facts, file) || import_may_bind(facts, file, ctx.qualifier) {
         return None;
     }
     let resolved = unique_visible_package_var_type(file, entries, facts.names)
@@ -91,6 +87,7 @@ pub(super) fn package_var_owner(
         .filter(|resolved| resolved.usable_for_receiver(facts))?;
     let profiles: Vec<_> = entries
         .iter()
+        .filter(|entry| !go_ignores(file, &entry.defining_file))
         .filter_map(|entry| facts.names.profiles.get(&entry.defining_file))
         .filter(|profile| go_same_package_visible(caller, profile))
         .collect();

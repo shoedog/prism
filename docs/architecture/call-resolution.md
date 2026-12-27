@@ -444,15 +444,15 @@ can give such a chain no type where a full load does. The call on the variable i
 this test, and gets no target where the variable is named like the last segment of an import path
 of the file.
 
-A third run (`method_results/settled.rs`, #1257) types a receiver only where nothing else did,
-so no other answer changes. The receiver is a method call, or a local whose `:=` or untyped `var`
+A third run (`method_results/settled.rs`, #1257) types a receiver only where earlier readers
+found no type. The receiver is a method call, or a local whose `:=` or untyped `var`
 takes exactly one method call, the name taking the result at its position. A step `x.M()` needs
 the type of `x` to mean one declaration in every build. Where `M` is promoted, or the walk of the
 runs above names nothing, the declaration comes from `go_promoted_result_method`: the same proof
 the last selector of a promoted method takes (one `Exact` target that is not hidden in a test
 file). A method the type declares, or a method of an interface, is read as in the second run; a
 method of an interface embedded in a struct is refused. The chain starts at a package function, a
-package variable, or a name read as for a field local, with any written fields after it; it never
+package variable, or a name read as for a field local, with up to two written fields after it; it never
 guesses a type from a constructor's name, and a field after a method result is refused. Its depth
 limit counts every method result, those read through locals too. The last type passes the same
 admission as a field local, published as `ReturnTyped`.
@@ -604,7 +604,9 @@ A local taken from a field, or copied from another local, has the declared type 
 to two written fields, with or without one `&` or `*`, or a literal of a named type. The first name
 is bound where it stands (the method's receiver, a parameter or result, or another local read the
 same way), with at most 4 declarations in all. Every type name on the way means the same
-declaration in every build (`src/resolution/go/settled_owner.rs`). The type is published only when
+declaration in every build (`src/resolution/go/settled_owner.rs`). This proof follows aliases only
+when each hop stays within the declaring package or the declaring file's import path proves the
+target package, including for dot imports. The type is published only when
 the call had no `Exact` target and gets one (`src/call_graph/go/receiver_admission.rs`): one method,
 declared or promoted, in a file that every build of the caller compiles, which is also the
 declaration the proof named, or the targets of a named interface that keep every earlier one. The requirement reader must succeed and every embedded

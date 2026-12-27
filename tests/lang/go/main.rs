@@ -41,6 +41,7 @@ mod promoted_field_controls_test;
 mod promoted_field_test;
 mod promoted_method_test;
 mod promoted_result_refusal_test;
+mod promoted_result_repair_test;
 mod promoted_result_test;
 mod promoted_snapshot_test;
 mod proven_interface_post_provenance_test;

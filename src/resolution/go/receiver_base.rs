@@ -322,7 +322,7 @@ impl CallGraph {
         caller_file: &str,
         ask: GoPromotionAsk,
     ) -> Option<GoPromotedSnapshotMethod<'a>> {
-        if self.go_declares_selector(owner, method) {
+        if self.go_declares_selector(owner, method, caller_file) {
             return None;
         }
         let (targets, consult) =
