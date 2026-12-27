@@ -32,9 +32,8 @@ impl CallGraph {
         for name in &names {
             owner = match self.settled_field(ctx, facts, &owner, name) {
                 Ok(written) => written,
-                // Every declaration of the struct was read and none writes the name. The same
-                // error stands for a struct with no declaration known.
-                Err("receiver_base_field") if facts.field_types.contains_key(owner.owner()) => {
+                // The promotion reader checks that all declarations and embed names are known.
+                Err("receiver_base_field") => {
                     promoted = true;
                     self.go_embedded_field_owner(ctx, facts, &owner, name)?
                 }
@@ -55,15 +54,20 @@ impl CallGraph {
         name: &str,
     ) -> Option<GoSettledOwner> {
         let exported = name.starts_with(char::is_uppercase);
-        let embeds: BTreeSet<&String> = facts
-            .field_types
-            .get(from.owner())?
+        let declarations = facts.field_types.get(from.owner())?;
+        if declarations
+            .iter()
+            .any(|declaration| !declaration.unresolved_embedded_fields.is_empty())
+        {
+            return None;
+        }
+        let embeds: BTreeSet<&String> = declarations
             .iter()
             .flat_map(|declaration| declaration.embedded_fields.keys())
             .collect();
         let mut candidates = embeds.into_iter().filter_map(|embed| {
             let embedded = self.settled_field(ctx, facts, from, embed).ok()?;
-            // `fields` holds the embeds too. An alias has no entry.
+            // `fields` includes embeds and fields of aliases of struct literals.
             let writes = facts
                 .field_types
                 .get(embedded.owner())?

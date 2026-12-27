@@ -141,12 +141,21 @@ pub(super) fn has_array_length(signature: &str) -> bool {
     signature.contains('[') && array_shape(signature).is_none_or(|(_, lengths)| !lengths.is_empty())
 }
 
-/// An array length that is no plain number: its spelling can mean another value in another
-/// package. `[3]byte` is one type everywhere.
+/// An array length outside the integer literal syntax. Only those literals are safe for the
+/// field-local reader's signature comparison, which can read rune characters as package marks.
 pub(super) fn has_named_array_length(signature: &str) -> bool {
+    static INTEGER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\A(?:0|[1-9](?:_?[0-9])*",
+            r"|0[xX]_?[0-9a-fA-F](?:_?[0-9a-fA-F])*",
+            r"|0[oO]?_?[0-7](?:_?[0-7])*",
+            r"|0[bB]_?[01](?:_?[01])*)\z",
+        ))
+        .expect("Go integer literal pattern")
+    });
     signature.contains('[')
         && array_shape(signature)
-            .is_none_or(|(_, lengths)| lengths.into_iter().any(|length| !is_length_literal(length)))
+            .is_none_or(|(_, lengths)| lengths.into_iter().any(|length| !INTEGER.is_match(length)))
 }
 
 pub(crate) fn is_length_literal(text: &str) -> bool {

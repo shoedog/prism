@@ -598,7 +598,7 @@ name at every depth must resolve to at least one interface literal in a fully lo
 Every declaration of that name across builds must be a literal the reader used, and those literals
 must cover the builds of the file that embeds the name. An interface with no embeds adds no
 package-loading requirement. A predeclared type is refused when it is the embedded name (#1315).
-An array length in a signature of the interface must be a number.
+An array length in a signature of the interface must be an integer literal.
 Other values, such as a call result, an element, an
 assertion, a range variable, a package variable or a promoted field, keep the earlier answer. So a
 local copied from a promoted field keeps it too, although the written call can have a target (below).
@@ -607,12 +607,14 @@ A field that a struct has by an embed is typed too (#1180, #1257,
 `src/call_graph/go/promoted_field.rs`): after `type Server struct{ *Base }`, the call `s.log.M()`
 is `s.Base.log.M()`. The reader runs only where the receiver rules above and the local reader
 recovered nothing, and publishes by the same last step as a local. The call is `b.f.M()` or
-`b.f.g.M()`. `b` is the method's receiver, a parameter, a named result, a `var b T`, or a local
-declared alone from a literal `T{..}` or `&T{..}`. Each name is a field that its struct writes, or
-one that exactly one embed of the struct writes itself, one level down; a lower-case name counts only
-in a struct of the caller's package. Every struct and type on the way means the same declaration
-in every build. A name two or more levels down, a base from a call or a copy, and an embed that
-cannot be read (generic, or not loaded in a review) keep the earlier answer.
+`b.f.g.M()`. `b` is the method's receiver, a parameter or named result of a function or function
+literal, a `var b T`, or a local declared alone from a literal `T{..}` or `&T{..}`. Each name is a
+field that its struct writes, or one that exactly one embed of the struct writes itself, one level
+down. A lower-case name counts only in a struct of the caller's package. Every struct and type on
+the way means the same declaration in every build. An alias of a struct literal can supply its
+fields. A name two or more levels down, a base from a call or a copy, or a struct with an unreadable
+embed name keeps the earlier answer. An embed with a known name and an unreadable type can stand
+beside the embed that supplies the field.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove

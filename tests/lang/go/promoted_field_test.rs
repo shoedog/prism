@@ -88,6 +88,41 @@ fn an_embed_of_another_package_gives_its_own_types() {
 }
 
 #[test]
+fn an_embed_can_be_an_alias_of_a_struct_literal() {
+    let q = "package q\n\ntype F struct{}\n\nfunc (F) M() {}\n";
+    let body = "import \"example/q\"\n\ntype Alias = struct{ F q.F }\n\
+         type Server struct{ Alias }\n\nfunc (s Server) run() {\n\ts.F.M()\n}\n";
+    built(body, &[("q/q.go", q)]).direct(USE, "s.F.M()", "F q/q.go");
+}
+
+#[test]
+fn a_comment_in_the_supplier_or_in_an_unread_sibling_does_not_prevent_promotion() {
+    for (supplier, sibling) in [
+        ("Base", "Gen /* element type */ [int]"),
+        ("* /* pointer */ Base", ""),
+    ] {
+        let body = format!(
+            "{FIELDS}type Gen[T any] struct{{}}\n\n\
+             type Server struct{{ {supplier}; {sibling} }}\n\n{BOTH}"
+        );
+        both(&built(&body, &[]), USE, INFO, GET);
+    }
+}
+
+#[test]
+fn integer_array_lengths_are_admitted_on_both_paths() {
+    let body = "type Elem struct{}\n\n\
+         type I interface{ M([3]Elem, [0x4]Elem, [1_0]Elem) }\n\n\
+         type Match struct{}\n\nfunc (Match) M([3]Elem, [0x4]Elem, [1_0]Elem) {}\nvar _ I = Match{}\n\n\
+         type Base struct{ F I }\ntype S struct{ Base }\n\n\
+         func (s S) promoted(a [3]Elem, b [0x4]Elem, c [1_0]Elem) {\n\ts.F.M(a, b, c)\n}\n\n\
+         func (b Base) local(a [3]Elem, c [0x4]Elem, d [1_0]Elem) {\n\tx := b.F\n\tx.M(a, c, d)\n}\n";
+    let program = built(body, &[]);
+    program.certain(USE, "s.F.M(a, b, c)", &["Match p/use.go"]);
+    program.certain(USE, "x.M(a, c, d)", &["Match p/use.go"]);
+}
+
+#[test]
 fn the_field_types_of_the_embed_come_from_a_third_package_under_an_alias() {
     let body = format!("import \"example/r\"\n\ntype Server struct{{ r.Base }}\n\n{EXPORTED}");
     let r = "package r\n\nimport t \"example/third\"\n\n\
@@ -232,8 +267,7 @@ fn every_admitted_base() {
          func f6() {{\n\tf := func(g Server) {{\n\t\tg.store.Get()\n\t}}\n\tf(Server{{}})\n}}\n\
          func (s *Server) lit() {{\n\tfunc() {{\n\t\ts.store.Get()\n\t}}()\n}}\n\
          func f7() (h Server) {{\n\th.store.Get()\n\treturn\n}}\n\
-         func f8() {{\n\tvar i *Server\n\ti.log.Info()\n}}\n\
-         func f9() {{\n\tif j := (&Server{{}}); j != nil {{\n\t\tj.log.Info()\n\t}}\n}}\n"
+         func f8() {{\n\tvar i *Server\n\ti.log.Info()\n}}\n"
     );
     let program = built(&body, &[]);
     for call in [

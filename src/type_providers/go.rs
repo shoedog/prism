@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod assertion_struct_alias;
+mod embedded_selector;
 mod selector_fields;
 mod signature_inputs;
 mod signature_names;
@@ -1184,6 +1185,8 @@ impl GoTypeProvider {
                             &mut embedded,
                             &mut unresolved_embedded,
                         );
+                    } else if field.is_error() {
+                        unresolved_embedded.insert(parsed.node_text(&field).to_string());
                     }
                 }
             }
@@ -1211,10 +1214,13 @@ impl GoTypeProvider {
         // embedded `*T` keeps `*` as a preceding anonymous token, while a
         // named `field *T` has a `pointer_type` node here.
         let Some(type_node) = node.child_by_field_name("type") else {
+            if names.is_empty() {
+                unresolved_embedded.insert(parsed.node_text(node).to_string());
+            }
             return;
         };
         let type_text = parsed.node_text(&type_node).trim();
-        if type_text.is_empty() {
+        if type_text.is_empty() && !names.is_empty() {
             return;
         }
 
@@ -1230,7 +1236,7 @@ impl GoTypeProvider {
         };
 
         if names.is_empty() {
-            if let Some(embedded_name) = embedded_selector_name(type_text) {
+            if let Some(embedded_name) = embedded_selector::name(parsed, type_node) {
                 let embedded_field = GoEmbeddedField {
                     name: embedded_name.to_string(),
                     raw_type,
@@ -2712,15 +2718,6 @@ impl DispatchProvider for GoTypeProvider {
 /// Strip leading `*` from a pointer type: `*Server` → `Server`.
 fn strip_pointer(s: &str) -> &str {
     s.strip_prefix('*').unwrap_or(s).trim()
-}
-
-/// Go's implicit field selector is the unqualified base name: `Listener` for
-/// `Listener`, `*Listener`, `pkg.Listener`, and `*pkg.Listener[T]`.
-fn embedded_selector_name(type_text: &str) -> Option<&str> {
-    let without_pointer = strip_pointer(type_text);
-    let without_type_args = without_pointer.split('[').next()?.trim();
-    let selector = without_type_args.rsplit('.').next()?.trim();
-    (!selector.is_empty()).then_some(selector)
 }
 
 /// Return an unqualified embedded target suitable for the provider's local,

@@ -111,6 +111,17 @@ fn control_a_copy_that_shadows_a_parameter() {
 }
 
 #[test]
+fn control_a_parenthesized_literal() {
+    let source = "package p\n\ntype Base struct{ log Logger }\ntype Server struct{ Base }\n\n\
+         func run() {\n\tif j := (&Server{}); j != nil {\n\t\tj.log.Info()\n\t}\n}\n";
+    keeps(
+        &built(source, &[], &[""]),
+        USE,
+        &[("j.log.Info()", &[DROP_COLLISION])],
+    );
+}
+
+#[test]
 fn control_local_and_generic_types_and_a_struct_literal_type() {
     let source = "package p\n\ntype Base struct{ store *Store }\n\ntype Server struct{ Base }\n\n\
          type Gen[T any] struct{ Base }\n\n\
@@ -263,6 +274,50 @@ fn control_an_embed_that_is_an_alias_or_generic() {
     );
 }
 
+/// `Base.Gen` would lead to `Wrong.M`. The direct embed hides it, even when the
+/// embed's type cannot be settled. Compare the full baseline at both path positions.
+#[test]
+fn control_an_embed_name_hides_the_promoted_name_even_with_comments() {
+    let q = "package q\n\ntype Gen[T any] struct{}\n\nfunc (Gen[T]) M() {}\n";
+    let qual = "package qual\n\ntype Gen struct{}\n\nfunc (Gen) M() {}\n";
+    let wrong = "package p\n\ntype Wrong struct{}\n\nfunc (Wrong) M() {}\n";
+    let local_gen = "type Gen[T any] struct{ Right }";
+    let import_q = "import \"example/q\"";
+    let import_qual = "import \"example/qual\"";
+    let fallback = "Right p/use.go nameonly";
+    let mut answers = Vec::new();
+    let mut expected = Vec::new();
+    for (imports, local, embed, target) in [
+        ("", local_gen, "Gen[int]", fallback),
+        ("", local_gen, "Gen /* element type */ [int]", fallback),
+        ("", local_gen, "*Gen[int]", fallback),
+        ("", local_gen, "*Gen /* element type */ [int]", fallback),
+        (import_q, "", "q.Gen[int]", fallback),
+        (import_q, "", "q./* after dot */Gen[int]", fallback),
+        (import_q, "", "q.Gen /* element type */ [int]", fallback),
+        (import_qual, "", "qual.Gen", "Gen qual/qual.go exact"),
+        (import_qual, "", "qual./* after dot */Gen", fallback),
+    ] {
+        let source = format!(
+            "package p\n\n{imports}\n\ntype Right struct{{}}\n\nfunc (Right) M() {{}}\n\n\
+             {local}\n\ntype Base struct{{ Gen Wrong }}\n\n\
+             type S struct{{ {embed}; Base }}\ntype Outer struct{{ s S }}\n\n\
+             func (v S) first() {{\n\tv.Gen.M()\n}}\n\n\
+             func (o Outer) second() {{\n\to.s.Gen.M()\n}}\n"
+        );
+        let program = built(
+            &source,
+            &[("q/q.go", q), ("qual/qual.go", qual), ("p/wrong.go", wrong)],
+            &[""],
+        );
+        for call in ["v.Gen.M()", "o.s.Gen.M()"] {
+            answers.push((embed, call, program.ask(USE, call)));
+            expected.push((embed, call, (vec![target.to_string()], Vec::new())));
+        }
+    }
+    assert_eq!(answers, expected);
+}
+
 /// The file of `Base` is not loaded: the call keeps the base's answer. With every file, it is
 /// as in a full build.
 #[test]
@@ -411,6 +466,35 @@ fn control_an_interface_with_an_array_length() {
          func (s S) run() {\n\tvar seed [api.Size]byte\n\ts.I.M(seed)\n}\n";
     let program = built(source, &[("api/api.go", api), ("bad/bad.go", bad)], &[""]);
     keeps(&program, USE, &[("s.I.M(seed)", &[DROP_COLLISION])]);
+}
+
+#[test]
+fn control_array_lengths_that_are_runes_or_floats() {
+    let mut answers = Vec::new();
+    for (length, other_length) in [("'@'", "'~'"), ("3.0", "4.0")] {
+        let source = format!(
+            "package p\n\ntype Elem struct{{}}\n\ntype I interface{{ M([{length}]Elem) }}\n\n\
+             type Match struct{{}}\n\nfunc (Match) M([{length}]Elem) {{}}\nvar _ I = Match{{}}\n\n\
+             type Bad struct{{}}\n\nfunc (Bad) M([{other_length}]Elem) {{}}\n\n\
+             type Base struct{{ F I }}\ntype S struct{{ Base }}\n\n\
+             func (s S) promoted(seed [{length}]Elem) {{\n\ts.F.M(seed)\n}}\n\n\
+             func (b Base) local(seed [{length}]Elem) {{\n\tx := b.F\n\tx.M(seed)\n}}\n"
+        );
+        let program = built(&source, &[], &[""]);
+        for call in ["s.F.M(seed)", "x.M(seed)"] {
+            answers.push((length, call, program.ask(USE, call)));
+        }
+    }
+    let baseline = (vec![DROP_COLLISION.to_string()], Vec::new());
+    assert_eq!(
+        answers,
+        vec![
+            ("'@'", "s.F.M(seed)", baseline.clone()),
+            ("'@'", "x.M(seed)", baseline.clone()),
+            ("3.0", "s.F.M(seed)", baseline.clone()),
+            ("3.0", "x.M(seed)", baseline),
+        ]
+    );
 }
 
 /// A `_test.go` file declares the method's name on the level of the winner.
