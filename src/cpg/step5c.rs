@@ -49,7 +49,7 @@ impl CodePropertyGraph {
         let mut go_sites = GoReturnSites::default();
         let mut singleton_inputs = BTreeSet::new();
         let mut base_reads = field_return::BaseReads::new();
-        let mut chain_only_defs = BTreeMap::new();
+        let mut uncertifying_defs = BTreeMap::new();
         let mut return_value_index: BTreeMap<
             (String, String, usize, usize, usize, usize),
             NodeIndex,
@@ -330,9 +330,9 @@ impl CodePropertyGraph {
                                 } if file == &resolved.target.file
                                     && function == &resolved.target.name
                                     && *function_start_line == resolved.target.start_line
-                                    && (path.has_fields() || !*chain_only_defs.entry(edge.target())
-                                        .or_insert_with(|| callee_parsed.formal_def_requires_chain_arguments(
-                                            &path.base, *start_byte..*end_byte,
+                                    && (path.has_fields() || !*uncertifying_defs.entry(edge.target())
+                                        .or_insert_with(|| uncertifying_def(
+                                            callee_parsed, &path.base, *start_byte..*end_byte,
                                         )))
                             )
                     })
@@ -388,6 +388,17 @@ impl CodePropertyGraph {
             .retain(|node| !singleton_inputs.contains(node));
         (stats, go_sites)
     }
+}
+
+/// Whether an edge into this definition of a formal leaves a call uncertified, as it was before
+/// the edge existed: the formal is read bare only in the arguments of a chain, or (Go) only
+/// through its fields, where the definition reaches no whole read (#1259).
+pub(super) fn uncertifying_def(
+    callee: &ParsedFile,
+    name: &str,
+    span: std::ops::Range<usize>,
+) -> bool {
+    callee.go_field_only_at(span.clone()) || callee.formal_def_requires_chain_arguments(name, span)
 }
 
 pub(super) fn destination_slots(

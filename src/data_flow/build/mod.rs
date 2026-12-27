@@ -96,6 +96,8 @@ pub(super) mod file;
 mod giant_owner_tests;
 #[cfg(test)]
 mod go_blank_tests;
+#[cfg(test)]
+mod go_field_only_limit_tests;
 mod go_header_init;
 #[cfg(test)]
 mod go_header_init_tests;
