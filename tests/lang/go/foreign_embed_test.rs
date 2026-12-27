@@ -4,7 +4,7 @@
 //! implementers of the manifest. Every program compiles with `go vet ./...` but where a comment
 //! says otherwise, and has a type that lacks one method of the interface.
 
-use super::call_answers::{answer, program, reviewed_answer, Program, Targets, LINUX, OTHER};
+use super::call_answers::{answer, program, reviewed_answer, Program, LINUX, OTHER};
 use super::test_support::load_graph;
 
 const API: (&str, &str) = (
