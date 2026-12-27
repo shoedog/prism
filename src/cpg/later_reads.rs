@@ -185,7 +185,7 @@ impl<'a> Candidates<'a> {
                     candidates.values.read_call(reader, call, &arguments);
                 }
                 for (slot, arg) in arguments.into_iter().enumerate() {
-                    // A converted argument reads the variable inside.
+                    // A converted or spread argument reads the variable inside.
                     let inside = candidates.values.get(file, span(arg));
                     let arg = inside
                         .and_then(|value| at(parsed, value.span))
@@ -265,6 +265,13 @@ impl<'a> Candidates<'a> {
         span: &std::ops::Range<usize>,
     ) -> Option<NodeIndex> {
         if site.origin != CallSiteOrigin::Source {
+            return None;
+        }
+        // A spread feeds the variadic parameter only, which asks for the bytes of its value: the
+        // whole argument finds no read for another parameter.
+        let argument = (span.start, span.end);
+        let spread = self.values.get(&site.caller.file, argument);
+        if spread.is_some_and(|value| value.spread) {
             return None;
         }
         let reads =

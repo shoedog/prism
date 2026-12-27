@@ -14,6 +14,9 @@ pub(super) fn compute_rest_def_node(
     var_index: &VarIndex,
     graph: &DiGraph<CpgNode, CpgEdge>,
 ) -> Option<(usize, NodeIndex)> {
+    if parsed.language == crate::languages::Language::Go {
+        return super::go_argument_forms::variadic_def(parsed, callee, var_index, graph);
+    }
     if !parsed.language.is_js_family() {
         return None;
     }

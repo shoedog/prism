@@ -255,6 +255,14 @@ impl CodePropertyGraph {
                             let target = param_nodes.get(slot)?.as_ref()?;
                             Some((target.node, target.field_only))
                         },
+                        || {
+                            rest_params::compute_rest_def_node(
+                                callee_parsed,
+                                callee_id,
+                                var_index,
+                                graph,
+                            )
+                        },
                         later,
                     );
                     if !rest_params::admitted(&inputs, site, cg, &resolved, exact_singleton) {

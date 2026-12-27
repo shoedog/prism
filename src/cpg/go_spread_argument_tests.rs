@@ -120,6 +120,12 @@ fn the_slot_counts_the_names_of_the_declaration() {
             "to(l...)",
             &[("l", "opts")],
         ),
+        // The parameter is on another line than the function.
+        (
+            "func to(a int,\n\topts ...string) {\n\tprintln(a, opts)\n}",
+            "to(0, l...)",
+            &[("l", "opts")],
+        ),
         // No name, or no definition: no parameter to reach.
         ("func to(int, ...string) {\n}", "to(0, l...)", &[]),
         ("func to(a int, _ ...string) {\n}", "to(0, l...)", &[]),

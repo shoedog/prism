@@ -139,8 +139,8 @@ fn spread_caller(first: &str) -> String {
     format!("package a\n\nimport \"strings\"\n\nfunc run(v []string) {{\n\tprintln(strings.ToUpper(\"\"))\n\tto({first})\n\tto(0, List(v)...)\n}}\n")
 }
 
-fn spread_callee(parameters: &str) -> String {
-    format!("package a\n\nfunc to({parameters}) {{\n\tprintln()\n}}\n")
+fn spread_callee(parameters: &str, name: &str) -> String {
+    format!("package a\n\nfunc to({parameters}) {{\n\tprintln({name})\n}}\n")
 }
 
 const LIST: &str = "package a\n\ntype List []string\n";
@@ -148,7 +148,7 @@ const LIST: &str = "package a\n\ntype List []string\n";
 fn spread_sources() -> BTreeMap<&'static str, String> {
     module(
         spread_caller("0, v..."),
-        spread_callee("n int, p ...string"),
+        spread_callee("n int, p ...string", "p"),
         LIST,
     )
 }
@@ -164,11 +164,24 @@ fn spread_steps() -> Vec<Step> {
             vec![(8, "to", "p")],
         ),
         ("caller.go", spread_caller("0, v..."), both("p")),
-        ("callee.go", spread_callee("n int, q ...string"), both("q")),
-        // No variadic parameter, then one at another slot: no spread reaches it.
-        ("callee.go", spread_callee("n int, q []string"), vec![]),
-        ("callee.go", spread_callee("q ...string"), vec![]),
-        ("callee.go", spread_callee("n int, q ...string"), both("q")),
+        (
+            "callee.go",
+            spread_callee("n int, q ...string", "q"),
+            both("q"),
+        ),
+        // A fixed parameter takes the bare spread, as it did without this rule, and not the
+        // converted one. A variadic parameter at another slot takes neither.
+        (
+            "callee.go",
+            spread_callee("n int, q []string", "q"),
+            vec![(7, "to", "q")],
+        ),
+        ("callee.go", spread_callee("q ...string", "q"), vec![]),
+        (
+            "callee.go",
+            spread_callee("n int, q ...string", "q"),
+            both("q"),
+        ),
         // A third file makes `List(v)` a call of a function.
         (
             "third.go",
