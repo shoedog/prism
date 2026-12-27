@@ -3,7 +3,7 @@
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::go::build_profile::{profile_allows_exact, profiles_share_build};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
-use crate::resolution::go::owner_partition::GoMethodDeclaration;
+use crate::resolution::go::owner_partition::{go_ignores, GoMethodDeclaration};
 use crate::resolution::go::promoted_snapshot::{
     consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult,
 };
@@ -134,6 +134,9 @@ impl CallGraph {
                 };
                 let mut active = vec![caller];
                 for file in path {
+                    if go_ignores(caller_file, file) {
+                        return (false, false);
+                    }
                     let Some(profile) = profiles.get(file) else {
                         return (false, false);
                     };
