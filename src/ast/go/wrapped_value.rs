@@ -8,7 +8,8 @@ use crate::ast::ParsedFile;
 pub(in crate::ast) const TABLES: Tables = Tables {
     site,
     slots,
-    chain: ("selector_expression", "operand", "field"),
+    chain: Some(("selector_expression", "operand", "field")),
+    exact: false,
     functions: &["function_declaration", "method_declaration"],
     classes: &[],
     nested_scopes: &["func_literal"],
@@ -51,6 +52,7 @@ fn site<'a>(file: &ParsedFile, node: Node<'a>) -> Option<Site<'a>> {
         statement: node,
         target,
         value,
+        write: None,
     })
 }
 

@@ -3,7 +3,11 @@
 //! The syntax certificate is `ast::wrapped_value`. Here a certified read and its target become one
 //! edge from the read's Use to the target's Def when one owner holds both: same file, function and
 //! function start, exactly the certified paths, exactly the certified lines. No node is created,
-//! and a missing endpoint gives no edge. Python and Go only.
+//! and a missing endpoint gives no edge. Python, Go, JavaScript, TypeScript and TSX.
+//!
+//! JavaScript, TypeScript and TSX certify bytes too, since one line can hold several nodes of a
+//! name (`g(x, ...x)`, a captured variable's zero-width copy): each end is the node with exactly
+//! those bytes, and exactly one pair of them in one owner, else no edge.
 //!
 //! Only the two forward walkers read the edge, each in a second stage that starts when its first,
 //! which does not know the edge, has ended: `trace_feeds.rs` for the taint walk (and the boundary
@@ -39,15 +43,22 @@ impl CodePropertyGraph {
         for (file, values) in &certified {
             for value in values {
                 let target = (&value.target, value.target_line, VarAccess::Def);
-                let defs = occurrences(graph, locations, file, target);
+                let defs = occurrences(graph, locations, file, target, value.target_span);
                 for read in &value.reads {
                     let read_at = (&read.path, read.line, VarAccess::Use);
-                    for from in occurrences(graph, locations, file, read_at) {
-                        for &to in defs.iter().filter(|&&to| same_owner(graph, from, to)) {
-                            // Two reads of one path on one line are one node: the first role.
-                            let role = feeds.entry((from, to)).or_insert(read.role);
-                            *role = (*role).min(read.role);
-                        }
+                    let mut pairs = Vec::new();
+                    for from in occurrences(graph, locations, file, read_at, read.span) {
+                        let owned = defs.iter().filter(|&&to| same_owner(graph, from, to));
+                        pairs.extend(owned.map(|&to| (from, to)));
+                    }
+                    // Certified bytes name one node of each end, or nothing.
+                    if read.span.is_some() && pairs.len() != 1 {
+                        continue;
+                    }
+                    for pair in pairs {
+                        // Two reads of one path on one line are one node: the first role.
+                        let role = feeds.entry(pair).or_insert(read.role);
+                        *role = (*role).min(read.role);
                     }
                 }
             }
@@ -97,20 +108,23 @@ pub(super) fn has_value_feeds(graph: &DiGraph<CpgNode, CpgEdge>) -> bool {
     graph.raw_edges().iter().rev().any(feed)
 }
 
-/// The variable nodes of exactly this path, access and line, whatever their owner.
+/// The variable nodes of exactly this path, access and line, and of exactly these bytes where
+/// there are some, whatever their owner.
 fn occurrences(
     graph: &DiGraph<CpgNode, CpgEdge>,
     locations: &Locations,
     file: &str,
     (path, line, access): (&AccessPath, usize, VarAccess),
+    span: Option<(usize, usize)>,
 ) -> Vec<NodeIndex> {
     let at = locations.get(&(file.to_string(), line));
     at.into_iter()
         .flatten()
         .copied()
         .filter(|&node| {
-            matches!(&graph[node], CpgNode::Variable { path: p, access: a, .. }
-                if p == path && *a == access)
+            matches!(&graph[node], CpgNode::Variable { path: p, access: a, start_byte, end_byte, .. }
+                if p == path && *a == access
+                    && span.is_none_or(|span| span == (*start_byte, *end_byte)))
         })
         .collect()
 }
@@ -134,3 +148,7 @@ mod value_feed_tests;
 #[cfg(test)]
 #[path = "value_feed_stage_tests.rs"]
 mod value_feed_stage_tests;
+
+#[cfg(test)]
+#[path = "value_feed_js_tests.rs"]
+mod value_feed_js_tests;

@@ -55,3 +55,4 @@ mod proto_writes_tests;
 mod receiver_evidence;
 mod receiver_writes;
 pub mod returns;
+pub(in crate::ast) mod wrapped_value;

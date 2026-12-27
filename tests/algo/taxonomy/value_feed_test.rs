@@ -206,11 +206,10 @@ fn test_value_feed_python_control_neighbour_statement_is_no_sink_finding() {
     assert!(!sink_lines("a.py", Language::Python, REVIEW, 15).contains(&19));
 }
 
-/// Control: the other languages keep the line rule (S2-min is Python and Go).
+/// Control: the other languages keep the line rule (S2-min is Python, Go, JavaScript and
+/// TypeScript).
 #[test]
 fn test_value_feed_control_other_languages_keep_the_line_rule() {
-    let javascript = "const cp = require('child_process');\nfunction f(req) {\n  const name = req.query.name;\n  const command = wrap(\n    name,\n  );\n  cp.exec(command);\n}\n";
-    assert!(!sink_lines("a.js", Language::JavaScript, javascript, 3).contains(&7));
     let c = "void f(void) {\n  char *name = getenv(\"N\");\n  char *command = wrap(\n    name\n  );\n  system(command);\n}\n";
     assert!(!sink_lines("a.c", Language::C, c, 2).contains(&6));
 }
