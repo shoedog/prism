@@ -421,10 +421,15 @@ func Walk(items []any) {{
 }
 
 /// Without a type of the local's name the lookup by the method's name is still there, and it is
-/// there with one.
+/// there with one. The elements of a named collection have no type; those of a written one do.
 #[test]
 fn an_untyped_local_keeps_the_lookup_by_the_methods_name() {
-    for name in ["it", "item"] {
+    for (name, collection, grade) in [
+        ("it", "list", "nameonly"),
+        ("item", "list", "nameonly"),
+        ("it", "[]item", "exact"),
+        ("item", "[]item", "exact"),
+    ] {
         let app = format!(
             "package app
 
@@ -432,15 +437,18 @@ type item struct{{}}
 
 func (i item) Only() {{}}
 
-func Walk(items []item) {{
+func Walk(items {collection}) {{
 	for _, {name} := range items {{
 		{name}.Only()
 	}}
 }}
+
+type list []item
 "
         );
         let edges = found(&[GO_MOD, ("app/app.go", &app)], &format!("{name}.Only"));
-        assert_eq!(edges, ["app/app.go:5 nameonly"], "{name}");
+        let expected = format!("app/app.go:5 {grade}");
+        assert_eq!(edges, [expected], "{name} in {collection}");
     }
 }
 

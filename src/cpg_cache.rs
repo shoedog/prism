@@ -481,7 +481,10 @@ mod stream;
 ///   argument edges change. Same layout.
 /// - v290: a written Go call on a local has no function of its package that the local hides as a
 ///   target (#1088); call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 290;
+/// - v292: a Go receiver whose value comes out of a written slice, array or map has the concrete
+///   type of the element (#1257); the sites get that type, and call edges and their flows change.
+///   Same layout.
+const CACHE_VERSION: u32 = 292;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1031,7 +1034,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 290);
+        assert_eq!(super::CACHE_VERSION, 292);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -9,7 +9,7 @@ use super::receiver_index::{
     decompose_go_selector_chain, screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts,
     GoReceiverPrereqOrigin,
 };
-use crate::ast::go::qualifier_scope::{binding_at, GoBindingKind};
+use crate::ast::go::qualifier_scope::GoBindingKind;
 use crate::ast::ParsedFile;
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
@@ -162,7 +162,7 @@ fn receiver_collection<'a>(
         Some(_) => return None,
         // A parenthesized receiver has no stored binding.
         None => {
-            let binding = binding_at(parsed, parsed.node_text(&receiver), receiver.start_byte());
+            let binding = ctx.binding_of(receiver);
             matches!(
                 binding.kind,
                 GoBindingKind::Range | GoBindingKind::ShortVar | GoBindingKind::InitStatement
@@ -208,7 +208,7 @@ fn admitted_element(
 ) -> Option<GoElementType> {
     let parsed = ctx.parsed;
     let (base, hops) = collection_path(parsed, unparenthesized(collection)?)?;
-    let binding = binding_at(parsed, parsed.node_text(&base), base.start_byte());
+    let binding = ctx.binding_of(base);
     let at = binding.decl?.start;
     let Some((last, prefix)) = hops.split_last() else {
         let (raw, recovery) = written_type(parsed, at, &binding.kind, var_local)?;
@@ -260,13 +260,26 @@ fn is_map(raw: &str) -> bool {
     raw.trim_start().starts_with("map")
 }
 
+/// The element type of the collection `raw` when it is a plain name.
 fn collection_element<'a>(facts: &GoReceiverFacts<'_>, raw: &'a str) -> Option<&'a str> {
     let raw = raw.trim();
+    let element = raw.get(element_range(facts, raw)?)?;
+    is_plain_name(element).then_some(element)
+}
+
+/// `T` or `q.T`: not a literal, function, channel or generic type.
+pub(super) fn is_plain_name(ty: &str) -> bool {
+    ty.chars()
+        .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.')
+}
+
+/// Where the collection type `raw`, without space around it, writes its element type.
+pub(super) fn element_range(facts: &GoReceiverFacts<'_>, raw: &str) -> Option<Range<usize>> {
     let mut entries = facts.collection_elements.lock().unwrap();
-    let range = entries
+    entries
         .entry(raw.to_owned())
-        .or_insert_with(|| parse_element(raw));
-    raw.get(range.clone()?)
+        .or_insert_with(|| parse_element(raw))
+        .clone()
 }
 
 /// Use the Go grammar for the element, including keys and lengths with nested brackets.
@@ -295,8 +308,5 @@ fn parse_element(raw: &str) -> Option<Range<usize>> {
         _ => return None,
     };
     let element = collection.child_by_field_name(field)?;
-    if !matches!(element.kind(), "type_identifier" | "qualified_type") {
-        return None;
-    }
     Some(element.start_byte() - prefix.len()..element.end_byte() - prefix.len())
 }

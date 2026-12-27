@@ -17,6 +17,7 @@ mod concrete_receiver_manifest_test;
 mod concrete_receiver_qualified_fix2_test;
 mod concrete_receiver_route_test;
 mod concrete_receiver_unproven_test;
+mod element_receiver_test;
 mod embedded_implementer_review_test;
 mod embedded_implementer_test;
 mod empty_struct_signature_test;

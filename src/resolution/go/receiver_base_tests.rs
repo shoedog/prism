@@ -84,6 +84,14 @@ fn control_every_other_call_keeps_its_outcome() {
     assert_eq!(actual, expected);
 }
 
+/// The elements of a written slice or map, each also with the method of another type in its file.
+#[test]
+fn a_field_chain_on_an_element_has_the_concrete_type() {
+    let (expected, actual) = table("ELEMENT-RED");
+    assert_eq!(expected.len(), 3);
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn rb27_method_result_has_the_declared_pointer_type() {
     let (expected, actual) = table("METHOD-RED");
@@ -1025,7 +1033,7 @@ func (s *S) F() { s.h.M() }
         "{HQ}type Base struct{{ T H }}\n\ntype R struct{{ Base }}\n\nfunc (r *R) P() {{ r.T.M() }}\n"
     ));
     let elsewhere = app(&format!(
-        "{HQ}var pv S\n\nfunc get() *S {{ return nil }}\n\nfunc (s *S) L() {{\n\tvar l S\n\tl.h.M()\n}}\n\nfunc (s *S) V() {{ pv.h.M() }}\n\nfunc (s *S) G() {{ get().h.M() }}\n\nfunc (s *S) E(hs []H) {{ hs[0].M() }}\n"
+        "{HQ}var pv S\n\nfunc get() *S {{ return nil }}\n\nfunc (s *S) L() {{\n\tvar l S\n\tl.h.M()\n}}\n\nfunc (s *S) V() {{ pv.h.M() }}\n\nfunc (s *S) G() {{ get().h.M() }}\n\nfunc (s *S) E(hs []H) {{ hs[0].M() }}\n\ntype Hs []H\n\nfunc (s *S) N(named Hs) {{ named[0].M() }}\n"
     ));
     check(&[
         row(
@@ -1112,10 +1120,11 @@ func (s *S) F() { s.h.M() }
             "get().h.M",
             AMBIGUOUS,
         ),
+        row("an element", &[("app/app.go", &elsewhere)], "hs[0].M", Q_M),
         row(
-            "an element",
+            "an element of a named collection",
             &[("app/app.go", &elsewhere)],
-            "hs[0].M",
+            "named[0].M",
             AMBIGUOUS,
         ),
     ]);

@@ -1,0 +1,321 @@
+//! A call on an element of a written collection (#1257) has the same answer without a cache, with
+//! a new one, from the CPG cache, from the call-edge sidecar and after a partial rebuild.
+
+use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
+use super::go_field_local_cache_test::{certain, published, session, Published};
+use prism::api::{build_context, load_review_inputs, ReviewOptions};
+use prism::call_graph::{CallGraph, CallSite};
+use prism::cpg::CodePropertyGraph;
+use prism::cpg_cache::{self, CacheResult};
+use prism::navigation::{queries, NavigationIndex, NavigationSession};
+use prism::repo_loader::load_repo;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+const CALLS: [&str; 3] = ["Run", "Go", "End"];
+
+/// Line 6 is the tainted value.
+const USE: &str =
+    "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
+    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n}\n";
+/// The same text at the same places: only the package that `q` names is another one.
+const USE_R: &str =
+    "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
+    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n}\n";
+const S: &str = "package p\n\nimport q \"example/q\"\n\ntype S struct{ ts []*q.T }\n";
+const S_R: &str = "package p\n\nimport q \"example/r\"\n\ntype S struct{ ts []*q.T }\n";
+
+/// The three methods of `*name`: `Run` at line 5, `Go` at 9 and `End` at 13, each printing its
+/// value in the next line.
+fn methods(package: &str, name: &str) -> String {
+    let method = |call: &str| format!("\nfunc (*{name}) {call}(v string) {{\n\tprintln(v)\n}}\n");
+    let all: String = CALLS.iter().map(|call| method(call)).collect();
+    format!("package {package}\n\ntype {name} struct{{}}\n{all}")
+}
+
+fn sources() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
+        ("go.mod", "module example\n\ngo 1.22\n".to_string()),
+        ("use.go", USE.to_string()),
+        ("s.go", S.to_string()),
+        ("o.go", methods("p", "Other")),
+        ("special.go", "package p\n".to_string()),
+        ("ordinary.go", "package p\n".to_string()),
+        ("q/q.go", methods("q", "T")),
+        ("r/r.go", methods("r", "T")),
+    ])
+}
+
+/// One change, and the files of the certain targets of `Run`, `Go` and `End` after it.
+struct Step {
+    name: &'static str,
+    edits: Vec<(&'static str, String)>,
+    targets: [&'static [&'static str]; 3],
+}
+
+const O: &[&str] = &["o.go"];
+const Q: &[&str] = &["q/q.go"];
+const R: &[&str] = &["r/r.go"];
+
+fn base() -> Step {
+    Step {
+        name: "as written",
+        edits: Vec::new(),
+        targets: [Q, Q, Q],
+    }
+}
+
+fn steps() -> Vec<Step> {
+    let step = |name, edits: &[(&'static str, &str)], targets| Step {
+        name,
+        edits: edits.iter().map(|(p, s)| (*p, s.to_string())).collect(),
+        targets,
+    };
+    let without_run = methods("q", "T").replace(") Run(", ") Ran(");
+    vec![
+        step(
+            "the field has another element type",
+            &[("s.go", "package p\n\ntype S struct{ ts []*Other }\n")],
+            [O, O, Q],
+        ),
+        step(
+            "the element is an interface",
+            &[(
+                "s.go",
+                "package p\n\ntype D interface{ Run(string); Go(string) }\n\ntype S struct{ ts []D }\n",
+            )],
+            [&["o.go", "q/q.go", "r/r.go"], &["o.go", "q/q.go", "r/r.go"], Q],
+        ),
+        step(
+            "the element's name is another type under a tag",
+            &[
+                ("s.go", "package p\n\ntype S struct{ ts []*E }\n"),
+                (
+                    "special.go",
+                    "//go:build special\n\npackage p\n\nimport \"example/q\"\n\ntype E = q.T\n",
+                ),
+                ("ordinary.go", "//go:build !special\n\npackage p\n\ntype E = Other\n"),
+            ],
+            [&[], &[], Q],
+        ),
+        step(
+            "the field moves into an embed",
+            &[(
+                "s.go",
+                "package p\n\nimport \"example/q\"\n\ntype B struct{ ts []*q.T }\n\ntype S struct{ B }\n",
+            )],
+            [Q, Q, Q],
+        ),
+        // The elements of a named collection are not read.
+        step(
+            "the collection has a name",
+            &[(
+                "s.go",
+                "package p\n\nimport \"example/q\"\n\ntype L []*q.T\n\ntype S struct{ ts L }\n",
+            )],
+            [&[], &[], Q],
+        ),
+        step(
+            "(*T).Run has another name",
+            &[("q/q.go", &without_run)],
+            [&[], Q, Q],
+        ),
+        step(
+            "the file of the field imports another package",
+            &[("s.go", S_R)],
+            [R, R, Q],
+        ),
+        step(
+            "the file of the call imports another package",
+            &[("use.go", USE_R)],
+            [Q, Q, R],
+        ),
+    ]
+}
+
+/// Each step's edits, then the files as written again, each with the files that changed.
+fn sequence() -> Vec<Step> {
+    let original = sources();
+    let mut out = Vec::new();
+    for step in steps() {
+        let undo = step
+            .edits
+            .iter()
+            .map(|(path, _)| (*path, original[path].clone()))
+            .collect();
+        out.push(step);
+        out.push(Step {
+            edits: undo,
+            ..base()
+        });
+    }
+    out
+}
+
+/// The three calls of `use.go`, each read from `calls` and from `callers`.
+fn element_calls(graph: &CallGraph) -> BTreeMap<String, Published> {
+    let wanted = |site: &&CallSite| site.caller.file == "use.go";
+    let row = |site: &CallSite| (site.callee_name.clone(), published(graph, site));
+    let by_caller: BTreeMap<_, _> = graph
+        .calls
+        .values()
+        .flatten()
+        .filter(wanted)
+        .map(row)
+        .collect();
+    let by_callee: BTreeMap<_, _> = CALLS
+        .iter()
+        .flat_map(|name| graph.callers.get(*name).into_iter().flatten())
+        .filter(wanted)
+        .map(row)
+        .collect();
+    assert_eq!(by_caller, by_callee, "the two copies of a site differ");
+    assert_eq!(by_caller.len(), 3);
+    by_caller
+}
+
+fn check(graph: &CallGraph, step: &Step) {
+    let calls = element_calls(graph);
+    for ((call, files), line) in CALLS.iter().zip(step.targets).zip([5, 9, 13]) {
+        let expected: Vec<_> = files.iter().map(|f| format!("{f}:{line} exact")).collect();
+        assert_eq!(certain(&calls[*call]), expected, "{}: {calls:?}", step.name);
+    }
+}
+
+/// The lines of other files that the value of `x` in `f` reaches.
+fn witnesses(cpg: &CodePropertyGraph) -> BTreeSet<(String, usize)> {
+    cpg.taint_forward(&[("use.go".to_string(), 6)])
+        .iter()
+        .flat_map(|path| &path.edges)
+        .filter(|edge| edge.to.file != "use.go")
+        .map(|edge| (edge.to.file.clone(), edge.to.line))
+        .collect()
+}
+
+/// The parameter and the `println` of every certain target of `step`.
+fn printed(step: &Step) -> BTreeSet<(String, usize)> {
+    let rows = step.targets.iter().zip([5, 9, 13]);
+    rows.flat_map(|(files, line)| files.iter().map(move |f| (f, line)))
+        .flat_map(|(f, line)| [line, line + 1].map(|line| (f.to_string(), line)))
+        .collect()
+}
+
+fn write(root: &Path, files: &BTreeMap<&'static str, String>) {
+    for (path, source) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+}
+
+#[test]
+fn partial_review_builds_equal_cold_builds() {
+    let repo = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut files = sources();
+    write(repo.path(), &files);
+    let changed: Vec<_> = files
+        .keys()
+        .filter(|path| path.ends_with(".go"))
+        .map(|path| serde_json::json!({"file_path": path, "modify_type": "Modified", "diff_lines": []}))
+        .collect();
+    let diff = serde_json::json!({ "files": changed }).to_string();
+    let mut cached = ReviewOptions::new(repo.path());
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(repo.path());
+    cold.no_cache = true;
+
+    let seed_inputs = load_review_inputs(&cached, &diff).unwrap();
+    let seed = build_context(&seed_inputs, &cached).unwrap();
+    check(&seed.ctx.cpg.call_graph, &base());
+    assert_eq!(witnesses(&seed.ctx.cpg), printed(&base()));
+    drop(seed);
+
+    for step in sequence() {
+        let touched: BTreeSet<String> = step.edits.iter().map(|(p, _)| p.to_string()).collect();
+        files.extend(step.edits.iter().cloned());
+        write(repo.path(), &files);
+        let name = step.name;
+        let updated = load_review_inputs(&cached, &diff).unwrap();
+        let hashes = cpg_cache::compute_file_hashes(&updated.sources);
+        let key =
+            cpg_cache::compute_topology_key(&hashes, &updated.scope_graph_inputs.manifest_hashes);
+        let load = || cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path());
+        let CacheResult::PartialHit { changed_files, .. } = load() else {
+            panic!("{name}: no partial hit");
+        };
+        assert!(
+            changed_files.is_subset(&touched),
+            "{name}: {changed_files:?}"
+        );
+
+        let fresh = build_context(&updated, &cold).unwrap();
+        check(&fresh.ctx.cpg.call_graph, &step);
+        assert_eq!(witnesses(&fresh.ctx.cpg), printed(&step), "{name}");
+        // The partial rebuild, then what it stored.
+        for from in ["the rebuild", "the CPG cache"] {
+            let built = build_context(&updated, &cached).unwrap();
+            assert_eq!(
+                element_calls(&built.ctx.cpg.call_graph),
+                element_calls(&fresh.ctx.cpg.call_graph),
+                "{name}: from {from}"
+            );
+            assert_eq!(
+                witnesses(&built.ctx.cpg),
+                printed(&step),
+                "{name}: from {from}"
+            );
+            assert!(matches!(load(), CacheResult::Hit(_)), "{name}: not stored");
+        }
+    }
+}
+
+/// What the edge queries of `f` and of the targets say, compared whole.
+fn queried(session: &NavigationSession) -> Vec<String> {
+    let from_f = queries::callees(session, Some("f"), Some("use.go"), None, 1).unwrap();
+    let mut out = vec![format!("{from_f:?}")];
+    for (name, file) in CALLS
+        .iter()
+        .flat_map(|name| ["o.go", "q/q.go", "r/r.go"].map(|file| (*name, file)))
+    {
+        let to = queries::callers(session, Some(name), Some(file), None, 1);
+        out.push(format!("{:?}", to.map_err(|e| format!("{e:?}"))));
+    }
+    out
+}
+
+#[test]
+fn cached_navigation_builds_equal_cold_builds() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
+
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let mut files = sources();
+    for step in std::iter::once(base()).chain(sequence()) {
+        files.extend(step.edits.iter().cloned());
+        write(repo_dir.path(), &files);
+        let name = step.name;
+        let repo = Arc::new(load_repo(repo_dir.path()).unwrap());
+        let cold = session(&repo, NavigationIndex::build(&repo));
+        check(cold.index.call_graph(), &step);
+        // The first build after the change, then the hit on what it stored.
+        for hit in [false, true] {
+            let index = NavigationIndex::build_cached_under(&repo, cache_dir.path());
+            let cached = session(&repo, index);
+            assert_eq!(
+                element_calls(cached.index.call_graph()),
+                element_calls(cold.index.call_graph()),
+                "{name}"
+            );
+            assert_eq!(queried(&cached), queried(&cold), "{name}");
+            assert_eq!(
+                cached.index.call_edges_loaded_from_cache(),
+                Some(hit),
+                "{name}: the call edges"
+            );
+        }
+    }
+}

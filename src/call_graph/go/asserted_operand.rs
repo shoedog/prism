@@ -155,6 +155,7 @@ fn direct_operand_type(
         recv_var: recv_var.as_ref().map(|name| parsed.node_text(name)),
         file_imports: facts.names.imports.get(caller_file),
         caller_file,
+        names: None,
     };
     let written = match facts.names.receiver_binding(caller_file, span)? {
         GoSiteBinding::Local(kind, Some(at)) if operand.kind() == "identifier" && kind != "var" => {
@@ -210,6 +211,7 @@ pub(super) fn operand_type(
         recv_var: recv_var.as_ref().map(|name| parsed.node_text(name)),
         file_imports: facts.names.imports.get(caller_file),
         caller_file,
+        names: None,
     };
     let binding = facts.names.receiver_binding(caller_file, span)?;
     let graph = facts.satisfiers.graph();

@@ -175,7 +175,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // that Go ignores is not seen (#1257, CPG v287).
 // v137: a written Go call on a local does not name the function that the local hides (#1088,
 // CPG v290).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 137;
+// v138: a call on an element of a written Go collection has the element's concrete type (#1257,
+// CPG v292).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 138;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -813,7 +815,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 137);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 138);
     }
 
     #[test]
