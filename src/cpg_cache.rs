@@ -483,7 +483,10 @@ mod stream;
 ///   target (#1088); call edges and their flows change. Same layout.
 /// - v291: a spread Go argument, `f(a, xs...)`, binds the value to the variadic parameter
 ///   (#1223); argument edges change. Same layout.
-const CACHE_VERSION: u32 = 291;
+/// - v292: a Go receiver whose value comes out of a written slice, array or map has the concrete
+///   type of the element (#1257); the sites get that type, and call edges and their flows change.
+///   Same layout.
+const CACHE_VERSION: u32 = 292;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1033,7 +1036,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 291);
+        assert_eq!(super::CACHE_VERSION, 292);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

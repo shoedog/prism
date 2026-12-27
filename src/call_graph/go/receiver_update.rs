@@ -5,13 +5,16 @@ use super::receiver_index::{
     classify_go_receiver_expanded_with_partition, screen_go_receiver_prerequisites, GoReceiverCtx,
     GoReceiverFacts, GoReceiverPrereqDrop, GoReceiverPrereqOrigin,
 };
-use crate::call_graph::{CallGraph, CallSite};
+use crate::ast::go_receiver_walk::Session;
+use crate::ast::ParsedFile;
+use crate::call_graph::{CallGraph, CallSite, FunctionId};
 use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
-use crate::resolution::go::owner_partition::GoPartitionEvidence;
+use crate::resolution::go::owner_partition::{self, GoPartitionEvidence};
 use crate::resolution::go::receiver_base::GoReceiverBase;
 use crate::resolution::{
     ReceiverClassification, ReceiverClassifier, ReceiverRecovery, ResolutionConfidence,
 };
+use std::collections::BTreeMap;
 
 impl CallGraph {
     /// The classification of the site's receiver: the certificate of a field chain on the
@@ -111,9 +114,10 @@ impl CallGraph {
             {
                 return Some((admitted, Default::default(), None));
             }
-            // Last: the result of a method, promoted ones included.
+            // The result of a method, promoted ones included; last, an element of a collection.
             if let Some(admitted) = settled_method_result(ctx, facts, var_local)
                 .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
+                .or_else(|| self.go_element_owner(ctx, facts, var_local).and_then(field))
             {
                 return Some((admitted, Default::default(), None));
             }
@@ -170,11 +174,77 @@ impl CallGraph {
     }
 }
 
+/// What the receiver pass writes to one call site: the caller, the site as it was, and the new
+/// classification with what is counted about it.
+pub(crate) type GoReceiverUpdate = (
+    FunctionId,
+    CallSite,
+    ReceiverClassification,
+    GoPartitionEvidence,
+    Option<GoReceiverPrereqDrop>,
+);
+
+impl CallGraph {
+    /// Write the updates of the receiver pass, in which those of one caller stand together.
+    pub(crate) fn apply_go_receiver_updates(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        updates: Vec<GoReceiverUpdate>,
+    ) {
+        // Each update asks for the types that its caller declares: walk the function once.
+        let mut walked: Option<(FunctionId, Option<Session<'_>>)> = None;
+        for (caller, old_site, classification, evidence, prereq_drop) in updates {
+            if walked.as_ref().is_none_or(|(of, _)| *of != caller) {
+                let session = files.get(&caller.file).and_then(|parsed| {
+                    let function = crate::anon_owner::node_for_id(parsed, &caller)?;
+                    Session::new(parsed, function)
+                });
+                walked = Some((caller.clone(), session));
+            }
+            if let Some(reason) = prereq_drop {
+                *self
+                    .go_receiver_prereq_drops
+                    .entry(reason.as_str().to_string())
+                    .or_default() += 1;
+            }
+            let mut site_telemetry = owner_partition::GoOwnerPartitionTelemetry::default();
+            site_telemetry.observe(evidence, 1);
+            self.go_owner_identity_partition.merge(site_telemetry);
+            if site_telemetry.affected_sites() > 0 {
+                self.go_owner_identity_partition_sites
+                    .insert(owner_partition::site_key(&old_site), site_telemetry);
+            }
+            let updated = site_with_receiver(&old_site, &classification, files);
+            if updated == old_site {
+                continue; // no change -- skip the take/insert churn.
+            }
+            if let Some(sites) = self.calls.get_mut(&caller) {
+                if sites.take(&old_site).is_some() {
+                    sites.insert(updated.clone());
+                }
+            }
+            if let Some(sites) = self.callers.get_mut(&old_site.callee_name) {
+                for site in sites {
+                    if site.caller == old_site.caller && site.cmp_key() == old_site.cmp_key() {
+                        site.receiver_type = updated.receiver_type.clone();
+                        site.receiver_owner_identity = updated.receiver_owner_identity.clone();
+                        site.receiver_local_type_shadowed = updated.receiver_local_type_shadowed;
+                        site.receiver_recovery = updated.receiver_recovery;
+                        site.receiver_outcome = updated.receiver_outcome.clone();
+                        site.receiver_materialized = updated.receiver_materialized;
+                        site.receiver_newly_recovered = updated.receiver_newly_recovered;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The site as the receiver pass writes `classification` to it.
 pub(crate) fn site_with_receiver(
     old: &CallSite,
     classification: &ReceiverClassification,
-    files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
+    files: &BTreeMap<String, ParsedFile>,
 ) -> CallSite {
     let mut updated = old.clone();
     updated.receiver_type = classification
@@ -215,7 +285,7 @@ pub(crate) fn site_with_receiver(
 
 fn receiver_type_shadowed(
     classification: &ReceiverClassification,
-    files: &std::collections::BTreeMap<String, crate::ast::ParsedFile>,
+    files: &BTreeMap<String, ParsedFile>,
     site: &CallSite,
 ) -> bool {
     classification.proof_shadowed

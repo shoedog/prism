@@ -20,7 +20,7 @@ use tree_sitter::Node;
 
 /// The declarations read for one call: the local of the call and every one behind it, the one
 /// that gives the type included.
-const MAX_DECLARATIONS: usize = 4;
+pub(super) const MAX_DECLARATIONS: usize = 4;
 
 /// What the value of a `:=` or an untyped `var` is.
 enum DeclaredValue<'t> {
@@ -136,7 +136,7 @@ impl CallGraph {
     }
 
     /// The owner that the declaration at byte `at` writes.
-    fn go_written_settled_owner(
+    pub(super) fn go_written_settled_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
@@ -161,7 +161,7 @@ impl CallGraph {
 }
 
 /// Whether the `var` whose name starts at byte `at` writes a type.
-fn has_written_type(parsed: &ParsedFile, at: usize) -> bool {
+pub(super) fn has_written_type(parsed: &ParsedFile, at: usize) -> bool {
     let name = parsed.tree.root_node().descendant_for_byte_range(at, at);
     name.and_then(|name| name.parent())
         .is_some_and(|spec| spec.child_by_field_name("type").is_some())
@@ -170,6 +170,18 @@ fn has_written_type(parsed: &ParsedFile, at: usize) -> bool {
 /// The value that the `:=` or untyped `var` gives the name that starts at byte `at`, by the
 /// position of the name among as many values. `None` for every other value.
 fn declared_value(parsed: &ParsedFile, at: usize, var_local: bool) -> Option<DeclaredValue<'_>> {
+    let (position, arity, values) = declared_values(parsed, at, var_local)?;
+    (values.len() == arity).then_some(())?;
+    read_value(parsed, values[position], arity)
+}
+
+/// The position of the name that starts at byte `at` in its `:=` or untyped `var`, the number of
+/// names there, and the values.
+pub(super) fn declared_values(
+    parsed: &ParsedFile,
+    at: usize,
+    var_local: bool,
+) -> Option<(usize, usize, Vec<Node<'_>>)> {
     let name = parsed.tree.root_node().descendant_for_byte_range(at, at)?;
     let parent = name.parent()?;
     let (names, values) = match parent.kind() {
@@ -194,28 +206,33 @@ fn declared_value(parsed: &ParsedFile, at: usize, var_local: bool) -> Option<Dec
         _ => return None,
     };
     let (position, arity) = name_position(names.into_iter(), name)?;
-    let values = list_items(values);
-    (values.len() == arity).then_some(())?;
-    read_value(parsed, values[position], arity)
+    Some((position, arity, list_items(values)))
+}
+
+/// `T{..}`, `q.T{..}` or `&T{..}`, without parentheses around it.
+pub(super) fn is_named_literal(value: Node<'_>) -> bool {
+    let literal = match operator(value) {
+        Some("&") => value.child_by_field_name("operand"),
+        _ => Some(value),
+    };
+    literal
+        .filter(|literal| literal.kind() == "composite_literal")
+        .and_then(|literal| literal.child_by_field_name("type"))
+        .is_some_and(|ty| matches!(ty.kind(), "type_identifier" | "qualified_type"))
+}
+
+fn operator(node: Node<'_>) -> Option<&'static str> {
+    (node.kind() == "unary_expression")
+        .then(|| node.child_by_field_name("operator"))
+        .flatten()
+        .map(|operator| operator.kind())
 }
 
 /// A path without its parentheses, with or without one `&` or `*`; or `T{..}`, `q.T{..}` or
 /// `&T{..}` without parentheses around it, in a declaration of one name.
 fn read_value<'t>(parsed: &ParsedFile, value: Node<'t>, arity: usize) -> Option<DeclaredValue<'t>> {
-    let operator = |node: Node<'_>| {
-        (node.kind() == "unary_expression")
-            .then(|| node.child_by_field_name("operator"))
-            .flatten()
-            .map(|operator| operator.kind())
-    };
-    let literal = match operator(value) {
-        Some("&") => value.child_by_field_name("operand")?,
-        _ => value,
-    };
-    if literal.kind() == "composite_literal" {
-        let ty = literal.child_by_field_name("type")?;
-        let named = matches!(ty.kind(), "type_identifier" | "qualified_type");
-        return (arity == 1 && named).then_some(DeclaredValue::Literal);
+    if is_named_literal(value) {
+        return (arity == 1).then_some(DeclaredValue::Literal);
     }
     let mut path = unparenthesized(value)?;
     if matches!(operator(path), Some("&" | "*")) {

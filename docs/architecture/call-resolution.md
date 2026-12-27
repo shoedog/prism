@@ -336,12 +336,13 @@ the method's receiver or on such a parameter or local. Its type is `[]E`, `[n]E`
 method. `E` is read where it is written (for a field, in the file that declares the struct), so
 another meaning of the name at the call does not change it. The packages of `E`, of the interface
 and of every struct on a field path must be read, with one declaration in all builds of the caller.
-The call then has the targets of `var m E; m.M()`. Every other receiver keeps the answer it had:
-among them the first range variable, an assigned variable, channels, iterator functions, integers
-and strings, type parameters, named collections, pointers to arrays, slice expressions, variadic
-parameters, collections of collections, collections from a call or an initializer, package
-variables, named results, promoted fields, fields of generic types, and concrete, pointer or
-anonymous elements.
+The call then has the targets of `var m E; m.M()`. Every other receiver keeps the answer it had
+from this reader: among them the first range variable, an assigned variable, channels, iterator
+functions, integers and strings, type parameters, named collections, pointers to arrays, slice
+expressions, variadic parameters, collections of collections, collections from a call or an
+initializer, package variables, named results, promoted fields, fields of generic types, and
+concrete, pointer or anonymous elements. A later reader (`element_value.rs`, below) answers the
+concrete ones.
 
 A call on a receiver of an interface type that embeds an interface of another package of the
 repository has targets, for a field and an asserted value too
@@ -596,7 +597,7 @@ the field follow the earlier resolution rules. A review reads the directory of e
 and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
 file of the package that a review did not load, even one without declarations, also leaves a call on a
 collection's element at its earlier answer (known limit): the file could declare another type that
-implements the interface, or change the interface.
+implements the interface, or change what the element is.
 
 A local taken from a field, or copied from another local, has the declared type of that value
 (#1257, `src/call_graph/go/field_local.rs`): after `t := s.t`, `u := t` or `t := T{}`, the call
@@ -615,7 +616,7 @@ Every declaration of that name across builds must be a literal the reader used, 
 must cover the builds of the file that embeds the name. An interface with no embeds adds no
 package-loading requirement. A predeclared type is refused when it is the embedded name (#1315).
 An interface with an array length in a signature is refused: methods are compared by spelling (#1299).
-Other values, such as an element, an assertion, a range variable, a package variable or a promoted
+Other values, such as an element (it has the rule below), an assertion, a range variable, a package variable or a promoted
 field, keep the earlier answer; a method call result is read by the third run of method results
 (above). So a local copied from a promoted field keeps it too, although the written call can have a
 target (below).
@@ -632,6 +633,25 @@ the way means the same declaration in every build. An alias of a struct literal 
 fields. A name two or more levels down, a base from a call or a copy, or a struct with an unreadable
 embed name keeps the earlier answer. An embed with a known name and an unreadable type can stand
 beside the embed that supplies the field.
+
+A receiver whose value comes out of a written slice, array or map has the concrete type of the
+element (#1257, `src/call_graph/go/element_value.rs`): `s.ts[i].M()`, `t.M()` in
+`for _, t := range s.ts`, after `t := m[k]` or after `t, ok := m[k]`, `s.ts[i].sub.M()`. This reader
+is the last one: it runs only where all the others left the call without an `Exact` target. The
+receiver is a name with any number of written fields and elements after it, and a local is followed
+to the value that its `:=`, untyped `var` or range clause gives it, with at most 4 declarations in
+all. At least one element must be on the way. The first name is the method's receiver, a parameter
+(`...T` is `[]T`), a named result, a `var` with a type, or a local from a literal or from the
+built-in `make`; one `&` or `*` before a local's value is passed. A slice expression has the elements of its operand; `[][]T` and `map[K][]T` are read
+step by step. A field is one that its struct writes, or that exactly one of its embeds writes. An
+element's type is read inside the type that writes the collection, in the file that writes it; it
+is a plain or qualified name with or without `*`. Every type name on the way means the same
+declaration in every build, and the packages of the collection and of its element are read
+completely. The last type must be concrete (an interface keeps the answer of
+`collection_receiver.rs`), and it passes the same admission as a field local, published as
+`FieldTyped`. The elements of a type with a name of its own (`type L []*T`) are not read; nor are
+those of a package variable, a written pointer to a collection (`p *[3]T`) or a collection that a call gives; and
+anonymous, function, channel and generic elements have no name to read.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove

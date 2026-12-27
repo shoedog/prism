@@ -78,7 +78,8 @@ fn control_a_value_that_is_no_literal() {
          func f7(ss []*Server) {{\n\tfor _, r := range ss {{\n\t\tr.store.Get()\n\t}}\n}}\n\
          func f8(m map[string]*Server) {{\n\tif h, ok := m[\"a\"]; ok {{\n\t\th.store.Get()\n\t}}\n}}\n\
          func mk() *Server {{ return nil }}\n\n\
-         func f9() {{\n\ti := mk()\n\ti.store.Get()\n}}\n"
+         func f9() {{\n\ti := mk()\n\ti.store.Get()\n}}\n\
+         func f10(c chan *Server) {{\n\tfor j := range c {{\n\t\tj.store.Get()\n\t}}\n}}\n"
     );
     let program = built(&source, &[], &[""]);
     keeps(
@@ -91,9 +92,11 @@ fn control_a_value_that_is_no_literal() {
             ("d.store.Get()", &[DROP_COLLISION]),
             ("e.store.Get()", &[DROP_COLLISION]),
             ("pkg.store.Get()", &[DROP_COLLISION]),
-            ("r.store.Get()", &[DROP_COLLISION]),
-            ("h.store.Get()", &[DROP_COLLISION]),
+            // The value comes out of an element (`element_receiver_test.rs`).
+            ("r.store.Get()", &["Store p/types.go exact"]),
+            ("h.store.Get()", &["Store p/types.go exact"]),
             ("i.store.Get()", &[DROP_EXTERNAL]),
+            ("j.store.Get()", &[DROP_COLLISION]),
         ],
     );
 }

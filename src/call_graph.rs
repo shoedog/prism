@@ -3835,47 +3835,7 @@ impl CallGraph {
             let facts = self.go_receiver_facts(field_targets, files);
             self.compute_go_receiver_updates(files, &facts, receiver_config)
         };
-        for (caller, old_site, classification, evidence, prereq_drop) in updates {
-            if let Some(reason) = prereq_drop {
-                *self
-                    .go_receiver_prereq_drops
-                    .entry(reason.as_str().to_string())
-                    .or_default() += 1;
-            }
-            let mut site_telemetry =
-                crate::resolution::go::owner_partition::GoOwnerPartitionTelemetry::default();
-            site_telemetry.observe(evidence, 1);
-            self.go_owner_identity_partition.merge(site_telemetry);
-            if site_telemetry.affected_sites() > 0 {
-                self.go_owner_identity_partition_sites.insert(
-                    crate::resolution::go::owner_partition::site_key(&old_site),
-                    site_telemetry,
-                );
-            }
-            let updated =
-                go::receiver_update::site_with_receiver(&old_site, &classification, files);
-            if updated == old_site {
-                continue; // no change -- skip the take/insert churn.
-            }
-            if let Some(sites) = self.calls.get_mut(&caller) {
-                if sites.take(&old_site).is_some() {
-                    sites.insert(updated.clone());
-                }
-            }
-            if let Some(sites) = self.callers.get_mut(&old_site.callee_name) {
-                for site in sites {
-                    if site.caller == old_site.caller && site.cmp_key() == old_site.cmp_key() {
-                        site.receiver_type = updated.receiver_type.clone();
-                        site.receiver_owner_identity = updated.receiver_owner_identity.clone();
-                        site.receiver_local_type_shadowed = updated.receiver_local_type_shadowed;
-                        site.receiver_recovery = updated.receiver_recovery;
-                        site.receiver_outcome = updated.receiver_outcome.clone();
-                        site.receiver_materialized = updated.receiver_materialized;
-                        site.receiver_newly_recovered = updated.receiver_newly_recovered;
-                    }
-                }
-            }
-        }
+        self.apply_go_receiver_updates(files, updates);
     }
 
     /// Parallel per-caller recompute, mirroring compute_rust_receiver_updates in calls order.
@@ -3884,13 +3844,7 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         facts: &go::receiver_index::GoReceiverFacts<'_>,
         receiver_config: &crate::resolution::ReceiverRecoveryConfig,
-    ) -> Vec<(
-        FunctionId,
-        CallSite,
-        crate::resolution::ReceiverClassification,
-        crate::resolution::go::owner_partition::GoPartitionEvidence,
-        Option<go::receiver_index::GoReceiverPrereqDrop>,
-    )> {
+    ) -> Vec<go::receiver_update::GoReceiverUpdate> {
         use rayon::prelude::*;
 
         let classifier = receiver_config.classifier();
@@ -3951,6 +3905,7 @@ impl CallGraph {
             .go_receiver_var(&fn_node)
             .map(|n| parsed.node_text(&n).to_string());
         let file_imports = facts.names.imports.get(&caller.file);
+        let names = go::binding_memo::NameMemo::new(parsed);
         for site in sites {
             let Some(qualifier) = site.qualifier.as_deref() else {
                 continue; // unqualified call -- nothing to retype.
@@ -3976,6 +3931,7 @@ impl CallGraph {
                 recv_var: recv_var.as_deref(),
                 file_imports,
                 caller_file: &caller.file,
+                names: Some(&names),
             };
             if let Some((classification, evidence, drop)) =
                 self.go_receiver_update(&ctx, classifier, facts, site, var_local)

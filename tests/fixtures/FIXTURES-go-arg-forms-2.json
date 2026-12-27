@@ -13136,8 +13136,8 @@
    "a.go",
    6
   ],
-  "before": "BoundaryExited",
-  "after": "BoundaryExited",
+  "before": "Reached",
+  "after": "Reached",
   "occurrences_before": [
    [
     "x",
@@ -13148,7 +13148,7 @@
     "use",
     68,
     69,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "occurrences_after": [
@@ -13161,7 +13161,7 @@
     "use",
     68,
     69,
-    "BoundaryExited"
+    "Reached"
    ]
   ],
   "added": [],
@@ -13195,8 +13195,8 @@
     "def",
     47,
     48,
-    "nameonly",
-    "call_nameonly"
+    "exact",
+    ""
    ],
    [
     "a.go",

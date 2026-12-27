@@ -145,9 +145,9 @@ fn steps() -> Vec<Step> {
 }
 
 /// Everything the receiver pass publishes on a site, and what the site resolves to.
-type Published = (String, Vec<String>);
+pub(super) type Published = (String, Vec<String>);
 
-fn published(graph: &CallGraph, site: &CallSite) -> Published {
+pub(super) fn published(graph: &CallGraph, site: &CallSite) -> Published {
     let fields = format!(
         "{:?} {:?} {:?} {:?} {} {} {}",
         site.receiver_type,
@@ -193,7 +193,7 @@ fn local_calls(graph: &CallGraph) -> BTreeMap<String, Published> {
     by_caller
 }
 
-fn certain(published: &Published) -> Vec<&str> {
+pub(super) fn certain(published: &Published) -> Vec<&str> {
     let targets = published.1.iter().map(String::as_str);
     targets.filter(|t| t.ends_with(" exact")).collect()
 }
@@ -344,7 +344,7 @@ fn partial_review_builds_equal_cold_builds() {
     }
 }
 
-fn session(
+pub(super) fn session(
     repo: &Arc<prism::repo_loader::LoadedRepo>,
     index: NavigationIndex,
 ) -> NavigationSession {

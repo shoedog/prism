@@ -26,10 +26,12 @@
 //! per-file recovery would create (docs/superpowers/pipeline-lessons.md
 //! doctrine 5).
 
+use super::binding_memo::NamesAt;
 use super::import_sites::GoSiteBinding;
 use super::receiver_declaration::{classify_declared_receiver, classify_package_var};
 use super::receiver_index_visibility::resolve_go_return_type_call;
 pub use super::receiver_results::{extract_go_return_types, GoReturnTypes};
+use crate::ast::go::qualifier_scope::{binding_at, GoBinding};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
 use crate::resolution::{
@@ -425,9 +427,20 @@ pub struct GoReceiverCtx<'a> {
     pub recv_var: Option<&'a str>,
     pub file_imports: Option<&'a BTreeMap<String, String>>,
     pub caller_file: &'a str,
+    /// The bindings of the file's names, kept over the calls of one caller.
+    pub(crate) names: Option<&'a (dyn NamesAt + 'a)>,
 }
 
 impl GoReceiverCtx<'_> {
+    /// `binding_at` for a name of the caller's file.
+    pub(crate) fn binding_of(&self, name: Node<'_>) -> GoBinding {
+        let (text, byte) = (self.parsed.node_text(&name), name.start_byte());
+        match self.names {
+            Some(names) => names.binding(text, byte),
+            None => binding_at(self.parsed, text, byte),
+        }
+    }
+
     /// The key of the call site.
     pub(crate) fn span(&self) -> (usize, usize) {
         (self.call_start_byte, self.call_end_byte)
@@ -806,6 +819,7 @@ fn classify_nested_selector(
         recv_var: ctx.recv_var,
         file_imports: ctx.file_imports,
         caller_file: ctx.caller_file,
+        names: ctx.names,
     };
     // Recurse through the SAME simple-ident + S1/S3 machinery for the base —
     // terminates in one level since `base_text` is never dotted.

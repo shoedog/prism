@@ -74,6 +74,8 @@ mod go_argument_values_tests;
 #[cfg(test)]
 mod go_collection_value_tests;
 #[cfg(test)]
+mod go_element_value_tests;
+#[cfg(test)]
 mod go_foreign_embed_value_tests;
 mod go_loop_cycles;
 mod go_package_fields;

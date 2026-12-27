@@ -3,8 +3,10 @@
 pub(crate) mod asserted_operand;
 mod assertion_locals;
 mod assertion_range;
+pub(crate) mod binding_memo;
 pub(crate) mod callback;
 mod collection_receiver;
+pub(crate) mod element_value;
 mod field_local;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;

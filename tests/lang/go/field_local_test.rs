@@ -799,15 +799,22 @@ fn control_values_that_are_not_a_path_or_literal() {
          func f13() {\n\tx := (Hold{})\n\tt13 := x.t\n\tt13.M()\n}\n\
          type G[T any] struct{ t Leaf }\n\
          func f14() {\n\tx := G[int]{}\n\tt14 := x.t\n\tt14.M()\n}\n\
-         func f15(hs ...*S) {\n\tx := hs[0]\n\tt15 := x.t\n\tt15.M()\n}\n",
+         func f15(hs ...*S) {\n\tx := hs[0]\n\tt15 := x.t\n\tt15.M()\n}\n\
+         func f16(c chan *S) {\n\tfor x := range c {\n\t\tt16 := x.t\n\t\tt16.M()\n\t}\n}\n\
+         type Ss []*S\n\
+         func f17(ss Ss) {\n\tx := ss[0]\n\tt17 := x.t\n\tt17.M()\n}\n",
     );
     none_certain(
         &built,
         &[
-            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t7.M()", "t8.M()", "t9.M()",
-            "t11.M()", "t12.M()", "t13.M()", "t14.M()", "t15.M()",
+            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t9.M()", "t11.M()",
+            "t12.M()", "t13.M()", "t14.M()", "t16.M()", "t17.M()",
         ],
     );
+    // The value comes out of an element (`element_receiver_test.rs`).
+    for call in ["t7.M()", "t8.M()", "t15.M()"] {
+        built.direct("p/use.go", call, "Leaf p/types.go");
+    }
 }
 
 #[test]

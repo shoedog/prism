@@ -420,10 +420,7 @@ fn inner_shadow() {
          func h(ms []M) {\n\tif len(ms) > 0 {\n\t\tms := []U{}\n\t\tms[0].Run()\n\t}\n}\n",
     );
     assert_eq!(p.ask("func g(", "m.Run()"), ["use.go:18 exact"]);
-    assert_eq!(
-        p.ask("func h(", "ms[0].Run()"),
-        ["drop MultiOwnerCollision"]
-    );
+    assert_eq!(p.ask("func h(", "ms[0].Run()"), ["use.go:18 exact"]);
 }
 
 #[test]
@@ -571,17 +568,10 @@ fn anonymous_and_concrete_elements() {
          func i(ms map[string]Num) {\n\tm := ms[\"x\"]\n\tm.Mine()\n}\n\
          func j(ms []struct{ Decoy }) { ms[0].Run() }\n",
     );
-    all(
-        &p,
-        &[DECOY],
-        &[
-            ("f", "ms[0].Run()"),
-            ("g", "ms[0].Run()"),
-            ("h", "m.Run()"),
-            ("j", "ms[0].Run()"),
-        ],
-    );
-    assert_eq!(p.ask("func i(", "m.Mine()"), ["use.go:9 nameonly"]);
+    all(&p, &[DECOY], &[("f", "ms[0].Run()"), ("j", "ms[0].Run()")]);
+    // A concrete element has its own reader (`element_receiver_test.rs`).
+    all(&p, &[T_RUN], &[("g", "ms[0].Run()"), ("h", "m.Run()")]);
+    assert_eq!(p.ask("func i(", "m.Mine()"), ["use.go:9 exact"]);
 }
 
 /// `R` names an interface from outside the repository, so what it asks for is unread.
@@ -835,9 +825,13 @@ fn field_with_another_written_type() {
             ("a", "s.named[0].Run()"),
             ("b", "s.arr[0].Run()"),
             ("c", "s.deep[0][0].Run()"),
-            ("d", "s.cs[0].Run()"),
-            ("e", "s.ps[0].Run()"),
         ],
+    );
+    // A concrete element has its own reader (`element_receiver_test.rs`).
+    all(
+        &p,
+        &[T_RUN],
+        &[("d", "s.cs[0].Run()"), ("e", "s.ps[0].Run()")],
     );
 }
 

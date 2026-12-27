@@ -35,7 +35,8 @@ impl CallGraph {
                 // The promotion reader checks that all declarations and embed names are known.
                 Err("receiver_base_field") => {
                     promoted = true;
-                    self.go_embedded_field_owner(ctx, facts, &owner, name)?
+                    let embed = self.go_embed_with_field(ctx, facts, &owner, name)?;
+                    self.settled_field(ctx, facts, &embed, name).ok()?
                 }
                 Err(_) => return None,
             };
@@ -44,9 +45,9 @@ impl CallGraph {
         promoted.then_some(owner)
     }
 
-    /// The type of the field `name` of the one embed of `from` whose struct writes it. A private
-    /// name of another package is another name.
-    fn go_embedded_field_owner(
+    /// The one embed of `from` whose struct writes the field `name`. A private name of another
+    /// package is another name.
+    pub(super) fn go_embed_with_field(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
@@ -80,7 +81,6 @@ impl CallGraph {
             writes.then_some(embedded)
         });
         let only = candidates.next()?;
-        candidates.next().is_none().then_some(())?;
-        self.settled_field(ctx, facts, &only, name).ok()
+        candidates.next().is_none().then_some(only)
     }
 }

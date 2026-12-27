@@ -15,7 +15,7 @@ package_written	main.go:72 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:
 assignment	main.go:75 Invoke	main.go:14:Invoke	main.go:14:Invoke [exact]	main.go:14:Invoke
 redeclaration	main.go:77 Invoke	main.go:14:Invoke	main.go:14:Invoke [exact]	main.go:14:Invoke
 receive	main.go:80 Mark	main.go:7:Mark	—	—
-map	main.go:82 Mark	main.go:7:Mark	—	—
+map	main.go:82 Mark	main.go:7:Mark	—	main.go:7:Mark
 written	main.go:84 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:Mark
 pointer	main.go:89 Pointer	main.go:9:Pointer	main.go:9:Pointer [name_only]	main.go:9:Pointer
 pointer_written	main.go:91 Pointer	main.go:9:Pointer	main.go:9:Pointer [exact]	main.go:9:Pointer
