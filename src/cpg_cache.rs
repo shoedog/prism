@@ -470,7 +470,9 @@ mod stream;
 ///   value-feed edges change. Same layout.
 /// - v283: a Go local taken from a field, or copied from a local, has the declared type of the
 ///   value (#1257); the sites get that type, and call edges and their flows change. Same layout.
-const CACHE_VERSION: u32 = 283;
+/// - v284: Go field locals require a readable interface method set, including embeds (#1315).
+///   Call edges and their flows change. Same layout.
+const CACHE_VERSION: u32 = 284;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1020,7 +1022,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 283);
+        assert_eq!(super::CACHE_VERSION, 284);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

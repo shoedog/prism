@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 const USE: &str = "package p\n\nfunc f(s S) {\n\tx := \"tainted\"\n\tt := s.t\n\tt.Run(x)\n\tr := s.r\n\tr.Do(\"f\")\n}\n";
 const S: &str = "package p\n\ntype S struct {\n\tt T\n\tr R\n}\n";
 const T: &str = "package p\n\ntype T struct{}\n\nfunc (*T) Run(v string) {\n\tprintln(v)\n}\n";
-const U: &str = "package p\n\ntype U struct{}\n\nfunc (U) Run(v string) {\n\tprintln(v)\n}\n\ntype R interface{ Do(string) }\n";
-const A: &str = "package p\n\ntype A struct{}\n\nfunc (A) Do(v string) {\n\tprintln(v)\n}\n";
+const U: &str = "package p\n\ntype U struct{}\n\nfunc (U) Run(v string) {\n\tprintln(v)\n}\n\ntype R interface{ Hidden; Do(string) }\n";
+const A: &str = "package p\n\ntype A struct{}\n\nfunc (A) Do(v string) {\n\tprintln(v)\n}\n\nfunc (A) Extra() {}\n";
 const B: &str = "package p\n\ntype B struct{}\n\nfunc (B) Do(v string) {\n\tprintln(v)\n}\n";
 const EMPTY: &str = "package p\n";
 
@@ -36,6 +36,7 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("u.go", U),
         ("a.go", A),
         ("b.go", B),
+        ("hidden.go", "package p\n\ntype Hidden interface{}\n"),
         ("tagged.go", EMPTY),
     ]
     .into_iter()
@@ -118,6 +119,21 @@ fn steps() -> Vec<Step> {
             vec![("t.go", "package p\n\ntype T = U\n")],
             &[U_RUN],
             &[A_DO, B_DO],
+        ),
+        step(
+            "the embedded interface has two declarations",
+            vec![
+                (
+                    "hidden.go",
+                    "//go:build special\n\npackage p\n\ntype Hidden interface{}\n",
+                ),
+                (
+                    "tagged.go",
+                    "//go:build !special\n\npackage p\n\ntype More interface{ Extra() }\n\ntype Hidden = More\n",
+                ),
+            ],
+            &[T_RUN],
+            &[],
         ),
         step(
             "the module path changes",

@@ -168,6 +168,129 @@ fn slices_maps_and_type_arguments_keep_their_certain_targets() {
     }
 }
 
+const INFO_OTHER: (&str, &str) = (
+    "q/other.go",
+    "//go:build !special\n\npackage q\n\ntype Hidden = More\n\n\
+     type Decoy struct{}\n\nfunc (Decoy) Meta() {}\n",
+);
+const INFO_SPECIAL: (&str, &str) = (
+    "q/special.go",
+    "//go:build special\n\npackage q\n\ntype Hidden interface{}\n",
+);
+
+fn hidden_embed(info: &str, use_go: &str, special: bool) -> Program {
+    let types = format!(
+        "package q\n\n{info}\n\ntype More interface{{ Extra() }}\n\n\
+         type Good struct{{}}\n\nfunc (Good) Meta() {{}}\nfunc (Good) Extra() {{}}\n\n\
+         var _ Info = Good{{}}\n"
+    );
+    let user =
+        format!("package a\n\nimport \"example/q\"\n\ntype S struct{{ i q.Info }}\n\n{use_go}");
+    let mut files = vec![("q/q.go", types.as_str()), INFO_OTHER, ("a/a.go", &user)];
+    let tags: &[&str] = if special {
+        files.push(INFO_SPECIAL);
+        &["", "special"]
+    } else {
+        &[""]
+    };
+    vetted_program(&files, tags)
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n\ts.i.Meta()\n}\n\n\
+         func Written(j q.Info) { j.Meta() }\n",
+        true,
+    );
+    // Known limits (#1299): written field selectors and interface parameters keep both targets.
+    let written = ["Decoy q/other.go", "Good q/q.go"];
+    built.certain("a/a.go", "s.i.Meta()", &written);
+    built.certain("a/a.go", "j.Meta()", &written);
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_copied_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Copy() {\n\tt := s.i\n\tu := t\n\tu.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "u.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_refuses_a_parameter_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func Local(s *S) {\n\tt := s.i\n\tt.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn unread_interface_embed_one_level_deeper_refuses_a_field_local() {
+    let built = hidden_embed(
+        "type Info interface{ Mid }\ntype Mid interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n",
+        true,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn without_the_alternative_interface_declaration_the_field_local_stays_dropped() {
+    let built = hidden_embed(
+        "type Info interface{ Hidden; Meta() }",
+        "func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n",
+        false,
+    );
+    built.dropped("a/a.go", "t.Meta()", COLLIDE);
+}
+
+#[test]
+fn field_local_interfaces_with_readable_embeds_stay_certain() {
+    let user = "package a\n\nimport \"example/q\"\n\ntype S struct{ i q.Info }\n\n\
+                func (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n";
+    let more = "package more\n\ntype More interface{ Extra() }\n";
+    for (import, declarations) in [
+        ("", "type Info interface{ More; Meta() }"),
+        (
+            "import \"example/more\"",
+            "type Info interface{ more.More; Meta() }",
+        ),
+        (
+            "import \"example/more\"",
+            "type Info interface{ Mid }\ntype Mid interface{ more.More; Meta() }",
+        ),
+    ] {
+        let q = format!(
+            "package q\n\n{import}\n\n{declarations}\n\ntype More interface{{ Extra() }}\n\n\
+             type Good struct{{}}\n\nfunc (Good) Meta() {{}}\nfunc (Good) Extra() {{}}\n\n\
+             type Decoy struct{{}}\n\nfunc (Decoy) Meta() {{}}\n\nvar _ Info = Good{{}}\n"
+        );
+        let built = vetted_program(
+            &[("a/a.go", user), ("q/q.go", &q), ("more/more.go", more)],
+            &[""],
+        );
+        built.certain("a/a.go", "t.Meta()", &["Good q/q.go"]);
+    }
+}
+
+#[test]
+fn a_field_local_with_a_standard_library_embed_keeps_the_earlier_answer() {
+    let source = "package p\n\nimport \"fmt\"\n\ntype Info interface{ fmt.Stringer; Meta() }\n\n\
+                  type Good struct{}\n\nfunc (Good) String() string { return \"\" }\n\
+                  func (Good) Meta() {}\n\nvar _ Info = Good{}\n\n\
+                  type Decoy struct{}\n\nfunc (Decoy) String() string { return \"\" }\n\n\
+                  type S struct{ i Info }\n\nfunc (s *S) Local() {\n\tt := s.i\n\tt.Meta()\n}\n";
+    let built = vetted_program(&[("p/p.go", source)], &[""]);
+    built.possible("p/p.go", "t.Meta()", &["Good p/p.go"]);
+}
+
 const PROMOTED_FIELD_CALLS: &str = "package p\n\ntype S struct{ Mid }\n\n\
      type H struct{ F S }\n\nfunc (h H) run() {\n\tx := h.F\n\tx.M()\n\th.F.M()\n}\n";
 const PROMOTED_FIELD_TYPES: &str = "package p\n\ntype Deep struct{}\n\n\

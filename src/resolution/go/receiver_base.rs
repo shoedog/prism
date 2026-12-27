@@ -25,7 +25,7 @@
 
 use super::build_profile::GoBuildProfile;
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
-use super::owner_partition::exact_declaration_visibility;
+use super::owner_partition::{exact_declaration_visibility, GoPartitionEvidence};
 use super::promoted_route::GoPromotionAsk;
 use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_sites::GoSiteBinding;
@@ -254,15 +254,19 @@ impl CallGraph {
                 if !self.sole_type_and_aliases(owner, &interface, facts) {
                     return Err("receiver_base_build");
                 }
-                // Declared suppliers compare array lengths by spelling. Any method of
-                // the interface can make that comparison admit the wrong supplier.
-                if field_local
-                    && !facts
-                        .satisfiers
-                        .graph()
+                if field_local {
+                    let graph = facts.satisfiers.graph();
+                    // An unread embed can hide a requirement. Declared suppliers also
+                    // compare array lengths by spelling, even on methods other than this one.
+                    if !graph.go_interface_is_whole(
+                        &interface,
+                        ctx.caller_file,
+                        &mut GoPartitionEvidence::default(),
+                    ) || !graph
                         .go_interface_requirements_are_array_free(&interface, ctx.caller_file)
-                {
-                    return Err("receiver_base_interface");
+                    {
+                        return Err("receiver_base_interface");
+                    }
                 }
                 if self.go_interface_has_certain_implementer(&interface, ctx, facts, site) {
                     Ok(GoLastSelector::Interface)
