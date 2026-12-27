@@ -671,6 +671,19 @@ func (s *S) F() { s.k.Same() }
     ]);
 }
 
+/// Truth: Go runs `Old.M`, a method of `H`. It is filed under the alias (#1280), so `H` seems to
+/// have none and the embedded `q.D.M` is taken. A parameter `h H` had that answer before the rule
+/// for fields; both change when #1280 files the method under `H`.
+#[test]
+fn known_limit_a_method_declared_on_an_alias_of_the_type() {
+    let old = "type Old = H\n\nfunc (Old) M() {}\n\nfunc typed(h H) { h.M() }\n";
+    let aliased = app(&format!("{HQ}{CALL}\n{old}"));
+    check(&[
+        row("a field", &[("app/app.go", &aliased)], "s.h.M", Q_M),
+        row("a parameter", &[("app/app.go", &aliased)], "h.M", Q_M),
+    ]);
+}
+
 /// The alias between the field and its struct is in a build-tagged file of a package that a
 /// review did not load whole: the method is certain, the name of the type is not.
 #[test]

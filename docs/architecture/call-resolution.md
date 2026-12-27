@@ -547,6 +547,8 @@ admits the arguments. An empty set keeps the earlier answer and counts `receiver
 The last type can also supply a method promoted from an embedded type (#1257), when the one promotion
 decision below, asked with no older answer and every condition of a new certain target, names one
 `Exact` target and the type declares no method or field of that name in any build or test file.
+A method that the type declares under an alias of its name (`type Old = H; func (Old) M()`) is not
+seen here, as for a parameter of the type (#1280).
 Every declaration used, including the last type and any intervening alias or defined interface,
 must be the only one of its name in any build. The declaration must be in a file without a build
 constraint or every file of its directory must have been read.
