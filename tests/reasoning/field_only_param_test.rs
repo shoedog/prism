@@ -507,3 +507,25 @@ fn known_limit_constant_callee_over_lines() {
     let store = "func c(v string) {\n\tvar p T\n\tp.Name = v // @S\n\tr := fixed(\n\t\tp.Name,\n\t)\n\tsink(r) // @K\n}";
     assert_eq!(verdict(helpers, store, ""), Reached);
 }
+
+/// A read on a later line of its statement has its exact bytes and is carried as on one line; the
+/// whole read of an ordinary parameter is lost there. Truth: `1 + p.Age` is a flow, `0 & p.Age` is
+/// none (no operator is modelled: it is Reached on one line for both kinds of parameter). Before:
+/// NotReached.
+#[test]
+fn a_read_on_a_later_line_of_its_statement() {
+    for operand in ["1 +", "0 &"] {
+        let callee = |gap: &str| {
+            format!("func get(p T) {{\n\tr := {operand}{gap}p.Age\n\tsink(r) // @K\n}}")
+        };
+        let (one, two) = (callee(" "), callee("\n\t\t"));
+        assert_eq!(verdict("", CALLER, &one), Reached, "{operand} one line");
+        assert_eq!(verdict("", CALLER, &two), Reached, "{operand} two lines");
+        assert_eq!(verdict("", CALLER, &ordinary(&one)), Reached, "{operand}");
+        assert_eq!(
+            verdict("", CALLER, &ordinary(&two)),
+            NotReached,
+            "{operand}"
+        );
+    }
+}

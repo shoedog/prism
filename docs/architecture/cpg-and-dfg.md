@@ -401,11 +401,13 @@ A formal whose name is also that of a field or type declared in the body stays a
 would. What every formal over-approximates it over-approximates too: the receiver slot of a method
 expression, builtins that write (`clear`, `delete`, `copy`), a store that passes through a container
 (#1304), and a store that stands in a name on the right of the argument's definition only through a
-copy (`d.T.Other = v; w := d; e := w.T; get(e)`). One case goes further, pinned as
-`known_limit_constant_callee_over_lines` in `tests/reasoning/field_only_param_test.rs`: a projected
-read that stands alone in an argument over several lines has its exact bytes, so the uncertified call
-carries it in the caller to the call's result, also when the callee ignores it (#1027). The read after
-a store `p.Name = v` does the same.
+copy (`d.T.Other = v; w := d; e := w.T; get(e)`). One class goes further: a projected
+read on a later line than its statement begins. It has its exact bytes, so the statement carries it as
+it does on one line and as main does after a store `p.Name = v`; the whole read of an ordinary formal
+has only its line and is lost there, true flows included (`r := 1 +` / `p.Count`). What the statement
+over-approximates on one line it over-approximates here too: a callee that ignores the argument
+(#1027), `0 & p.Count`. Pinned in `tests/reasoning/field_only_param_test.rs`
+(`known_limit_constant_callee_over_lines`, `a_read_on_a_later_line_of_its_statement`).
 
 JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
 invocation by full bytes and callee, with the holder, runtime slot, selection path and binding
