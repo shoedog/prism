@@ -55,10 +55,11 @@ fn an_embed_of_the_package_by_value_or_pointer() {
 }
 
 /// A package with types of the same names as the caller's, and a struct with exported fields.
+/// Its `Logger` has one method more, so no type of the caller's implements it.
 fn package(name: &str) -> String {
     format!(
-        "package {name}\n\ntype Logger interface {{\n\tInfo()\n\tSync()\n}}\n\n\
-         type Good struct{{}}\n\nfunc (Good) Info() {{}}\nfunc (Good) Sync() {{}}\n\n\
+        "package {name}\n\ntype Logger interface {{\n\tInfo()\n\tSync()\n\tClose()\n}}\n\n\
+         type Good struct{{}}\n\nfunc (Good) Info() {{}}\nfunc (Good) Sync() {{}}\nfunc (Good) Close() {{}}\n\n\
          type Store struct{{}}\n\nfunc (*Store) Get() {{}}\n\n\
          type Base struct {{\n\tLog Logger\n\tSt  *Store\n}}\n"
     )

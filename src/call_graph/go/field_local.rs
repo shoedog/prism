@@ -87,8 +87,9 @@ impl CallGraph {
     }
 
     /// The owner of the first name of a path, bound at the byte where it stands, in the
-    /// declaration at byte `from`.
-    fn go_base_owner(
+    /// declaration at byte `from`. `left` is how many declarations may still be read: with one,
+    /// a local is taken only from a literal or a written type.
+    pub(super) fn go_base_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,

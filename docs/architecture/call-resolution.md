@@ -576,7 +576,7 @@ constraint or every file of its directory must have been read.
 
 A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
-method receiver. Promoted fields, calls through an interface embedded by a struct field, generic
+method receiver. Promoted fields (they have the rule below), calls through an interface embedded by a struct field, generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
 the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
 and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
@@ -594,7 +594,19 @@ declaration in every build (`src/resolution/go/settled_owner.rs`). The type is p
 the call had no `Exact` target and gets one (`src/call_graph/go/receiver_admission.rs`): one method,
 declared or promoted, in a file that every build of the caller compiles, or the targets of a named
 interface that keep every earlier one. Other values, such as a call result, an element, an
-assertion, a range variable, a package variable or a promoted field, keep the earlier answer.
+assertion, a range variable, a package variable or a promoted field, keep the earlier answer. So a
+local copied from a promoted field keeps it too, although the written call can have a target (below).
+
+A field that a struct has by an embed is typed too (#1180, #1257,
+`src/call_graph/go/promoted_field.rs`): after `type Server struct{ *Base }`, the call `s.log.M()`
+is `s.Base.log.M()`. The reader runs only where the receiver rules above and the local reader
+recovered nothing, and publishes by the same last step as a local. The call is `b.f.M()` or
+`b.f.g.M()`. `b` is the method's receiver, a parameter, a named result, a `var b T`, or a local
+declared alone from a literal `T{..}` or `&T{..}`. Each name is a field that its struct writes, or
+one that exactly one embed of the struct writes itself, one level down; a lower-case name counts only
+in a struct of the caller's package. Every struct and type on the way means the same declaration
+in every build. A name two or more levels down, a base from a call or a copy, and an embed that
+cannot be read (generic, or not loaded in a review) keep the earlier answer.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
