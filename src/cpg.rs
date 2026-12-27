@@ -71,6 +71,8 @@ mod go_foreign_embed_value_tests;
 mod go_loop_cycles;
 mod go_package_fields;
 #[cfg(test)]
+mod go_promoted_field_value_tests;
+#[cfg(test)]
 mod go_promoted_result_value_tests;
 #[cfg(test)]
 mod inert_default_parameter_tests;

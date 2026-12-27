@@ -17,6 +17,7 @@ mod go_foreign_embed_cache_test;
 mod go_literal_results_test;
 mod go_method_result_embed_cache_test;
 mod go_own_receiver_cache_test;
+mod go_promoted_field_cache_test;
 mod go_promoted_result_cache_test;
 mod index_test;
 mod inventory_test;

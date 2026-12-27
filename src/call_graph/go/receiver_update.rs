@@ -100,9 +100,14 @@ impl CallGraph {
             let admit = |owner, recovery| {
                 self.admit_new_receiver(owner, recovery, &classification, ctx, facts, site)
             };
+            let field = |owner| admit(owner, ReceiverRecovery::FieldTyped);
             if let Some(admitted) = self
                 .go_field_local_owner(ctx, facts, var_local)
-                .and_then(|owner| admit(owner, ReceiverRecovery::FieldTyped))
+                .and_then(field)
+                .or_else(|| {
+                    self.go_promoted_field_owner(ctx, facts, var_local)
+                        .and_then(field)
+                })
             {
                 return Some((admitted, Default::default(), None));
             }

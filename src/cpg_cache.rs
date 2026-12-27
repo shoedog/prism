@@ -473,6 +473,8 @@ mod stream;
 /// - v284: Go field locals require every declaration of each embedded interface name to be a
 ///   literal used by the requirement reader in a fully loaded package (#1315).
 ///   Call edges and their flows change. Same layout.
+/// - v285: a Go field that a struct has by an embed is typed (#1180, #1257); the sites get that
+///   type, and call edges and their flows change. Same layout.
 /// - v287: a call on the result of a promoted method is typed, and a declaration in a Go file that
 ///   Go ignores is not seen (#1257); sites, call edges and their flows change. Same layout.
 const CACHE_VERSION: u32 = 287;

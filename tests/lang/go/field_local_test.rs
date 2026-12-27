@@ -680,7 +680,6 @@ fn a_local_has_the_certain_targets_of_the_written_path() {
     ]);
     for (written, local) in [
         ("s.w.M()", "x.M()"),
-        ("s.e.F.M()", "t.M()"),
         ("e.Inner.T.M()", "in.T.M()"),
         ("s.ww.M()", "y.M()"),
         ("s.wh.M()", "z.M()"),
@@ -696,6 +695,8 @@ fn a_local_has_the_certain_targets_of_the_written_path() {
     built.direct("p/use.go", "a.M()", "Real p/types.go");
     built.direct("p/use.go", "in.T.M()", "Leaf p/types.go");
     assert_eq!(certain_of(built.ask("p/use.go", "x.M()")), [""; 0]);
+    // `F` comes from the embed of `Emb`: read where it is written out, not yet for a local.
+    built.direct("p/use.go", "s.e.F.M()", "Leaf p/types.go");
     assert_eq!(certain_of(built.ask("p/use.go", "t.M()")), [""; 0]);
 }
 

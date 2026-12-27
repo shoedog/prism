@@ -11,9 +11,9 @@ beside/beside.go	38	Concrete	GetBeside	beside.go:10	exact beside.go:10	-	STAY	ex
 beside/beside.go	39	ConcretePointer	GetBeside	beside.go:15	exact beside.go:15	-	STAY	exact beside.go:15
 beside/beside.go	40	FuncField	fn	-	drop UnknownName	-	STAY	drop UnknownName
 dot/dot.go	7	DotImport	GetStore	foreign.go:19,store.go:10	drop MultiOwnerCollision	owner	STAY	drop MultiOwnerCollision
-embfield/embfield.go	34	Promoted	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	field	STAY	drop MultiOwnerCollision
+embfield/embfield.go	34	Promoted	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	field	RED	exact embfield.go:10,embfield.go:15,embfield.go:24
 embfield/embfield.go	35	Spelled	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	interface	RED	exact embfield.go:10,embfield.go:15,embfield.go:24
-embfield/embfield.go	39	PromotedPointer	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	field	STAY	drop MultiOwnerCollision
+embfield/embfield.go	39	PromotedPointer	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	field	RED	exact embfield.go:10,embfield.go:15,embfield.go:24
 embfield/embfield.go	43	SpelledInterface	GetEmb	embfield.go:10,embfield.go:15,embfield.go:24	drop MultiOwnerCollision	interface	RED	exact embfield.go:10,embfield.go:15,embfield.go:24
 embfield/embfield.go	50	OwnHidesPromoted	GetEmb	embfield.go:10	exact embfield.go:10	-	STAY	exact embfield.go:10
 embiface/embiface.go	35	OnInterface	GetEI	embiface.go:10,embiface.go:15,embiface.go:24,embiface.go:42	exact embiface.go:10,embiface.go:15,embiface.go:24,embiface.go:42	-	STAY	exact embiface.go:10,embiface.go:15,embiface.go:24,embiface.go:42

@@ -64,7 +64,7 @@ app/rb_rows.go	132	d.get	METHOD-RED	exact/return_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	133	M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	134	M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
 app/rb_rows.go	135	d.byKey["k"].M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
-app/rb_rows.go	138	s.t.M	STAY	name_only/r6_single_owner app/rb_rows.go:8	lib/lib.go:6
+app/rb_rows.go	138	s.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	139	s.base.t.M	RED	exact/field_typed lib/lib.go:6	lib/lib.go:6
 app/rb_rows.go	144	pv.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12
 app/rb_rows.go	149	s.t.M	STAY	exact/field_typed lib/lib.go:12	lib/lib.go:12

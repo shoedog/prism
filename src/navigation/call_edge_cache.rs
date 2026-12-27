@@ -170,6 +170,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v133: a Go local taken from a field, or copied, has its type (#1257, CPG v283).
 // v134: Go field locals require each embed's declarations to be literals used by the requirement
 // reader in a fully loaded package (#1315, CPG v284).
+// v135: a Go field reached by an embed is typed (#1180, #1257, CPG v285).
 // v136: a call on the result of a promoted method has its target, and a declaration in a Go file
 // that Go ignores is not seen (#1257, CPG v287).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 136;
