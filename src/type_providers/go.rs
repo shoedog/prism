@@ -1214,9 +1214,6 @@ impl GoTypeProvider {
         // embedded `*T` keeps `*` as a preceding anonymous token, while a
         // named `field *T` has a `pointer_type` node here.
         let Some(type_node) = node.child_by_field_name("type") else {
-            if names.is_empty() {
-                unresolved_embedded.insert(parsed.node_text(node).to_string());
-            }
             return;
         };
         let type_text = parsed.node_text(&type_node).trim();
