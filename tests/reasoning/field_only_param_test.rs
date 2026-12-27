@@ -495,8 +495,8 @@ same! {
 }
 
 /// Truth: no flow, `fixed` ignores its argument. A field read alone on its line has its exact
-/// bytes, so it enters the call, and a call into a function that reads nothing of its argument is
-/// not certified (#1027). A store `p.Name = v` before the same call was Reached before this change
+/// bytes, and a call into a function that reads nothing of its argument is not certified (#1027),
+/// so the read is carried in the caller to the call's result. A store `p.Name = v` before the same call was Reached before this change
 /// and is; for this parameter the answer was NotReached, and is for one with a bare read.
 #[test]
 fn known_limit_constant_callee_over_lines() {

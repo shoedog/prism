@@ -84,26 +84,29 @@ fn take_field_only_formal(name: &str, snapshot: &mut Value) {
         _ => return,
     };
     let formal = |loc: &Value| loc["path"] == json!({"base": "x", "fields": []});
-    for (field, added) in [("defs", 1), ("edges", edges), ("labels", edges)] {
+    let take = |snapshot: &mut Value, field: &str, gone: &dyn Fn(&Value) -> bool| {
         let rows = snapshot[field].as_array_mut().unwrap();
-        let before = rows.len();
-        rows.retain(|row| match field {
-            "defs" => !formal(row),
-            "edges" => !formal(&row["from"]),
-            _ => !formal(&row[0]["from"]),
-        });
-        assert_eq!(before - rows.len(), added, "{name}: {field} of the formal");
-    }
+        let (taken, kept) = std::mem::take(rows).into_iter().partition(|row| gone(row));
+        *rows = kept;
+        let taken: Vec<Value> = taken;
+        taken
+    };
+    let defs = take(snapshot, "defs", &|row| formal(row));
+    assert_eq!(defs.len(), 1, "{name}: the definition of the formal");
+    let added = take(snapshot, "edges", &|row| row["from"] == defs[0]);
+    assert_eq!(added.len(), edges, "{name}: edges of the formal");
+    let labels = take(snapshot, "labels", &|row| row[0]["from"] == defs[0]);
+    let labelled: Vec<&Value> = labels.iter().map(|row| &row[0]).collect();
+    assert_eq!(labelled, added.iter().collect::<Vec<_>>(), "{name}: labels");
     // Each edge records its read once more in the list of uses.
-    let rows = snapshot["uses"].as_array_mut().unwrap();
-    let before = rows.len();
-    let mut seen: Vec<Value> = Vec::new();
-    rows.retain(|row| {
-        let again = row["path"] == json!({"base": "x", "fields": ["f"]}) && seen.contains(row);
-        seen.push(row.clone());
-        !again
-    });
-    assert_eq!(before - rows.len(), edges, "{name}: repeated uses");
+    let uses = snapshot["uses"].as_array_mut().unwrap();
+    for edge in &added {
+        assert_eq!(edge["to"]["path"], json!({"base": "x", "fields": ["f"]}));
+        let same = |row: &&Value| **row == edge["to"];
+        assert_eq!(uses.iter().filter(same).count(), 2, "{name}: repeated use");
+        let last = uses.iter().rposition(|row| *row == edge["to"]).unwrap();
+        uses.remove(last);
+    }
 }
 
 fn check(name: &str) {

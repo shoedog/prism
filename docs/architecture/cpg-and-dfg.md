@@ -395,12 +395,17 @@ definition and fallback-pair caps. Step 5b binds an argument to such a formal on
 one exact target, the argument is `d` or `&d`, and every definition of `d` that reaches it brings a
 whole value and no name it reads takes a field (`src/cpg/go_field_only.rs`; a copy is followed for
 up to eight steps). The edge certifies no return flow and takes no direct call result, so each call
-keeps the certificate it had. A site with a field store before the call stays unbound. A formal whose name is also
-that of a field or type declared in the body stays an ordinary one. Limits, pinned in
-`tests/reasoning/field_only_param_test.rs`: a store that stands in a name on the right of the
-argument's definition only through a copy (`w := d; e := w.T; get(e)`) is not seen, and a projected
-read alone in an argument over several lines enters a callee that ignores it (#1027), as the read
-after a store `p.Name = v` does.
+keeps the certificate it had. A site with a field store before the call stays unbound.
+A formal whose name is also that of a field or type declared in the body stays an ordinary one.
+**Contract:** a field-only formal takes no more than the same formal with one whole read (`_ = p`)
+would. What every formal over-approximates it over-approximates too: the receiver slot of a method
+expression, builtins that write (`clear`, `delete`, `copy`), a store that passes through a container
+(#1304), and a store that stands in a name on the right of the argument's definition only through a
+copy (`d.T.Other = v; w := d; e := w.T; get(e)`). One case goes further, pinned as
+`known_limit_constant_callee_over_lines` in `tests/reasoning/field_only_param_test.rs`: a projected
+read that stands alone in an argument over several lines has its exact bytes, so the uncertified call
+carries it in the caller to the call's result, also when the callee ignores it (#1027). The read after
+a store `p.Name = v` does the same.
 
 JS/TS/TSX argument-follow evidence (lane 9, E1, cache v196; E2 route, cache v198) records each eligible parameter
 invocation by full bytes and callee, with the holder, runtime slot, selection path and binding
