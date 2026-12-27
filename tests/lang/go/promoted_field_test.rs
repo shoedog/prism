@@ -110,19 +110,6 @@ fn a_comment_in_the_supplier_or_in_an_unread_sibling_does_not_prevent_promotion(
 }
 
 #[test]
-fn integer_array_lengths_are_admitted_on_both_paths() {
-    let body = "type Elem struct{}\n\n\
-         type I interface{ M([3]Elem, [0x4]Elem, [1_0]Elem) }\n\n\
-         type Match struct{}\n\nfunc (Match) M([3]Elem, [0x4]Elem, [1_0]Elem) {}\nvar _ I = Match{}\n\n\
-         type Base struct{ F I }\ntype S struct{ Base }\n\n\
-         func (s S) promoted(a [3]Elem, b [0x4]Elem, c [1_0]Elem) {\n\ts.F.M(a, b, c)\n}\n\n\
-         func (b Base) local(a [3]Elem, c [0x4]Elem, d [1_0]Elem) {\n\tx := b.F\n\tx.M(a, c, d)\n}\n";
-    let program = built(body, &[]);
-    program.certain(USE, "s.F.M(a, b, c)", &["Match p/use.go"]);
-    program.certain(USE, "x.M(a, c, d)", &["Match p/use.go"]);
-}
-
-#[test]
 fn the_field_types_of_the_embed_come_from_a_third_package_under_an_alias() {
     let body = format!("import \"example/r\"\n\ntype Server struct{{ r.Base }}\n\n{EXPORTED}");
     let r = "package r\n\nimport t \"example/third\"\n\n\

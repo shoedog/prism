@@ -292,9 +292,13 @@ fn control_an_embed_name_hides_the_promoted_name_even_with_comments() {
         ("", local_gen, "Gen /* element type */ [int]", fallback),
         ("", local_gen, "*Gen[int]", fallback),
         ("", local_gen, "*Gen /* element type */ [int]", fallback),
+        ("", local_gen, "* /* c */ Gen[int]", fallback),
+        ("", local_gen, "Gen /* a.b [ */ [int]", fallback),
         (import_q, "", "q.Gen[int]", fallback),
         (import_q, "", "q./* after dot */Gen[int]", fallback),
         (import_q, "", "q.Gen /* element type */ [int]", fallback),
+        (import_q, "", "q /* c */ .Gen[int]", fallback),
+        (import_q, "", "* /* c */ q./* c */Gen[int]", fallback),
         (import_qual, "", "qual.Gen", "Gen qual/qual.go exact"),
         (import_qual, "", "qual./* after dot */Gen", fallback),
     ] {
@@ -468,33 +472,25 @@ fn control_an_interface_with_an_array_length() {
     keeps(&program, USE, &[("s.I.M(seed)", &[DROP_COLLISION])]);
 }
 
+/// `[3]Elem` and `[03]Elem` are one type, `['@']Elem` and `['~']Elem` are two: the comparison by
+/// spelling knows neither, so a number is refused as a name is.
 #[test]
-fn control_array_lengths_that_are_runes_or_floats() {
-    let mut answers = Vec::new();
-    for (length, other_length) in [("'@'", "'~'"), ("3.0", "4.0")] {
+fn control_an_array_length_written_as_a_number_or_a_rune() {
+    for (length, other) in [("3", "03"), ("32", "Size"), ("'@'", "'~'"), ("3.0", "4.0")] {
         let source = format!(
-            "package p\n\ntype Elem struct{{}}\n\ntype I interface{{ M([{length}]Elem) }}\n\n\
-             type Match struct{{}}\n\nfunc (Match) M([{length}]Elem) {{}}\nvar _ I = Match{{}}\n\n\
-             type Bad struct{{}}\n\nfunc (Bad) M([{other_length}]Elem) {{}}\n\n\
-             type Base struct{{ F I }}\ntype S struct{{ Base }}\n\n\
+            "package p\n\ntype Elem struct{{}}\n\nconst Size = 32\n\n\
+             type I interface{{ M([{length}]Elem) }}\n\n\
+             type Match struct{{}}\n\nfunc (Match) M([{length}]Elem) {{}}\n\nvar _ I = Match{{}}\n\n\
+             type Other struct{{}}\n\nfunc (Other) M([{other}]Elem) {{}}\n\n\
+             type Base struct{{ F I }}\n\ntype S struct{{ Base }}\n\n\
              func (s S) promoted(seed [{length}]Elem) {{\n\ts.F.M(seed)\n}}\n\n\
              func (b Base) local(seed [{length}]Elem) {{\n\tx := b.F\n\tx.M(seed)\n}}\n"
         );
         let program = built(&source, &[], &[""]);
         for call in ["s.F.M(seed)", "x.M(seed)"] {
-            answers.push((length, call, program.ask(USE, call)));
+            keeps(&program, USE, &[(call, &[DROP_COLLISION])]);
         }
     }
-    let baseline = (vec![DROP_COLLISION.to_string()], Vec::new());
-    assert_eq!(
-        answers,
-        vec![
-            ("'@'", "s.F.M(seed)", baseline.clone()),
-            ("'@'", "x.M(seed)", baseline.clone()),
-            ("3.0", "s.F.M(seed)", baseline.clone()),
-            ("3.0", "x.M(seed)", baseline),
-        ]
-    );
 }
 
 /// A `_test.go` file declares the method's name on the level of the winner.

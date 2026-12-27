@@ -39,7 +39,7 @@ type PromotedRequirementFiles<'a> = BTreeMap<&'a str, Option<BTreeSet<&'a str>>>
 
 impl CallGraph {
     /// Field-local dispatch needs every embedded requirement. Declared suppliers also
-    /// compare named array lengths by spelling, even on methods other than the one called.
+    /// compare array lengths by spelling, even on methods other than the one called.
     pub(super) fn go_field_local_interface_requirements_are_safe(
         &self,
         owner: &GoOwnerIdentity,
@@ -50,7 +50,7 @@ impl CallGraph {
             self.go_satisfier_requirements(owner, caller_file, true, Some(&mut reads));
         selection.value.is_some_and(|methods| {
             methods.into_iter().all(|(name, method)| {
-                !array_lengths::has_named_array_length(&method.signature)
+                !array_lengths::has_array_length(&method.signature)
                     && files.get(name.as_str()).is_some_and(Option::is_some)
             }) && self.go_interface_embeds_were_read(caller_file, &reads)
         })

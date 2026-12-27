@@ -162,14 +162,8 @@ fn an_array_parameter_behind_an_alias_also_refuses_the_interface() {
 }
 
 #[test]
-fn slices_maps_type_arguments_and_number_lengths_keep_their_certain_targets() {
-    for argument in [
-        "[]byte",
-        "map[string]int",
-        "Box[int]",
-        "[3]byte",
-        "[][0x4][2]string",
-    ] {
+fn slices_maps_and_type_arguments_keep_their_certain_targets() {
+    for argument in ["[]byte", "map[string]int", "Box[int]"] {
         let source = format!(
             "package p\n\ntype Box[T any] struct{{ value T }}\n\n\
              type I interface{{ M({argument}) }}\n\ntype Good struct{{}}\n\n\
