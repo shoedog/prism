@@ -355,10 +355,9 @@ builds; the package is read whole (a syntax error is allowed); and no file of it
 build or test, declares a type with the name of a built-in one. A method reached twice is one
 requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
 of a name, and a type of the standard library or a third party are refused, and then the whole
-interface stays unread. An alias of an interface literal is read like a declaration. Not covered: a
-receiver that is the result of a method (`h := s.Open(); h.Name()`, where `Open` returns such an
-interface or belongs to one; the result of a plain function is covered), a struct that embeds the
-interface, and `error` as an embed. Known limits:
+interface stays unread. An alias of an interface literal is read like a declaration. A receiver that
+is the result of a method is covered too (below). Not covered: a struct that embeds the interface,
+and `error` as an embed. Known limits:
 with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
 copy that differs can make the wrong implementer certain. Declarations that give the same methods only
 where builds pair up across two names are refused. An external test of its own package that embeds an
@@ -403,9 +402,29 @@ constructor spelling already gives it. The original `(T, error)` lookup also has
 one, and a conflict in that lookup blocks positional recovery at every position.
 
 A local initialized by a method call or a selector on a method's sole result can use the same
-positional reader. The receiver needs a proved type and the selector needs a visible own or
-promoted method, or a declaration from the receiver's interface or its same-package embeds.
-The interface declaration supplies its result types. The bounded walk follows method results
+positional reader. The receiver needs a proved type and the selector needs a visible own or promoted
+method, or a declaration from the receiver's interface or its same-package embeds (the second run,
+below, reads further). The interface declaration supplies its result types. Where this finds no
+receiver, the recovery runs a second time (`recover_method_result`, #1180), so a receiver that is
+found keeps its answer. In that run, every method of an interface that is not reached through an
+embed of a struct is read by itself, also where the reading by package is sure (it can miss an embed
+that is another type in some build): what a method returns needs
+only one of its declarations, because Go demands that every other one in the method set has the
+identical type (`go_interface_method_origins`, `src/resolution/go/interface_methods.rs`). The walk
+follows the embeds by identity and passes over one it cannot read (the standard library, a third
+party, an alias of a name, a defined type, a generic one, a cycle), which can only hide the method.
+The interface and each embed that answers have declarations that the caller sees which are exact and
+not generic, loaded, and cover the caller's builds, with no type of a built-in name in the
+directory; the method is found in each of these declarations; and an unexported method counts in the
+caller's package only. Every declaration found is read, and they must agree. The last selector, on
+the recovered receiver, needs the whole interface where it is on one (`go_interface_is_whole`, also
+where the reading by package succeeds, which can miss a method of another build), and it takes
+nothing anew through an embed of a struct. In a partial review, an embed whose package is not loaded
+whole is passed over like any other, so the call is refused when no other path leads to the method,
+or the package of the interface itself is not loaded whole. Known limits: a method that two embeds
+give each in one build only is refused; so is a last receiver with two unexported methods of one
+name from two packages; and two modules that declare one path, one of them unused, can make prism
+read the wrong one, for a plain `g api.Getter` too (#1299). The bounded walk follows method results
 through inner calls and local declarations. A package function can start the chain and does not
 count as a method result. A written receiver type is screened where it was declared. The receiver
 and each field hop need a complete package and coverage of the caller's builds.

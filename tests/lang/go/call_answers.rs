@@ -1,0 +1,145 @@
+//! What prism says of one call of a Go program, compared whole: every target with its grade,
+//! the drop reason, and the implementers of the manifest.
+
+use super::test_support::build_go_with_module;
+use prism::api::{build_context, load_review_inputs, ReviewOptions};
+use prism::call_graph::CallGraph;
+use prism::navigation::queries;
+use prism::resolution::ResolutionConfidence;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub(crate) const LINUX: &str = "//go:build linux\n\n";
+pub(crate) const OTHER: &str = "//go:build !linux\n\n";
+
+/// `(path, source)` of each file of one program.
+pub(crate) type Files<'a> = &'a [(&'a str, &'a str)];
+
+/// The targets of one call, each as `Type file grade`, then the drop reason.
+pub(crate) type Targets = Vec<String>;
+
+pub(crate) struct Program {
+    sources: BTreeMap<String, String>,
+    pub(crate) graph: CallGraph,
+}
+
+pub(crate) fn program(files: Files) -> Program {
+    Program {
+        sources: files
+            .iter()
+            .map(|(path, source)| (path.to_string(), source.to_string()))
+            .collect(),
+        graph: build_go_with_module(files, "example"),
+    }
+}
+
+/// What prism says of the one call spelled `call` in `file`.
+pub(crate) fn answer(
+    graph: &CallGraph,
+    source: &str,
+    file: &str,
+    call: &str,
+) -> (Targets, Vec<String>) {
+    let mut spelled = source.match_indices(call);
+    let (start, _) = spelled.next().unwrap_or_else(|| panic!("no {call}"));
+    assert!(spelled.next().is_none(), "two calls {call} in {file}");
+    let end = start + call.len();
+    let mut sites = graph.calls.values().flatten().filter(|site| {
+        site.caller.file == file && (site.start_byte, site.end_byte) == (start, end)
+    });
+    let site = sites.next().unwrap_or_else(|| panic!("no site {call}"));
+    assert!(sites.next().is_none(), "two sites {call}");
+    let outcome = graph.resolve_call_site_full(site);
+    let mut targets: Vec<_> = outcome
+        .resolved
+        .iter()
+        .map(|hit| {
+            let grade = match hit.confidence {
+                ResolutionConfidence::Exact => "exact",
+                ResolutionConfidence::NameOnly => "nameonly",
+            };
+            let owner = graph.method_owners.get(hit.target);
+            let owner = owner.map_or("?", String::as_str);
+            format!("{owner} {} {grade}", hit.target.file)
+        })
+        .collect();
+    targets.sort();
+    targets.extend(outcome.drop.map(|drop| format!("drop {drop:?}")));
+    let manifest = queries::interface_dispatch_manifest(graph);
+    let listed = manifest["sites"]
+        .as_array()
+        .expect("manifest sites")
+        .iter()
+        .filter(|row| row["file"] == file && row["start_byte"] == start && row["end_byte"] == end)
+        .flat_map(|row| row["implementers"].as_array().expect("implementers"))
+        .map(|name| name.as_str().expect("implementer name").to_string())
+        .collect();
+    (targets, listed)
+}
+
+impl Program {
+    pub(crate) fn ask(&self, file: &str, call: &str) -> (Targets, Vec<String>) {
+        answer(&self.graph, &self.sources[file], file, call)
+    }
+
+    /// The call has exactly the certain targets `expected`, each as `Type file`, and the
+    /// manifest names their types: a call on an interface.
+    #[track_caller]
+    pub(crate) fn certain(&self, file: &str, call: &str, expected: &[&str]) {
+        let targets: Vec<_> = expected.iter().map(|t| format!("{t} exact")).collect();
+        let types: Vec<_> = expected
+            .iter()
+            .map(|t| t.split_once(' ').expect("type and file").0.to_string())
+            .collect();
+        assert_eq!(self.ask(file, call), (targets, types), "{call} in {file}");
+    }
+
+    /// The call has exactly the certain target `expected`, and no site in the manifest: a call
+    /// on a value of a concrete type.
+    #[track_caller]
+    pub(crate) fn direct(&self, file: &str, call: &str, expected: &str) {
+        let expected = (vec![format!("{expected} exact")], Vec::new());
+        assert_eq!(self.ask(file, call), expected, "{call} in {file}");
+    }
+
+    /// The call has exactly the possible targets `expected`, each as `Type file`.
+    #[track_caller]
+    pub(crate) fn possible(&self, file: &str, call: &str, expected: &[&str]) {
+        let targets = expected.iter().map(|t| format!("{t} nameonly")).collect();
+        let expected = (targets, Vec::new());
+        assert_eq!(self.ask(file, call), expected, "{call} in {file}");
+    }
+
+    /// The call has no target, and the manifest no implementer.
+    #[track_caller]
+    pub(crate) fn dropped(&self, file: &str, call: &str, reason: &str) {
+        let expected = (vec![format!("drop {reason}")], Vec::new());
+        assert_eq!(self.ask(file, call), expected, "{call} in {file}");
+    }
+}
+
+/// The answers of `call` of `file` in a review that loads `reviewed` of the files under `root`.
+/// Each of `optional` is loaded exactly when it is reviewed.
+pub(crate) fn reviewed_answer(
+    root: &Path,
+    reviewed: &[&str],
+    optional: &[&str],
+    (file, source, call): (&str, &str, &str),
+) -> (Targets, Vec<String>) {
+    let changed: Vec<_> = reviewed
+        .iter()
+        .map(|file| {
+            serde_json::json!({"file_path": file, "modify_type": "Modified", "diff_lines": [1]})
+        })
+        .collect();
+    let diff = serde_json::json!({ "files": changed }).to_string();
+    let mut options = ReviewOptions::new(root);
+    options.no_cache = true;
+    let inputs = load_review_inputs(&options, &diff).unwrap();
+    for file in optional {
+        let loaded = inputs.sources.contains_key(*file);
+        assert_eq!(loaded, reviewed.contains(file), "{file} loaded");
+    }
+    let built = build_context(&inputs, &options).unwrap();
+    answer(&built.ctx.cpg.call_graph, source, file, call)
+}

@@ -164,6 +164,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v126: a promoted Go method on a field of the own receiver is proved (#1257, CPG v275).
 // v128: a Go go.mod without a module line no longer clouds the repository (#1180, CPG v278).
 // v129: calls on a Go interface with an embed of another package have targets (#1180, CPG v279).
+// v130: a method result past an embed that its package does not declare types a receiver (#1180,
+// CPG v280).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 126;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
