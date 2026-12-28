@@ -500,10 +500,12 @@ mod stream;
 ///   on too (#1326). The record has a new field.
 /// - v302: the result of a Go function or method gives a receiver, an element or a field its
 ///   type (`rows := load(); rows[0].Run()`, `load().f.Run()`) (#1257).
-/// - v303: `super.m()` in Java, JavaScript and TypeScript goes to the method above the class around
+/// - v304: a Go method that is handed on as a value has a registration too, and so has each value
+///   that is returned or assigned (#1326). Same layout.
+/// - v305: `super.m()` in Java, JavaScript and TypeScript goes to the method above the class around
 ///   the call and never to the own one (#1331); the graph stores these calls (`SuperCalls`), call
 ///   edges and their flows change.
-const CACHE_VERSION: u32 = 303;
+const CACHE_VERSION: u32 = 305;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1053,7 +1055,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 303);
+        assert_eq!(super::CACHE_VERSION, 305);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

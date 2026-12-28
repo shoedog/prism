@@ -1,14 +1,34 @@
 //! What a Go qualifier that is proved a local rules out in the ladder (#1088, #1157).
 
+use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::resolution::go::bare_call::declares_for;
 use crate::resolution::{dir_of, free, ResolutionConfidence, ResolvedCallee};
 
 impl CallGraph {
+    pub(super) fn go_resolution_binding<'a>(
+        &'a self,
+        site: &CallSite,
+        memo: Option<&'a GoSatisfierMemo<'_>>,
+    ) -> Option<&'a GoSiteBinding> {
+        if let Some(values) = memo.and_then(|memo| memo.method_values) {
+            return values
+                .files
+                .get(&site.caller.file)?
+                .sites
+                .get(&(site.start_byte, site.end_byte));
+        }
+        self.go_import_facts.site_binding(site)
+    }
+
     /// `q` of `q.F(..)` is a local, so it is no import.
-    pub(in crate::resolution) fn go_is_local(&self, site: &CallSite) -> bool {
-        let binding = self.go_import_facts.site_binding(site);
+    pub(in crate::resolution) fn go_is_local(
+        &self,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'_>>,
+    ) -> bool {
+        let binding = self.go_resolution_binding(site, memo);
         matches!(binding, Some(GoSiteBinding::Local(..)))
     }
 
@@ -33,31 +53,43 @@ impl CallGraph {
     }
 
     /// `q` is a local other than the enclosing method's receiver, whatever its spelling.
-    pub(in crate::resolution) fn go_is_other_local(&self, site: &CallSite) -> bool {
-        let binding = self.go_import_facts.site_binding(site);
+    pub(in crate::resolution) fn go_is_other_local(
+        &self,
+        site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'_>>,
+    ) -> bool {
+        let binding = self.go_resolution_binding(site, memo);
         binding.is_some_and(GoSiteBinding::is_other_local)
     }
 
     /// Whether the rung of the method's own receiver answers for `q`. A local that hides the
     /// receiver leaves it when it has a type of its own; without one the rung's answer stays,
     /// as a guess (`NameOnly`).
-    pub(in crate::resolution) fn is_self_qualifier(&self, site: &CallSite, q: &str) -> bool {
+    pub(in crate::resolution) fn is_self_qualifier(
+        &self,
+        site: &CallSite,
+        q: &str,
+        memo: Option<&GoSatisfierMemo<'_>>,
+    ) -> bool {
         let receiver = self.receiver_vars.get(&site.caller).map(String::as_str) == Some(q);
         if !receiver && !matches!(q, "self" | "this" | "cls") {
             return false;
         }
-        !self.go_is_other_local(site) || (receiver && site.receiver_type.is_none())
+        !self.go_is_other_local(site, memo) || (receiver && site.receiver_type.is_none())
     }
 
     /// What the lookup of `q` as the name of a type found. A local is no type: a method of the
     /// caller's package or of one its file imports stays as a guess (`NameOnly`), because a
     /// variable is often named after its type; any other is dropped.
     pub(in crate::resolution) fn go_type_or_guess<'a>(
-        &self,
+        &'a self,
         site: &CallSite,
-        mut found: Vec<ResolvedCallee<'a>>,
+        qualifier: &str,
+        name: &str,
+        memo: Option<&GoSatisfierMemo<'_>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
-        if !self.go_is_local(site) {
+        let mut found = self.owner_lookup(qualifier, name)?;
+        if !self.go_is_local(site, memo) {
             return Some(found);
         }
         let file = &site.caller.file;

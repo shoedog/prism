@@ -61,12 +61,23 @@ func register() {\n\tvar cmd Command\n\tcmd.Run = helper\n}\n",
     assert_eq!(cg.go_registration_ambiguous_owner_skips, 0);
 }
 
+/// `helper` is handed to the field `Run`, for the reader of the row alone.
+fn assert_recorded_without_key(cg: &CallGraph) {
+    let records: Vec<_> = cg.go_registrations.iter().collect();
+    let [record] = records[..] else {
+        panic!("{records:?}")
+    };
+    assert_eq!(record.target, *fid(cg, "helper"));
+    assert_eq!(record.field.as_deref(), Some("Run"));
+    assert_eq!(record.field_key, None);
+}
+
 #[test]
-fn form_b_unrecoverable_owner_type_is_skipped_and_counted() {
+fn form_b_unrecoverable_owner_type_has_no_field_key_and_is_counted() {
     // `cmd := getCommand()` — a short var decl whose RHS is a plain call
     // (not the `New*` constructor-name heuristic Go recovery uses), so
-    // the owner type is NOT recoverable at all. Form (b) must skip
-    // (never fall back the way form (a) does), and count it.
+    // the owner type is NOT recoverable at all. The record has no key
+    // that a call could read, and is counted.
     let cg = build_go(&[(
         "main.go",
         "package main\n\
@@ -75,11 +86,7 @@ func helper() {}\n\
 func getCommand() Command { return Command{} }\n\
 func register() {\n\tcmd := getCommand()\n\tcmd.Run = helper\n}\n",
     )]);
-    let target = fid(&cg, "helper").clone();
-    assert!(
-        !cg.go_registrations.iter().any(|r| r.target == target),
-        "unrecoverable owner type must not be recorded"
-    );
+    assert_recorded_without_key(&cg);
     assert_eq!(cg.go_registration_ambiguous_owner_skips, 1);
 }
 
@@ -89,7 +96,7 @@ fn form_b_multiple_bindings_before_assignment_is_ambiguous() {
     // assignment (tree-sitter doesn't enforce Go's real "no redeclare"
     // rule) forces `receiver_type_in_fn`'s existing shadow-bail
     // (`bindings > 1 -> None`) — the owner type is not UNIQUELY
-    // recovered, so form (b) must skip and count, not record.
+    // recovered, so the record has no key and is counted.
     let cg = build_go(&[(
         "main.go",
         "package main\n\
@@ -97,11 +104,7 @@ type Command struct {\n\tRun func()\n}\n\
 func helper() {}\n\
 func register() {\n\tvar cmd Command\n\tvar cmd Command\n\tcmd.Run = helper\n}\n",
     )]);
-    let target = fid(&cg, "helper").clone();
-    assert!(
-        !cg.go_registrations.iter().any(|r| r.target == target),
-        "ambiguous (multiply-bound) owner must not be recorded"
-    );
+    assert_recorded_without_key(&cg);
     assert_eq!(cg.go_registration_ambiguous_owner_skips, 1);
 }
 
@@ -204,9 +207,9 @@ fn a_literal_of_an_unknown_type_is_recorded_without_a_field_key() {
     assert_eq!(cg.go_registration_unknown_owner_recorded, 1);
 }
 
-/// An assignment needs a known owner and field.
+/// Without a known owner and field an assignment feeds no call.
 #[test]
-fn an_assignment_to_a_field_that_is_not_proved_is_skipped_and_counted() {
+fn an_assignment_to_a_field_that_is_not_proved_has_no_field_key_and_is_counted() {
     for (package_level, declaration, assignment) in [
         // A type of another module.
         (
@@ -228,7 +231,21 @@ fn an_assignment_to_a_field_that_is_not_proved_is_skipped_and_counted() {
              func set({declaration}) {{ {assignment} }}\n"
         );
         let cg = build_go(&[("main.go", &source)]);
-        assert!(cg.go_registrations.is_empty(), "{source}");
+        assert_recorded_without_key(&cg);
         assert_eq!(cg.go_registration_ambiguous_owner_skips, 1, "{source}");
     }
+}
+
+/// The binding that a method value needs while its type is read is no fact of the graph.
+#[test]
+fn a_method_value_leaves_no_import_fact() {
+    let cg = build_go(&[(
+        "main.go",
+        "package main\n\ntype T struct{ next *T }\n\nfunc (*T) serve() {}\n\nfunc use(...any) {}\n\n\
+         func f(t *T) { use(t.serve, t.next.serve); t.serve(); t.next.serve() }\n",
+    )]);
+    assert_eq!(cg.go_registrations.len(), 2);
+    assert!(cg.go_method_values.is_empty());
+    let imports = &cg.go_import_facts.files["main.go"];
+    assert_eq!((imports.sites.len(), imports.bases.len()), (1, 1));
 }
