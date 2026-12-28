@@ -256,7 +256,8 @@ fn a_destination_that_misses_the_sole_read_is_unknown_not_a_bucket() {
                         VarAccessKind::Use,
                         1,
                         true,
-                    );
+                    )
+                    .into();
                 }
                 vec![path]
             },

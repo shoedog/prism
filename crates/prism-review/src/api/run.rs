@@ -241,7 +241,7 @@ fn run_algorithm_raw(
                 let run = if expansion.requested() {
                     crate::algorithms::taint::slice_to_unite
                 } else {
-                    crate::algorithms::taint::slice_with_trace
+                    crate::algorithms::taint::slice_for_boundaries
                 };
                 if diagnostics.needs_collection() {
                     let (result, trace) = run(ctx, &inputs.diff, &taint_config)?;

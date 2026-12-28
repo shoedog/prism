@@ -267,7 +267,7 @@ fn trace_control(path: &str, source: &str, line: usize) {
         .roots
         .iter()
         .flat_map(|root| {
-            std::iter::once(&root.location).chain(root.reached.iter().map(|r| &r.location))
+            std::iter::once(&root.location).chain(root.reached.iter().map(|r| &*r.location))
         })
         .collect();
     assert!(

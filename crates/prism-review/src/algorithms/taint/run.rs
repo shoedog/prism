@@ -13,7 +13,7 @@ use crate::algorithms::taint::js_ts::source_access::{
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
 use crate::algorithms::taint::report::{
-    build_taint_chain_diagram, keep_best_evidence, source_line_text,
+    build_taint_chain_diagram, keep_best_evidence, source_line_text, write_witness,
 };
 use crate::algorithms::taint::seeds::{
     detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
@@ -28,8 +28,8 @@ use crate::algorithms::taint::{matches_sink, TaintConfig, TaintSeed};
 use crate::algorithms::taint_sinks;
 use anyhow::Result;
 use prism::ast::tree_helpers::is_js_ts_language;
-use prism::cpg::{CpgContext, ExitWalk};
-use prism::data_flow::FlowPath;
+use prism::cpg::{CpgContext, ExitWalk, FlowWitness};
+use prism::data_flow::{FlowPath, PathEdge};
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::EvidencePath;
 use prism::languages::Language;
@@ -46,6 +46,12 @@ mod source_sinks;
 use path_sink_line::PathSinkLine;
 use sink_index::SinkIndex;
 use source_sinks::SourcePaths;
+
+/// The lines that an edge connects.
+fn line_pair(edge: &PathEdge) -> (&str, usize, &str, usize) {
+    let (from, to) = (&edge.from, &edge.to);
+    (&from.file, from.line, &to.file, to.line)
+}
 
 pub fn slice(
     ctx: &CpgContext,
@@ -246,11 +252,11 @@ pub(super) fn slice_attributed_impl(
     let walked = walked - go_returns.len();
     let walked_end = walked.min(paths.len());
     let (walked_paths, seed_paths) = paths.split_at_mut(walked_end);
-    if flow_evidence.values().any(|path| path.constructor) {
+    if flow_evidence.has_constructors() {
         constructors.extend(stages::take_constructors(walked_paths, |edge| {
             flow_evidence
-                .get(&(edge.from.clone(), edge.to.clone()))
-                .is_some_and(|path| path.constructor)
+                .get(&edge.from, &edge.to)
+                .is_some_and(|witness| witness.constructor())
         }));
     }
     if !added.constructors.is_empty() {
@@ -294,16 +300,7 @@ pub(super) fn slice_attributed_impl(
                 index == go_return_stage,
                 index == constructor_stage,
             );
-            keep_best_evidence(
-                &mut stage.evidence_by_lines,
-                (
-                    edge.from.file.clone(),
-                    edge.from.line,
-                    edge.to.file.clone(),
-                    edge.to.line,
-                ),
-                evidence,
-            );
+            keep_best_evidence(&mut stage.evidence_by_lines, line_pair(edge), evidence);
         }
     }
     let mut all_tainted: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
@@ -487,15 +484,8 @@ pub(super) fn slice_attributed_impl(
                                 .or_default()
                                 .insert((first_edge.from.file.clone(), first_edge.from.line));
                         }
-                        if let Some(evidence) = stage
-                            .evidence_by_lines
-                            .get(&(
-                                edge.from.file.clone(),
-                                edge.from.line,
-                                edge.to.file.clone(),
-                                edge.to.line,
-                            ))
-                            .cloned()
+                        if let Some(evidence) =
+                            stage.evidence_by_lines.get(&line_pair(edge)).cloned()
                         {
                             keep_best_evidence(&mut stage.evidence, sink, evidence);
                         }
@@ -517,16 +507,7 @@ pub(super) fn slice_attributed_impl(
                             .or_default()
                             .insert((first_edge.from.file.clone(), first_edge.from.line));
                     }
-                    if let Some(evidence) = stage
-                        .evidence_by_lines
-                        .get(&(
-                            edge.from.file.clone(),
-                            edge.from.line,
-                            edge.to.file.clone(),
-                            edge.to.line,
-                        ))
-                        .cloned()
-                    {
+                    if let Some(evidence) = stage.evidence_by_lines.get(&line_pair(edge)).cloned() {
                         keep_best_evidence(&mut stage.evidence, sink, evidence);
                     }
                 }
@@ -602,7 +583,7 @@ pub(super) fn slice_attributed_impl(
     // `source_location` is resolved — instead of unconditionally for every
     // seed (most diff-line seeds never reach a sink and are noise).
     let mut sources_with_emitted_sinks: BTreeSet<(String, usize)> = BTreeSet::new();
-    let mut evidence_for_sources: BTreeMap<(String, usize), EvidencePath> = BTreeMap::new();
+    let mut evidence_for_sources: BTreeMap<(String, usize), FlowWitness> = BTreeMap::new();
     // By stage: a later one changes no evidence of a source that an earlier one reports.
     let mut evidence_for_later_sources = [(); 5].map(|_| BTreeMap::new());
 
@@ -710,9 +691,9 @@ pub(super) fn slice_attributed_impl(
             sources_with_emitted_sinks.insert((sf.clone(), *sl));
             let evidence = reach
                 .evidence_by_lines
-                .get(&(sf.clone(), *sl, file.clone(), *line))
+                .get(&(sf.as_str(), *sl, file.as_str(), *line))
                 .cloned()
-                .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                .unwrap_or_else(FlowWitness::unlabeled);
             rec.license((sf.as_str(), *sl), &evidence, LicenseRoute::Path);
             keep_best_evidence(evidence_for_sources, (sf.clone(), *sl), evidence);
         }
@@ -730,7 +711,7 @@ pub(super) fn slice_attributed_impl(
                 if let Some((sf, sl)) = source_location {
                     if taint_sources.iter().any(|(f, l)| f == sf && *l == sl) {
                         sources_with_emitted_sinks.insert((sf.to_string(), sl));
-                        let evidence = EvidencePath::unlabeled_for("taint");
+                        let evidence = FlowWitness::unlabeled();
                         rec.license((sf, sl), &evidence, LicenseRoute::Fallback);
                         // A sink of a later stage changes no evidence of the first.
                         let kept = match std::ptr::eq(own, &stage) {
@@ -848,20 +829,16 @@ pub(super) fn slice_attributed_impl(
         finding.diagrams.push(diagram);
         let finding_evidence = source_location
             .and_then(|(source_file, source_line)| {
-                own.evidence_by_lines.get(&(
-                    source_file.to_string(),
-                    source_line,
-                    file.clone(),
-                    *line,
-                ))
+                own.evidence_by_lines
+                    .get(&(source_file, source_line, file.as_str(), *line))
             })
             .or_else(|| own.evidence.get(&sink))
             .cloned()
-            .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+            .unwrap_or_else(FlowWitness::unlabeled);
         let at = (file.as_str(), *line);
         rec.sink(result.findings.len(), category, at, source_location);
         result.findings.push(finding);
-        result.evidence.push(Some(finding_evidence));
+        result.evidence.push(Some(write_witness(&finding_evidence)));
     }
 
     // Bash-specific: detect unquoted variable expansions on tainted lines.
@@ -894,9 +871,9 @@ pub(super) fn slice_attributed_impl(
                 sources_with_emitted_sinks.insert((sf.clone(), *sl));
                 let evidence = stage
                     .evidence_by_lines
-                    .get(&(sf.clone(), *sl, file.clone(), *line))
+                    .get(&(sf.as_str(), *sl, file.as_str(), *line))
                     .cloned()
-                    .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                    .unwrap_or_else(FlowWitness::unlabeled);
                 rec.license((sf.as_str(), *sl), &evidence, LicenseRoute::Unquoted);
                 keep_best_evidence(&mut evidence_for_sources, (sf.clone(), *sl), evidence);
             }
@@ -906,10 +883,10 @@ pub(super) fn slice_attributed_impl(
                 .and_then(|(sf, sl)| {
                     stage
                         .evidence_by_lines
-                        .get(&(sf.clone(), *sl, file.clone(), *line))
+                        .get(&(sf.as_str(), *sl, file.as_str(), *line))
                 })
                 .cloned()
-                .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                .unwrap_or_else(FlowWitness::unlabeled);
             let at = (file.as_str(), *line);
             rec.sink(result.findings.len(), "unquoted_expansion", at, None);
             result.findings.push(SliceFinding {
@@ -933,7 +910,7 @@ pub(super) fn slice_attributed_impl(
                 diagrams: vec![],
                 rules: Vec::new(),
             });
-            result.evidence.push(Some(finding_evidence));
+            result.evidence.push(Some(write_witness(&finding_evidence)));
         }
     }
 
@@ -970,8 +947,7 @@ pub(super) fn slice_attributed_impl(
                     let mut later = evidence_for_later_sources.iter();
                     later.find_map(|evidence| evidence.get(&(file.clone(), *line)))
                 })
-                .cloned()
-                .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
+                .map_or_else(|| EvidencePath::unlabeled_for("taint"), write_witness),
         ));
     }
 

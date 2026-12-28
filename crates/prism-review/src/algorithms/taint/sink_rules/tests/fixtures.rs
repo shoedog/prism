@@ -12,7 +12,7 @@ fn visits<'a>(
         .iter()
         .map(|&(_, reached)| {
             let mut path = path.clone();
-            let to = &mut path.edges[0].to;
+            let to = std::sync::Arc::make_mut(&mut path.edges[0].to);
             to.function_start_line = owner_line(parsed, reached);
             to.line = reached.start_position().row + 1;
             to.start_byte = reached.start_byte();
@@ -224,7 +224,8 @@ fn supplied_field_and_argument_spans_preserve_adapter_roles() {
             assert!(!parsed.tree.root_node().has_error(), "{language:?}: {expr}");
             let fetch = call(&parsed, &operation, "fetch", expr, 0);
             let mut path = path_to(&parsed, first(&parsed, "runtime"), fetch.operand());
-            path.edges[0].to.path = AccessPath::from_expr("runtime.X");
+            std::sync::Arc::make_mut(&mut path.edges[0].to).path =
+                AccessPath::from_expr("runtime.X");
             assert_eq!(
                 visits(&parsed, &path, &[(fetch, fetch.operand())]),
                 expected,

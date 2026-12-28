@@ -1,7 +1,7 @@
 use super::super::boundary::collect::collect_expanded_round;
 use super::super::context_budget::{admit_prefix, report_from_attempt};
 use super::super::frontier::plan_round;
-use super::super::source_scope::admission::slice_in_context;
+use super::super::source_scope::admission::slice_context_round;
 use super::*;
 use prism::api::ReviewContextRound;
 use prism::cpg::{CpgContext, TaintCrossingPolicy};
@@ -96,7 +96,7 @@ pub(super) fn run_stage(
         guard(request)?;
         let policy = TaintCrossingPolicy::new(&context_files, request.ceiling);
         let started = std::time::Instant::now();
-        let analysis = slice_in_context(
+        let analysis = slice_context_round(
             &ctx,
             &request.inputs.diff,
             request.config,

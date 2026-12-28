@@ -322,7 +322,7 @@ fn round_collector_sees_a_context_caller() {
     let reaches_argument = |trace: &crate::algorithms::taint::TaintTrace| {
         trace.roots.iter().any(|root| {
             std::iter::once(&root.location)
-                .chain(root.reached.iter().map(|r| &r.location))
+                .chain(root.reached.iter().map(|r| &*r.location))
                 .any(|loc| {
                     loc.file == "a.js"
                         && spans.iter().any(|s| {
@@ -413,7 +413,7 @@ fn real_crossfile_candidate(
     let spans = hints.argument_spans(call);
     let reached = outcome.loading.roots.iter().any(|root| {
         std::iter::once(&root.location)
-            .chain(root.reached.iter().map(|r| &r.location))
+            .chain(root.reached.iter().map(|r| &*r.location))
             .any(|loc| {
                 loc.file == context
                     && spans.iter().any(|s| {

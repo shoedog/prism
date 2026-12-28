@@ -41,7 +41,7 @@ pub use js_ts::sink_tables::{
 pub use python::sink_tables::{PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS};
 pub use run::slice;
 pub(crate) use sink_match::{line_matches_structured_sink, SinkMatchOutcome};
-pub(crate) use trace::slice_to_unite;
+pub(crate) use trace::{slice_for_boundaries, slice_to_unite};
 pub use trace::{slice_with_trace, TaintReached, TaintRoot, TaintRootOrigin, TaintTrace};
 
 use go::sanitizers::PathSanitizerKind;
@@ -50,6 +50,7 @@ use prism::ast::ParsedFile;
 use prism::data_flow::VarLocation;
 use prism::diff::DeletionAnchors;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use tree_sitter::Node;
 
 /// Check whether an identifier text matches a sink pattern.
@@ -255,7 +256,7 @@ struct TargetSeedSynthesisContext<'a> {
     func_name: &'a str,
     target: &'a AccessPath,
     reachable: Option<&'a BTreeSet<(String, usize)>>,
-    from: &'a VarLocation,
+    from: &'a Arc<VarLocation>,
 }
 
 struct PathSanitizerBinding {
@@ -287,7 +288,7 @@ mod tests {
     use crate::algorithms::taint::report::build_taint_chain_diagram;
     use prism::access_path::AccessPath;
     use prism::data_flow::FlowPath;
-    use prism::data_flow::{FlowEdge, VarAccessKind, VarLocation};
+    use prism::data_flow::{PathEdge, VarAccessKind, VarLocation};
     use prism::frameworks::SanitizerCategory;
     use prism::languages::Language;
     use prism::slice::NodeKind;
@@ -314,7 +315,10 @@ mod tests {
             kind: VarAccessKind::Use,
         };
         FlowPath {
-            edges: vec![FlowEdge { from, to }],
+            edges: vec![PathEdge {
+                from: Arc::new(from),
+                to: Arc::new(to),
+            }],
             cleansed_for: BTreeSet::new(),
         }
     }

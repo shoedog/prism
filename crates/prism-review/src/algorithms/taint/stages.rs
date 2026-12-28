@@ -1,7 +1,7 @@
 //! The stages of a taint run, two of them over wrapped assignments (Python and Go).
 //!
 //! The walk marks the targets that only a cross-line hop of a wrapped assignment reaches
-//! (`EvidencePath::added`). Findings are decided first over the paths without those targets, as if
+//! (`FlowWitness::added`). Findings are decided first over the paths without those targets, as if
 //! the hops did not exist, and then over whole paths that hold them. The second stage can add a
 //! sink; a sink the first stage reports keeps its source, evidence and text.
 //!
@@ -26,14 +26,14 @@
 //! of the first is a `taint_source` of its own.
 
 use super::diff_dependence::{DiffTouch, Sources};
-use prism::data_flow::{FlowEdge, FlowPath, VarLocation};
-use prism::finding_confidence::EvidencePath;
+use prism::cpg::{FlowEvidence, FlowWitness};
+use prism::data_flow::{FlowPath, PathEdge, VarLocation};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-pub(super) type FlowEvidence = BTreeMap<(VarLocation, VarLocation), EvidencePath>;
 /// The `(source, target)` hops of framework target seeds that only the second stage of their flat
 /// walk has.
-pub(super) type AddedHops = BTreeSet<(VarLocation, VarLocation)>;
+pub(super) type AddedHops = BTreeSet<(Arc<VarLocation>, Arc<VarLocation>)>;
 
 #[derive(Default)]
 pub(super) struct TargetSeedHops {
@@ -47,7 +47,7 @@ type Line = (String, usize);
 /// the last finding stage, after wrapped assignments, exits and Go returns.
 pub(super) fn take_constructors(
     paths: &mut [FlowPath],
-    constructor: impl Fn(&FlowEdge) -> bool,
+    constructor: impl Fn(&PathEdge) -> bool,
 ) -> Vec<FlowPath> {
     let mut constructors = Vec::new();
     for path in paths {
@@ -73,8 +73,8 @@ pub(super) fn take_go_returns(
         let go_return = at < walked
             && path.edges.first().is_some_and(|edge| {
                 evidence
-                    .get(&(edge.from.clone(), edge.to.clone()))
-                    .is_some_and(|path| !path.go_return_notes.is_empty())
+                    .get(&edge.from, &edge.to)
+                    .is_some_and(|witness| witness.has_go_return())
             });
         at += 1;
         if go_return {
@@ -99,12 +99,11 @@ pub(super) fn split(
 ) -> usize {
     let mut whole = Vec::new();
     for (at, path) in paths.iter_mut().enumerate() {
-        let first = |edge: &FlowEdge| {
-            let hop = (edge.from.clone(), edge.to.clone());
-            match at < walked {
-                true => !evidence.get(&hop).is_some_and(|path| path.added),
-                false => !added.contains(&hop),
-            }
+        let first = |edge: &PathEdge| match at < walked {
+            true => !evidence
+                .get(&edge.from, &edge.to)
+                .is_some_and(|witness| witness.added()),
+            false => !added.contains(&(edge.from.clone(), edge.to.clone())),
         };
         if !path.edges.iter().all(first) {
             whole.push(path.clone());
@@ -124,37 +123,35 @@ pub(super) fn split(
 /// for it.
 pub(super) fn evidence_of(
     evidence: &FlowEvidence,
-    edge: &FlowEdge,
+    edge: &PathEdge,
     across: bool,
     go_return: bool,
     constructor: bool,
-) -> EvidencePath {
-    let walked = evidence.get(&(edge.from.clone(), edge.to.clone()));
-    let walked = walked.filter(|path| {
-        constructor == path.constructor
-            && go_return != path.go_return_notes.is_empty()
-            && (across || !path.added)
+) -> FlowWitness {
+    let walked = evidence.get(&edge.from, &edge.to);
+    let walked = walked.filter(|witness| {
+        constructor == witness.constructor()
+            && go_return == witness.has_go_return()
+            && (across || !witness.added())
     });
-    walked.cloned().unwrap_or_else(|| {
-        let mut path = EvidencePath::unlabeled_for("taint");
-        path.constructor = constructor;
-        path.added = constructor;
-        path
+    walked.unwrap_or_else(|| match constructor {
+        true => FlowWitness::unlabeled_constructor(),
+        false => FlowWitness::unlabeled(),
     })
 }
 
 /// What one stage gave.
 #[derive(Default)]
-pub(super) struct Stage {
+pub(super) struct Stage<'a> {
     /// The best evidence per source and target line.
-    pub evidence_by_lines: BTreeMap<(String, usize, String, usize), EvidencePath>,
+    pub evidence_by_lines: BTreeMap<(&'a str, usize, &'a str, usize), FlowWitness>,
     /// For each sink location, the set of source locations that reach it via a FlowPath.
     /// Empty set means "added by non-path code" — caller falls back to file-scan heuristic.
     pub sources: BTreeMap<Line, BTreeSet<Line>>,
     /// Selected witness retained at the moment a FlowPath target is accepted as
     /// a sink. This is independent of the same-file source chosen for legacy
     /// display text.
-    pub evidence: BTreeMap<Line, EvidencePath>,
+    pub evidence: BTreeMap<Line, FlowWitness>,
     /// The sinks the paths of this stage reach.
     pub sinks: BTreeSet<Line>,
     /// Sinks whose source is read on the sink's own line, proven without a FlowPath.
@@ -165,7 +162,7 @@ pub(super) struct Stage {
     pub source_spans: Sources,
 }
 
-impl Stage {
+impl Stage<'_> {
     /// The sources of `sink`, as far as this stage knows them.
     pub fn known_sources(&self, sink: &Line) -> Sources {
         let spans = |source: &Line| self.source_spans.get(source).cloned().unwrap_or_default();

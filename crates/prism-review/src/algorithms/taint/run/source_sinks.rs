@@ -71,7 +71,7 @@ impl<'a> SourcePaths<'a> {
         ctx: &CpgContext,
         paths: &[FlowPath],
         site: &(String, usize),
-        stage: &mut Stage,
+        stage: &mut Stage<'_>,
     ) -> bool {
         let line = site.1;
         match index {

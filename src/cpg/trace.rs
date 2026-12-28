@@ -7,13 +7,14 @@ use crate::finding_confidence::{EvidenceHop, EvidencePath};
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
+use super::flow_evidence::{EvidenceKeeper, TraceSteps};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
 use super::trace_descent::DescentGates;
 use super::trace_frames::FramedState;
 use super::trace_vetoes::{ReplayState, ReturnVetoes};
 use super::trace_walk::{ExcludedHops, NodeState};
 use super::walk_proofs::ProofCache;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, TaintCrossingPolicy, VarAccess};
+use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowEvidence, TaintCrossingPolicy, VarAccess};
 
 pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 
@@ -289,7 +290,7 @@ impl CodePropertyGraph {
         self.taint_trace_lines(sources, return_flow_mode, policy, None)
     }
 
-    fn taint_trace_lines(
+    pub(super) fn taint_trace_lines(
         &self,
         sources: &[(String, usize)],
         return_flow_mode: ReturnFlowMode,
@@ -666,7 +667,8 @@ impl CodePropertyGraph {
         &self,
         sources: &[(String, usize)],
     ) -> Vec<crate::data_flow::FlowPath> {
-        self.taint_forward_cfg_with_return_flow_labeled(sources).0
+        self.taint_forward_cfg_with_return_flow_labeled_with_view(sources, None, None)
+            .0
     }
 
     /// The labeled form of [Self::taint_forward_cfg_with_return_flow], with the same
@@ -689,7 +691,9 @@ impl CodePropertyGraph {
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(crate::data_flow::VarLocation, crate::data_flow::VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_cfg_with_return_flow_labeled_with_view(sources, policy, None)
+        let (paths, evidence) =
+            self.taint_forward_cfg_with_return_flow_labeled_with_view(sources, policy, None);
+        (paths, evidence.into_paths())
     }
 
     pub(super) fn taint_forward_cfg_with_return_flow_labeled_with_view(
@@ -697,13 +701,17 @@ impl CodePropertyGraph {
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         site_view: Option<&dyn SameLineOrderView>,
-    ) -> (
-        Vec<crate::data_flow::FlowPath>,
-        BTreeMap<(crate::data_flow::VarLocation, crate::data_flow::VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         let trace = self.taint_trace_lines(sources, ReturnFlowMode::On, policy, site_view);
+        self.return_flow_paths(&trace)
+    }
+
+    pub(super) fn return_flow_paths(
+        &self,
+        trace: &Trace,
+    ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         let mut paths = Vec::new();
-        let mut evidence = BTreeMap::new();
+        let mut evidence = EvidenceKeeper::default();
         let mut go_returns = BTreeMap::<_, Vec<_>>::new();
         for (root, frontier) in &trace.frontier_by_root {
             let Some(source) = self.to_var_location(*root) else {
@@ -734,20 +742,12 @@ impl CodePropertyGraph {
             if targets.is_empty() {
                 continue;
             }
-            for (target, target_node) in &targets {
-                evidence.insert(
-                    (source.clone(), target.clone()),
-                    EvidencePath::from_trace(&trace, *root, *target_node),
-                );
-            }
+            let mut steps = TraceSteps::default();
+            let keep = |(to, node): &(_, _)| {
+                evidence.keep_trace(self, trace, (*root, *node), (&source, to), &mut steps)
+            };
             paths.push(crate::data_flow::FlowPath {
-                edges: targets
-                    .into_iter()
-                    .map(|(target, _)| crate::data_flow::FlowEdge {
-                        from: source.clone(),
-                        to: target,
-                    })
-                    .collect(),
+                edges: targets.iter().map(keep).collect(),
                 cleansed_for: BTreeSet::new(),
             });
         }
@@ -756,19 +756,14 @@ impl CodePropertyGraph {
         for (root, mut targets) in go_returns {
             let source = self.to_var_location(root).expect("walk root location");
             targets.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut steps = TraceSteps::default();
             let edges: Vec<_> = targets
                 .into_iter()
                 .filter_map(|(to, node)| {
-                    let entry = evidence.entry((source.clone(), to.clone()));
-                    if let std::collections::btree_map::Entry::Vacant(entry) = entry {
-                        entry.insert(EvidencePath::from_trace(&trace, root, node));
-                        Some(crate::data_flow::FlowEdge {
-                            from: source.clone(),
-                            to,
-                        })
-                    } else {
-                        None
-                    }
+                    let new = !evidence.contains(&source, &to);
+                    new.then(|| {
+                        evidence.keep_trace(self, trace, (root, node), (&source, &to), &mut steps)
+                    })
                 })
                 .collect();
             if !edges.is_empty() {
@@ -778,7 +773,7 @@ impl CodePropertyGraph {
                 });
             }
         }
-        (paths, evidence)
+        (paths, evidence.finish())
     }
 
     /// Function-scoped forward reachability over the SAME edges [`CodePropertyGraph::taint_trace`]

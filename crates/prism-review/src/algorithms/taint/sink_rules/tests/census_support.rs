@@ -104,7 +104,10 @@ pub(super) fn loc(
 
 pub(super) fn flow(from: VarLocation, to: VarLocation) -> FlowPath {
     FlowPath {
-        edges: vec![FlowEdge { from, to }],
+        edges: vec![PathEdge {
+            from: from.into(),
+            to: to.into(),
+        }],
         cleansed_for: BTreeSet::new(),
     }
 }

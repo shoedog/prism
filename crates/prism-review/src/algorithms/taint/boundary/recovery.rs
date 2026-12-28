@@ -8,7 +8,14 @@ use prism::{
     call_graph::CallSite,
     data_flow::{VarAccessKind, VarLocation},
 };
+use std::collections::BTreeMap;
 mod source;
+
+#[cfg(test)]
+thread_local! {
+    /// How often [`RecoveryContext::matches_argument`] was asked on this thread.
+    pub(super) static QUESTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub(super) struct RecoveryContext<'a> {
     parsed: &'a ParsedFile,
@@ -16,7 +23,8 @@ pub(super) struct RecoveryContext<'a> {
 }
 pub(super) struct PreparedRoot<'a> {
     root: &'a TaintRoot,
-    empty: Vec<Option<VarLocation>>,
+    /// The recovered locations, by the place in `reached` of the one without bytes.
+    empty: BTreeMap<usize, VarLocation>,
 }
 impl<'a> RecoveryContext<'a> {
     pub(super) fn new(parsed: &'a ParsedFile) -> Self {
@@ -30,11 +38,14 @@ impl<'a> RecoveryContext<'a> {
         let empty = root
             .reached
             .iter()
-            .map(|r| proof.as_ref().and_then(|p| self.recover(p, &r.location)))
+            .enumerate()
+            .filter_map(|(at, r)| Some((at, self.recover(proof.as_ref()?, &r.location)?)))
             .collect();
         PreparedRoot { root, empty }
     }
     pub(super) fn matches_argument(&self, call: &CallSite, value: &VarLocation) -> bool {
+        #[cfg(test)]
+        QUESTIONS.with(|count| count.set(count.get() + 1));
         super::occurrences::matches_argument(&self.facts, call, value)
             && (!value.path.fields.is_empty()
                 || self.simple_value_syntax(value.start_byte..value.end_byte))
@@ -121,7 +132,7 @@ impl PreparedRoot<'_> {
         if original.start_byte < original.end_byte {
             Some(original)
         } else {
-            self.empty.get(index)?.as_ref()
+            self.empty.get(&index)
         }
     }
 }

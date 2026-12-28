@@ -18,7 +18,7 @@ use crate::algorithms::taint::python::sink_tables::{
 use crate::algorithms::taint::sink_rules::NameSinks;
 use crate::algorithms::taint_sinks::SinkClassifier;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, FlowPath};
+use prism::data_flow::{FlowPath, PathEdge};
 
 use prism::frameworks::SinkPattern;
 use prism::languages::Language;
@@ -265,7 +265,7 @@ fn push_pending(
 fn path_position(
     paths: &[FlowPath],
     path: &FlowPath,
-    edge: Option<&FlowEdge>,
+    edge: Option<&PathEdge>,
 ) -> Option<(usize, Option<usize>)> {
     let index = paths
         .iter()
@@ -307,7 +307,7 @@ fn guard_of(path: &FlowPath) -> Vec<String> {
 }
 
 /// The old operand: the edge destination, absent for a spanless edge.
-fn operand_of(edge: &FlowEdge) -> Option<(usize, usize)> {
+fn operand_of(edge: &PathEdge) -> Option<(usize, usize)> {
     (edge.to.start_byte < edge.to.end_byte).then_some((edge.to.start_byte, edge.to.end_byte))
 }
 
@@ -404,7 +404,7 @@ pub(in crate::algorithms::taint) fn flat(
     names: &NameSinks<'_>,
     paths: &[FlowPath],
     path: &FlowPath,
-    edge: &FlowEdge,
+    edge: &PathEdge,
     parsed: &ParsedFile,
     id: &Node<'_>,
 ) {
@@ -448,7 +448,7 @@ pub(in crate::algorithms::taint) fn flat(
 /// A structured outcome admitted on a path edge (`selected` is what its matcher chose).
 pub(in crate::algorithms::taint) fn structured(
     path: &FlowPath,
-    edge: &FlowEdge,
+    edge: &PathEdge,
     paths: &[FlowPath],
     parsed: &ParsedFile,
     selected: Option<Selected>,
@@ -561,7 +561,7 @@ fn raw_visit_fixtures_preserve_admission_without_rules() {
     use prism::access_path::AccessPath;
     use prism::ast::ParsedFile;
     use prism::cpg::CpgContext;
-    use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind, VarLocation};
+    use prism::data_flow::{FlowPath, PathEdge, VarAccessKind, VarLocation};
     use prism::diff::DiffInput;
     use prism::languages::Language;
     use std::collections::{BTreeMap, BTreeSet};
@@ -590,17 +590,17 @@ fn raw_visit_fixtures_preserve_admission_without_rules() {
     to.start_byte = x;
     to.end_byte = x + 1;
     let located = FlowPath {
-        edges: vec![FlowEdge {
-            from: from.clone(),
-            to,
+        edges: vec![PathEdge {
+            from: from.clone().into(),
+            to: to.into(),
         }],
         cleansed_for: BTreeSet::new(),
     };
     let mut spanless = located.clone();
-    spanless.edges[0].to.end_byte = x;
+    std::sync::Arc::make_mut(&mut spanless.edges[0].to).end_byte = x;
     let mut unlocated = located.clone();
-    unlocated.edges[0].to.start_byte += 1;
-    unlocated.edges[0].to.end_byte += 1;
+    std::sync::Arc::make_mut(&mut unlocated.edges[0].to).start_byte += 1;
+    std::sync::Arc::make_mut(&mut unlocated.edges[0].to).end_byte += 1;
     let files = BTreeMap::from([(file.into(), parsed)]);
     let ctx = CpgContext::build(&files, None);
     let diff = DiffInput::parse_unified_diff("");

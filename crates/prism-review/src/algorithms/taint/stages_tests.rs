@@ -1,6 +1,7 @@
 use super::*;
 use prism::access_path::AccessPath;
-use prism::data_flow::{FlowEdge, VarAccessKind};
+use prism::data_flow::{PathEdge, VarAccessKind};
+use prism::finding_confidence::EvidencePath;
 
 fn at(line: usize) -> VarLocation {
     VarLocation {
@@ -16,9 +17,9 @@ fn at(line: usize) -> VarLocation {
 }
 
 fn path(from: usize, to: &[usize]) -> FlowPath {
-    let edge = |&to: &usize| FlowEdge {
-        from: at(from),
-        to: at(to),
+    let edge = |&to: &usize| PathEdge {
+        from: Arc::new(at(from)),
+        to: Arc::new(at(to)),
     };
     FlowPath {
         edges: to.iter().map(edge).collect(),
@@ -46,12 +47,12 @@ fn split_takes_the_added_targets_out_and_appends_the_whole_paths() {
     ];
     let mut across = EvidencePath::default();
     across.added = true;
-    let evidence = FlowEvidence::from([
+    let evidence = FlowEvidence::from_iter([
         ((at(1), at(3)), across.clone()),
         ((at(1), at(2)), EvidencePath::default()),
         ((at(4), at(5)), across),
     ]);
-    let added = AddedHops::from([(at(6), at(7))]);
+    let added = AddedHops::from([(Arc::new(at(6)), Arc::new(at(7)))]);
     let start = split(&mut paths, 2, &evidence, &added);
     let first = [(1, vec![2]), (6, vec![8]), (9, vec![2])];
     assert_eq!(shape(&paths[..start]), first);
@@ -63,7 +64,7 @@ fn split_takes_the_added_targets_out_and_appends_the_whole_paths() {
 #[test]
 fn split_leaves_paths_without_added_targets_alone() {
     let mut paths = vec![path(1, &[2, 3]), path(4, &[5])];
-    let start = split(&mut paths, 1, &FlowEvidence::new(), &AddedHops::new());
+    let start = split(&mut paths, 1, &FlowEvidence::default(), &AddedHops::new());
     assert_eq!((start, paths.len()), (2, 2));
     assert_eq!(shape(&paths), [(1, vec![2, 3]), (4, vec![5])]);
 }
@@ -76,18 +77,18 @@ fn split_judges_a_path_by_its_own_traversal() {
     let mut paths = vec![path(1, &[2, 3]), path(1, &[2, 3])];
     let mut across = EvidencePath::default();
     across.added = true;
-    let evidence = FlowEvidence::from([
+    let evidence = FlowEvidence::from_iter([
         ((at(1), at(2)), EvidencePath::default()),
         ((at(1), at(3)), across),
     ]);
-    let added = AddedHops::from([(at(1), at(2))]);
+    let added = AddedHops::from([(Arc::new(at(1)), Arc::new(at(2)))]);
     let start = split(&mut paths, 1, &evidence, &added);
     assert_eq!(shape(&paths[..start]), [(1, vec![2]), (1, vec![3])]);
     assert_eq!(shape(&paths[start..]), [(1, vec![2, 3]), (1, vec![2, 3])]);
     // The hop to 3 is the seed's in the first stage and the walk's in the second.
     let of = |path: usize, edge: usize, second| {
         let evidence = evidence_of(&evidence, &paths[path].edges[edge], second, false, false);
-        (evidence.crossed_unlabeled, evidence.added)
+        (evidence.path().crossed_unlabeled, evidence.added())
     };
     assert_eq!(of(0, 0, false), (false, false));
     assert_eq!(of(1, 0, false), (true, false));

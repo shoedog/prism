@@ -228,19 +228,19 @@ fn anchor_controls() {
         let mut path = path_to(&parsed, xs[0], anchor);
         if index == 9 {
             // Bytes on line 2, metadata (and key) on line 3.
-            path.edges[0].to.line = 3;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).line = 3;
         }
         if index == 10 {
             // A zero-width point on `(`: no identifier there.
             let at = parsed.source.find("audit(").unwrap() + "audit".len();
-            path.edges[0].to.start_byte = at;
-            path.edges[0].to.end_byte = at;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).start_byte = at;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).end_byte = at;
         }
         if index == 11 {
             // A point inside no identifier at all (the space after `{`).
             let at = parsed.source.find("{ g").unwrap() + 1;
-            path.edges[0].to.start_byte = at;
-            path.edges[0].to.end_byte = at;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).start_byte = at;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).end_byte = at;
         }
         let key_line = if index == 9 { 3 } else { line_of(anchor) };
         let got = prove_read(&parsed, key_line, read, &path).err();
@@ -700,7 +700,8 @@ fn mint_time_destination_spelling_has_its_own_refusal() {
     let honest = path_to(&parsed, xs[0], xs[1]);
     assert!(prove_read(&parsed, 1, xs[1], &honest).is_ok());
     let mut path = path_to(&parsed, xs[0], ys[0]);
-    path.edges[0].to.path = prism::access_path::AccessPath::simple("x");
+    std::sync::Arc::make_mut(&mut path.edges[0].to).path =
+        prism::access_path::AccessPath::simple("x");
     assert_eq!(
         prove_read(&parsed, 1, xs[1], &path).err(),
         Some(R::EdgeMismatch)

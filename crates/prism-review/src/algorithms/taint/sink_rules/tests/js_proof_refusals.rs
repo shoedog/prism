@@ -349,18 +349,19 @@ fn edge_foreign_parse_inline_and_guards_refuse() {
     assert!(prove_read(&parsed, 1, xs[1], &path).is_ok());
 
     let mut file = path.clone();
-    file.edges[0].to.file = "other.js".into();
+    std::sync::Arc::make_mut(&mut file.edges[0].to).file = "other.js".into();
     let mut owner_line = path.clone();
-    owner_line.edges[0].to.function_start_line += 1;
+    std::sync::Arc::make_mut(&mut owner_line.edges[0].to).function_start_line += 1;
     let mut def_owner = path.clone();
-    def_owner.edges[0].from.function_start_line += 1;
+    std::sync::Arc::make_mut(&mut def_owner.edges[0].from).function_start_line += 1;
     let mut spelling = path.clone();
-    spelling.edges[0].from.path = prism::access_path::AccessPath::simple("y");
+    std::sync::Arc::make_mut(&mut spelling.edges[0].from).path =
+        prism::access_path::AccessPath::simple("y");
     let mut kind = path.clone();
-    kind.edges[0].from.kind = prism::data_flow::VarAccessKind::Use;
+    std::sync::Arc::make_mut(&mut kind.edges[0].from).kind = prism::data_flow::VarAccessKind::Use;
     let mut stray = path.clone();
-    stray.edges[0].from.start_byte = 0;
-    stray.edges[0].from.end_byte = 3;
+    std::sync::Arc::make_mut(&mut stray.edges[0].from).start_byte = 0;
+    std::sync::Arc::make_mut(&mut stray.edges[0].from).end_byte = 3;
     for (label, bad, expected) in [
         ("file", &file, R::EdgeMismatch),
         ("use owner", &owner_line, R::EdgeMismatch),
@@ -466,11 +467,11 @@ fn stable_local_receipt_pins() {
     );
     // A mismatched anchor line, file or callable is refused.
     let mut line = path.clone();
-    line.edges[0].to.line = 2;
+    std::sync::Arc::make_mut(&mut line.edges[0].to).line = 2;
     let mut file = path.clone();
-    file.edges[0].to.file = "other.js".into();
+    std::sync::Arc::make_mut(&mut file.edges[0].to).file = "other.js".into();
     let mut owner = path.clone();
-    owner.edges[0].to.function_start_line += 1;
+    std::sync::Arc::make_mut(&mut owner.edges[0].to).function_start_line += 1;
     for bad in [&line, &file, &owner] {
         assert_eq!(count(1, sibling(&parsed, two, xs[2], bad)), 0);
     }

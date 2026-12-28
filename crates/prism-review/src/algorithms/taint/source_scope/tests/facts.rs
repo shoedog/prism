@@ -199,7 +199,7 @@ fn source_scope_loading_keeps_diff_frontier_behind_framework_witness() {
             && r.reached
                 .iter()
                 .filter(into_sink)
-                .any(|t| weak(&t.evidence))
+                .any(|t| weak(&t.evidence.path()))
     };
     let msg = "inadmissible precondition: no Diff root reaching the sink over a NameOnly edge";
     assert!(roots.iter().any(|r| frontier(&r)), "{msg}");

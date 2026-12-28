@@ -477,8 +477,8 @@ fn completed_stage_plans_from_loading_not_framework_trace() {
     location.function_start_line = call.caller.start_line;
     location.kind = prism::data_flow::VarAccessKind::Use;
     root.reached.push(super::super::super::TaintReached {
-        location,
-        evidence: prism::finding_confidence::EvidencePath::default(),
+        location: location.into(),
+        evidence: prism::finding_confidence::EvidencePath::default().into(),
     });
     let originals = inputs.files.keys().cloned().collect();
     analysis.loading = super::super::super::source_scope::loading::project_loading_trace(

@@ -22,9 +22,10 @@ use prism::access_path::AccessPath;
 use prism::ast::tree_helpers::is_js_ts_language;
 use prism::ast::ParsedFile;
 use prism::cpg::{CpgContext, ExitWalk};
-use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind, VarLocation};
+use prism::data_flow::{FlowPath, PathEdge, VarAccessKind, VarLocation};
 use prism::languages::Language;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use tree_sitter::Node;
 
 pub(super) fn detect_framework_sources(ctx: &CpgContext) -> Vec<TaintSeed> {
@@ -134,7 +135,7 @@ fn synthesize_with(
         if walk.is_some() && (!has_cfg || reachable == Some(reach(None))) {
             continue;
         }
-        let from = VarLocation {
+        let from = Arc::new(VarLocation {
             file: seed.file.clone(),
             function: func_name.clone(),
             function_start_line: func.start_position().row + 1,
@@ -143,7 +144,7 @@ fn synthesize_with(
             start_byte: bytes.start,
             end_byte: bytes.end,
             kind: VarAccessKind::Def,
-        };
+        });
         // A crossing ceiling refuses the context-entering edges of this plain DFG walk exactly as
         // it does for the ordinary route; the same-file synthesis below never consults it.
         let [reachable_dfg, across_lines, via_constructor] = ctx
@@ -177,9 +178,9 @@ fn synthesize_with(
             }
             true
         };
-        let edge = |to| FlowEdge {
+        let edge = |to| PathEdge {
             from: from.clone(),
-            to,
+            to: Arc::new(to),
         };
         let admit = |targets: BTreeSet<VarLocation>| targets.into_iter().filter(admitted).map(edge);
         let mut edges: Vec<_> = admit(reachable_dfg).collect();
@@ -216,7 +217,7 @@ fn synthesize_with(
 
 fn synthesize_direct_target_reference_edges(
     ctx: &TargetSeedSynthesisContext<'_>,
-    edges: &mut Vec<FlowEdge>,
+    edges: &mut Vec<PathEdge>,
 ) {
     let js_ts_request_source =
         js_ts_request_source_seed_framework_and_params(ctx).map(|(framework, params)| {
@@ -304,9 +305,9 @@ fn synthesize_direct_target_reference_edges(
         }) {
             continue;
         }
-        edges.push(FlowEdge {
+        edges.push(PathEdge {
             from: ctx.from.clone(),
-            to: VarLocation {
+            to: Arc::new(VarLocation {
                 file: ctx.seed.file.clone(),
                 function: ctx.func_name.to_string(),
                 function_start_line: ctx.func.start_position().row + 1,
@@ -315,7 +316,7 @@ fn synthesize_direct_target_reference_edges(
                 start_byte: 0,
                 end_byte: 0,
                 kind: VarAccessKind::Use,
-            },
+            }),
         });
     }
 }

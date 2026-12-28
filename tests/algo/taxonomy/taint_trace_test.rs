@@ -104,7 +104,7 @@ fn taint_trace_retains_reached_value_identity_and_graph_evidence() {
         for root in &trace.roots {
             for reached in &root.reached {
                 if let Some(expected) =
-                    evidence.get(&(root.location.clone(), reached.location.clone()))
+                    evidence.get(&(root.location.clone(), (*reached.location).clone()))
                 {
                     assert_eq!(format!("{:?}", reached.evidence), format!("{expected:?}"));
                     assert_eq!(reached.location.function, "h");

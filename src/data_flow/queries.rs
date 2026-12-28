@@ -2,6 +2,7 @@
 use super::*;
 use crate::finding_confidence::EvidenceHop;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 impl DataFlowGraph {
     /// Find all locations reachable forward from a given location (transitive).
@@ -147,16 +148,16 @@ impl DataFlowGraph {
 
         for (file, line) in taint_sources {
             let source_locs = self.all_locations_at(file, *line);
-            for source in &source_locs {
-                let reachable = self.forward_reachable(source);
+            for source in source_locs.into_iter().map(Arc::new) {
+                let reachable = self.forward_reachable(&source);
                 if !reachable.is_empty() {
                     // Build a path from source to each reachable sink
                     let path = FlowPath {
                         edges: reachable
-                            .iter()
-                            .map(|target| FlowEdge {
+                            .into_iter()
+                            .map(|target| PathEdge {
                                 from: source.clone(),
-                                to: target.clone(),
+                                to: Arc::new(target),
                             })
                             .collect(),
                         cleansed_for: BTreeSet::new(),

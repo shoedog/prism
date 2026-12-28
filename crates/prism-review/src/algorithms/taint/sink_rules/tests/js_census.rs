@@ -180,7 +180,7 @@ fn js_census() {
         )]
         .into();
         let ctx = CpgContext::build(&map, None);
-        let mut edges: Vec<FlowEdge> = Vec::new();
+        let mut edges: Vec<PathEdge> = Vec::new();
         let mut def_sites: BTreeMap<usize, BTreeSet<(String, usize)>> = BTreeMap::new();
         for edge in ctx.cpg.dfg.edges().iter() {
             let edge = edge.to_owned();
@@ -190,7 +190,10 @@ fn js_census() {
                     .or_default()
                     .insert((format!("{:?}", edge.from.path), edge.from.start_byte));
             }
-            edges.push(edge);
+            edges.push(PathEdge {
+                from: edge.from.into(),
+                to: edge.to.into(),
+            });
         }
         let mut by_line: BTreeMap<(usize, String), Vec<usize>> = BTreeMap::new();
         for (i, edge) in edges.iter().enumerate() {

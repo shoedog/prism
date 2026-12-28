@@ -110,10 +110,10 @@ pub(super) fn call_literal_arg(
 ///
 /// Resolution rules:
 /// - Literal arg (string, int, bool, nil) → always false (literals can't be tainted).
-/// - Bare identifier → check if any `FlowEdge` in `path` has this identifier as a `to`
+/// - Bare identifier → check if any `PathEdge` in `path` has this identifier as a `to`
 ///   location matching `parsed.path` (file scoping prevents cross-file collisions),
 ///   `call_line`, and `var_name()`. Without the file-scoping guard, an interprocedural
-///   FlowEdge ending in another file at the same line/name could falsely register
+///   PathEdge ending in another file at the same line/name could falsely register
 ///   as taint here.
 /// - Complex expression (call, selector, binary, ...) → conservative recurse into
 ///   descendants; if ANY identifier descendant is tainted on the path (with file

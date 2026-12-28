@@ -88,7 +88,7 @@ fn path_edge_binds_the_exact_read_and_owner() {
         assert_eq!(count(&parsed, 1, witness), 1, "{source}");
         // Owner: the same bytes under another callable start line are refused.
         let mut moved = right.clone();
-        moved.edges[0].to.function_start_line += 1;
+        std::sync::Arc::make_mut(&mut moved.edges[0].to).function_start_line += 1;
         let witness = receipt(
             &parsed,
             1,
@@ -114,7 +114,7 @@ fn path_edge_binds_the_exact_read_and_owner() {
     let audit = site(&parsed, "audit(y)", "audit", "y", Role::Argument(0));
     let def = node(&parsed, parsed.tree.root_node(), "x");
     let mut point = path_to(&parsed, def, audit.operand());
-    point.edges[0].to.end_byte = point.edges[0].to.start_byte;
+    std::sync::Arc::make_mut(&mut point.edges[0].to).end_byte = point.edges[0].to.start_byte;
     let witness = receipt(
         &parsed,
         1,
@@ -124,8 +124,8 @@ fn path_edge_binds_the_exact_read_and_owner() {
         destination(&point),
     );
     assert_eq!(count(&parsed, 1, witness), 1);
-    point.edges[0].to.start_byte -= 3;
-    point.edges[0].to.end_byte -= 3;
+    std::sync::Arc::make_mut(&mut point.edges[0].to).start_byte -= 3;
+    std::sync::Arc::make_mut(&mut point.edges[0].to).end_byte -= 3;
     let witness = receipt(
         &parsed,
         1,

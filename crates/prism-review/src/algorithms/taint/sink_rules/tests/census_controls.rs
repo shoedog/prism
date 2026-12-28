@@ -333,7 +333,8 @@ fn another_token_of_the_definition_line_is_not_a_second_definition() {
                 VarAccessKind::Def,
                 1,
                 true,
-            );
+            )
+            .into();
             vec![own, other]
         },
     );

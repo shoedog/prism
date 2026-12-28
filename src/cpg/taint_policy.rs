@@ -94,31 +94,8 @@ impl CodePropertyGraph {
             .reduce(FlowConfidence::worst)
     }
 
-    /// The legacy forward walk: the policy-aware loop with no policy.
-    pub(crate) fn dfg_forward_reachable_with_evidence(
-        &self,
-        from: &VarLocation,
-    ) -> (
-        BTreeSet<VarLocation>,
-        BTreeMap<NodeIndex, FlowConfidence>,
-        BTreeMap<NodeIndex, EvidencePath>,
-    ) {
-        self.dfg_forward_reachable_with_evidence_policy(from, None)
-    }
-
-    pub(crate) fn dfg_forward_reachable_with_evidence_policy(
-        &self,
-        from: &VarLocation,
-        policy: Option<&TaintCrossingPolicy<'_>>,
-    ) -> (
-        BTreeSet<VarLocation>,
-        BTreeMap<NodeIndex, FlowConfidence>,
-        BTreeMap<NodeIndex, EvidencePath>,
-    ) {
-        self.dfg_forward_reachable_with_ledger(from, policy, None)
-    }
-
     /// The legacy line-seeded forward walk: the policy-aware loop with no policy.
+    #[cfg(test)]
     pub(crate) fn taint_forward_labeled(
         &self,
         taint_sources: &[(String, usize)],
@@ -126,7 +103,8 @@ impl CodePropertyGraph {
         Vec<FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_labeled_with_ledger(taint_sources, None, None)
+        let (paths, evidence) = self.taint_forward_labeled_with_ledger(taint_sources, None, None);
+        (paths, evidence.into_paths())
     }
 
     /// Forward reachability from `from`, refusing the context-entry edges `policy` does not admit.
@@ -135,8 +113,7 @@ impl CodePropertyGraph {
         from: &VarLocation,
         policy: &TaintCrossingPolicy<'_>,
     ) -> BTreeSet<VarLocation> {
-        self.dfg_forward_reachable_with_evidence_policy(from, Some(policy))
-            .0
+        self.walk_targets(&self.flow_walk(from, Some(policy), None))
     }
 
     /// Forward reachability from `from` in two sets: ordinary and additive targets.
@@ -158,13 +135,13 @@ impl CodePropertyGraph {
         from: &VarLocation,
         policy: Option<&TaintCrossingPolicy<'_>>,
     ) -> [BTreeSet<VarLocation>; 3] {
-        let (_, _, evidence) = self.dfg_forward_reachable_with_evidence_policy(from, policy);
+        let walk = self.flow_walk(from, policy, None);
         let [mut ordinary, mut wrapped, mut constructors] = [(); 3].map(|_| BTreeSet::new());
-        for (node, path) in evidence {
-            if let Some(target) = self.to_var_location(node) {
-                if path.constructor {
+        for node in &walk.reached {
+            if let Some(target) = self.to_var_location(*node) {
+                if walk.constructed.contains(node) {
                     constructors.insert(target);
-                } else if path.added {
+                } else if walk.added.contains(node) {
                     wrapped.insert(target);
                 } else {
                     ordinary.insert(target);
