@@ -3,7 +3,7 @@
 //! #1326). The methods, `use(c.serve)`, need the receiver pass: `method_values.rs`.
 
 use super::binding_memo::{NameMemo, NamesAt};
-use super::import_index::{dir_of, go_reads, GoMemberKind};
+use super::import_index::{base_of, dir_of, go_reads, GoInventoryFile, GoMemberKind};
 use super::method_values::GoMethodValue;
 use crate::ast::go::qualifier_scope::{GoBinding, GoBindingKind};
 use crate::ast::go::registration::{GoLiteralOwner, GoRegistrationCandidate, GoRegistrationForm};
@@ -223,17 +223,55 @@ impl CallGraph {
 
     /// A build of the registration file can see a variable in place of the function.
     fn go_registration_can_name_var(&self, file: &str, package_file: &str, name: &str) -> bool {
+        self.go_registration_package_has(file, package_file, |sibling| {
+            sibling
+                .members
+                .iter()
+                .any(|member| member.name == name && member.kind == GoMemberKind::Var)
+        })
+    }
+
+    pub(super) fn go_registration_has_member(
+        &self,
+        file: &str,
+        name: &str,
+        kind: Option<GoMemberKind>,
+    ) -> bool {
+        self.go_registration_package_has(file, file, |sibling| {
+            if sibling.clause.is_none() {
+                return false;
+            }
+            let member = sibling
+                .members
+                .iter()
+                .any(|member| member.name == name && kind.is_none_or(|kind| member.kind == kind));
+            if member || kind.is_some() || name == "init" {
+                return member;
+            }
+            if let Some(functions) = &sibling.outside {
+                return functions.contains(name);
+            }
+            self.functions.get(name).into_iter().flatten().any(|id| {
+                dir_of(&id.file) == dir_of(file)
+                    && base_of(&id.file) == sibling.base
+                    && !self.method_owners.contains_key(id)
+            })
+        })
+    }
+
+    fn go_registration_package_has(
+        &self,
+        file: &str,
+        package_file: &str,
+        declares: impl Fn(&GoInventoryFile) -> bool,
+    ) -> bool {
         let dir = dir_of(package_file);
         let own = self.go_file_profiles.get(file);
         self.go_import_facts
             .index
             .package_files(package_file)
             .any(|sibling| {
-                if !sibling
-                    .members
-                    .iter()
-                    .any(|member| member.name == name && member.kind == GoMemberKind::Var)
-                {
+                if !declares(sibling) {
                     return false;
                 }
                 let profile = sibling.outside_build.as_ref().or_else(|| {
@@ -493,9 +531,7 @@ impl CallGraph {
     ) -> bool {
         match kind {
             GoBindingKind::ImportAlias(_) | GoBindingKind::Unknown(_) => true,
-            GoBindingKind::ImportDefault(_) => {
-                self.go_type_names().package_of(file, name) != GoTypePackage::Refused
-            }
+            GoBindingKind::ImportDefault(_) => !self.go_registration_has_member(file, name, None),
             _ => false,
         }
     }

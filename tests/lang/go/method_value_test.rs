@@ -32,13 +32,16 @@ fn said(source: &str) -> Vec<String> {
     };
     let text = format!("package p\n\n{import}{source}");
     let p = vetted(&[("lib.go", LIB), ("q/q.go", Q), ("use.go", &text)], &[""]);
-    let mut rows: Vec<_> = p
-        .graph
+    described(&p.graph, source)
+}
+
+fn described(graph: &prism::call_graph::CallGraph, source: &str) -> Vec<String> {
+    let mut rows: Vec<_> = graph
         .go_registrations
         .iter()
         .map(|row| {
             assert_eq!(row.field_key, None, "{source}");
-            let owner = p.graph.method_owners.get(&row.target);
+            let owner = graph.method_owners.get(&row.target);
             let owner = owner.map(|owner| format!("{owner}.")).unwrap_or_default();
             let field = row.field.as_ref().map(|field| format!(" field {field}"));
             let field = field.unwrap_or_default();
@@ -563,6 +566,104 @@ func f() {
             "Conn.value: f",
             "handler: f field Run",
             "handler: f field Run"
+        ]
+    );
+}
+
+#[test]
+fn review_fold_receiver_binding() {
+    let source = "var instance = &Other{}
+var self, this, cls = &Other{}, &Other{}, &Other{}
+
+func (c *Conn) direct() {
+    use(c.serve)
+    if c := instance; c != nil { use(c.serve) }
+    use(self.serve, this.serve, cls.serve)
+    if c := &Other{}; c != nil { use(c.serve) }
+}
+
+func (c *Conn) promoted() {
+    use(c.based)
+    if c := instance; c != nil { use(c.based) }
+}
+";
+    assert_eq!(
+        said(source),
+        [
+            "Base.based: promoted",
+            "Conn.serve: direct",
+            "Other.serve: direct"
+        ]
+    );
+}
+
+#[test]
+fn review_fold_unread_default_import() {
+    let source = "import \"example.net/lib/v2\"
+func imported() { svc.Hook = handler }
+func control(c C) { c.Any, c.Run = handler, nil }
+";
+    assert_eq!(
+        said(source),
+        ["handler: control field Any", "handler: imported"]
+    );
+}
+
+#[test]
+fn review_fold_versioned_import_basename() {
+    let source = "package p
+
+import \"math/rand/v2\"
+
+var _ = rand.Int
+func handoff() { use(v2.serve, global.serve) }
+";
+    let lib = format!("{LIB}\nvar v2 *Conn\n");
+    let p = vetted(
+        &[("lib.go", &lib), ("q/q.go", Q), ("use.go", source)],
+        &[""],
+    );
+    assert_eq!(described(&p.graph, source), ["Conn.serve: handoff"; 2]);
+}
+
+#[test]
+fn review_fold_replaced_import() {
+    use super::test_support::build_go_with_module;
+
+    let source = "package p
+
+import (
+    \"fmt\"
+    \"example.net/replaced\"
+)
+
+var _ = replaced.X
+func sibling() {
+    use(global.serve, Conn.value, Conn{}.value)
+    config.Run = handler
+    fmt.Println(config)
+}
+func control(c *Other) { use(c.serve) }
+";
+    let graph = build_go_with_module(
+        &[
+            ("go.mod", "module example\n\ngo 1.22\n\nrequire example.net/replaced v0.0.0\nreplace example.net/replaced => ./dep\n"),
+            ("dep/go.mod", "module example.net/fork\n\ngo 1.22\n"),
+            ("dep/dep.go", "package replaced\n\nconst X = 1\n"),
+            ("lib.go", LIB),
+            ("q/q.go", Q),
+            ("use.go", source),
+        ],
+        "example",
+    );
+    assert_eq!(
+        described(&graph, source),
+        [
+            "Conn.serve: sibling",
+            "Conn.value: sibling",
+            "Conn.value: sibling",
+            "Other.serve: control",
+            "handler: sibling field Run"
         ]
     );
 }

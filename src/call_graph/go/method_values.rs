@@ -7,6 +7,7 @@
 
 use super::asserted_operand::{assertion_operand, read_direct_operand, GoAssertedOperands};
 use super::binding_memo::{NameMemo, NamesAt};
+use super::import_index::{base_of, go_reads, GoMemberKind};
 use super::import_sites::{
     assertion_initializer_bindings, first_name, FileNames, GoFileImports, GoSiteBinding,
 };
@@ -20,6 +21,7 @@ use crate::ast::ParsedFile;
 use crate::call_graph::{
     CallGraph, CallKind, CallSite, CallSiteOrigin, FunctionId, JsLocalBinding,
 };
+use crate::resolution::go::build_profile::go_builds_together;
 use crate::resolution::go::type_name::GoTypePackage;
 use crate::resolution::{dir_of, GoOwnerIdentity, ReceiverRecovery, ResolutionKind};
 use rayon::prelude::*;
@@ -256,7 +258,10 @@ impl CallGraph {
         let qualifier = parsed.node_text(&operand);
         let recv_var = parsed.language.go_receiver_var(&fn_node);
         let recv_var = recv_var.map(|name| parsed.node_text(&name));
-        let file_imports = pass.facts.names.imports.get(file);
+        let file_imports = pass.facts.names.imports.get(file).filter(|imports| {
+            !imports.contains_key(qualifier)
+                || !self.go_registration_has_member(file, qualifier, None)
+        });
         let (start, end) = span(value);
         let site = call_of(value, method, qualifier);
         let site = match self.go_written_type(parsed, names, file, operand) {
@@ -288,6 +293,11 @@ impl CallGraph {
                 site_with_receiver(&site, &settled, Some((parsed, fn_node)))
             }
         };
+        if site.receiver_type.is_none()
+            && names.binding(qualifier, operand.start_byte()).kind != GoBindingKind::Receiver
+        {
+            return None;
+        }
         let answer = pass.facts.satisfiers.resolve_call_site_reported(&site);
         let methods = answer
             .resolved
@@ -326,15 +336,14 @@ impl CallGraph {
         }
         let text = parsed.node_text(&first);
         let binding = names.binding(text, first.start_byte()).kind;
-        let (package_dir, package_clause) = match (package, &binding) {
-            (None, GoBindingKind::PackageLevel(GoTopKind::Type) | GoBindingKind::Unresolved) => {
-                let profile = self.go_file_profiles.get(file)?;
-                (dir_of(file).to_string(), profile.package_clause.clone())
-            }
-            (None, GoBindingKind::ImportDefault(_))
-                if !self.go_registration_may_be_import(file, text, &binding) =>
-            {
-                let profile = self.go_file_profiles.get(file)?;
+        let profile = self.go_file_profiles.get(file)?;
+        let (package_dir, package_clause) = match (package, binding) {
+            (
+                None,
+                GoBindingKind::PackageLevel(GoTopKind::Type)
+                | GoBindingKind::Unresolved
+                | GoBindingKind::ImportDefault(_),
+            ) if self.go_registration_has_member(file, text, Some(GoMemberKind::Type)) => {
                 (dir_of(file).to_string(), profile.package_clause.clone())
             }
             (Some(_), GoBindingKind::ImportAlias(_) | GoBindingKind::ImportDefault(_)) => {
@@ -350,9 +359,18 @@ impl CallGraph {
             package_clause,
             name: parsed.node_text(&name).to_string(),
         };
-        self.go_declaration_kind_index
-            .contains_key(&owner)
-            .then_some(owner)
+        let declaration = self.go_declaration_kind_index.get(&owner)?;
+        if package.is_some() {
+            let declaring_file = declaration.declaring_file.as_deref()?;
+            let declaring = self.go_file_profiles.get(declaring_file)?;
+            if declaring.is_test_file
+                || !go_reads(base_of(declaring_file))
+                || !go_builds_together(profile, declaring)
+            {
+                return None;
+            }
+        }
+        Some(owner)
     }
 }
 
@@ -403,5 +421,119 @@ fn call_of(value: &GoMethodValue, method: &str, qualifier: &str) -> CallSite {
         jsx_element: false,
         local_binding: JsLocalBinding::Unchecked,
         path_anchor: None,
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/navigation/go_method_value_rows_fixture.rs"]
+mod cache_fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_review_build_follows_the_types() {
+        use super::cache_fixture::{records, steps, FILES};
+        use crate::api::{build_context, load_review_inputs, ReviewOptions};
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        for (file, source) in FILES {
+            std::fs::write(root.path().join(file), source).unwrap();
+        }
+        let changed = ["use.go", "host.go", "conn.go", "other.go"]
+            .map(|path| json!({"file_path": path, "modify_type": "Modified", "diff_lines": []}));
+        let diff = json!({ "files": changed }).to_string();
+        let mut cached = ReviewOptions::new(root.path());
+        cached.cache_dir = Some(cache.path().into());
+        let mut cold = ReviewOptions::new(root.path());
+        cold.no_cache = true;
+        for (at, (file, source, want)) in steps().into_iter().enumerate() {
+            std::fs::write(root.path().join(file), source).unwrap();
+            let inputs = load_review_inputs(&cached, &diff).unwrap();
+            let graph = |options| {
+                build_context(&inputs, options)
+                    .unwrap()
+                    .ctx
+                    .cpg
+                    .call_graph
+                    .clone()
+            };
+            let cold = graph(&cold);
+            assert_eq!(records(&cold), want, "step {at}");
+            for how in ["partial", "stored"] {
+                let cached = graph(&cached);
+                let same = cached.go_registrations == cold.go_registrations;
+                assert!(same, "step {at}: {how}: {:?}", records(&cached));
+                assert_eq!(cached.calls, cold.calls, "step {at}: {how}");
+                assert_eq!(
+                    cached.go_import_facts, cold.go_import_facts,
+                    "step {at}: {how}"
+                );
+                assert!(cached.go_method_values.is_empty(), "step {at}: {how}");
+                assert!(cold.go_method_values.is_empty(), "step {at}: {how}");
+            }
+        }
+    }
+
+    #[test]
+    fn method_value_written_types_need_a_compatible_declaration() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("q")).unwrap();
+        let source = "package p\n\nimport \"example/q\"\n\nfunc f() { use(T.Run, Good.Run, q.T.Run, q.Good.Run) }\n";
+        for (path, text) in [
+            ("go.mod", "module example\n\ngo 1.22\n"),
+            ("use_linux.go", source),
+            (
+                "lib.go",
+                "package p\n\ntype Good struct{}\nfunc (Good) Run() {}\nfunc use(...any) {}\n",
+            ),
+            ("lib_linux.go", "package p\n\nvar T = Good{}\n"),
+            (
+                "lib_darwin.go",
+                "package p\n\ntype T struct{}\nfunc (T) Run() {}\n",
+            ),
+            (
+                "q/lib.go",
+                "package q\n\ntype Good struct{}\nfunc (Good) Run() {}\n",
+            ),
+            ("q/lib_linux.go", "package q\n\nvar T = Good{}\n"),
+            (
+                "q/lib_darwin.go",
+                "package q\n\ntype T struct{}\nfunc (T) Run() {}\n",
+            ),
+        ] {
+            std::fs::write(root.path().join(path), text).unwrap();
+        }
+        let repo = crate::repo_loader::load_repo(root.path()).unwrap();
+        let graph =
+            CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref());
+        let file = "use_linux.go";
+        let parsed = &repo.files[file];
+        let names = NameMemo::new(parsed);
+        let written = |selector: &str| {
+            let start = source.find(selector).unwrap();
+            let node =
+                node_at(parsed, "selector_expression", start, start + selector.len()).unwrap();
+            graph.go_written_type(
+                parsed,
+                &names,
+                file,
+                node.child_by_field_name("operand").unwrap(),
+            )
+        };
+        let got = ["Good.Run", "q.Good.Run", "T.Run", "q.T.Run"]
+            .map(|selector| written(selector).map(|owner| (owner.package_clause, owner.name)));
+        assert_eq!(
+            got,
+            [
+                Some(("p".into(), "Good".into())),
+                Some(("q".into(), "Good".into())),
+                None,
+                None
+            ]
+        );
     }
 }
