@@ -691,12 +691,15 @@ pub struct CallGraph {
     /// `apply_go_registrations` rather than incrementally patched.
     #[serde(default)]
     pub go_registrations: BTreeSet<RegistrationRecord>,
+    /// The method values that the receiver pass resolves; empty in a finished graph.
+    #[serde(skip)]
+    pub(crate) go_method_values: Vec<go::method_values::GoMethodValue>,
     /// P5 S2 telemetry: registration candidates skipped because the target
     /// identifier was shadowed by a local binding in the enclosing function.
     #[serde(default)]
     pub go_registration_shadowed_skips: usize,
-    /// P5 S2 telemetry: form-(b) (field assignment) candidates skipped
-    /// because the LHS operand's owner type could not be uniquely recovered.
+    /// P5 S2 telemetry: form-(b) (field assignment) candidates without a
+    /// field key: the LHS operand's owner type could not be uniquely recovered.
     #[serde(default)]
     pub go_registration_ambiguous_owner_skips: usize,
     /// P5 S2 telemetry: form-(a) (composite-literal) fallback registrations
@@ -1006,6 +1009,7 @@ impl CallGraph {
             go_known_struct_identities: BTreeSet::new(),
             go_func_typed_fields: BTreeSet::new(),
             go_registrations: BTreeSet::new(),
+            go_method_values: Vec::new(),
             go_registration_shadowed_skips: 0,
             go_registration_ambiguous_owner_skips: 0,
             go_registration_unknown_owner_recorded: 0,
@@ -1301,6 +1305,7 @@ impl CallGraph {
             go_known_struct_identities: BTreeSet::new(),
             go_func_typed_fields: BTreeSet::new(),
             go_registrations: BTreeSet::new(),
+            go_method_values: Vec::new(),
             go_registration_shadowed_skips: 0,
             go_registration_ambiguous_owner_skips: 0,
             go_registration_unknown_owner_recorded: 0,
@@ -1752,6 +1757,7 @@ impl CallGraph {
             go_known_struct_identities: BTreeSet::new(),
             go_func_typed_fields: BTreeSet::new(),
             go_registrations: BTreeSet::new(),
+            go_method_values: Vec::new(),
             go_registration_shadowed_skips: 0,
             go_registration_ambiguous_owner_skips: 0,
             go_registration_unknown_owner_recorded: 0,
@@ -3603,115 +3609,13 @@ impl CallGraph {
             let facts = self.go_receiver_facts(field_targets, files);
             self.go_asserted_operands(files, &facts, receiver_config)
         };
-        let updates = {
+        let values = self.bind_go_method_values(files);
+        let (updates, rows) = {
             let facts = self.go_receiver_facts(field_targets, files);
-            self.compute_go_receiver_updates(files, &facts, receiver_config)
+            self.compute_go_receiver_updates(&facts, receiver_config, &values)
         };
+        self.record_go_method_values(values, rows);
         self.apply_go_receiver_updates(files, updates);
-    }
-
-    /// Parallel per-caller recompute, mirroring compute_rust_receiver_updates in calls order.
-    pub(crate) fn compute_go_receiver_updates(
-        &self,
-        files: &BTreeMap<String, ParsedFile>,
-        facts: &go::receiver_index::GoReceiverFacts<'_>,
-        receiver_config: &crate::resolution::ReceiverRecoveryConfig,
-    ) -> Vec<go::receiver_update::GoReceiverUpdate> {
-        use rayon::prelude::*;
-
-        let classifier = receiver_config.classifier();
-        let ordered: Vec<(&FunctionId, &BTreeSet<CallSite>)> = self.calls.iter().collect();
-        crate::build_pool::per_item(&ordered)
-            .copied()
-            .map(|(caller, sites)| {
-                self.go_receiver_updates_for_caller(
-                    caller,
-                    sites,
-                    files,
-                    classifier.as_ref(),
-                    facts,
-                    receiver_config.var_local,
-                )
-            })
-            .collect::<Vec<Vec<_>>>()
-            .into_iter()
-            .flatten()
-            .collect()
-    }
-
-    fn go_receiver_updates_for_caller(
-        &self,
-        caller: &FunctionId,
-        sites: &BTreeSet<CallSite>,
-        files: &BTreeMap<String, ParsedFile>,
-        classifier: &dyn crate::resolution::ReceiverClassifier,
-        facts: &go::receiver_index::GoReceiverFacts<'_>,
-        var_local: bool,
-    ) -> Vec<(
-        FunctionId,
-        CallSite,
-        crate::resolution::ReceiverClassification,
-        crate::resolution::go::owner_partition::GoPartitionEvidence,
-        Option<go::receiver_index::GoReceiverPrereqDrop>,
-    )> {
-        let mut out = Vec::new();
-        let Some(parsed) = files.get(&caller.file) else {
-            return out;
-        };
-        if parsed.language != crate::languages::Language::Go {
-            return out;
-        }
-        let Some(fn_node) = crate::anon_owner::node_for_id(parsed, caller) else {
-            return out;
-        };
-        let _go_walk = crate::ast::go_receiver_walk::Session::new(parsed, fn_node);
-        let all_lines: BTreeSet<usize> = (caller.start_line..=caller.end_line).collect();
-        let macro_shadow: BTreeSet<String> = BTreeSet::new(); // Go has no macro-arg extraction.
-        let (ast_calls, _facts) = parsed.function_calls_with_qualifier_and_spans_on_lines(
-            &fn_node,
-            &all_lines,
-            &macro_shadow,
-        );
-        let recv_var = parsed
-            .language
-            .go_receiver_var(&fn_node)
-            .map(|n| parsed.node_text(&n).to_string());
-        let file_imports = facts.names.imports.get(&caller.file);
-        let names = go::binding_memo::NameMemo::new(parsed);
-        for site in sites {
-            let Some(qualifier) = site.qualifier.as_deref() else {
-                continue; // unqualified call -- nothing to retype.
-            };
-            let Some(meta) = ast_calls.iter().find(|meta| {
-                meta.callee_name == site.callee_name
-                    && meta.start_byte == site.start_byte
-                    && meta.end_byte == site.end_byte
-            }) else {
-                continue;
-            };
-            let Some(receiver_expr) = meta.receiver_node else {
-                continue;
-            };
-            let ctx = go::receiver_index::GoReceiverCtx {
-                parsed,
-                fn_node,
-                qualifier,
-                receiver_expr,
-                call_line: meta.line,
-                call_start_byte: meta.start_byte,
-                call_end_byte: meta.end_byte,
-                recv_var: recv_var.as_deref(),
-                file_imports,
-                caller_file: &caller.file,
-                names: Some(&names),
-            };
-            if let Some((classification, evidence, drop)) =
-                self.go_receiver_update(&ctx, classifier, facts, site, var_local)
-            {
-                out.push((caller.clone(), site.clone(), classification, evidence, drop));
-            }
-        }
-        out
     }
 
     fn clear_python_property_accesses(&mut self) {
@@ -4194,6 +4098,7 @@ impl CallGraph {
             go_known_struct_identities: BTreeSet::new(),
             go_func_typed_fields: BTreeSet::new(),
             go_registrations: BTreeSet::new(),
+            go_method_values: Vec::new(),
             go_registration_shadowed_skips: 0,
             go_registration_ambiguous_owner_skips: 0,
             go_registration_unknown_owner_recorded: 0,

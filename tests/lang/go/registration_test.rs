@@ -10,7 +10,7 @@ const LIB: &str = "package p\n\ntype F func()\n\n\
     const Key, key = \"k\", \"l\"\n\nfunc serve() {}\n\nfunc count(int) {}\n\nfunc same[T any](v T) T { return v }\n";
 const Q: &str = "package q\n\ntype C struct{ Run func() }\n\nfunc Serve() {}\n\nfunc serve() {}\n";
 
-fn session(files: Files) -> NavigationSession {
+pub(super) fn session(files: Files) -> NavigationSession {
     vetted(files, &[""]);
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("go.mod"), "module example\n\ngo 1.22\n").unwrap();
@@ -25,7 +25,7 @@ fn session(files: Files) -> NavigationSession {
 }
 
 /// The rows of `name` in `file`, without the words that all of them have.
-fn rows(session: &NavigationSession, name: &str, file: &str) -> Vec<String> {
+pub(super) fn rows(session: &NavigationSession, name: &str, file: &str) -> Vec<String> {
     let found = queries::callers(session, Some(name), Some(file), None, 1).unwrap();
     let text = render::render(&found, "text");
     let mut rows: Vec<_> = text
@@ -677,6 +677,7 @@ func unknown() { r := getRoute(); r.Hook = home }
             ("install", Some("Hook"), false),
             ("install", Some("Named"), true),
             ("install", Some("Run"), true),
+            ("unknown", Some("Hook"), false),
         ]
     );
     assert_eq!(p.graph.go_registration_ambiguous_owner_skips, 1);
@@ -713,19 +714,10 @@ fn a_comment_inside_parentheses_keeps_the_registration() {
     );
 }
 
-/// Known limit: `return serve`, a local (`g := serve`), an assignment of a function of another
-/// package, a method value and an instantiated function (`count[int]`) give no row.
+/// Known limit: an instantiated function (`same[int]`) gives no row.
 #[test]
 fn known_limit_places_without_a_row() {
-    for source in [
-        "func f() F { return serve }\n",
-        "func f() {\n\tg := serve\n\t_ = g\n}\n",
-        "var g F\n\nfunc f() { g = serve }\n",
-        "func f(c *C) { c.Run = q.Serve }\n",
-        "var c = []func(int) int{same[int]}\n",
-    ] {
-        assert_eq!(said(source), [""; 0], "{source}");
-    }
+    assert_eq!(said("var c = []func(int) int{same[int]}\n"), [""; 0]);
 }
 
 /// No new row is a target of a call: only `C{Run: serve}` and `c.Run = serve` in a declared

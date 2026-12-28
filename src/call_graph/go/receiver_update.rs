@@ -1,20 +1,23 @@
 //! What the post-merge receiver pass writes to one call site.
 
 use super::method_results::{recover_method_result, settled_method_result};
+use super::method_values::GoMethodValue;
 use super::receiver_index::{
     classify_go_receiver_expanded_with_partition, screen_go_receiver_prerequisites, GoReceiverCtx,
     GoReceiverFacts, GoReceiverPrereqDrop, GoReceiverPrereqOrigin,
 };
+use super::registrations::RegistrationRecord;
 use crate::ast::go_receiver_walk::Session;
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, FunctionId};
+use crate::languages::Language;
 use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use crate::resolution::go::owner_partition::{self, GoPartitionEvidence};
 use crate::resolution::go::receiver_base::GoReceiverBase;
 use crate::resolution::{
     ReceiverClassification, ReceiverClassifier, ReceiverRecovery, ResolutionConfidence,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl CallGraph {
     /// The classification of the site's receiver: the certificate of a field chain on the
@@ -184,7 +187,121 @@ pub(crate) type GoReceiverUpdate = (
     Option<GoReceiverPrereqDrop>,
 );
 
+/// What the pass reads for every call and every method value.
+pub(super) struct ReceiverPass<'a, 'f> {
+    pub(super) facts: &'a GoReceiverFacts<'f>,
+    pub(super) classifier: &'a dyn ReceiverClassifier,
+    pub(super) var_local: bool,
+}
+
 impl CallGraph {
+    /// Parallel per-caller recompute, mirroring compute_rust_receiver_updates in calls order. The
+    /// method values of a caller are read with it, because its walk serves both.
+    pub(crate) fn compute_go_receiver_updates(
+        &self,
+        facts: &GoReceiverFacts<'_>,
+        receiver_config: &crate::resolution::ReceiverRecoveryConfig,
+        values: &[GoMethodValue],
+    ) -> (Vec<GoReceiverUpdate>, Vec<RegistrationRecord>) {
+        use rayon::prelude::*;
+
+        let classifier = receiver_config.classifier();
+        let pass = ReceiverPass {
+            facts,
+            classifier: classifier.as_ref(),
+            var_local: receiver_config.var_local,
+        };
+        let mut by_caller: BTreeMap<&FunctionId, Vec<&GoMethodValue>> = BTreeMap::new();
+        for value in values {
+            by_caller.entry(&value.enclosing).or_default().push(value);
+        }
+        let ordered: Vec<_> = self
+            .calls
+            .iter()
+            .map(|(caller, sites)| (caller, sites, by_caller.remove(caller).unwrap_or_default()))
+            .collect();
+        let (updates, rows): (Vec<Vec<_>>, Vec<Vec<_>>) = crate::build_pool::per_item(&ordered)
+            .map(|(caller, sites, values)| {
+                self.go_receiver_updates_for_caller(caller, sites, &pass, values)
+            })
+            .unzip();
+        let rest: Vec<_> = by_caller.into_values().collect();
+        let of_no_caller: Vec<Vec<_>> = crate::build_pool::per_item(&rest)
+            .map(|values| self.go_method_value_rows(&pass, values, None))
+            .collect();
+        let rows = rows.into_iter().chain(of_no_caller).flatten().collect();
+        (updates.into_iter().flatten().collect(), rows)
+    }
+
+    fn go_receiver_updates_for_caller(
+        &self,
+        caller: &FunctionId,
+        sites: &BTreeSet<CallSite>,
+        pass: &ReceiverPass<'_, '_>,
+        values: &[&GoMethodValue],
+    ) -> (Vec<GoReceiverUpdate>, Vec<RegistrationRecord>) {
+        let facts = pass.facts;
+        let mut out = Vec::new();
+        let Some(parsed) = facts.files.get(&caller.file) else {
+            return (out, Vec::new());
+        };
+        if parsed.language != Language::Go {
+            return (out, Vec::new());
+        }
+        let Some(fn_node) = crate::anon_owner::node_for_id(parsed, caller) else {
+            return (out, Vec::new());
+        };
+        let _go_walk = Session::new(parsed, fn_node);
+        let all_lines: BTreeSet<usize> = (caller.start_line..=caller.end_line).collect();
+        let macro_shadow: BTreeSet<String> = BTreeSet::new(); // Go has no macro-arg extraction.
+        let (ast_calls, _facts) = parsed.function_calls_with_qualifier_and_spans_on_lines(
+            &fn_node,
+            &all_lines,
+            &macro_shadow,
+        );
+        let recv_var = parsed
+            .language
+            .go_receiver_var(&fn_node)
+            .map(|n| parsed.node_text(&n).to_string());
+        let file_imports = facts.names.imports.get(&caller.file);
+        let names = super::binding_memo::NameMemo::new(parsed);
+        for site in sites {
+            let Some(qualifier) = site.qualifier.as_deref() else {
+                continue; // unqualified call -- nothing to retype.
+            };
+            let Some(meta) = ast_calls.iter().find(|meta| {
+                meta.callee_name == site.callee_name
+                    && meta.start_byte == site.start_byte
+                    && meta.end_byte == site.end_byte
+            }) else {
+                continue;
+            };
+            let Some(receiver_expr) = meta.receiver_node else {
+                continue;
+            };
+            let ctx = GoReceiverCtx {
+                parsed,
+                fn_node,
+                qualifier,
+                receiver_expr,
+                call_line: meta.line,
+                call_start_byte: meta.start_byte,
+                call_end_byte: meta.end_byte,
+                recv_var: recv_var.as_deref(),
+                file_imports,
+                caller_file: &caller.file,
+                names: Some(&names),
+            };
+            if let Some((classification, evidence, drop)) =
+                self.go_receiver_update(&ctx, pass.classifier, facts, site, pass.var_local)
+            {
+                out.push((caller.clone(), site.clone(), classification, evidence, drop));
+            }
+        }
+        let rows = self.go_method_value_rows(pass, values, Some((fn_node, &names)));
+        (out, rows)
+    }
+
     /// Write the updates of the receiver pass, in which those of one caller stand together.
     pub(crate) fn apply_go_receiver_updates(
         &mut self,

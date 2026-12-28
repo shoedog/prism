@@ -32,6 +32,7 @@ mod lang_test;
 mod loader_hygiene_test;
 mod local_callee_test;
 mod method_result_embed_test;
+mod method_value_test;
 mod module_graph_fix2_test;
 mod new_expr_grammar_test;
 mod outside_import_package_var_test;
