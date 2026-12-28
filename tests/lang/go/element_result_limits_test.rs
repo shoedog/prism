@@ -515,6 +515,87 @@ fn result_qualifier_requires_proof_with_workspace_replace() {
     assert_eq!(replacement_call_targets(true), ["drop MultiOwnerCollision"]);
 }
 
+/// `import "example.test/url"` binds the name of the package, `urlutil`, and not `url`.
+#[test]
+fn a_replaced_package_is_not_named_by_its_path() {
+    let main = |fork: &str| {
+        format!(
+            "package main\n\nimport (\n\t\"net/url\"\n\n\t{fork}\"example.test/url\"\n)\n\n\
+             type URLs []*url.URL\ntype Query struct{{}}\n\n\
+             func load() []*url.URL {{ _ = urlutil.Host; return nil }}\n\
+             func loadOne() *url.URL {{ return nil }}\n\
+             func loadNamed() URLs {{ return nil }}\n\
+             func (Query) Load() []*url.URL {{ return nil }}\n\
+             func loadFork() []*urlutil.URL {{ return nil }}\n\n\
+             func run(q Query) {{\n\tload()[0].String()\n\tloadOne().String()\n\
+             \tloadNamed()[0].String()\n\tq.Load()[0].String()\n\
+             \tu := loadOne()\n\tu.String()\n\tloadFork()[0].String()\n}}\n"
+        )
+    };
+    let calls = [
+        "load()[0].String()",
+        "loadOne().String()",
+        "loadNamed()[0].String()",
+        "q.Load()[0].String()",
+        "u.String()",
+    ];
+    for fork in ["", "urlutil "] {
+        let root = tempfile::tempdir().unwrap();
+        let caller = main(fork);
+        let manifest = "module example.test/app\n\ngo 1.23\n\n\
+                        require example.test/url v0.0.0\nreplace example.test/url => ./fork\n";
+        write(
+            root.path(),
+            manifest,
+            &[
+                ("main.go", &caller),
+                ("fork/go.mod", "module example.test/fork\n\ngo 1.23\n"),
+                (
+                    "fork/fork.go",
+                    "package urlutil\n\nconst Host = 1\n\ntype URL struct{}\n\n\
+                     func (*URL) String() string { return \"\" }\n",
+                ),
+            ],
+        );
+        let graph = load_graph(root.path());
+        let certain: Vec<_> = calls
+            .iter()
+            .filter(|call| {
+                let targets = answer(&graph, &caller, "main.go", call).0;
+                targets.iter().any(|target| target.ends_with(" exact"))
+            })
+            .collect();
+        assert!(certain.is_empty(), "import {fork}: {certain:?}");
+        if !fork.is_empty() {
+            let targets = answer(&graph, &caller, "main.go", "loadFork()[0].String()").0;
+            assert_eq!(targets, ["URL fork/fork.go exact"]);
+        }
+    }
+}
+
+/// The same for a call whose result goes through a local.
+#[test]
+fn a_local_result_of_a_replaced_package_is_not_read_by_its_path() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = "package main\n\nimport \"example.test/dep\"\n\n\
+                  func main() {\n\t_ = real.Keep\n\tv := dep.Load()\n\tv.Run()\n}\n";
+    let manifest = "module example.test/app\n\ngo 1.23\n\n\
+                    require example.test/dep v0.0.0\nreplace example.test/dep => ./fork\n";
+    write(root.path(), manifest, &[
+        ("main.go", caller),
+        ("decl.go", "package main\n\ntype Right struct{}\n\nfunc (Right) Run() {}\n\n\
+                     type Client struct{}\n\nfunc (Client) Load() Right { return Right{} }\n\nvar dep Client\n"),
+        ("fork/go.mod", "module example.test/fork\n\ngo 1.23\n"),
+        ("fork/fork.go", "package real\n\nconst Keep = 0\n\ntype Wrong struct{}\n\n\
+                          func (Wrong) Run() {}\n\nfunc Load() Wrong { return Wrong{} }\n"),
+    ]);
+    let graph = load_graph(root.path());
+    assert_eq!(
+        answer(&graph, caller, "main.go", "v.Run()").0,
+        ["drop ExternalReceiver"]
+    );
+}
+
 fn unread_dot_import_caller(tail: &str) -> Program {
     let caller = format!(
         "package main\nimport . \"example/inner\"\n\
