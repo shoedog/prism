@@ -77,7 +77,14 @@ struct Wanted<'a> {
 impl<'a> Wanted<'a> {
     fn fits(&self, at: Type<'a>) -> Vec<JavaMethod<'a>> {
         let mut found = at.parsed.java_methods(at.node, self.name);
-        found.retain(|m| m.admits(self.arguments) && (!m.private || at.file == self.file));
+        found.retain(|m| {
+            // An abstract overload blocks lookup only when its signature matches.
+            let matches_signature =
+                self.types.as_ref() == Some(&m.types) || self.arguments == 0 && m.types.is_empty();
+            m.admits(self.arguments)
+                && (!m.private || at.file == self.file)
+                && (m.callable || matches_signature)
+        });
         found
     }
 }
@@ -292,7 +299,10 @@ impl<'a> Reader<'a> {
         let mut node = at.node;
         while let Some(parent) = node.parent() {
             let found = match parent.kind() {
-                "block" => at.parsed.java_declared_type(parent, name),
+                "block" => at
+                    .parsed
+                    .java_declared_type(parent, name)
+                    .filter(|decl| decl.start_byte() <= node.start_byte()),
                 _ => None,
             };
             if let Some(node) = found {
@@ -469,10 +479,14 @@ fn overloads((class, found): (Type<'_>, Vec<JavaMethod<'_>>), sure: bool) -> Fou
 fn methods(class: Type<'_>, found: &[&JavaMethod<'_>], certain: bool) -> Found {
     let ids: Option<Vec<_>> = found
         .iter()
+        .filter(|m| m.callable)
         .map(|m| identity(class.parsed, m.node, class.file))
         .collect();
-    match ids {
-        Some(targets) => Found::Methods { targets, certain },
-        None => Found::Unknown,
-    }
+    ids.map_or(Found::Unknown, |targets| {
+        if targets.is_empty() {
+            Found::Nothing
+        } else {
+            Found::Methods { targets, certain }
+        }
+    })
 }

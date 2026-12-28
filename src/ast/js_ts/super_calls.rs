@@ -33,7 +33,7 @@ pub(crate) enum JsMember<'a> {
     Method(Node<'a>),
     /// An accessor, a signature without a body, or a static field: no method to call.
     Other,
-    /// Two methods, or a computed key that can be the name.
+    /// A computed key that can be the name, or a missing body.
     Unclear,
 }
 
@@ -65,8 +65,7 @@ impl ParsedFile {
                 | "generator_function"
                 | "generator_function_declaration"
                 | "computed_property_name"
-                | "decorator"
-                | "class_heritage" => return None,
+                | "decorator" => return None,
                 _ => node = parent,
             }
         }
@@ -191,11 +190,15 @@ impl ParsedFile {
             let named = match key.kind() {
                 "computed_property_name" if text.starts_with("[Symbol.") => false,
                 "computed_property_name" => return JsMember::Unclear,
-                "string" => text.get(1..text.len() - 1) == Some(name),
+                "string" => self.js_ts_module_export_name(key).as_deref() == Some(name),
                 _ => text == name,
             };
             if !named {
                 continue;
+            }
+            // Static fields run after the methods have been installed.
+            if field {
+                return JsMember::Other;
             }
             let mut cursor = member.walk();
             let accessor = member
@@ -204,12 +207,11 @@ impl ParsedFile {
             let method = member.kind() == "method_definition"
                 && !accessor
                 && member.child_by_field_name("body").is_some();
-            found = match (found, method) {
-                (JsMember::Absent | JsMember::Other, true) => JsMember::Method(member),
-                (JsMember::Method(first), false) if !field && !accessor => JsMember::Method(first),
-                (JsMember::Absent | JsMember::Other, false) => JsMember::Other,
-                _ => return JsMember::Unclear,
-            };
+            if method {
+                found = JsMember::Method(member);
+            } else if accessor || !matches!(found, JsMember::Method(_)) {
+                found = JsMember::Other;
+            }
         }
         found
     }

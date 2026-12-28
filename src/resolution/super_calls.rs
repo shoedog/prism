@@ -63,10 +63,11 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
     let mut out = SuperCalls::default();
     let mut js = js_ts::Reader::new(cg, files);
     let mut java = None;
-    for (caller, sites) in &cg.calls {
-        let Some((file, parsed)) = files.get_key_value(&caller.file) else {
-            continue;
-        };
+    for ((file, parsed), sites) in cg
+        .calls
+        .iter()
+        .filter_map(|(caller, sites)| Some((files.get_key_value(&caller.file)?, sites)))
+    {
         let is_java = parsed.language == Language::Java;
         if !is_java && !parsed.language.is_js_family() {
             continue;
@@ -89,7 +90,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
                     .and_then(|call| js.read(file, parsed, call))
             };
             if let Some(mut found) = found {
-                found.settle(cg, &site.callee_name);
+                found.settle(cg);
                 out.sites
                     .entry(file.clone())
                     .or_default()
@@ -102,29 +103,24 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
 
 /// The text before the arguments is `super.m`, or `X.super.m` in Java.
 fn starts_at_super(parsed: &ParsedFile, span: (usize, usize), is_java: bool) -> bool {
-    let Some(text) = parsed.source.get(span.0..span.1) else {
-        return false;
-    };
-    text.starts_with("super")
-        || is_java
-            && text
-                .split('(')
-                .next()
-                .is_some_and(|callee| callee.contains("super"))
+    parsed.source.get(span.0..span.1).is_some_and(|text| {
+        text.starts_with("super")
+            || is_java
+                && text
+                    .split('(')
+                    .next()
+                    .is_some_and(|callee| callee.contains("super"))
+    })
 }
 
 fn node_at<'a>(parsed: &'a ParsedFile, span: (usize, usize), kind: &str) -> Option<Node<'a>> {
-    let mut node = parsed
+    let node = parsed
         .tree
         .root_node()
         .descendant_for_byte_range(span.0, span.1)?;
-    while node.byte_range() == (span.0..span.1) {
-        if node.kind() == kind {
-            return Some(node);
-        }
-        node = node.parent()?;
-    }
-    None
+    std::iter::successors(Some(node), |n| n.parent())
+        .take_while(|n| n.byte_range() == (span.0..span.1))
+        .find(|n| n.kind() == kind)
 }
 
 fn identity(parsed: &ParsedFile, node: Node<'_>, file: &str) -> Option<FunctionId> {
@@ -134,13 +130,13 @@ fn identity(parsed: &ParsedFile, node: Node<'_>, file: &str) -> Option<FunctionI
 impl SuperSite {
     /// A target has to be a function of the graph, and its identity (file, name, lines) must not
     /// be that of an own method.
-    fn settle(&mut self, cg: &CallGraph, name: &str) {
+    fn settle(&mut self, cg: &CallGraph) {
         if let Found::Methods { targets, .. } = &self.found {
-            let known = cg.functions.get(name);
-            let all = targets
-                .iter()
-                .all(|t| known.is_some_and(|ids| ids.contains(t)) && !self.own.contains(t));
-            if !all || targets.is_empty() {
+            let all = targets.iter().all(|t| {
+                cg.functions.get(&t.name).is_some_and(|ids| ids.contains(t))
+                    && !self.own.contains(t)
+            });
+            if !all {
                 self.found = Found::Unknown;
             }
         }

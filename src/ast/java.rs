@@ -24,6 +24,7 @@ pub(crate) struct JavaMethod<'a> {
     pub types: Vec<&'a str>,
     pub variadic: bool,
     pub private: bool,
+    pub callable: bool,
 }
 
 impl JavaMethod<'_> {
@@ -153,16 +154,16 @@ impl ParsedFile {
         Some(self.node_text(&declaration.child_by_field_name("name")?))
     }
 
-    /// The type `name` that `node` (a type, a block or the file) declares directly.
+    /// The type `name` that `node` (a type or block) declares directly.
     pub(crate) fn java_declared_type<'a>(&self, node: Node<'a>, name: &str) -> Option<Node<'a>> {
         let named = |n: &Node<'a>| is_type(*n) && self.java_name(*n) == Some(name);
         match node.kind() {
-            "program" | "block" => children(node).find(named),
+            "block" => children(node).find(named),
             _ => members(node).find(named),
         }
     }
 
-    /// The methods `class` declares as `name`; one without a body can not be called by `super`.
+    /// The methods `class` declares as `name`, including abstract redeclarations.
     pub(crate) fn java_methods<'a>(&'a self, class: Node<'a>, name: &str) -> Vec<JavaMethod<'a>> {
         members(class)
             .filter(|n| n.kind() == "method_declaration" && self.java_name(*n) == Some(name))
@@ -174,9 +175,6 @@ impl ParsedFile {
                     .find(|n| n.kind() == "modifiers")
                     .map_or("", |n| self.node_text(&n));
                 let has = |word| modifiers.split_whitespace().any(|m| m == word);
-                if node.child_by_field_name("body").is_none() && !has("native") {
-                    return None;
-                }
                 Some(JavaMethod {
                     node,
                     names: parameters
@@ -201,6 +199,7 @@ impl ParsedFile {
                         .last()
                         .is_some_and(|p| p.kind() == "spread_parameter"),
                     private: has("private"),
+                    callable: node.child_by_field_name("body").is_some() || has("native"),
                 })
             })
             .collect()

@@ -47,8 +47,7 @@ impl<'a> Reader<'a> {
         };
         let mut own = Vec::new();
         for is_static in [false, true] {
-            // Two of them, or an accessor, give no function id to rule out by; the walk still
-            // starts above the class.
+            // An accessor or an unreadable key gives no method id to rule out.
             if let JsMember::Method(m) = parsed.js_ts_member(call.class, call.name, is_static) {
                 own.extend(identity(parsed, m, file));
             }
@@ -87,13 +86,13 @@ impl<'a> Reader<'a> {
                 JsMember::Other => return Found::Nothing,
                 JsMember::Unclear => return Found::Unknown,
                 JsMember::Method(method) => {
-                    return match identity(class.parsed, method, class.file) {
-                        Some(target) => Found::Methods {
+                    return identity(class.parsed, method, class.file).map_or(
+                        Found::Unknown,
+                        |target| Found::Methods {
                             targets: vec![target],
                             certain,
                         },
-                        None => Found::Unknown,
-                    }
+                    );
                 }
             }
         }

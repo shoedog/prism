@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
+#[path = "super_calls_java_tests.rs"]
+mod java;
+
 /// The targets of the calls whose source starts with `call`, as `file:line` with `!` if certain.
 fn targets(files: Files<'_>, call: &str) -> Vec<String> {
     let parsed: BTreeMap<String, ParsedFile> = files
@@ -461,5 +464,77 @@ fn java_type_from_another_source_folder_is_only_possible() {
             "I.super.run(",
             &["src/a/I.java:2"],
         ),
+    ]);
+}
+
+#[test]
+fn js_super_call_reads_the_effective_member() {
+    let child = "class Child extends Base { call() { return super.run(); } }";
+    let static_child = "class Child extends Base { static call() { return super.run(); } }";
+    let quoted = format!("class Base {{\n  'run'() {{ return 1; }}\n}}\n{child}");
+    let escaped = quoted.replace("'run'", r"'r\u0075n'");
+    let private =
+        format!("class Base {{\n  run() {{ return 1; }}\n  #run() {{ return 2; }}\n}}\n{child}");
+    let duplicate =
+        format!("class Base {{\n  run() {{ return 1; }}\n  run() {{ return 2; }}\n}}\n{child}");
+    let accessor =
+        format!("class Base {{\n  run() {{ return 1; }}\n  get run() {{ return 2; }}\n}}\n{child}");
+    let field = format!(
+        "class Base {{\n  static run = 2;\n  static run() {{ return 1; }}\n}}\n{static_child}"
+    );
+    let other_field = format!(
+        "class Base {{\n  static other = 2;\n  static run() {{ return 1; }}\n}}\n{static_child}"
+    );
+    check(&[
+        ("quoted name", &[("a.js", &quoted)], S, &["a.js:2!"]),
+        ("escaped name", &[("a.js", &escaped)], S, &["a.js:2!"]),
+        ("private name", &[("a.js", &private)], S, &["a.js:2!"]),
+        // Later method and accessor definitions replace earlier ones.
+        ("duplicate method", &[("a.js", &duplicate)], S, &["a.js:3!"]),
+        ("accessor after method", &[("a.js", &accessor)], S, &[]),
+        // Static fields initialize after methods are installed.
+        ("static field and method", &[("a.js", &field)], S, &[]),
+        ("unrelated static field", &[("a.js", &other_field)], S, &["a.js:3!"]),
+        ("overload signature before implementation", &[("a.ts", "class Base {\n  run(): number;\n  run() { return 1; }\n}\nclass Child extends Base { call() { return super.run(); } }\n")], S, &["a.ts:3!"]),
+    ]);
+}
+
+#[test]
+fn js_super_call_ignores_unreadable_module_exports() {
+    let child = ("a.ts", A);
+    check(&[
+        ("value export", &[child, ("base.ts", "export const Base = class {};")], S, &[]),
+        ("function export", &[("a.js", A), ("base.js", "export function Base() {}")], S, &[]),
+        ("conflicting export in an unfinished module", &[child, ("base.ts", "class B {} class C {}\nexport { B as Base, C as Base };")], S, &[]),
+        ("unexported class", &[child, ("base.ts", "class Other {}")], S, &[]),
+        ("type import", &[("a.ts", "import type { Base } from './base';\nclass A extends Base { run() { return super.run(); } }"), BASE], S, &[]),
+        ("namespace import", &[("a.ts", "import * as Base from './base';\nclass A extends Base { run() { return super.run(); } }"), BASE], S, &[]),
+    ]);
+}
+
+#[test]
+fn js_super_call_bounds_a_long_class_chain() {
+    use std::fmt::Write;
+
+    let mut source = String::from("class C0 {}\n");
+    for n in 1..=34 {
+        writeln!(source, "class C{n} extends C{} {{}}", n - 1).unwrap();
+    }
+    source.push_str("class Child extends C34 { label() { return super.toString(); } }");
+    check(&[(
+        "Object method beyond the walk limit",
+        &[("a.js", &source)],
+        "super.toString(",
+        &[],
+    )]);
+}
+
+#[test]
+fn js_super_call_respects_the_site_of_lookup() {
+    check(&[
+        // The heritage expression uses the enclosing method's super.
+        ("in nested heritage", &[("a.js", "class Base { run() { return class {}; } }\nclass Child extends Base { make() { return class extends super.run() {}; } }")], S, &["a.js:1!"]),
+        ("unfinished top-level call", &[("a.js", "super.run();")], S, &[]),
+        ("implements without extends", &[("a.ts", "interface I { run(): void; }\nclass Child implements I { run() { super.run(); } }")], S, &[]),
     ]);
 }
