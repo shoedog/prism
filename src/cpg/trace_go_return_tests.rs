@@ -650,7 +650,7 @@ fn go_multi_return_conservative_entries_survive_an_unpublished_owner() {
             ReturnFlowMode::On,
             None,
             &base,
-            &mut std::collections::BTreeMap::new(),
+            &mut Default::default(),
             &mut crate::cpg::walk_proofs::ProofCache::default(),
         );
     });

@@ -206,6 +206,8 @@ mod taint_policy_tests;
 #[cfg(test)]
 mod tests;
 mod trace;
+#[cfg(test)]
+mod trace_call_cache_tests;
 mod trace_cuts;
 mod trace_descent;
 #[cfg(test)]

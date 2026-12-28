@@ -4,7 +4,7 @@
 //! written to stderr when `PRISM_TAINT_CROSSING_TRACE=1`, so those tests run the walk in a child
 //! process and read its stderr.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use petgraph::graph::NodeIndex;
 
@@ -345,7 +345,7 @@ fn walk_root_direct<S: super::trace_walk::WalkState>(case: &Case, root: NodeInde
         case.cpg.has_cfg_edges(),
         None,
         (None, &mut ProofCache::default()),
-        &mut BTreeMap::new(),
+        &mut Default::default(),
         &|_, _, _| false,
         ReturnFlowMode::On,
         None,
@@ -707,7 +707,7 @@ fn a_discarded_framed_pass_leaves_the_shared_frontier_untouched() {
             has_cfg,
             Some(&view),
             (Some(&view), &mut ProofCache::default()),
-            &mut BTreeMap::new(),
+            &mut Default::default(),
             &|_, _, _| false,
             ReturnFlowMode::On,
             None,

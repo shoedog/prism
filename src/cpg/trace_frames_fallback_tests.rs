@@ -4,7 +4,7 @@
 //! framed pass is called directly and answers `true`), then its truth cell. Rows whose veto set
 //! is empty also assert that the published output is the node-keyed walk's.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,7 +60,7 @@ pub(super) fn framed_pass_falls_back(
             has_cfg,
             view,
             (view, &mut ProofCache::default()),
-            &mut BTreeMap::new(),
+            &mut Default::default(),
             &|from, to, _| excluded.contains(&(from, to)),
             ReturnFlowMode::On,
             None,

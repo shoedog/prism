@@ -7,7 +7,7 @@ use petgraph::visit::EdgeRef;
 use super::{GoCall, GoVariant, Owner};
 use crate::call_graph::FunctionId;
 use crate::cpg::trace::{walk_root, ReturnFlowMode, SameLineOrderView, Trace};
-use crate::cpg::trace_descent::{DescentGateKey, LossReason};
+use crate::cpg::trace_descent::DescentGates;
 use crate::cpg::trace_frames::FramedState;
 use crate::cpg::trace_vetoes::{ReplayState, ReturnVetoes};
 use crate::cpg::trace_walk::{ExcludedHops, NodeState};
@@ -117,7 +117,7 @@ impl CodePropertyGraph {
         mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
         base: &ReturnVetoes,
-        descent_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        descent_cache: &mut DescentGates,
         proofs: &mut ProofCache,
     ) {
         let (Some(view), Some(reached), Some(root_owner)) = (

@@ -209,7 +209,7 @@ fn observe(case: &Case, root: NodeIndex, seed: Seed, parsed: bool) -> Observatio
             has_cfg,
             view,
             (view, &mut ProofCache::default()),
-            &mut BTreeMap::new(),
+            &mut Default::default(),
             &|_, _, _| false,
             ReturnFlowMode::On,
             None,

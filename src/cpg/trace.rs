@@ -8,6 +8,7 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, TraceCut};
+use super::trace_descent::DescentGates;
 use super::trace_frames::FramedState;
 use super::trace_vetoes::{ReplayState, ReturnVetoes};
 use super::trace_walk::{ExcludedHops, NodeState};
@@ -300,7 +301,7 @@ impl CodePropertyGraph {
         let has_cfg = self.has_cfg_edges();
         let ledger = CrossingLedger::start("primary", site_view, false);
         let mut trace = Trace::default();
-        let mut descent_gate_cache = BTreeMap::new();
+        let mut descent_gate_cache = DescentGates::default();
         let mut proof_cache = ProofCache::default();
 
         // Dedup `(file,line)` seeds: a repeated seed would re-run an identical BFS and (for a degraded
@@ -469,7 +470,7 @@ impl CodePropertyGraph {
         let has_cfg = self.has_cfg_edges();
         let ledger = CrossingLedger::start(walk, order, true);
         let mut trace = Trace::default();
-        let mut descent_gate_cache = BTreeMap::new();
+        let mut descent_gate_cache = DescentGates::default();
         let mut proof_cache = ProofCache::default();
 
         let mut by_line: BTreeMap<(String, usize), BTreeSet<NodeIndex>> = BTreeMap::new();

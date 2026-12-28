@@ -12,12 +12,13 @@
 //! certificate is the component position, not an argument position; a frame ignores it.
 
 use petgraph::graph::NodeIndex;
+use std::collections::HashMap;
 
 use super::syntax::{function_at, returned_operand};
 use super::SiteCert;
 use super::Verdict;
 use crate::ast::AssignmentCallInfo;
-use crate::call_graph::FunctionId;
+use crate::call_graph::{CallSite, FunctionId};
 use crate::cpg::go_returns::{matches_owner, method_name, source_call, source_call_at};
 use crate::cpg::trace_cuts::byte_span;
 use crate::cpg::{CodePropertyGraph, SameLineOrderView};
@@ -31,17 +32,22 @@ pub(in crate::cpg) fn prove_return_flow(
     from: NodeIndex,
     to: NodeIndex,
 ) -> Verdict {
-    match return_flow_certificate(cpg, view, from, to) {
+    match return_flow_certificate(cpg, view, from, to, &mut ReturnTargets::new()) {
         Ok((cert, _)) => Verdict::Proved(cert),
         Err(reason) => Verdict::Unknown(reason),
     }
 }
 
-pub(in crate::cpg) fn return_flow_certificate(
+/// The one target whose result a call takes, by the address of the call's record in the graph:
+/// each target of a call on an interface has a hop back to it, and each one asks.
+pub(super) type ReturnTargets = HashMap<*const CallSite, Option<FunctionId>>;
+
+pub(super) fn return_flow_certificate(
     cpg: &CodePropertyGraph,
     view: &dyn SameLineOrderView,
     from: NodeIndex,
     to: NodeIndex,
+    return_targets: &mut ReturnTargets,
 ) -> Result<(SiteCert, Option<String>), &'static str> {
     let Some(receiver) = cpg
         .to_var_location(to)
@@ -107,12 +113,18 @@ pub(in crate::cpg) fn return_flow_certificate(
         // Keep the legacy syntax gate ahead of resolution for unrelated calls in this owner.
         let assignment = caller.assignment_for_exact_call(span.0, span.1)?;
         let slot = receiver_slot(&assignment)?;
-        let resolved = cpg.call_graph.resolve_call_site_binding(site);
-        let entry = crate::cpg::go_returns::ordinary_return_target(&resolved)?;
-        if !matches_owner(entry.target, &callee_owner) {
+        let target = return_targets
+            .entry(std::ptr::from_ref(site))
+            .or_insert_with(|| {
+                let resolved = cpg.call_graph.resolve_call_site_binding(site);
+                crate::cpg::go_returns::ordinary_return_target(&resolved)
+                    .map(|entry| entry.target.clone())
+            })
+            .as_ref()?;
+        if !matches_owner(target, &callee_owner) {
             return None;
         }
-        certify(span, entry.target, slot, assignment.lvalues.len())
+        certify(span, target, slot, assignment.lvalues.len())
     });
     match (certified.next(), certified.next()) {
         (Some(cert), None) => Ok((cert, None)),
