@@ -8,7 +8,8 @@
 //! completely. Every name that the value goes through counts as one origin, so that a cycle ends.
 //! No file of the caller's module may import another module of the repository: of that one the
 //! index knows a directory with its path, and Go may take another copy (`replace`, `vendor`,
-//! `go.work`). So every declaration on the way, and the method, is of the caller's own module.
+//! `go.work`). So every declaration on the way, and the method of a concrete type, is of the
+//! caller's own module; an interface has the implementers of the whole repository, as elsewhere.
 
 use super::binding_memo::NameMemo;
 use super::collection_receiver::list_items;

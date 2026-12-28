@@ -2,6 +2,7 @@
 
 use super::{base_of, dir_of, excluded_segment, module_path_of_go_mod, GoReach};
 use crate::call_graph::go::go_mod::{tokenize, Token};
+use crate::call_graph::go::module_graph::is_local_path;
 use crate::manifest_snapshot::{ManifestSnapshot, ManifestSnapshotEntry};
 use crate::repo_loader::GoHides;
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,14 +121,14 @@ impl GoModules {
                 })
     }
 
-    /// The module paths for which a `go.mod` or `go.work` takes a directory by a relative path.
+    /// The module paths for which a `go.mod` or `go.work` takes a directory.
     pub(super) fn replaced_by_directories(snapshot: &ManifestSnapshot) -> BTreeSet<String> {
         let of_go = |path: &str| matches!(base_of(path), "go.mod" | "go.work");
         let files = snapshot.entries().filter(|(path, _)| of_go(path));
         let mut out = BTreeSet::new();
         for all in files.filter_map(|(_, entry)| words(entry)) {
             for (at, _) in all.iter().enumerate().filter(|(_, word)| *word == "=>") {
-                let leads = all.get(at + 1).is_some_and(|to| to.starts_with('.'));
+                let leads = all.get(at + 1).is_some_and(|to| is_local_path(to));
                 // `old => ./dir` or `old v1.2.3 => ./dir`: the version is no path of an import.
                 out.extend(
                     all[at.saturating_sub(2)..at]

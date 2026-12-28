@@ -551,7 +551,8 @@ fn parse_replace(args: &[String]) -> Option<Replacement> {
     })
 }
 
-fn is_local_path(path: &str) -> bool {
+/// Whether the destination of a `replace` is a directory and no module path.
+pub(super) fn is_local_path(path: &str) -> bool {
     Path::new(path).is_absolute()
         || path == "."
         || path == ".."

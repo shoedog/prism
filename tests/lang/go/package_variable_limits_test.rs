@@ -324,16 +324,27 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
         ("vendor", "", app, "vendor/example.test/dep/dep.go"),
         ("outside", "", &outside, ""),
         ("renamed", "", &renamed, "vendor/example.test/dep/dep.go"),
+        ("absolute", "", app, "vendor/example.test/dep/dep.go"),
         ("below the root", "app/", &to_shipped, "app/shipped/dep.go"),
     ] {
         let root = tempfile::tempdir().unwrap();
         let (main, hosts) = (format!("{at}main.go"), format!("{at}host/host.go"));
+        let real = root.path().canonicalize().unwrap();
+        let absolute = format!(
+            "{app}\nreplace example.test/dep => {}/dev\n",
+            real.display()
+        );
+        let manifest = if what == "absolute" {
+            &absolute
+        } else {
+            manifest
+        };
         let mut files = vec![
             (main.as_str(), caller),
             (hosts.as_str(), host),
             (
                 "dev/go.mod",
-                if what == "renamed" {
+                if ["renamed", "absolute"].contains(&what) {
                     other_mod
                 } else {
                     dev_mod
@@ -355,7 +366,7 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
             "module example.test/top\n\ngo 1.22\n"
         };
         write(root.path(), top, &files);
-        let graph = load_graph(root.path());
+        let graph = load_graph(&real);
         for call in [
             "dep.Default.Run()",
             "made.Run()",
@@ -416,21 +427,31 @@ fn a_variable_of_a_module_that_leads_out_is_not_certain() {
 #[test]
 fn an_interface_variable_has_the_implementers_that_a_parameter_has() {
     let root = tempfile::tempdir().unwrap();
-    let app = "module example.test/app\n\ngo 1.22\n\nrequire example.test/bridge v1.0.0\n\n\
-               replace example.test/bridge => ../bridge\n";
+    let app = "module example.test/app\n\ngo 1.22\n\nrequire example.test/bridge v1.0.0\n";
     let caller = "package main\n\nimport \"example.test/bridge\"\n\n\
                   type Runner interface{ Run() }\n\nvar Default Runner = bridge.New()\n\n\
                   func main() {\n\tDefault.Run()\n}\n\nfunc with(r Runner) {\n\tr.Run()\n}\n";
+    let state =
+        "package state\n\ntype Runner interface{ Run() }\n\nfunc open() Runner { return nil }\n\n\
+                 var Default = open()\n";
+    let user = "package user\n\nimport \"example.test/app/state\"\n\n\
+                func f() { state.Default.Run() }\n";
     let copy = "package dep\n\ntype T struct{}\n\nfunc (T) Run() {}\n";
     let files = [
         ("main.go", caller),
+        ("state/state.go", state),
+        ("user/user.go", user),
         ("copy/go.mod", "module example.test/dep\n\ngo 1.22\n"),
         ("copy/dep.go", copy),
     ];
     write(root.path(), app, &files);
     let graph = load_graph(root.path());
-    for call in ["Default.Run()", "r.Run()"] {
-        let targets = answer(&graph, caller, "main.go", call).0;
+    for (source, file, call) in [
+        (caller, "main.go", "Default.Run()"),
+        (caller, "main.go", "r.Run()"),
+        (user, "user/user.go", "state.Default.Run()"),
+    ] {
+        let targets = answer(&graph, source, file, call).0;
         assert_eq!(targets, ["T copy/dep.go exact"], "{call}");
     }
 }
