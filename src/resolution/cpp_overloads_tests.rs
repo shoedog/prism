@@ -754,6 +754,9 @@ fn cpp_include_closure_reads_forwarded_and_text_only_macros() {
     write("dep/abs-config", "#define PAIR 1, 2\n");
     write("b.c", "int run(int a, int b) { return b; }\n");
     let absolute = format!("#include \"{}\"\n", root.join("dep/abs-config").display());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("dep", root.join("alias")).unwrap();
+    let linked = format!("#include \"{}\"\n", root.join("alias/abs-config").display());
     let mut failures = Vec::new();
     for (include, argument) in [
         ("", "1, 2"),
@@ -761,6 +764,12 @@ fn cpp_include_closure_reads_forwarded_and_text_only_macros() {
         ("#include \"relay.inc\"\n", "PAIR"),
         ("#include \"config\"\n", "PAIR"),
         (&absolute, "PAIR"),
+        #[cfg(unix)]
+        ("#include \"alias/abs-config\"\n", "PAIR"),
+        #[cfg(unix)]
+        ("#include <alias/macro.h>\n", "PAIR"),
+        #[cfg(unix)]
+        (&linked, "PAIR"),
     ] {
         let call = format!("run({argument})");
         let source = format!("{include}int go(void) {{ return {call}; }}\n");

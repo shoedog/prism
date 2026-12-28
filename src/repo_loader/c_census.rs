@@ -341,49 +341,48 @@ impl<'a> PathIndex<'a> {
 
     /// Every in-repo file a target can name: starting from any directory (the includer's
     /// and the include directories are not known), each segment is a real directory or a
-    /// directory link, and the last is a file. Yields the listed paths.
-    fn resolve(&self, target: &str) -> Vec<&'a str> {
-        let absolute = Path::new(target).is_absolute();
+    /// directory link, and the last is a file. Yields the listed paths, and the written path
+    /// too where a link is on the way. The end of an absolute path counts from the root.
+    fn resolve(&self, target: &str) -> Vec<String> {
         let Some(norm) = normalize_target(target) else {
             return Vec::new();
         };
-        if absolute {
-            let name = norm.rsplit('/').next().unwrap_or(&norm);
-            return self
-                .parents
-                .get(name)
-                .into_iter()
-                .flatten()
-                .filter_map(|dir| match self.dirs[dir][name] {
-                    Child::File(path)
-                        if Path::new(&norm).ends_with(path) || Path::new(path).ends_with(&norm) =>
-                    {
-                        Some(path)
-                    }
-                    _ => None,
-                })
-                .collect();
-        }
         let segs: Vec<&str> = norm.split('/').collect();
-        let Some(starts) = self.parents.get(segs[0]) else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
-        for start in starts {
-            let mut cur: &str = start;
-            for (i, seg) in segs.iter().enumerate() {
-                let last = i + 1 == segs.len();
-                match self.dirs.get(cur).and_then(|c| c.get(seg)) {
-                    Some(Child::File(p)) if last => out.push(*p),
-                    Some(Child::Dir(d)) if !last => cur = d,
-                    Some(Child::Link(t)) if !last => cur = t,
-                    _ => break,
-                }
+        for start in self.parents.get(segs[0]).into_iter().flatten() {
+            self.enter(start, &segs, &mut out);
+        }
+        if Path::new(target).is_absolute() {
+            for from in 1..segs.len() {
+                self.enter("", &segs[from..], &mut out);
             }
         }
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    fn enter(&self, start: &str, segs: &[&str], out: &mut Vec<String>) {
+        let (mut cur, mut linked) = (start, false);
+        for (i, seg) in segs.iter().enumerate() {
+            let last = i + 1 == segs.len();
+            match self.dirs.get(cur).and_then(|c| c.get(seg)) {
+                Some(Child::File(p)) if last => {
+                    out.push((*p).to_owned());
+                    if linked {
+                        let written = segs.join("/");
+                        out.push(if start.is_empty() {
+                            written
+                        } else {
+                            format!("{start}/{written}")
+                        });
+                    }
+                }
+                Some(Child::Dir(d)) if !last => cur = d,
+                Some(Child::Link(t)) if !last => (cur, linked) = (t, true),
+                _ => return,
+            }
+        }
     }
 }
 
@@ -409,8 +408,8 @@ fn scan_tree(root: &Path, files: &BTreeMap<String, ParsedFile>) -> Scan {
         |targets: BTreeSet<(String, bool)>, queue: &mut Vec<String>, read: &BTreeSet<String>| {
             for (t, _quoted) in targets {
                 for p in index.resolve(&t) {
-                    if !parsed_c(p) && !read.contains(p) {
-                        queue.push(p.to_owned());
+                    if !parsed_c(&p) && !read.contains(&p) {
+                        queue.push(p);
                     }
                 }
             }
