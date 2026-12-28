@@ -256,36 +256,38 @@ fn a_field_and_a_method_can_come_from_one_embed() {
 }
 
 /// The declaration of the call's local and every one behind it count, the one that writes the
-/// type included.
+/// type included. The results of calls count with them (`element_result_test.rs`).
 #[test]
-fn four_declarations_are_read_and_not_five() {
+fn eight_declarations_are_read_and_not_nine() {
+    let copies = |last: usize| -> String {
+        let copy = |at| format!("\tv{at} := v{}\n", at - 1);
+        (2..=last).map(copy).collect()
+    };
+    let eight = format!(
+        "func A(m map[string]*M) {{\n\tv1 := m[\"a\"]\n{}\tv7.ts[0].Run()\n}}",
+        copies(7)
+    );
+    let nine = format!(
+        "func B(m map[string]*M) {{\n\tv1 := m[\"a\"]\n{}\tv8.ts[0].Run()\n}}",
+        copies(8)
+    );
     answers(
         SHARED,
         &[""],
         &[
-            ("func A(m map[string]*M) {\n\ta := m[\"a\"]\n\tb := a.ts[0]\n\tc := b\n\tc.Run()\n}", "c.Run()", OTHER_RUN),
-            ("func B(m map[string]*M) {\n\ta := m[\"a\"]\n\tb := a\n\tc := b.ts\n\tc[0].Run()\n}", "c[0].Run()", OTHER_RUN),
+            (&eight, "v7.ts[0].Run()", OTHER_RUN),
+            (&nine, "v8.ts[0].Run()", KEPT),
             (
-                "func C(m map[string]*M) {\n\ta := m[\"a\"]\n\tb := a\n\tc := b\n\td := c\n\td.ts[0].Run()\n}",
-                "d.ts[0].Run()",
-                KEPT,
-            ),
-            (
-                "func D(m map[string]*M) {\n\ta := m[\"a\"]\n\tb := a\n\tc := b.ts\n\tfor _, d := range c {\n\t\td.Run()\n\t}\n}",
+                "func C(m map[string]*M) {\n\ta := m[\"a\"]\n\tb := a\n\tc := b.ts\n\tfor _, d := range c {\n\t\td.Run()\n\t}\n}",
                 "d.Run()",
-                KEPT,
-            ),
-            // A literal writes its type itself.
-            (
-                "func E() {\n\ta := []*q.T{{}}\n\tb := a\n\tc := b\n\td := c\n\td[0].Run()\n}",
-                "d[0].Run()",
-                T_RUN,
+                OTHER_RUN,
             ),
         ],
     );
 }
 
-/// Package variables, calls and paths without an element belong to other rules.
+/// Package variables, built-in functions, conversions and paths without an element belong to other
+/// rules.
 #[test]
 fn control_other_starts_keep_their_answers() {
     answers(
@@ -298,16 +300,6 @@ fn control_other_starts_keep_their_answers() {
                 KEPT,
             ),
             ("func I() { q.Pkg[0].Run() }", "q.Pkg[0].Run()", KEPT),
-            (
-                "func J(m *M) { m.ID().ts[0].Run() }",
-                "m.ID().ts[0].Run()",
-                KEPT,
-            ),
-            (
-                "func K(m *M) { m.All()[0].Run() }",
-                "m.All()[0].Run()",
-                KEPT,
-            ),
             (
                 "func L(xs []*q.T) {\n\tfor _, t := range append(xs, nil) {\n\t\tt.Run()\n\t}\n}",
                 "t.Run()",
@@ -554,20 +546,9 @@ fn a_type_of_one_build_is_refused() {
     );
 }
 
-/// `make` is a function of the package here, and a name of a dot import there.
+/// The element's type is a name of a dot import.
 #[test]
-fn control_make_and_dot_imports() {
-    let make = "package a\n\nfunc make(n int) []*Other { return nil }\n\n\
-                func A() {\n\txs := make(3)\n\txs[0].Run()\n}\n";
-    let built = vetted(&[("a/other.go", OTHER), ("a/use.go", make)], &[""]);
-    all(
-        &built,
-        &[(
-            "a/use.go",
-            "xs[0].Run()",
-            Is::Possible(&["Other a/other.go"]),
-        )],
-    );
+fn control_dot_imports() {
     let dot = "package a\n\nimport . \"example/q\"\n\nfunc A(xs []*T) { xs[0].Run() }\n";
     let built = vetted(
         &[("q/q.go", Q), ("a/other.go", OTHER), ("a/use.go", dot)],

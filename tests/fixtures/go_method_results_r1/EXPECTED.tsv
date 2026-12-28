@@ -32,4 +32,4 @@ package-function-visible-supplier	RED	functionpkg/app/use.go:5 Mark	functionpkg/
 go-ignored-var-supplier	RED	platform/types.go:31 Mark	—	—	MultiOwnerCollision
 legacy-direct-package-var	STAY	platform/types.go:24 Global.One	platform/types.go:13:One	—	—
 embedded-interface-on-method-receiver	STAY	fields/receiver.go:7 Mark	fields/end/types.go:9:Mark	—	—
-method-result-as-field-base	STAY	fields/receiver.go:15 Mark	—	—	MultiOwnerCollision
+method-result-as-field-base	RED	fields/receiver.go:15 Mark	fields/end/types.go:9:Mark	—	—

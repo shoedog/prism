@@ -78,16 +78,32 @@ impl<'a> GoTypeNames<'a> {
         }
     }
 
-    /// The owner by the spelled import map and the module graph's directory of the path.
+    /// The owner by the spelled import map and the module graph's directory of the path. The map
+    /// has the last part of a path as the name of its import; without an alias that is right
+    /// only for a package of this name.
     pub(crate) fn spelled_owner(self, text: &str, file: &str) -> Option<GoOwnerIdentity> {
-        resolve_go_owner_identity_with_mode(
+        let owner = resolve_go_owner_identity_with_mode(
             text,
             file,
             self.imports,
             self.package_basenames,
             self.profiles,
             GoOwnerResolutionMode::ReceiverExact,
-        )
+        )?;
+        let text = text.trim().trim_start_matches(['&', '*']).trim();
+        let Some((q, _)) = text.rsplit_once('.') else {
+            return Some(owner);
+        };
+        let specs = &self.import_facts.files.get(file)?.specs;
+        let alias = specs
+            .iter()
+            .find(|spec| matches!(&spec.name, GoStoredName::Alias(alias) if alias == q));
+        // Another import of the file can have the alias: the map keeps one path for a name.
+        let named = match alias {
+            Some(spec) => spec.path.as_ref() == self.imports.get(file)?.get(q),
+            None => owner.package_clause == q,
+        };
+        named.then_some(owner)
     }
 
     /// The package of `q` in `file`, under the premises of the call class

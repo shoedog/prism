@@ -119,6 +119,23 @@ pub(super) fn function_results(
     (legacy_first, positions)
 }
 
+/// The type of the result at `position` of the `arity` that `decl` writes. A generic function or
+/// method has none.
+pub(super) fn written_result(
+    decl: Node<'_>,
+    (position, arity): (usize, usize),
+) -> Option<Node<'_>> {
+    let result = decl.child_by_field_name("result")?;
+    if result.has_error() || GoTypeProvider::signature_has_generic_syntax(&decl) {
+        return None;
+    }
+    let types = match result.kind() {
+        "parameter_list" => expand_go_result_list(result),
+        _ => vec![result],
+    };
+    (types.len() == arity).then(|| types[position])
+}
+
 fn expand_go_result_list(list: Node<'_>) -> Vec<Node<'_>> {
     let mut out = Vec::new();
     let mut cursor = list.walk();

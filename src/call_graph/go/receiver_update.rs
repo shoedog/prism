@@ -114,7 +114,8 @@ impl CallGraph {
             {
                 return Some((admitted, Default::default(), None));
             }
-            // The result of a method, promoted ones included; last, an element of a collection.
+            // The result of a method, promoted ones included; last, what an element or any result
+            // gives.
             if let Some(admitted) = settled_method_result(ctx, facts, var_local)
                 .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
                 .or_else(|| self.go_element_owner(ctx, facts, var_local).and_then(field))

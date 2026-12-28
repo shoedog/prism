@@ -390,7 +390,7 @@ fn a_local_from_a_result_is_never_typed_by_the_functions_name() {
          type S struct{ field Wrong }\n";
     let built = program(&[("p/use.go", use_go), ("p/other.go", other)]);
     for call in ["x.Run()", "y.Run()", "z.Run()"] {
-        built.possible("p/use.go", call, &["Right p/use.go"]);
+        built.direct("p/use.go", call, "Right p/use.go");
     }
 }
 
@@ -781,7 +781,7 @@ fn none_certain(program: &Program, calls: &[&str]) {
 }
 
 #[test]
-fn control_values_that_are_not_a_path_or_literal() {
+fn values_that_are_not_a_path_or_literal() {
     let built = refused(
         "func f1(v any) {\n\tx := v.(*Hold)\n\tt1 := x.t\n\tt1.M()\n}\n\
          func f2() {\n\tx := struct{ t Other }{}\n\tt2 := x.t\n\tt2.M()\n}\n\
@@ -807,12 +807,13 @@ fn control_values_that_are_not_a_path_or_literal() {
     none_certain(
         &built,
         &[
-            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t9.M()", "t11.M()",
-            "t12.M()", "t13.M()", "t14.M()", "t16.M()",
+            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t11.M()", "t12.M()",
+            "t13.M()", "t14.M()", "t16.M()",
         ],
     );
-    // The value comes out of an element (`element_receiver_test.rs`).
-    for call in ["t7.M()", "t8.M()", "t15.M()", "t17.M()"] {
+    // The value comes out of an element or a result (`element_receiver_test.rs`,
+    // `element_result_test.rs`).
+    for call in ["t7.M()", "t8.M()", "t9.M()", "t15.M()", "t17.M()"] {
         built.direct("p/use.go", call, "Leaf p/types.go");
     }
 }
