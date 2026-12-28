@@ -23,4 +23,5 @@ mod receiver_results;
 #[cfg(test)]
 mod receiver_results_tests;
 pub(crate) mod receiver_update;
+mod registrations;
 mod type_switch;
