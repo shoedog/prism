@@ -532,8 +532,8 @@ fn js_super_call_fold_barrel_writes() {
             &[
                 child,
                 base,
-                ("a.js", "export { Base } from './base.mjs';"),
-                ("b.js", &change("export { Base };")),
+                ("b.js", "export { Base } from './base.mjs';"),
+                ("a.js", &change("export { Base };")),
                 ("barrel.mjs", "export * from './b.js';\nexport * from './a.js';"),
             ],
             S,
