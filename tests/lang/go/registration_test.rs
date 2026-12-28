@@ -613,6 +613,23 @@ func unread() { _ = flag.FlagSet{Usage: F} }
     assert_eq!(p.graph.go_registration_unknown_owner_recorded, 0);
 }
 
+/// A folder of programs that are run one by one: `f` of the file, not the variable of another one.
+#[test]
+fn registration_of_a_function_of_the_same_file_ignores_a_variable_elsewhere() {
+    let p = program(&[
+        (
+            "labels.go",
+            "package main\n\nfunc main() { hold(f) }\n\nfunc f() {}\n",
+        ),
+        ("math.go", "package main\n\nvar f = 1.5\n"),
+        ("hold.go", "package main\n\nfunc hold(func()) {}\n"),
+        ("other.go", "package main\n\nfunc other() { hold(f) }\n"),
+    ]);
+    let rows = p.graph.go_registrations.iter();
+    let owners: Vec<_> = rows.map(|row| row.enclosing.name.as_str()).collect();
+    assert_eq!(owners, ["main"]);
+}
+
 #[test]
 fn registration_assignment_names_a_field_without_proving_its_type_is_func() {
     let p = vetted(

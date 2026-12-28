@@ -413,7 +413,11 @@ impl CallGraph {
         } else {
             file
         };
-        if field_key.is_none() && self.go_registration_can_name_var(file, package_file, name) {
+        // Every build of this file has the functions that it declares.
+        if field_key.is_none()
+            && target.file != *file
+            && self.go_registration_can_name_var(file, package_file, name)
+        {
             return;
         }
         self.go_registration_unknown_owner_recorded += usize::from(unknown_owner);
