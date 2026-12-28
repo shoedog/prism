@@ -254,7 +254,7 @@ fn control_other_named_types_keep_their_answers() {
                 "t.Run()",
                 KEPT,
             ),
-            // Known limits: a pointer to a named array, a conversion, a call.
+            // Known limits: a pointer to a named array, a conversion.
             (
                 "type D1 *[]*q.T\n\nfunc D(l D1) { (*l)[0].Run() }",
                 "(*l)[0].Run()",
@@ -263,11 +263,6 @@ fn control_other_named_types_keep_their_answers() {
             (
                 "func E(ts []*q.T) { q.List(ts)[0].Run() }",
                 "q.List(ts)[0].Run()",
-                KEPT,
-            ),
-            (
-                "func mk() q.List { return nil }\n\nfunc F() { mk()[0].Run() }",
-                "mk()[0].Run()",
                 KEPT,
             ),
         ],
@@ -369,23 +364,33 @@ fn make_shadowed_in_the_function_is_not_the_builtin() {
 #[test]
 fn make_declared_in_another_file_is_not_the_builtin() {
     let mut misses = Vec::new();
-    for (declaration, argument, tags) in [
-        ("func make(int) []*Other { return nil }", "options", ""),
+    // A declared function is read like any other, by its result.
+    let (other, kept) = ("Other a/other.go exact", "drop MultiOwnerCollision");
+    for (declaration, argument, tags, answer) in [
+        (
+            "func make(int) []*Other { return nil }",
+            "options",
+            "",
+            other,
+        ),
         (
             "func make(int, int) []*Other { return nil }",
             "options, 3",
             "",
+            other,
         ),
-        ("type make []*Other", "options", ""),
+        ("type make []*Other", "options", "", kept),
         (
             "var make = func(int) []*Other { return nil }",
             "options",
             "",
+            kept,
         ),
         (
             "func make(int) []*Other { return nil }",
             "options",
             "custom",
+            other,
         ),
     ] {
         let header = if tags.is_empty() {
@@ -419,7 +424,7 @@ fn make_declared_in_another_file_is_not_the_builtin() {
         );
         built.direct("a/use.go", "ys[0].Run()", "T q/q.go");
         let got = built.ask("a/use.go", "xs[0].Run()");
-        if got != (vec!["drop MultiOwnerCollision".to_owned()], Vec::new()) {
+        if got != (vec![answer.to_owned()], Vec::new()) {
             misses.push(format!("{header}{declaration}, make({argument}): {got:?}"));
         }
     }
@@ -567,7 +572,8 @@ fn a_review_requires_the_package_of_the_struct_that_holds_the_collection() {
     let use_go = "package a\n\nimport (\"example/h\"; \"example/w\")\n\n\
                   func A(h h.H) { h.Many[0].Run(); h.Written[0].Run() }\n\n\
                   func B(w w.Embed) { w.Many[0].Run() }\n\n\
-                  func C(w w.Nested) { w.H.Many[0].Run(); w.H.Written[0].Run() }\n";
+                  func C(w w.Nested) { w.H.Many[0].Run(); w.H.Written[0].Run() }\n\n\
+                  func D(h h.H) { l := h.Many; l[0].Run(); for _, t := range l { t.Run() } }\n";
     let files = [
         ("q/q.go", Q),
         ("h/h.go", "package h\n\nimport \"example/q\"\n\ntype H struct{ Many q.List; Written []*q.T }\n"),
@@ -596,6 +602,8 @@ fn a_review_requires_the_package_of_the_struct_that_holds_the_collection() {
         ("h.Many[0].Run()", "h/more.go"),
         ("h.Written[0].Run()", "h/more.go"),
         ("w.Many[0].Run()", "h/more.go"),
+        ("l[0].Run()", "h/more.go"),
+        ("t.Run()", "h/more.go"),
         ("w.H.Many[0].Run()", "h/more.go"),
         ("w.H.Written[0].Run()", "h/more.go"),
     ] {

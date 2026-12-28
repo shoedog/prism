@@ -1,26 +1,32 @@
-//! The type of a receiver whose value comes out of a slice, array or map (#1257): `s.ts[i].M()`,
-//! `t.M()` after `for _, t := range s.ts`, `t.f.M()` after `t, ok := m[k]`.
+//! The type of a receiver whose value comes out of a slice, array or map, or out of a call (#1257):
+//! `s.ts[i].M()`, `t.M()` after `for _, t := range s.ts`, `t.f.M()` after `t, ok := m[k]`,
+//! `rows[0].M()` after `rows, err := load()`, `h.Conf().f.M()`.
 //!
-//! The value is a path: a first name, then written fields and elements. A local is followed to the
-//! path that gives it its value. At least one element must be on the way; a path of names and
-//! fields alone belongs to the older readers. An element's type is read inside the type that
-//! writes the collection, in the file that writes it, and every type name on the way means the
-//! same declaration in every build (`settle_owner`). A collection with a name of its own
+//! The value is a path: a first name or a call, then written fields, elements and method calls. A
+//! local is followed to the path that gives it its value. At least one element or result must be
+//! on the way; a path of names and fields alone belongs to the older readers. An element's type is
+//! read inside the type that writes the collection, in the file that writes it, a result's in the
+//! file of the one declaration of the function, and every type name on the way means the same
+//! declaration in every build (`settle_owner`). A collection with a name of its own
 //! (`type L []*T`) has the elements of the type that its declaration writes, read in that file.
 //! What comes out, a concrete type or an interface, still has to pass `admit_new_receiver`.
 
 use super::asserted_operand::unparenthesized;
 use super::collection_receiver::{element_range, is_plain_name, range_value_collection};
-use super::field_local::{declared_values, has_written_type, is_named_literal, MAX_DECLARATIONS};
+use super::field_local::{declared_values, has_written_type, is_named_literal};
 use super::import_index::{base_of, dir_of};
-use super::method_result_receiver::complete_package;
+use super::method_result_receiver::{complete_package, files_cover_caller};
 use super::receiver_declaration::typed;
 use super::receiver_index::{
     screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
 };
+use super::receiver_results::{function_result_declarations, written_result};
+use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::go::qualifier_scope::GoBindingKind;
+use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
+use crate::resolution::go::owner_partition::exact_declaration_visibility;
 use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery};
 use tree_sitter::Node;
@@ -46,19 +52,26 @@ struct Written {
 /// The names that may stand between a type and the collection it is.
 const MAX_NAMES: usize = 4;
 
+/// The declarations and the results of calls that one receiver may be read through together.
+const MAX_ORIGINS: usize = 8;
+
 /// The reading of one receiver. A path has one way back, so the counts are for all of it.
 struct Reader<'r, 'f> {
     graph: &'r CallGraph,
     ctx: &'r GoReceiverCtx<'r>,
     facts: &'r GoReceiverFacts<'f>,
     var_local: bool,
-    /// The declarations that may still be read, the one that writes the type included.
-    declarations: usize,
-    elements: usize,
+    /// The declarations and results that may still be read, the last one included.
+    left: usize,
+    /// Whether an element or the result of a call is on the way.
+    beyond_fields: bool,
+    /// Whether the package that writes the type of the value is read completely, as an element
+    /// asks: the one of the struct when the value is a field.
+    whole: bool,
 }
 
 impl CallGraph {
-    /// The type of the receiver when its value comes out of an element.
+    /// The type of the receiver when its value comes out of an element or a result.
     pub(super) fn go_element_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
@@ -70,11 +83,12 @@ impl CallGraph {
             ctx,
             facts,
             var_local,
-            declarations: MAX_DECLARATIONS,
-            elements: 0,
+            left: MAX_ORIGINS,
+            beyond_fields: false,
+            whole: true,
         };
         let value = reader.path(ctx.receiver_expr, None)?;
-        (reader.elements > 0).then_some(())?;
+        reader.beyond_fields.then_some(())?;
         match value {
             Value::Owner(owner) => Some(owner),
             Value::Collection(_) => None,
@@ -82,12 +96,12 @@ impl CallGraph {
     }
 }
 
-impl<'r> Reader<'r, '_> {
+impl<'r, 'f> Reader<'r, 'f> {
     /// The value of the path `node`, then of the step `last`.
     fn path(&mut self, node: Node<'r>, last: Option<Step<'r>>) -> Option<Value> {
         let mut steps: Vec<_> = last.into_iter().collect();
         let mut at = unparenthesized(node)?;
-        while at.kind() != "identifier" {
+        while !matches!(at.kind(), "identifier" | "call_expression") {
             let below = match at.kind() {
                 "selector_expression" => {
                     let field = at.child_by_field_name("field")?;
@@ -110,13 +124,13 @@ impl<'r> Reader<'r, '_> {
             };
             at = unparenthesized(below)?;
         }
-        let mut value = self.name(at)?;
+        let mut value = match at.kind() {
+            "identifier" => self.name(at)?,
+            _ => self.result(at, (0, 1))?,
+        };
         while let Some(step) = steps.pop() {
             value = match (step, value) {
-                (Step::Field(name), Value::Owner(owner)) => {
-                    let collection = matches!(steps.last(), Some(Step::Element));
-                    self.field(owner, name, collection)?
-                }
+                (Step::Field(name), Value::Owner(owner)) => self.field(owner, name)?,
                 (Step::Element, Value::Collection(written)) => self.element(written)?,
                 (Step::Element, Value::Owner(owner)) => {
                     let written = self.named_collection(owner)?;
@@ -132,7 +146,7 @@ impl<'r> Reader<'r, '_> {
     fn name(&mut self, base: Node<'r>) -> Option<Value> {
         let binding = self.ctx.binding_of(base);
         let at = binding.decl?.start;
-        self.declarations = self.declarations.checked_sub(1)?;
+        self.left = self.left.checked_sub(1)?;
         match binding.kind {
             GoBindingKind::Receiver => {
                 let (graph, ctx, facts) = (self.graph, self.ctx, self.facts);
@@ -187,11 +201,14 @@ impl<'r> Reader<'r, '_> {
     fn initializer(&mut self, at: usize) -> Option<Value> {
         let parsed = self.ctx.parsed;
         let (position, arity, values) = declared_values(parsed, at, self.var_local)?;
-        if let ([value], 2, 0) = (&values[..], arity, position) {
-            // `v, ok := m[k]`: only a map gives two values.
+        if let ([value], 2..) = (&values[..], arity) {
             let value = unparenthesized(*value)?;
-            (value.kind() == "index_expression").then_some(())?;
-            return self.path(value, None);
+            return match (value.kind(), position, arity) {
+                ("call_expression", ..) => self.result(value, (position, arity)),
+                // `v, ok := m[k]`: only a map gives two values.
+                ("index_expression", 0, 2) => self.path(value, None),
+                _ => None,
+            };
         }
         (values.len() == arity).then_some(())?;
         let value = values[position];
@@ -201,9 +218,69 @@ impl<'r> Reader<'r, '_> {
         let value = unparenthesized(value)?;
         match value.kind() {
             "composite_literal" => self.local_collection("", value.child_by_field_name("type")?),
-            "call_expression" => self.builtin_make(value),
+            "call_expression" => match self.builtin_make(value) {
+                None => self.result(value, (0, 1)),
+                made => made,
+            },
             _ => self.path(value, None),
         }
+    }
+
+    /// The value of the result at `position` of the `arity` results of `call`: of a function of a
+    /// package, or of a method of the value of a path. The type is read in the file that declares
+    /// the function, and one declaration of it is seen in every build of the caller.
+    fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
+        self.left = self.left.checked_sub(1)?;
+        let (facts, caller) = (self.facts, self.ctx.caller_file);
+        let (file, decl) = match self.function(call) {
+            Some(function) => function,
+            None => {
+                let callee = call.child_by_field_name("function")?;
+                (callee.kind() == "selector_expression").then_some(())?;
+                let method = callee.child_by_field_name("field")?;
+                let method = self.ctx.parsed.node_text(&method);
+                let Value::Owner(owner) =
+                    self.path(callee.child_by_field_name("operand")?, None)?
+                else {
+                    return None;
+                };
+                let graph = facts.satisfiers.graph();
+                let found = graph.go_settled_signatures(facts, caller, &owner, method)?;
+                let [one] = found.as_slice() else {
+                    return None;
+                };
+                (one.file, one.decl)
+            }
+        };
+        (complete_package(facts, file) && files_cover_caller(facts, caller, file)).then_some(())?;
+        let ty = written_result(decl, slot)?;
+        let raw = facts.files.get(file)?.node_text(&ty);
+        self.beyond_fields = true;
+        self.whole = true;
+        self.written_in_whole_package(raw, file, None)
+    }
+
+    /// The one declaration, and its file, of the function of a package that `call` names.
+    fn function(&self, call: Node<'_>) -> Option<(&'f str, Node<'f>)> {
+        let (ctx, facts) = (self.ctx, self.facts);
+        let callee = call.child_by_field_name("function")?;
+        let rhs = GoCallRhs {
+            callee: ctx.parsed.node_text(&callee).to_owned(),
+            span: (call.start_byte(), call.end_byte()),
+        };
+        let (owner, mode, declarations) =
+            function_result_declarations(&rhs, ctx.caller_file, facts)?;
+        let mut seen = declarations
+            .iter()
+            .map(|declaration| declaration.defining_file.as_str())
+            .filter(|file| {
+                let profiles = facts.names.profiles;
+                exact_declaration_visibility(&owner, ctx.caller_file, mode, file, profiles).0
+            });
+        let file = seen.next()?;
+        seen.next().is_none().then_some(())?;
+        let decl = package_function(facts.files.get(file)?, &owner.name)?;
+        Some((file, decl))
     }
 
     /// The collection that the built-in `make` gives.
@@ -269,13 +346,19 @@ impl<'r> Reader<'r, '_> {
     }
 
     fn element(&mut self, collection: Written) -> Option<Value> {
-        self.elements += 1;
+        self.beyond_fields = true;
+        self.whole.then_some(())?;
         let Written { raw, file, at } = collection;
         let element = raw.get(element_range(self.facts, &raw)?)?.trim();
         // As the reader of interface elements asks: a file of the package that a review did not
         // load can change what the element is.
         complete_package(self.facts, &file).then_some(())?;
-        let value = self.written(element, &file, at)?;
+        self.written_in_whole_package(element, &file, at)
+    }
+
+    /// The same as `written`, and the package that declares a named type is read completely.
+    fn written_in_whole_package(&self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
+        let value = self.written(raw, file, at)?;
         if let Value::Owner(owner) = &value {
             let declaring = self.facts.declaration_kinds.get(owner.owner())?;
             complete_package(self.facts, declaring.declaring_file.as_deref()?).then_some(())?;
@@ -324,25 +407,22 @@ impl<'r> Reader<'r, '_> {
         None
     }
 
-    /// The field `name`: the one the struct writes, or the one of its only embed that has it. The
-    /// package of the struct that writes a `collection` is read completely.
-    fn field(&self, owner: GoSettledOwner, name: Node<'_>, collection: bool) -> Option<Value> {
+    /// The field `name`: the one the struct writes, or the one of its only embed that has it.
+    fn field(&mut self, owner: GoSettledOwner, name: Node<'_>) -> Option<Value> {
         let (graph, ctx, facts) = (self.graph, self.ctx, self.facts);
         let name = ctx.parsed.node_text(&name);
-        let read = |holder: &GoSettledOwner| {
-            let kind = facts.declaration_kinds.get(holder.owner())?;
-            let file = kind.declaring_file.as_deref()?;
-            (!collection || complete_package(facts, file)).then_some(())
+        let whole = |holder: &GoSettledOwner| {
+            let kind = facts.declaration_kinds.get(holder.owner());
+            let file = kind.and_then(|kind| kind.declaring_file.as_deref());
+            file.is_some_and(|file| complete_package(facts, file))
         };
+        self.whole = whole(&owner);
         let holder = match graph.settled_field(ctx, facts, &owner, name) {
-            Ok(field) => {
-                read(&owner)?;
-                return Some(Value::Owner(field));
-            }
+            Ok(field) => return Some(Value::Owner(field)),
             Err("receiver_base_field") => graph.go_embed_with_field(ctx, facts, &owner, name)?,
             Err(_) => return self.collection_field(&owner, name),
         };
-        read(&holder)?;
+        self.whole = whole(&holder);
         self.collection_field(&holder, name).or_else(|| {
             let field = graph.settled_field(ctx, facts, &holder, name).ok()?;
             Some(Value::Owner(field))
@@ -366,4 +446,17 @@ impl<'r> Reader<'r, '_> {
             at: None,
         }))
     }
+}
+
+/// The declaration of the function `name` of the package. A function has one in a file.
+fn package_function<'t>(parsed: &'t ParsedFile, name: &str) -> Option<Node<'t>> {
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    let declaration = root.named_children(&mut cursor).find(|node| {
+        node.kind() == "function_declaration"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|written| parsed.node_text(&written) == name)
+    });
+    declaration
 }

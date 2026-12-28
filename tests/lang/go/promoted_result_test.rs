@@ -435,9 +435,9 @@ fn a_local_takes_the_result_at_its_position() {
             ("a/blank.go", "y.Err()", Is::Direct(ZED)),
             ("a/var.go", "y.Err()", Is::Direct(ZED)),
             ("a/named.go", "z.Err()", Is::Direct(ZED)),
-            // Control: two values on the right are not one call.
-            ("a/both.go", "x.Err()", P),
-            ("a/both.go", "y.Err()", P),
+            // Two values on the right are not one call: each name has its own.
+            ("a/both.go", "x.Err()", Is::Direct(STATUS)),
+            ("a/both.go", "y.Err()", Is::Direct(ZED)),
         ],
     );
 }
@@ -569,10 +569,7 @@ fn calls_outside_the_rule_keep_their_answers() {
         &built,
         &[
             ("a/face.go", "c.Face().Do()", P),
-            ("a/copy.go", "w.Err()", P),
-            ("a/sub.go", "c.Ping().Sub.Run()", P),
             ("a/value.go", "f().Err()", P),
-            ("a/range.go", "c.Ping().Err()", P),
             ("a/assert.go", "c.Ping().Err()", P),
             ("a/switch.go", "c.Ping().Err()", P),
             ("a/near.go", "c.Ping().Err()", P),
@@ -580,9 +577,19 @@ fn calls_outside_the_rule_keep_their_answers() {
             ("a/block.go", "c.Ping().Err()", Is::Direct(OTHER_ERR)),
             ("a/field.go", "c.Ping().Err()", P),
             ("a/deeper.go", "c.ping().Err()", P),
-            ("a/guess.go", "s.Ping().Err()", P),
-            ("a/guesspair.go", "s.Ping().Err()", P),
-            ("a/embedded.go", "s.c.Ping().Err()", P),
+        ],
+    );
+    // A copy, a field, an element or a function on the way (`element_result_test.rs`).
+    let status = Is::Direct(STATUS);
+    all(
+        &built,
+        &[
+            ("a/copy.go", "w.Err()", status),
+            ("a/sub.go", "c.Ping().Sub.Run()", Is::Direct(RUN)),
+            ("a/range.go", "c.Ping().Err()", status),
+            ("a/guess.go", "s.Ping().Err()", status),
+            ("a/guesspair.go", "s.Ping().Err()", status),
+            ("a/embedded.go", "s.c.Ping().Err()", status),
         ],
     );
 }

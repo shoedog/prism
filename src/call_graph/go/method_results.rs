@@ -175,7 +175,10 @@ impl ResultReader<'_, '_> {
         let owner = self.receiver_owner(&inner, remaining)?;
         let graph = self.facts.satisfiers.graph();
         let signatures = if self.settled {
-            self.settled_step_signatures(ctx.caller_file, owner, method)?
+            let settled = graph
+                .settle_owner(owner, ctx.caller_file, self.facts)
+                .ok()?;
+            graph.go_settled_signatures(self.facts, ctx.caller_file, &settled, method)?
         } else {
             let reading = Reading::Result {
                 by_method: self.by_method,
@@ -333,20 +336,21 @@ impl ResultReader<'_, '_> {
     }
 }
 
-struct Signature<'a> {
+pub(super) struct Signature<'a> {
     owner: GoOwnerIdentity,
-    file: &'a str,
+    pub(super) file: &'a str,
+    pub(super) decl: Node<'a>,
     positions: Vec<Option<String>>,
 }
 
-enum MethodSignatures<'a> {
+pub(super) enum MethodSignatures<'a> {
     Direct(Vec<Signature<'a>>),
     Promoted([Signature<'a>; 1]),
     Interface(Vec<Signature<'a>>),
 }
 
 impl<'a> MethodSignatures<'a> {
-    fn as_slice(&self) -> &[Signature<'a>] {
+    pub(super) fn as_slice(&self) -> &[Signature<'a>] {
         match self {
             Self::Direct(signatures) | Self::Interface(signatures) => signatures,
             Self::Promoted(signature) => signature,
@@ -552,6 +556,7 @@ impl CallGraph {
                 Some(Signature {
                     owner,
                     file,
+                    decl,
                     positions,
                 })
             })
@@ -636,10 +641,12 @@ fn read_method<'a>(
             break;
         }
     }
-    let (_, positions) = function_results(selected?, parsed);
+    let decl = selected?;
+    let (_, positions) = function_results(decl, parsed);
     Some(Signature {
         owner: owner.clone(),
         file,
+        decl,
         positions,
     })
 }

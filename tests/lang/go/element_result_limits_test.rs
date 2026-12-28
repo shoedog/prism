@@ -1,0 +1,345 @@
+//! Which results of Go calls are not read, and why (#1257): generic functions, built-in ones,
+//! functions of one build, packages that a review loaded only in part. What is read stands in
+//! `element_result_test.rs`; the programs are those of `element_receiver_test.rs`.
+
+use super::call_answers::reviewed_answer;
+use super::element_receiver_test::{answers, write, KEPT, OTHER, OTHER_RUN, Q, SHARED, T_RUN};
+use super::promoted_result_test::{all, vetted, Is};
+
+#[test]
+fn generic_functions_and_methods_give_no_answer() {
+    let gen = "package a\n\nimport \"example/q\"\n\ntype T struct{}\n\nfunc (*T) Run() {}\n\n\
+               type R interface{ Run() }\n\nfunc all[T R](x T) []T { return []T{x} }\n\n\
+               func same[T any](x T) []*q.T { return nil }\n\n\
+               type Box[T R] struct{ xs []T }\n\nfunc (b *Box[T]) All() []T { return b.xs }\n\n\
+               func (b *Box[T]) Ts() []*q.T { return nil }\n\n\
+               func box() *Box[*Other] { return nil }\n\ntype OB = Box[*Other]\n\n\
+               func ob() *OB { return nil }\n\nfunc sets() []*q.Set[int] { return nil }\n\n\
+               func plain() []*T { return nil }\n";
+    answers(
+        &[SHARED[0], SHARED[1], ("a/gen.go", gen)],
+        &[""],
+        &[
+            (
+                "func A(o *Other) { all(o)[0].Run() }",
+                "all(o)[0].Run()",
+                KEPT,
+            ),
+            (
+                "func B(o *Other) {\n\txs := all[*Other](o)\n\txs[0].Run()\n}",
+                "xs[0].Run()",
+                KEPT,
+            ),
+            ("func C() { same(1)[0].Run() }", "same(1)[0].Run()", KEPT),
+            (
+                "func D(b *Box[*Other]) { b.All()[0].Run() }",
+                "b.All()[0].Run()",
+                KEPT,
+            ),
+            (
+                "func E() { box().All()[0].Run() }",
+                "box().All()[0].Run()",
+                KEPT,
+            ),
+            ("func F() { ob().xs[0].Run() }", "ob().xs[0].Run()", KEPT),
+            (
+                "func G() { ob().Ts()[0].Run() }",
+                "ob().Ts()[0].Run()",
+                KEPT,
+            ),
+            ("func H() { sets()[0].Run() }", "sets()[0].Run()", KEPT),
+            (
+                "func I[T R](x T) {\n\txs := all(x)\n\txs[0].Run()\n}",
+                "xs[0].Run()",
+                KEPT,
+            ),
+            // `T` of the declaration is the type of the package, whatever `T` is at the call.
+            (
+                "func J[T R](x T) { plain()[0].Run() }",
+                "plain()[0].Run()",
+                Is::Direct("T a/gen.go"),
+            ),
+            (
+                "func K() { plain()[0].Run() }",
+                "plain()[0].Run()",
+                Is::Direct("T a/gen.go"),
+            ),
+        ],
+    );
+}
+
+/// The built-in functions have no declaration, so their results are not read. A function of the
+/// package with such a name is one like any other.
+#[test]
+fn a_function_with_the_name_of_a_builtin_is_read_by_its_declaration() {
+    let own = "package a\n\nfunc append(...int) []*Other { return nil }\n\nfunc new(int) *Other { return nil }\n\n\
+               func min(...int) *Other { return nil }\n\nfunc max(...int) (*Other, error) { return nil, nil }\n\n\
+               func make(int) []*Other { return nil }\n\nfunc copy() []*Other { return nil }\n";
+    let calls = "import \"example/q\"\n\nfunc A() { append(1)[0].Run() }\n\nfunc B() { b := new(1); b.Run() }\n\n\
+                 func C() { min(1).Run() }\n\nfunc D() { d, _ := max(1); d.Run() }\n\n\
+                 func E() { e := make(1); e[0].Run() }\n\nfunc F() { copy()[0].Run() }\n\n\
+                 func G(ts []*q.T) { ts[0].Run() }\n";
+    let use_go = format!("package a\n\n{calls}");
+    let built = vetted(
+        &[
+            ("q/q.go", Q),
+            ("a/other.go", OTHER),
+            ("a/own.go", own),
+            ("a/use.go", &use_go),
+        ],
+        &[""],
+    );
+    all(
+        &built,
+        &[
+            ("a/use.go", "append(1)[0].Run()", OTHER_RUN),
+            ("a/use.go", "b.Run()", OTHER_RUN),
+            ("a/use.go", "min(1).Run()", OTHER_RUN),
+            ("a/use.go", "d.Run()", OTHER_RUN),
+            ("a/use.go", "e[0].Run()", OTHER_RUN),
+            ("a/use.go", "copy()[0].Run()", OTHER_RUN),
+            ("a/use.go", "ts[0].Run()", T_RUN),
+        ],
+    );
+    // The package `a_test` beside it has the built-in ones, and so has a file of `a` beside a
+    // package `a_test` that declares them. Neither is read.
+    let builtin = "import \"example/q\"\n\nfunc A(ts []*q.T) { append(ts, nil)[0].Run() }\n\n\
+                   func B() { b := new(q.T); b.Run() }\n\nfunc C(ts []*q.T) { ts[min(0, 1)].Run() }\n";
+    for (use_file, clause, own_file, own_clause) in [
+        ("a/use_test.go", "a_test", "a/own.go", "a"),
+        ("a/use.go", "a", "a/own_test.go", "a_test"),
+    ] {
+        let use_go = format!("package {clause}\n\n{builtin}");
+        let own_go = format!(
+            "package {own_clause}\n\ntype Mine struct{{}}\n\nfunc (*Mine) Run() {{}}\n\n\
+             func append(...int) []*Mine {{ return nil }}\n\nfunc new(int) *Mine {{ return nil }}\n"
+        );
+        let files = [
+            ("q/q.go", Q),
+            ("a/other.go", OTHER),
+            (own_file, &own_go),
+            (use_file, &use_go),
+        ];
+        let built = vetted(&files, &[""]);
+        let appended = built.ask(use_file, "append(ts, nil)[0].Run()").0;
+        assert!(
+            !appended
+                .iter()
+                .any(|t| t.contains("Mine") && t.ends_with("exact")),
+            "{appended:?}"
+        );
+        let made = built.ask(use_file, "b.Run()").0;
+        assert!(
+            !made
+                .iter()
+                .any(|t| t.contains("Mine") && t.ends_with("exact")),
+            "{made:?}"
+        );
+        built.direct(use_file, "ts[min(0, 1)].Run()", "T q/q.go");
+    }
+}
+
+/// `go run a/tool.go` compiles that file alone, with its own `rows`, but the reader sees two
+/// functions from both files and takes neither.
+#[test]
+fn a_file_that_is_run_alone_beside_the_function_of_the_package() {
+    let rows = "package a\n\nfunc rows() []*Other { return nil }\n\nfunc A() { rows()[0].Run() }\n";
+    let tool = "//go:build ignore\n\npackage a\n\nimport \"example/q\"\n\n\
+                func rows() []*q.T { return nil }\n\nfunc B() { rows()[0].Run() }\n";
+    let built = vetted(
+        &[
+            ("q/q.go", Q),
+            ("a/other.go", OTHER),
+            ("a/rows.go", rows),
+            ("a/tool.go", tool),
+        ],
+        &[""],
+    );
+    for file in ["a/rows.go", "a/tool.go"] {
+        built.dropped(file, "rows()[0].Run()", "MultiOwnerCollision");
+    }
+}
+
+/// Under the tag `flip` the function gives another type, or its type is another one.
+#[test]
+fn a_result_of_one_build_is_refused() {
+    let flip = "//go:build flip\n\npackage a\n\nimport \"example/q\"\n\nfunc rows() []*q.T { return nil }\n\n\
+                type E = q.T\n\nfunc (*H1) Rows() []*q.T { return nil }\n";
+    let flop = "//go:build !flip\n\npackage a\n\nfunc rows() []*Other { return nil }\n\n\
+                type E = Other\n\nfunc (*H1) Rows() []*Other { return nil }\n";
+    let both = "package a\n\ntype H1 struct{}\n\nfunc es() []*E { return nil }\n\n\
+                func os() []*Other { return nil }\n";
+    let shared = [
+        SHARED[0],
+        SHARED[1],
+        ("a/flip.go", flip),
+        ("a/flop.go", flop),
+        ("a/both.go", both),
+    ];
+    answers(
+        &shared,
+        &["", "flip"],
+        &[
+            ("func A() { rows()[0].Run() }", "rows()[0].Run()", KEPT),
+            (
+                "func B(h *H1) { h.Rows()[0].Run() }",
+                "h.Rows()[0].Run()",
+                KEPT,
+            ),
+            ("func C() { es()[0].Run() }", "es()[0].Run()", KEPT),
+            ("func D() { os()[0].Run() }", "os()[0].Run()", OTHER_RUN),
+        ],
+    );
+}
+
+/// A review must have read every file of the package of the function, of the type that it gives,
+/// and of the struct whose field is copied to a local before an element is taken.
+#[test]
+fn a_review_of_a_part_of_a_package_leaves_the_result_possible() {
+    let use_go = "package a\n\nimport \"example/f\"\n\nfunc A() { f.Rows()[0].Run() }\n\n\
+                  func B() { b := f.Hold().L; b[0].Run() }\n\nfunc C() { f.Hold().T.Run() }\n";
+    let files = [
+        ("q/q.go", Q),
+        ("q/more.go", "package q\n"),
+        (
+            "h/h.go",
+            "package h\n\nimport \"example/q\"\n\ntype H struct{ L q.List; T *q.T }\n",
+        ),
+        ("h/more.go", "package h\n"),
+        (
+            "f/f.go",
+            "package f\n\nimport (\"example/h\"; \"example/q\")\n\nfunc Rows() []*q.T { return nil }\n\n\
+             func Hold() *h.H { return nil }\n",
+        ),
+        ("f/more.go", "package f\n"),
+        ("a/other.go", OTHER),
+        ("a/use.go", use_go),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "module example\n\ngo 1.22\n", &files);
+    let optional = ["f/more.go", "h/more.go", "q/more.go"];
+    let of = |without: &str, call| {
+        let mut reviewed = vec!["a/use.go", "a/other.go", "q/q.go", "h/h.go", "f/f.go"];
+        reviewed.extend(optional.iter().filter(|file| **file != without));
+        let call = ("a/use.go", use_go, call);
+        reviewed_answer(root.path(), &reviewed, &optional, call).0
+    };
+    for (call, needed) in [
+        ("f.Rows()[0].Run()", &["f/more.go", "q/more.go"][..]),
+        ("b[0].Run()", &optional),
+        ("f.Hold().T.Run()", &["f/more.go", "h/more.go"]),
+    ] {
+        assert_eq!(of("", call), ["T q/q.go exact"], "{call}");
+        for without in needed {
+            assert_eq!(
+                of(without, call),
+                ["drop MultiOwnerCollision"],
+                "{call} without {without}"
+            );
+        }
+    }
+}
+
+/// `u` is a package whose name is `q` too, and only `q.Load` of the file's own import is meant. A
+/// function of `export_test.go`, which `a_test` can call, is not read: known limit.
+#[test]
+fn the_function_is_the_one_of_the_imported_package() {
+    let u =
+        "package q\n\ntype T struct{}\n\nfunc (*T) Run() {}\n\nfunc Load() []*T { return nil }\n";
+    let q_load = "package q\n\nfunc Load() []*T { return nil }\n";
+    let use_u = "package a\n\nimport \"example/u\"\n\nfunc A() { q.Load()[0].Run() }\n";
+    let use_q = "package a\n\nimport \"example/q\"\n\nfunc B() { q.Load()[0].Run() }\n";
+    let export = "package a\n\nimport \"example/q\"\n\nfunc Rows() []*q.T { return nil }\n";
+    let test = "package a_test\n\nimport \"example/a\"\n\nfunc C() { a.Rows()[0].Run() }\n";
+    let built = vetted(
+        &[
+            ("q/q.go", Q),
+            ("q/load.go", q_load),
+            ("u/u.go", u),
+            ("a/other.go", OTHER),
+            ("a/use_u.go", use_u),
+            ("a/use_q.go", use_q),
+            ("a/export_test.go", export),
+            ("a/use_test.go", test),
+        ],
+        &[""],
+    );
+    built.direct("a/use_u.go", "q.Load()[0].Run()", "T u/u.go");
+    built.direct("a/use_q.go", "q.Load()[0].Run()", "T q/q.go");
+    built.dropped("a/use_test.go", "a.Rows()[0].Run()", "MultiOwnerCollision");
+}
+
+/// Two embedded interfaces give the method: Go allows it when they agree. A method of a struct
+/// that stands in one build only is refused.
+#[test]
+fn a_method_needs_one_declaration() {
+    let types = "package a\n\nimport \"example/q\"\n\ntype L1 interface{ All() []*q.T }\n\n\
+                 type L2 interface{ All() []*q.T }\n\ntype Both interface {\n\tL1\n\tL2\n}\n\n\
+                 type Base struct{}\n\nfunc (Base) All() []*q.T { return nil }\n\n\
+                 type Top struct{ Base }\n";
+    let tagged = "//go:build flip\n\npackage a\n\nfunc (Top) All() []*Other { return nil }\n";
+    let shared = [
+        SHARED[0],
+        SHARED[1],
+        ("a/types.go", types),
+        ("a/flip.go", tagged),
+    ];
+    answers(
+        &shared,
+        &["", "flip"],
+        &[
+            (
+                "func A(l L1) { l.All()[0].Run() }",
+                "l.All()[0].Run()",
+                T_RUN,
+            ),
+            (
+                "func B(b Both) { b.All()[0].Run() }",
+                "b.All()[0].Run()",
+                KEPT,
+            ),
+            (
+                "func C(t Top) { t.All()[0].Run() }",
+                "t.All()[0].Run()",
+                KEPT,
+            ),
+            (
+                "func D(b Base) { b.All()[0].Run() }",
+                "b.All()[0].Run()",
+                T_RUN,
+            ),
+        ],
+    );
+}
+
+/// Without `x/more.go` it looks as if `Top` had the `All` and `One` of its embed.
+#[test]
+fn a_promoted_method_needs_every_file_of_the_receivers_package() {
+    let use_go = "package a\n\nimport \"example/x\"\n\nfunc A(t x.Top) { t.All()[0].Run() }\n\n\
+                  func B(t x.Top) { t.One().Run() }\n";
+    let y = "package y\n\nimport \"example/q\"\n\ntype Base struct{}\n\n\
+             func (Base) All() []*q.T { return nil }\n\nfunc (Base) One() *q.T { return nil }\n";
+    let x = "package x\n\nimport \"example/y\"\n\ntype Top struct{ y.Base }\n\n\
+             type Other struct{}\n\nfunc (*Other) Run() {}\n";
+    let more = "package x\n\nfunc (Top) All() []*Other { return nil }\n\n\
+                func (Top) One() *Other { return nil }\n";
+    let files = [
+        ("q/q.go", Q),
+        ("y/y.go", y),
+        ("x/x.go", x),
+        ("x/more.go", more),
+        ("a/use.go", use_go),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "module example\n\ngo 1.22\n", &files);
+    let of = |reviewed: &[&str], call| {
+        let call = ("a/use.go", use_go, call);
+        reviewed_answer(root.path(), reviewed, &["x/more.go"], call).0
+    };
+    for call in ["t.All()[0].Run()", "t.One().Run()"] {
+        let part = ["a/use.go", "q/q.go", "y/y.go", "x/x.go"];
+        assert_eq!(of(&part, call), ["drop MultiOwnerCollision"], "{call}");
+        let whole = ["a/use.go", "q/q.go", "y/y.go", "x/x.go", "x/more.go"];
+        assert_eq!(of(&whole, call), ["Other x/x.go exact"], "{call}");
+    }
+}
