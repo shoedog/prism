@@ -510,13 +510,9 @@ fn definition(node: Node<'_>) -> Option<Node<'_>> {
 /// The function on a changed line, with the identity that the call graph gives it.
 fn touched_function(ctx: &CpgContext<'_>, file: &str, line: usize) -> Option<FunctionId> {
     let parsed = ctx.files.get(file)?;
-    let kinds = parsed.language.function_node_types();
-    // An anonymous function has no callers by name; the named one around it may have.
-    let around = std::iter::successors(parsed.enclosing_function(line), |node| node.parent());
-    let (node, name) = around
-        .filter(|node| kinds.contains(&node.kind()))
-        .filter_map(definition)
-        .find_map(|node| Some((node, parsed.language.function_name(&node)?)))?;
+    // An anonymous function has no callers by name, so a line in one has no entry.
+    let node = definition(parsed.enclosing_function(line)?)?;
+    let name = parsed.language.function_name(&node)?;
     // The graph counts the nearest template header to the definition.
     let whole = node
         .parent()

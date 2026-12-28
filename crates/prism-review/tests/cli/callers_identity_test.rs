@@ -628,7 +628,7 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
         ),
         (
             "struct Box {\n  template<class U>\n  friend int run(Box, U x) {\n    return x;\n  }\n};\nint caller() { return run(Box{}, 1); }\n",
-            &[2, 4][..],
+            &[2][..],
             vec![json!([3, 5])],
         ),
         // A method of a local class is a function of its own.
@@ -644,14 +644,16 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
     }
 }
 
-/// The named function around an anonymous one is meant, not a neighbour on the line.
+/// A line in an anonymous function has no entry, and never that of a neighbour on the line.
 #[test]
-fn fold_an_anonymous_function_leads_to_the_function_around_it() {
-    let owner = "function owner() {\n  return [1].map(x => {\n    return x;\n  }); } function sibling() { return 2; }\nfunction useOwner() { return owner(); }\nfunction useSibling() { return sibling(); }\n";
-    let out = callers(&[("a.js", owner)], &[("a.js", &[3, 4])], 1);
-    assert_eq!(entries(&out), [("owner".into(), json!([1, 4]), 1)]);
-    // Nothing named is around it: no entry.
-    let top = "[1].map((x) => {\n  return x; }); function sibling() { return 2; }\nfunction useSibling() { return sibling(); }\n";
-    let out = callers(&[("a.js", top)], &[("a.js", &[2])], 1);
-    assert_eq!(entries(&out), []);
+fn fold_a_line_in_an_anonymous_function_has_no_entry() {
+    let owner = "function owner() {\n  return [1].map(x => {\n    return x;\n  }); } function sibling() { return 2; }\nfunction useSibling() { return sibling(); }\n";
+    let top = "[1].map((x) => {\n\n  return x; }); function sibling() { return 2; }\nfunction useSibling() { return sibling(); }\n";
+    for source in [owner, top] {
+        let out = callers(&[("a.js", source)], &[("a.js", &[3])], 1);
+        assert_eq!(entries(&out), [], "{source}");
+    }
+    // The function's own line has one.
+    let out = callers(&[("a.js", owner)], &[("a.js", &[1, 3])], 1);
+    assert_eq!(entries(&out), [("owner".into(), json!([1, 4]), 0)]);
 }
