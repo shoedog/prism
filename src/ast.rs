@@ -68,6 +68,7 @@ mod call_args;
 mod callable_entry;
 mod calls;
 mod control_flow;
+mod cpp_class_macros;
 pub(crate) mod cpp_parameters;
 mod cpp_templates;
 mod fptr_text;
@@ -578,7 +579,10 @@ impl ParsedFile {
             .set_language(&ts_language)
             .context("Failed to set language")?;
         let tree = parser
-            .parse(source, None)
+            .parse(
+                cpp_class_macros::without_class_macros(source, language).as_ref(),
+                None,
+            )
             .context("Failed to parse source")?;
         let (parse_error_count, parse_node_count) = count_error_nodes(&tree);
         // Precompute line→byte offset table for O(1) lookup in line_has_code_text.
