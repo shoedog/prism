@@ -264,6 +264,17 @@ impl<'r, 'f> Reader<'r, 'f> {
     fn function(&self, call: Node<'_>) -> Option<(&'f str, Node<'f>)> {
         let (ctx, facts) = (self.ctx, self.facts);
         let callee = call.child_by_field_name("function")?;
+        let base = if callee.kind() == "selector_expression" {
+            callee.child_by_field_name("operand")?
+        } else {
+            callee
+        };
+        // Go also allows these predeclared identifiers as names.
+        matches!(
+            base.kind(),
+            "identifier" | "nil" | "true" | "false" | "iota"
+        )
+        .then_some(())?;
         let rhs = GoCallRhs {
             callee: ctx.parsed.node_text(&callee).to_owned(),
             span: (call.start_byte(), call.end_byte()),

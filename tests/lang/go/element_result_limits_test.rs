@@ -2,7 +2,7 @@
 //! functions of one build, packages that a review loaded only in part. What is read stands in
 //! `element_result_test.rs`; the programs are those of `element_receiver_test.rs`.
 
-use super::call_answers::reviewed_answer;
+use super::call_answers::{reviewed_answer, Program};
 use super::element_receiver_test::{answers, write, KEPT, OTHER, OTHER_RUN, Q, SHARED, T_RUN};
 use super::promoted_result_test::{all, vetted, Is};
 
@@ -342,4 +342,133 @@ fn a_promoted_method_needs_every_file_of_the_receivers_package() {
         let whole = ["a/use.go", "q/q.go", "y/y.go", "x/x.go", "x/more.go"];
         assert_eq!(of(&whole, call), ["Other x/x.go exact"], "{call}");
     }
+}
+
+#[track_caller]
+fn no_certain_boundary_targets(built: &Program, calls: &[&str]) {
+    let mut certain = Vec::new();
+    for call in calls {
+        let (targets, _) = built.ask("main.go", call);
+        certain.extend(
+            targets
+                .into_iter()
+                .filter(|target| target.ends_with(" exact"))
+                .map(|target| format!("{call}: {target}")),
+        );
+    }
+    assert!(certain.is_empty(), "{}", certain.join("\n"));
+}
+
+#[test]
+fn result_boundary_disagreement_cannot_erase_callee_shadowing() {
+    let source = r#"package main
+
+type Wrong struct{}
+func (Wrong) Run(string) {}
+type Right struct{}
+func (Right) Run(string) {}
+
+func load() []Wrong { return nil }
+func rightLoad() []Right { return nil }
+
+func use(load func() []Right) {
+    text := "value"
+    load()[0].Run(text)
+}
+func main() {
+    use(rightLoad)
+    rightLoad()[0].Run("declared")
+}
+
+type Holder struct {
+    Callback func() /*
+    */ Right
+}
+"#;
+    let call = "load()[0].Run(text)";
+    let control = source.replace("/*\n    */", ";");
+    let built = vetted(&[("main.go", &control)], &[""]);
+    built.direct(
+        "main.go",
+        "rightLoad()[0].Run(\"declared\")",
+        "Right main.go",
+    );
+    no_certain_boundary_targets(&built, &[call]);
+    no_certain_boundary_targets(&vetted(&[("main.go", source)], &[""]), &[call]);
+}
+
+#[test]
+fn result_boundary_disagreement_in_a_sibling_hides_struct_embeds() {
+    let declarations = r#"package main
+
+type Right struct{}
+func (Right) Run(string) {}
+type Wrong struct{}
+func (Wrong) Run(string) {}
+
+func (Right) Rows() []Right { return nil }
+type Deep struct{}
+func (Deep) Rows() []Wrong { return nil }
+type Middle struct{ Deep }
+
+type H struct {
+    Callback func() /*
+    */ Right
+    Middle
+}
+type Outer struct{ Right Wrong }
+type S struct {
+    Callback func() /*
+    */ Right
+    Outer
+}
+func host() H { return H{} }
+func holder() S { return S{} }
+"#;
+    let caller = r#"package main
+
+func main() {
+    host().Rows()[0].Run("method")
+    holder().Right.Run("field")
+}
+"#;
+    let calls = [
+        "host().Rows()[0].Run(\"method\")",
+        "holder().Right.Run(\"field\")",
+    ];
+    let control = declarations.replace("/*\n    */", ";");
+    let built = vetted(&[("main.go", caller), ("decl.go", &control)], &[""]);
+    for call in calls {
+        built.direct("main.go", call, "Right decl.go");
+    }
+    let built = vetted(&[("main.go", caller), ("decl.go", declarations)], &[""]);
+    no_certain_boundary_targets(&built, &calls);
+}
+
+#[test]
+fn result_boundary_disagreement_in_a_sibling_hides_interface_embeds() {
+    let declarations = r#"package main
+
+type Requirement interface{ Extra() }
+type Runner interface {
+    Marker() /*
+    */ Requirement
+    Send(string)
+}
+type Right struct{}
+func (Right) Marker() {}
+func (Right) Extra() {}
+func (Right) Send(string) {}
+type Wrong struct{}
+func (Wrong) Marker() Requirement { return nil }
+func (Wrong) Send(string) {}
+func load() Runner { return Right{} }
+"#;
+    let caller = "package main\n\nfunc main() { load().Send(\"value\") }\n";
+    let call = "load().Send(\"value\")";
+    let control = declarations.replace("/*\n    */", ";");
+    let built = vetted(&[("main.go", caller), ("iface.go", &control)], &[""]);
+    built.certain("main.go", call, &["Right iface.go"]);
+    let built = vetted(&[("main.go", caller), ("iface.go", declarations)], &[""]);
+    no_certain_boundary_targets(&built, &[call]);
 }

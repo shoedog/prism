@@ -79,7 +79,7 @@ pub(crate) struct GoInventoryFile {
     /// The package clause; `None` when the file has none.
     pub(crate) clause: Option<String>,
     pub(crate) members: Vec<GoMember>,
-    /// The file's tree holds a parse error: error recovery can hide a declaration.
+    /// Tree-sitter found a parse error or disagreed with Go about a boundary.
     pub(crate) parse_error: bool,
     /// `Some` for a file that is not part of the graph (an unloaded sibling of a review, a
     /// file outside a scoped subset): the names of its package-level functions, which
@@ -364,7 +364,7 @@ impl GoImportIndex {
             base: base_of(path).to_string(),
             clause: package_clause(parsed),
             members: package_level_members(parsed),
-            parse_error: parsed.tree.root_node().has_error(),
+            parse_error: !parsed.go_boundary_agreed(),
             outside: outside.then(|| package_level_functions(parsed)),
             outside_build: outside.then(|| extract_go_file_profile(path, parsed).0),
         };
@@ -410,7 +410,7 @@ impl GoImportIndex {
         }
     }
 
-    /// Whether the package of `file` was read whole and without a parse error.
+    /// Whether the whole package of `file` was read and every file agrees with Go's boundaries.
     pub(crate) fn complete_package(&self, file: &str) -> bool {
         self.package_loaded(file) && self.package_files(file).all(|entry| !entry.parse_error)
     }

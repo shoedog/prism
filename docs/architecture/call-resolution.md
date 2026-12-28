@@ -662,10 +662,13 @@ type that its declaration writes, over at most 4 names, and the package of every
 read completely. Such a type can also be the method's receiver, and `(*l)[i]` and `range *l` read
 through a pointer. The last type passes the same admission as a field local, published as
 `FieldTyped`: a concrete type gives its one method, an interface its certain implementers, however
-many there are. Not read are the elements of a generic collection type, of a package variable, of a
-written pointer to a collection (`p *[3]T`) and of a conversion; the result of a generic function,
-of a method of a generic type, of a built-in function other than `make`, or of a value of a function
-type; and anonymous, function, channel and generic elements have no name to read.
+many there are. This reader skips elements of generic collections, package variables, written
+pointers to collections (`p *[3]T`), and conversions. It reads elements of the built-in `make`
+through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
+of generic functions, methods of generic types, other built-in functions, function values, and
+calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
+parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
+function, channel and generic elements have no name to read.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
