@@ -829,20 +829,25 @@ holds the certain targets of a call against its number of arguments. The index i
 `recompute_indirect_calls` and applied last in a full resolution (`weigh_cpp_overloads`). Possible
 targets are not touched, and no target is added.
 
-- C++ caller, by its path: the certain targets that do not take the arguments go if another one does.
-  If one is left, it stays certain; if several are left, or none takes them, all are possible. A
-  template is listed twice in the graph, with and without its `template <..>`, and counts as one.
+- A single certain C++ definition stays certain unless it is proved to reject the count. With
+  several, one must be proved to take the count and every other must be proved to reject it.
+  Otherwise all remain possible. Both graph records for a template count as one definition.
 - C caller, and that includes every `.h` file: one certain target that does not take the arguments
-  makes all of them possible. Several that all take them stay certain (the alternatives of an `#if`).
+  makes all of them possible when the mismatch is proved.
 
-`src/ast/cpp_parameters.rs` reads the parameter list from its text, since a header with C++ in it is
-parsed as C: default arguments, `...`, packs and `void`. A default may stand in any declaration of
-the name with the same number of parameters. A destructor takes no call. What is not plain counts as
-fitting: a directive in the list, `()` in a `.c` file, a class that is parsed as a function, a pack
-among the arguments, and a macro of the file or of any header that stands for no or several arguments.
+The argument and outer parameter counts come from the syntax tree. For `.h` files, C++ syntax can
+recover an unreadable C call or parameter list. Constructor member initializers have no call count.
+Unrecovered parse errors, argument packs, directives, explicit object parameters, and definitions
+that share a line identity leave the count unknown. The C/C++ macro census checks a source file and
+every in-repo C/C++ file reachable through its includes. A literal include matches every path with
+that suffix, or only the file beside it for a quoted name. A computed include or a header under
+analysis uses repository-wide macro evidence; an include of a name that no file defines comes from
+outside. Include conditions are ignored. A possible default in another declaration leaves a shortage unknown.
+The definition's upper bound still applies.
 
-Limits: types are not read. The targets that a struct field or a function pointer gives have no
-argument count. In a `.h` file two overloads that both take the arguments stay certain.
+Known limits include macros from the compiler command line, `.inc` files and files outside the
+repository, a called name hidden by a member, `getchar()` bound to a method of the same name and
+count, and alternatives of an `#if` in C.
 
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 

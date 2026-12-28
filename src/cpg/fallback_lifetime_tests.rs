@@ -43,6 +43,13 @@ pub(super) fn assert_incremental_without_fallback<T>(build: impl FnOnce() -> T) 
     result
 }
 
+pub(super) fn assert_no_cpg_fallback<T>(build: impl FnOnce() -> T) -> T {
+    let (_measurement, probe) = measure();
+    let result = build();
+    probe.no_fallback();
+    result
+}
+
 impl Probe {
     pub(crate) fn current() -> Self {
         ACTIVE.with_borrow(Clone::clone)

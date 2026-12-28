@@ -14,10 +14,19 @@ use c_dispatch_table::DispatchTables;
 
 impl CallGraph {
     pub(crate) fn recompute_indirect_calls(&mut self, files: &BTreeMap<String, ParsedFile>) {
+        self.recompute_indirect_calls_in(files, files);
+    }
+
+    pub(super) fn recompute_indirect_calls_in(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        all_files: &BTreeMap<String, ParsedFile>,
+    ) {
         self.executable_owner = None;
         self.clear_indirect_calls();
         // First: the steps below resolve calls.
-        self.js_anonymous.cpp_overloads = crate::resolution::cpp_overloads::compute(self, files);
+        self.js_anonymous.cpp_overloads =
+            crate::resolution::cpp_overloads::compute(self, all_files);
         let (sites, level3_telemetry) = self.compute_indirect_call_sites(files, true);
         self.apply_indirect_call_sites(sites);
         self.level3_indirect_resolved = level3_telemetry.edges;

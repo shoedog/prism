@@ -1,38 +1,27 @@
-//! How many arguments a C++ function takes, read from its parameter list as written (#1331).
-//!
-//! A list is read from its text and not from its nodes: a `.h` file is parsed as C, and there a
-//! default argument or a template type is a syntax error.
+//! Parameter counts from the C and C++ syntax trees (#1331).
 
 use super::ParsedFile;
+use crate::call_graph::c::macro_census::{ArityMacros, MacroReplacement};
 use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
-/// The numbers of arguments that a parameter list takes. `max` is `None` for `...` and packs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Arity {
     pub min: usize,
     pub max: Option<usize>,
+    pub zero_unknown: bool,
 }
 
-impl Arity {
-    pub(crate) fn takes(self, arguments: usize) -> bool {
-        self.min <= arguments && self.max.is_none_or(|max| arguments <= max)
-    }
-}
-
-/// A function definition as an overload.
 pub(crate) struct CppDefinition<'a> {
-    /// Where its declarator starts. A template is listed twice, with and without its
-    /// `template <..>`; both have this byte in common.
     pub at: usize,
     pub destructor: bool,
-    /// The text between the parentheses.
-    pub parameters: &'a str,
+    pub name: Node<'a>,
+    pub parameters: Node<'a>,
 }
 
 impl ParsedFile {
     /// `node` is a function node of a C or C++ file.
-    pub(crate) fn cpp_definition(&self, node: Node<'_>) -> Option<CppDefinition<'_>> {
+    pub(crate) fn cpp_definition<'tree>(&self, node: Node<'tree>) -> Option<CppDefinition<'tree>> {
         let mut cursor = node.walk();
         let definition = match node.kind() {
             "template_declaration" => node
@@ -57,166 +46,105 @@ impl ParsedFile {
         }
         let found = found?;
         let list = found.child_by_field_name("parameters")?;
-        let text = self.source.get(list.byte_range())?;
         let name = found.child_by_field_name("declarator")?;
         // Parsed as C, the `~` stands before the declarator.
         let before = self.source.get(..found.start_byte())?.trim_end();
         Some(CppDefinition {
             at: found.start_byte(),
             destructor: self.node_text(&name).contains('~') || before.ends_with('~'),
-            parameters: text.strip_prefix('(')?.strip_suffix(')')?,
+            name,
+            parameters: list,
         })
     }
 }
 
-/// `text` is a parameter list without its parentheses. `None` if the count is not plain.
-pub(crate) fn arity(text: &str) -> Option<Arity> {
-    let mut arity = Arity {
-        min: 0,
-        max: Some(0),
-    };
-    let mut parameters = split(text)?;
-    if parameters.len() == 1 && matches!(parameters[0].text.trim(), "" | "void") {
-        parameters.clear();
+pub(crate) fn any_node(node: Node<'_>, predicate: &impl Fn(Node<'_>) -> bool) -> bool {
+    if predicate(node) {
+        return true;
     }
-    for parameter in &parameters {
-        if parameter.text.trim().is_empty() {
-            return None;
-        }
-        if parameter.text.contains("...") {
-            arity.max = None;
-        } else {
-            arity.max = arity.max.map(|max| max + 1);
-            arity.min += usize::from(!parameter.default);
-        }
-    }
-    Some(arity)
+    let mut cursor = node.walk();
+    let found = node
+        .children(&mut cursor)
+        .any(|child| any_node(child, predicate));
+    found
 }
 
-struct Parameter {
-    text: String,
-    default: bool,
+pub(crate) fn has_directive(node: Node<'_>) -> bool {
+    node.kind().starts_with("preproc_")
 }
 
-/// The parts between the commas of `text`, without comments and literals.
-fn split(text: &str) -> Option<Vec<Parameter>> {
-    let new = || Parameter {
-        text: String::new(),
-        default: false,
-    };
-    let mut out = vec![new()];
-    let (mut brackets, mut angles, mut less) = (0usize, 0usize, false);
-    let mut chars = text.chars().peekable();
-    let mut last = ' ';
-    while let Some(c) = chars.next() {
-        let part = out.last_mut()?;
-        match c {
-            '/' if chars.peek() == Some(&'/') => while chars.next().is_some_and(|c| c != '\n') {},
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut star = false;
-                loop {
-                    match chars.next()? {
-                        '/' if star => break,
-                        c => star = c == '*',
-                    }
-                }
-            }
-            // Not the `'` of `1'000`.
-            '"' | '\'' if !(c == '\'' && last.is_ascii_digit()) => {
-                part.text.push(c);
-                skip_literal(&mut chars, c);
-            }
-            // A directive can give the list two forms.
-            '#' => return None,
-            ',' if brackets == 0 && angles == 0 => {
-                // `= A<x, y>()`: a comparison or a template.
-                if less {
+pub(crate) fn arity(
+    list: Node<'_>,
+    source: &str,
+    c_source: bool,
+    macros: &ArityMacros,
+) -> Option<Arity> {
+    if list.has_error()
+        || any_node(list, &has_directive)
+        || macros.changes_list(&source[list.byte_range()], !c_source, true)
+    {
+        return None;
+    }
+    let mut cursor = list.walk();
+    let mut parameters = list
+        .children(&mut cursor)
+        .filter(|n| !n.is_extra() && (n.is_named() || n.kind() == "..."))
+        .peekable();
+    let mut count = 0;
+    let mut min = 0;
+    let mut variadic = false;
+    let mut zero_unknown = false;
+    while let Some(parameter) = parameters.next() {
+        match parameter.kind() {
+            "..." | "variadic_parameter" | "variadic_parameter_declaration" => variadic = true,
+            "optional_parameter_declaration" => count += 1,
+            "parameter_declaration" => {
+                let first = parameter.child(0)?;
+                if &source[first.byte_range()] == "this" {
                     return None;
                 }
-                out.push(new());
-            }
-            _ => {
-                match c {
-                    '(' | '[' | '{' => brackets += 1,
-                    ')' | ']' | '}' => brackets = brackets.checked_sub(1)?,
-                    '=' if brackets == 0 && angles == 0 => part.default = true,
-                    '<' if brackets == 0 && part.default => less = true,
-                    '<' if brackets == 0 => angles += 1,
-                    '>' if brackets == 0 && last != '-' => angles = angles.saturating_sub(1),
-                    _ => {}
+                if count == 0 && !variadic && parameters.peek().is_none() {
+                    let mut cursor = parameter.walk();
+                    let mut parts = parameter
+                        .named_children(&mut cursor)
+                        .filter(|n| !n.is_extra());
+                    if let Some(ty) = parts
+                        .next()
+                        .filter(|n| Some(*n) == parameter.child_by_field_name("type"))
+                    {
+                        let name = &source[ty.byte_range()];
+                        let only_type = parts.all(|n| {
+                            macros.replacement(&source[n.byte_range()])
+                                == Some(MacroReplacement::Empty)
+                        });
+                        if only_type && macros.replacement(name) == Some(MacroReplacement::Empty) {
+                            return None;
+                        }
+                        if only_type && name == "void" {
+                            return Some(Arity {
+                                min: 0,
+                                max: Some(0),
+                                zero_unknown: false,
+                            });
+                        }
+                        zero_unknown = only_type
+                            && matches!(ty.kind(), "type_identifier" | "qualified_identifier");
+                    }
                 }
-                part.text.push(c);
+                count += 1;
+                min = count;
             }
-        }
-        last = c;
-    }
-    (brackets == 0 && angles == 0).then_some(out)
-}
-
-fn skip_literal(rest: &mut impl Iterator<Item = char>, quote: char) {
-    while let Some(c) = rest.next().filter(|c| *c != quote) {
-        if c == '\\' {
-            rest.next();
+            _ => return None,
         }
     }
-}
-
-/// `text` with every literal empty: a parenthesis or a word in it means nothing.
-pub(crate) fn without_literals(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        let digits = c == '\'' && out.ends_with(|c: char| c.is_ascii_digit());
-        out.push(c);
-        if matches!(c, '"' | '\'') && !digits {
-            skip_literal(&mut chars, c);
-            out.push(c);
-        }
+    if c_source && count == 0 && !variadic {
+        return None; // Empty C definition without a prototype.
     }
-    out
-}
-
-/// Every `name(..)` in `text` as the name and the byte after its parenthesis.
-pub(crate) fn names_before_lists(text: &str) -> impl Iterator<Item = (&str, usize)> {
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let bytes = text.as_bytes();
-    text.match_indices('(').filter_map(move |(at, _)| {
-        let end = bytes[..at].iter().rposition(|b| !b.is_ascii_whitespace())? + 1;
-        let start = bytes[..end].iter().rposition(|b| !word(*b));
-        let start = start.map_or(0, |s| s + 1);
-        (start < end).then(|| (&text[start..end], at + 1))
+    Some(Arity {
+        min,
+        max: (!variadic).then_some(count),
+        zero_unknown,
     })
-}
-
-/// `text` up to the parenthesis that closes the list it starts in.
-pub(crate) fn to_closing(text: &str) -> Option<&str> {
-    let mut depth = 0usize;
-    for (at, byte) in text.bytes().enumerate() {
-        match byte {
-            b'(' => depth += 1,
-            b')' if depth == 0 => return Some(&text[..at]),
-            b')' => depth -= 1,
-            b';' => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// What stands between the last parenthesis of `text` and the one that opens it.
-pub(crate) fn last_list(text: &str) -> Option<&str> {
-    let text = text.strip_suffix(')')?;
-    let mut depth = 0usize;
-    for (at, byte) in text.bytes().enumerate().rev() {
-        match byte {
-            b')' => depth += 1,
-            b'(' if depth == 0 => return Some(&text[at + 1..]),
-            b'(' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -239,7 +167,7 @@ mod tests {
                 Some((0, Some(2))),
             ),
             ("int a = 1'000, int b = 2'000", Some((0, Some(2)))),
-            ("V v = {1, 2}", Some((0, Some(1)))),
+            ("V v = {1, 2}", None),
             ("const char* f, ...", Some((1, None))),
             ("int n, Args&&... args", Some((1, None))),
             (
@@ -248,13 +176,36 @@ mod tests {
             ),
             ("int a, // one, two\n int b", Some((2, Some(2)))),
             ("std::enable_if_t<(N > 3), int> x", Some((1, Some(1)))),
-            // Not plain: a template or two comparisons, a directive.
-            ("M m = std::map<int, int>()", None),
+            // A template default is one expression.
+            ("M m = std::map<int, int>()", Some((0, Some(1)))),
             ("int a\n#ifdef X\n, int b\n#endif\n", None),
+            ("void (*p)(...)", Some((1, Some(1)))),
+            ("V<T...>", Some((1, Some(1)))),
+            ("this X const& self, int a", None),
+            ("const char* s = \")\"", Some((0, Some(1)))),
         ];
-        for (text, expected) in table {
-            let found = arity(text).map(|a| (a.min, a.max));
-            assert_eq!(found, *expected, "{text}");
-        }
+        let failures: Vec<_> = table
+            .iter()
+            .filter_map(|(text, expected)| {
+                let source = format!("void f({text}) {{}}");
+                let parsed =
+                    ParsedFile::parse("a.cpp", &source, crate::languages::Language::Cpp).unwrap();
+                let found = parsed
+                    .all_functions()
+                    .into_iter()
+                    .find_map(|node| {
+                        let definition = parsed.cpp_definition(node)?;
+                        arity(
+                            definition.parameters,
+                            &source,
+                            false,
+                            &ArityMacros::default(),
+                        )
+                    })
+                    .map(|a| (a.min, a.max));
+                (found != *expected).then(|| format!("{text}: {found:?} != {expected:?}"))
+            })
+            .collect();
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 }

@@ -1,7 +1,7 @@
 //! Cold, stored and partial builds agree on C++ calls when an overload, a default argument or a
 //! macro comes or goes in another file (#1331).
 
-use super::CodePropertyGraph;
+use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowDoubt};
 use crate::ast::ParsedFile;
 use crate::cpg_cache::{compute_file_hashes, load_cache, save_cache, CacheResult};
 use crate::languages::Language;
@@ -129,7 +129,7 @@ fn cpp_overload_edits_in_other_files_match_cold() {
         right,
         wrong,
     );
-    let call = ("a.cc", "int go() { return run(PAIR); }\n");
+    let call = ("a.cc", "#include \"m.h\"\nint go() { return run(PAIR); }\n");
     let pair = "#define PAIR 1, 2\n";
     check(
         &[call, ("b.cc", TWO), ("m.h", "")],
@@ -145,4 +145,112 @@ fn cpp_overload_edits_in_other_files_match_cold() {
         right,
         wrong,
     );
+}
+
+#[test]
+fn cpp_header_default_edit_changes_argument_flow_in_a_partial_build() {
+    let original = sources(&[
+        ("a.cc", "#include \"run.h\"\nint run(int a) { return a; }\nint run(int a, int b) { return b; }\nint go(int input) { return run(input); }\n"),
+        ("run.h", "template<int A, int B> constexpr int k = A + B;\n"),
+    ]);
+    let mut edited = original.clone();
+    edited
+        .get_mut("run.h")
+        .unwrap()
+        .push_str("int run(int a, int b = k<1, 2>);\n");
+    let first = CodePropertyGraph::build(&parse(&original));
+    let cache = tempfile::tempdir().unwrap();
+    save_cache(&first, &compute_file_hashes(&original), false, cache.path()).unwrap();
+    let hashes = compute_file_hashes(&edited);
+    let parsed = parse(&edited);
+    let cold = CodePropertyGraph::build(&parsed);
+    let subset = parse(&Sources::from([("a.cc".into(), edited["a.cc"].clone())]));
+    let scoped = CodePropertyGraph::build_scoped_subset(&subset, &parsed, None, None, None, None);
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes, false, cache.path())
+    else {
+        panic!("expected a partial hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from(["run.h".to_owned()]));
+    let partial = super::fallback_lifetime_tests::assert_no_cpg_fallback(|| {
+        CodePropertyGraph::build_incremental(
+            cached_call_graph,
+            cached_dfg,
+            &changed_files,
+            &parsed,
+            None,
+        )
+    });
+    save_cache(&partial, &hashes, false, cache.path()).unwrap();
+    let CacheResult::Hit(stored) = load_cache(&hashes, false, cache.path()) else {
+        panic!("expected a stored hit");
+    };
+
+    let flow = |cpg: &CodePropertyGraph, grade| {
+        cpg.graph.edge_indices().any(|edge| {
+            let (from, to) = cpg.graph.edge_endpoints(edge).unwrap();
+            cpg.graph[edge] == CpgEdge::DataFlow(grade)
+                && matches!(cpg.node(from), CpgNode::Variable { file, function, line: 4, path, .. }
+                    if file == "a.cc" && function == "go" && path.base == "input")
+                && matches!(cpg.node(to), CpgNode::Variable { file, function, line: 2, path, .. }
+                    if file == "a.cc" && function == "run" && path.base == "a")
+        })
+    };
+    assert!(flow(&first, FlowConfidence::Exact));
+    assert_eq!(targets(&first), BTreeSet::from(["a.cc:2!".to_owned()]));
+    for graph in [&cold, &partial, &stored, &scoped] {
+        assert_eq!(
+            targets(graph),
+            BTreeSet::from(["a.cc:2".to_owned(), "a.cc:3".to_owned()])
+        );
+        assert!(!flow(graph, FlowConfidence::Exact));
+        assert!(flow(
+            graph,
+            FlowConfidence::NameOnly(FlowDoubt::CallNameOnly)
+        ));
+    }
+}
+
+#[test]
+fn cpp_adding_an_include_changes_the_grade_in_a_partial_build() {
+    let original = sources(&[
+        ("a.cc", "int go() { return run(1); }\n"),
+        ("b.cc", "int run(int a, int b) { return b; }\n"),
+        ("m.h", "#define run(a) run(a, 2)\n"),
+    ]);
+    let mut edited = original.clone();
+    edited
+        .get_mut("a.cc")
+        .unwrap()
+        .insert_str(0, "#include \"m.h\"\n");
+    let first = CodePropertyGraph::build(&parse(&original));
+    assert_eq!(targets(&first), BTreeSet::from(["b.cc:1".to_owned()]));
+    let cache = tempfile::tempdir().unwrap();
+    save_cache(&first, &compute_file_hashes(&original), false, cache.path()).unwrap();
+    let hashes = compute_file_hashes(&edited);
+    let parsed = parse(&edited);
+    let cold = CodePropertyGraph::build(&parsed);
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes, false, cache.path())
+    else {
+        panic!("expected a partial hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from(["a.cc".to_owned()]));
+    let partial = super::fallback_lifetime_tests::assert_no_cpg_fallback(|| {
+        CodePropertyGraph::build_incremental(
+            cached_call_graph,
+            cached_dfg,
+            &changed_files,
+            &parsed,
+            None,
+        )
+    });
+    assert_eq!(targets(&cold), BTreeSet::from(["b.cc:1!".to_owned()]));
+    assert_eq!(targets(&partial), targets(&cold));
 }

@@ -39,7 +39,7 @@
 use super::{rel, SkipReason, SkippedFile};
 use crate::ast::ParsedFile;
 use crate::call_graph::c::macro_census::{
-    source_include_targets, text_has_facts, text_include_targets, texts_digest,
+    normalize_target, source_include_targets, text_has_facts, text_include_targets, texts_digest,
 };
 use crate::languages::Language;
 use sha2::{Digest, Sha256};
@@ -282,24 +282,6 @@ fn dir_link_target(canon_root: Option<&Path>, link: &Path) -> Option<String> {
         || rel.starts_with("eval/secbench/")
         || rest.components().any(|c| c.as_os_str() == ".git");
     (!excluded).then_some(rel)
-}
-
-/// Normalize an include target lexically: `\` is `/`, `.` and empty segments go, `..`
-/// pops. A `..` with nothing to pop is dropped, for angle and quoted targets alike: it is
-/// relative to a directory the match does not know (the includer's, or any include directory).
-fn normalize_target(target: &str) -> Option<String> {
-    let t = target.replace('\\', "/");
-    let mut segs: Vec<&str> = Vec::new();
-    for s in t.split('/') {
-        match s {
-            "" | "." => {}
-            ".." => {
-                segs.pop();
-            }
-            s => segs.push(s),
-        }
-    }
-    (!segs.is_empty()).then(|| segs.join("/"))
 }
 
 /// A child of a listed directory: a file (named by its listed path), a real directory, or an

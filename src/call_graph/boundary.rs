@@ -36,7 +36,7 @@ impl CallGraph {
                 all_files: None,
                 scope_inputs: Some(&inputs),
             };
-            Self::build_inner(files, receiver_config, Some(&inputs), go_inputs)
+            Self::build_inner(files, receiver_config, Some(&inputs), go_inputs, files)
         })
     }
 
@@ -61,19 +61,21 @@ impl CallGraph {
             scope_inputs,
         };
         crate::build_pool::install(|| {
-            Self::build_inner(files, receiver_config, scope_inputs, go_inputs)
+            Self::build_inner(files, receiver_config, scope_inputs, go_inputs, files)
         })
     }
 
-    /// The graph of a scoped review: the Go import facts read `go_inputs` (#1088), every
-    /// other pass `scope_inputs`.
+    /// Go import facts read `go_inputs`. C/C++ arity evidence uses the whole repository.
     pub(crate) fn build_scoped(
         subset: &BTreeMap<String, ParsedFile>,
+        all_files: &BTreeMap<String, ParsedFile>,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
         go_inputs: GoImportInputs<'_>,
     ) -> Self {
         let config = ReceiverRecoveryConfig::default();
-        crate::build_pool::install(|| Self::build_inner(subset, &config, scope_inputs, go_inputs))
+        crate::build_pool::install(|| {
+            Self::build_inner(subset, &config, scope_inputs, go_inputs, all_files)
+        })
     }
 
     /// Build direct calls from only the specified files (Phases 1-2).

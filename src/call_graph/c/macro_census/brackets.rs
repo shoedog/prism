@@ -165,7 +165,7 @@ pub(super) fn scan_body(
                 }
             }
             Tok::Digraph(_) => unreachable!("mapped to its bracket above"),
-            Tok::Value | Tok::Other => {}
+            Tok::Literal | Tok::Value | Tok::Other => {}
         }
     }
     if !stack.is_empty() {
@@ -283,7 +283,7 @@ fn group_hazard_in(seq: &[Tok], macro_loose: &dyn Fn(&str) -> bool) -> Option<Gr
                     return Some(GroupHazard::Loose);
                 }
             }
-            Tok::Value | Tok::Other => {}
+            Tok::Literal | Tok::Value | Tok::Other => {}
         }
     }
     None

@@ -88,7 +88,7 @@ pub(crate) fn tokens_for_tests(text: &str, cxx: bool) -> Option<Vec<String>> {
                 Tok::RBracket => "]".into(),
                 Tok::Comma => ",".into(),
                 Tok::Digraph(k) => format!("digraph:{}", *k as char),
-                Tok::Value | Tok::Other => "other".into(),
+                Tok::Literal | Tok::Value | Tok::Other => "other".into(),
             })
             .collect(),
     )
@@ -134,6 +134,7 @@ pub struct MacroFacts {
 pub(crate) struct RawDef {
     /// None for an undef-only entry. Only actual definitions vote.
     pure: Option<bool>,
+    arity: Option<MacroReplacement>,
     params: BTreeSet<String>,
     free: BTreeSet<String>,
     control: bool,
@@ -333,7 +334,8 @@ enum Tok {
     RBracket,
     Comma,
     Digraph(u8),
-    Value, // a literal or an operator on the S1m allowlist
+    Literal,
+    Value, // an operator on the S1m allowlist
     Other,
 }
 
@@ -390,13 +392,15 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                     break;
                 }
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Value);
+                    seq.push(Tok::Literal);
                 }
             }
-            c if c.is_ascii_digit() => {
-                i = pp_number_end(b, i, cxx);
+            c if c.is_ascii_digit()
+                || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
+                i = pp_number_end(b, i + usize::from(c == b'.'), cxx);
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Value);
+                    seq.push(Tok::Literal);
                 }
             }
             _ if is_ident_start(b, i) => {
@@ -415,7 +419,7 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         }
                     }
                     if let Some(seq) = seq.as_deref_mut() {
-                        seq.push(Tok::Value);
+                        seq.push(Tok::Literal);
                     }
                     continue;
                 }
@@ -443,13 +447,6 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         Punct::Structural(b']') => Tok::RBracket,
                         Punct::Structural(_) => Tok::Comma,
                         Punct::Digraph(k) => Tok::Digraph(k),
-                        Punct::Plain
-                            if c == b'.'
-                                && len == 1
-                                && b.get(i + 1).is_some_and(u8::is_ascii_digit) =>
-                        {
-                            Tok::Value
-                        }
                         Punct::Plain if purity::operator(&b[i..i + len]) => Tok::Value,
                         Punct::Paste | Punct::Plain => Tok::Other,
                     });
@@ -1049,9 +1046,31 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
     // The C pass also reads `::` as one token (C23): the facts are the union of the readings.
     let mut facts = None;
     let mut pure = !p.malformed && !p.bad_params && !p.complex;
-    for &lex in Lex::readings(cxx) {
+    for lex in Lex::readings(cxx)
+        .iter()
+        .copied()
+        .chain((!cxx).then_some(Lex::Cxx))
+    {
         let mut s = Vec::new();
         let reading = tokenize_seq_lex(p.body, lex, Some(&mut s));
+        if lex.cxx() {
+            let object = reading.ok && !reading.paste && p.params.is_none();
+            def.arity = Some(match s.as_slice() {
+                [] if object => MacroReplacement::Empty,
+                [Tok::Literal] | [Tok::Ident(_, true), Tok::Literal] if object => {
+                    MacroReplacement::Literal
+                }
+                [Tok::Ident(name, false)]
+                    if object && matches!(name.as_str(), "true" | "false" | "nullptr") =>
+                {
+                    MacroReplacement::Literal
+                }
+                _ => MacroReplacement::Unknown,
+            });
+            if !cxx {
+                break; // Only the replacement shape uses this reading.
+            }
+        }
         pure &= reading.ok && !reading.paste && purity::body(&s, &def.params);
         if reading.ok {
             let f = brackets::scan_body(&s, &def.params, false, p.named_variadic);
@@ -1128,7 +1147,12 @@ fn defs_in(
                 incomplete.flag("bad_params_unclosed_param_list", line_no + 1, line);
             }
         }
-        found.push(entry(&p, cxx, origin(start + (line.len() - t.len()))));
+        let mut entry = entry(&p, cxx, origin(start + (line.len() - t.len())));
+        if kept.is_some() {
+            // Only comment-stripped passes can certify a replacement.
+            entry.def.arity = None;
+        }
+        found.push(entry);
     }
     found
 }
@@ -1394,6 +1418,13 @@ fn merge(out: &mut BTreeMap<String, RawDef>, name: String, def: RawDef) {
     if let Some(pure) = def.pure {
         e.pure = Some(e.pure.unwrap_or(true) && pure);
     }
+    if let Some(arity) = def.arity {
+        e.arity = Some(match e.arity {
+            None => arity,
+            Some(old) if old == arity => arity,
+            _ => MacroReplacement::Unknown,
+        });
+    }
     e.params.extend(def.params);
     e.free.extend(def.free);
     e.control |= def.control;
@@ -1613,9 +1644,10 @@ pub(crate) fn texts_digest(texts: &BTreeMap<String, String>) -> String {
 
 /// The include targets spelled in `variants`, `(target, quoted)`: `#include`,
 /// `#include_next` and `#import` with a quoted or angle target, found after any directive
-/// leader on a line.
-pub(crate) fn include_targets_in(variants: &[String]) -> BTreeSet<(String, bool)> {
+/// leader on a line. Second, the operands that are neither.
+fn include_targets_in(variants: &[String]) -> (BTreeSet<(String, bool)>, BTreeSet<String>) {
     let mut out = BTreeSet::new();
+    let mut computed = BTreeSet::new();
     for text in variants {
         if !text.contains("include") && !text.contains("import") {
             continue;
@@ -1633,50 +1665,143 @@ pub(crate) fn include_targets_in(variants: &[String]) -> BTreeSet<(String, bool)
                 else {
                     continue;
                 };
+                if r.as_bytes().first().is_some_and(|&c| is_ident_byte(c)) {
+                    continue;
+                }
                 let t = skip_blanks(r);
-                for (open, close, quoted) in [('"', '"', true), ('<', '>', false)] {
-                    if let Some(q) = t.strip_prefix(open) {
-                        if let Some(end) = q.find(close) {
-                            out.insert((q[..end].to_owned(), quoted));
-                        }
-                    }
+                let literal = [('"', '"', true), ('<', '>', false)].into_iter().find_map(
+                    |(open, close, quoted)| {
+                        let operand = t.strip_prefix(open)?;
+                        Some((&operand[..operand.find(close)?], quoted))
+                    },
+                );
+                if let Some((target, quoted)) = literal {
+                    out.insert((target.to_owned(), quoted));
+                } else if !t.is_empty() && !t.starts_with("/*") && !t.starts_with("//") {
+                    // The variants with their comments end the operand here; the others have it whole.
+                    let end = t.find("//").into_iter().chain(t.find("/*")).min();
+                    computed.insert(t[..end.unwrap_or(t.len())].trim_end().to_owned());
                 }
             }
         }
     }
-    out
+    (out, computed)
 }
 
 /// The include targets of a census text (permissive variants only).
 pub(crate) fn text_include_targets(source: &str) -> BTreeSet<(String, bool)> {
-    include_targets_in(&permissive_variants(source))
+    include_targets_in(&permissive_variants(source)).0
 }
 
 /// The include targets of a parsed C/C++ source, read on the comment-kept and the
 /// comment-stripped variants (both dialects, both splice modes, both trigraph modes).
 pub(crate) fn source_include_targets(source: &str) -> BTreeSet<(String, bool)> {
+    source_includes(source).0
+}
+
+fn source_includes(source: &str) -> (BTreeSet<(String, bool)>, BTreeSet<String>) {
+    if !source.contains("include")
+        && !source.contains("import")
+        && !source.contains('\\')
+        && !source.contains("??/")
+    {
+        return Default::default();
+    }
     let mut variants: Vec<String> = Vec::new();
+    let mut read = Vec::new();
     for trigraphs in [true, false] {
         let t = translate(source, trigraphs);
         for lenient in [true, false] {
-            let (spliced, points) = splice(&t, lenient);
+            let text = splice(&t, lenient);
+            // Most files read the same in all four modes.
+            if read.contains(&text) {
+                continue;
+            }
+            read.push(text);
+            let (spliced, points) = &read[read.len() - 1];
             let mut push = |s: String| {
                 if !variants.contains(&s) {
                     variants.push(s);
                 }
             };
-            push(String::from_utf8_lossy(&spliced).into_owned());
+            push(String::from_utf8_lossy(spliced).into_owned());
             for cxx in [false, true] {
-                push(strip_comments(&spliced, &points, cxx, false).text);
+                push(strip_comments(spliced, points, cxx, false).text);
             }
         }
     }
     include_targets_in(&variants)
 }
 
+/// Drop leading parent components because the include search roots are unknown.
+pub(crate) fn normalize_target(target: &str) -> Option<String> {
+    let t = target.replace('\\', "/");
+    let mut segs: Vec<&str> = Vec::new();
+    for s in t.split('/') {
+        match s {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s),
+        }
+    }
+    (!segs.is_empty()).then(|| segs.join("/"))
+}
+
 fn is_c_family(parsed: &ParsedFile) -> bool {
     matches!(parsed.language, Language::C | Language::Cpp)
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacroReplacement {
+    Literal,
+    Empty,
+    Unknown,
+}
+
+#[derive(Default)]
+pub(crate) struct ArityMacros {
+    replacements: BTreeMap<String, MacroReplacement>,
+    incomplete: bool,
+}
+
+impl ArityMacros {
+    pub(crate) fn replacement(&self, name: &str) -> Option<MacroReplacement> {
+        self.replacements.get(name).copied()
+    }
+
+    pub(crate) fn changes_name(&self, name: &str) -> bool {
+        self.incomplete
+            || !matches!(
+                self.replacement(name),
+                None | Some(MacroReplacement::Literal)
+            )
+    }
+
+    pub(crate) fn changes_list(&self, text: &str, cpp: bool, parameters: bool) -> bool {
+        if self.incomplete || self.replacements.is_empty() {
+            return self.incomplete;
+        }
+        let spliced;
+        let text = if text.contains('\\') || text.contains("??/") {
+            spliced = splice(&translate(text, true), true).0;
+            std::str::from_utf8(&spliced).unwrap_or(text)
+        } else {
+            text
+        };
+        let body = tokenize(text, cpp);
+        !body.ok
+            || body.idents.iter().any(|name| match self.replacement(name) {
+                None | Some(MacroReplacement::Literal) => false,
+                Some(MacroReplacement::Empty) => !parameters,
+                Some(MacroReplacement::Unknown) => true,
+            })
+    }
+}
+
+mod arity_scopes;
+pub(crate) use arity_scopes::ArityMacroScopes;
 
 impl CMacroCensus {
     /// The census over every parsed C and C++ file of `files` (the whole repository, also
