@@ -376,7 +376,42 @@ fn js_super_call_fold_mutable_path() {
     let proto = format!("{base}\nBase.__proto__ = other;");
     let mention =
         format!("{base}\n// no-prototype-builtins, prototype, setPrototypeOf\nconst prototypes = 'a prototype';");
+    let escaped = format!(
+        r"{base}
+Base.\u0070rototype.run = function replacement() {{ return 'replacement'; }};"
+    );
+    let escaped_control = escaped.replace(r"\u0070rototype.run", r"\u0070rototypes");
+    let escaped_set = r"class Base { static run() { return 'base'; } }
+class Child extends Base { static go() { return super.run(); } }
+class Replacement { static run() { return 'replacement'; } }
+Object.setProtot\u0079peOf(Child, Replacement);
+console.log(Child.go());";
+    let escaped_set_control = escaped_set.replace("Object.setProtot", "Object.getProtot");
     check(&[
+        (
+            "escaped prototype identifier",
+            &[child, ("base.ts", &escaped)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "escaped unrelated identifier",
+            &[child, ("base.ts", &escaped_control)],
+            S,
+            &["base.ts:2!"],
+        ),
+        (
+            "escaped setPrototypeOf identifier",
+            &[("a.mjs", escaped_set)],
+            S,
+            &["a.mjs:1"],
+        ),
+        (
+            "escaped unrelated call",
+            &[("a.mjs", &escaped_set_control)],
+            S,
+            &["a.mjs:1!"],
+        ),
         (
             "bracket key",
             &[child, ("base.ts", &bracket)],
@@ -432,6 +467,186 @@ fn js_super_call_fold_mutable_path() {
             &["base.ts:3!"],
         ),
     ]);
+}
+
+#[test]
+fn js_super_call_fold_barrel_writes() {
+    let child = ("a.mjs", "import { Base } from './barrel.mjs';\nclass Child extends Base { go() { return super.run(); } }\nconsole.log(new Child().go());");
+    let base = ("base.mjs", "export class Base { run() { return 'base'; } }");
+    let named = "export { Base } from './base.mjs';";
+    let star = "export * from './base.mjs';";
+    let change = |export| {
+        format!("import {{ Base }} from './base.mjs';\nBase.prototype.run = function replacement() {{ return 'replacement'; }};\n{export}")
+    };
+    let static_child = ("a.mjs", "import { Base } from './barrel.mjs';\nclass Child extends Base { static go() { return super.run(); } }");
+    let static_base = (
+        "base.mjs",
+        "export class Base { static run() { return 'base'; } }",
+    );
+    let barrel = "import { Base } from './base.mjs';\nconst key = 'run'; Base[key] = () => 'changed';\nexport { Base };";
+    let control = barrel.replace("Base[key] =", "Base['alt'] =");
+    check(&[
+        (
+            "named re-export writes prototype",
+            &[child, base, ("barrel.mjs", &change(named))],
+            S,
+            &["base.mjs:1"],
+        ),
+        (
+            "quiet named re-export",
+            &[child, base, ("barrel.mjs", named)],
+            S,
+            &["base.mjs:1!"],
+        ),
+        (
+            "star re-export writes prototype",
+            &[child, base, ("barrel.mjs", &change(star))],
+            S,
+            &["base.mjs:1"],
+        ),
+        (
+            "quiet star re-export",
+            &[child, base, ("barrel.mjs", star)],
+            S,
+            &["base.mjs:1!"],
+        ),
+        (
+            "a sibling of the star module reads a prototype",
+            &[
+                child,
+                base,
+                (
+                    "barrel.mjs",
+                    "export * from './base.mjs';\nexport * from './own.mjs';",
+                ),
+                (
+                    "own.mjs",
+                    "export const own = Object.prototype.hasOwnProperty;",
+                ),
+            ],
+            S,
+            &["base.mjs:1!"],
+        ),
+        (
+            "static write in a barrel",
+            &[static_child, static_base, ("barrel.mjs", barrel)],
+            S,
+            &["base.mjs:1"],
+        ),
+        (
+            "other static key in a barrel",
+            &[static_child, static_base, ("barrel.mjs", &control)],
+            S,
+            &["base.mjs:1!"],
+        ),
+    ]);
+}
+
+#[test]
+fn js_super_call_fold_static_writes() {
+    let source = "class Backstop { static run() { return 'backstop'; } }\nclass Base extends Backstop { static run() { return 'base'; } }\nclass Child extends Base { static go() { return super.run(); } }";
+    let replacement = "function replacement() { return 'replacement'; }";
+    let alias = "const X = Base;";
+    let key = "const key = 'run';";
+    let cases = [
+        (
+            "dot write",
+            format!("Base.run = {replacement};"),
+            "Base.run;",
+        ),
+        (
+            "alias dot write",
+            format!("{alias} X.run = {replacement};"),
+            "const X = Base; X.alt = 0;",
+        ),
+        (
+            "bracket write",
+            format!("Base['run'] = {replacement};"),
+            "Base['alt'] = 0;",
+        ),
+        (
+            "compound write",
+            format!("{alias} X.run ||= {replacement};"),
+            "const X = Base; X.alt ||= 0;",
+        ),
+        ("delete", "delete Base.run;".into(), "delete Base.alt;"),
+        (
+            "bracket delete",
+            format!("{alias} delete X['run'];"),
+            "const X = Base; delete X['alt'];",
+        ),
+        (
+            "computed write",
+            format!("{key} Base[key] = {replacement};"),
+            "const key = 'run'; Base[key]; Base[0] = 1;",
+        ),
+        (
+            "computed delete",
+            format!("{key} delete Base[key];"),
+            "const key = 'run'; delete ({} )[key];",
+        ),
+        (
+            "defineProperty",
+            "Object.defineProperty(Base, 'run', { value() { return 'replacement'; } });".into(),
+            "Object.defineProperty({}, 'run', {});",
+        ),
+        (
+            "defineProperties",
+            "Object.defineProperties(Base, { run: { value() { return 'replacement'; } } });".into(),
+            "Object.defineProperties({}, { run: {} });",
+        ),
+        (
+            "assign",
+            "Object.assign(Base, { run() { return 'replacement'; } });".into(),
+            "Object.assign({}, { run() {} });",
+        ),
+        (
+            "Reflect.set",
+            format!("Reflect.set(Base, 'run', {replacement});"),
+            "Reflect.set({}, 'run', 0);",
+        ),
+        (
+            "Reflect.deleteProperty",
+            "Reflect.deleteProperty(Base, 'run');".into(),
+            "Reflect.deleteProperty({}, 'run');",
+        ),
+    ];
+    let rows: Vec<_> = cases
+        .iter()
+        .map(|(label, write, control)| {
+            (
+                *label,
+                format!("{source}\n{write}\nconsole.log(Child.go());"),
+                format!("{source}\n{control}\nconsole.log(Child.go());"),
+            )
+        })
+        .collect();
+    let fixtures: Vec<_> = rows
+        .iter()
+        .flat_map(|(label, write, control)| {
+            [
+                (*label, [("a.mjs", write.as_str())], &["a.mjs:2"][..]),
+                (
+                    "static write control",
+                    [("a.mjs", control.as_str())],
+                    &["a.mjs:2!"][..],
+                ),
+            ]
+        })
+        .collect();
+    let cases: Vec<_> = fixtures
+        .iter()
+        .map(|(label, files, expected)| (*label, &files[..], S, *expected))
+        .collect();
+    check(&cases);
+
+    let instance = ("i.mjs", "class Base { run() {} static run() {} }\nclass Child extends Base { go() { return super.run(); } }\nBase.run = () => {};");
+    check(&[(
+        "static write beside an instance call",
+        &[instance],
+        S,
+        &["i.mjs:1!"],
+    )]);
 }
 
 #[test]

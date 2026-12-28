@@ -1,5 +1,5 @@
 use super::{is_type, platform, Lookup, Name, Reader, Type};
-use crate::ast::java::{java_member_access, java_type_parameters, JavaAccess};
+use crate::ast::java::{has_modifier, java_member_access, java_type_parameters, JavaAccess};
 use tree_sitter::Node;
 
 /// The usual types of `java.lang`, which need no import.
@@ -34,6 +34,15 @@ pub(super) const LANG: [&str; 28] = [
     "Void",
 ];
 
+/// The owner whose member types are in scope in this body.
+pub(super) fn member_scope(body: Node<'_>) -> Option<Node<'_>> {
+    let owner = body.parent()?;
+    (body.kind().ends_with("_body")
+        && (is_type(owner)
+            || matches!(owner.kind(), "object_creation_expression" | "enum_constant")))
+    .then_some(owner)
+}
+
 impl<'a> Reader<'a> {
     /// The type that `name`, written in the header of `at`, stands for.
     pub(super) fn named(&self, at: Type<'a>, name: Node<'a>, lookup: &mut Lookup<'a>) -> Name<'a> {
@@ -48,7 +57,9 @@ impl<'a> Reader<'a> {
             Name::Unknown if !rest.is_empty() => self.qualified(at.file, &names, lookup),
             found => rest.iter().fold(found, |outer, name| match outer {
                 Name::Type(outer, sure) => self.member(outer, name, lookup).only_if(sure),
-                Name::Platform(path) => Name::Platform(format!("{path}.{name}")),
+                Name::Platform(path) if !path.is_empty() => {
+                    Name::Platform(format!("{path}.{name}"))
+                }
                 Name::Object => Name::Unknown,
                 other => other,
             }),
@@ -77,10 +88,9 @@ impl<'a> Reader<'a> {
             if let Some(node) = found {
                 return Name::Type(Type { node, ..at }, sure);
             }
-            // The types that a class declares or inherits are in scope in its body.
-            let in_body = node.kind().ends_with("_body");
-            if in_body && (is_type(parent) || parent.kind() == "object_creation_expression") {
-                let around = Type { node: parent, ..at };
+            if let Some(owner) = member_scope(node) {
+                sure &= owner.kind() != "enum_constant";
+                let around = Type { node: owner, ..at };
                 match self.member(around, name, lookup).only_if(sure) {
                     Name::Type(found, sure) => return Name::Type(found, sure),
                     Name::Missing => {}
@@ -90,25 +100,32 @@ impl<'a> Reader<'a> {
             node = parent;
         }
         let imports = at.parsed.java_imports();
+        let package = at.parsed.java_package();
+        let visible = |found: Type<'a>| {
+            has_modifier(found.node, "public")
+                || found.parsed.java_package() == package
+                || found.node.parent().is_some_and(|n| n.kind() != "program")
+        };
         for import in &imports {
             if import.all || import.names.last() != Some(&name) {
                 continue;
             }
             match self.qualified(at.file, &import.names, lookup) {
-                Name::Type(found, one) => return Name::Type(found, one && sure),
+                Name::Type(found, one) if visible(found) => return Name::Type(found, one && sure),
+                Name::Type(..) => return Name::Unknown,
                 Name::Missing if import.is_static => {}
                 // An unread static import might name a type.
                 _ if import.is_static => sure = false,
                 other => return other.only_if(sure),
             }
         }
-        if let Some((found, one)) = self.top(at.file, &at.parsed.java_package(), name) {
+        if let Some((found, one)) = self.top(at.file, &package, name) {
             return Name::Type(found, one && sure);
         }
         let mut found = imports.iter().filter(|i| i.all).filter_map(|i| {
             let names: Vec<_> = i.names.iter().copied().chain([name]).collect();
             match self.qualified(at.file, &names, lookup) {
-                Name::Type(found, one) => Some(Name::Type(found, one && sure)),
+                Name::Type(found, one) if visible(found) => Some(Name::Type(found, one && sure)),
                 _ => None,
             }
         });

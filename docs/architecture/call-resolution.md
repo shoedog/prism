@@ -1180,10 +1180,14 @@ lookup. An ambient export claims its own name. An unread export claim leaves a k
 target possible. Static calls look at static members, and a static field uses the
 ladder's possible targets. A base decorator, parse error, computed or escaped member name
 that cannot be matched, or static block on any class from caller to target prevents
-certainty. The same applies when any of those classes' files contains
-`setPrototypeOf`, `__proto__`, or the word `prototype`. This check can miss writes
-from other files and writes through aliases. A decorator on the calling class does
-not by itself change the result.
+certainty. The prototype guard checks class files and the modules that pass the
+class on for `setPrototypeOf`, `__proto__` and `prototype`, including escaped
+identifiers. Static calls also lose certainty for writes or deletes of the called
+key on any receiver, writes or deletes of a nonliteral key on a named class along
+the path, and calls to `defineProperty`, `defineProperties`, `Object.assign`,
+`Reflect.set` or `Reflect.deleteProperty` with such a class as the first argument.
+The guards are limited to these files and can miss writes through aliases.
+A decorator on the calling class does not by itself change the result.
 
 Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the
 enclosing blocks, switch groups and classes, then the single imports, package and on-demand
@@ -1200,6 +1204,8 @@ no target. Exact uses one of three proofs.
 3. Take the one accessible method that accepts the argument count when the class chain is
    read to `Object` and every visited interface is read. An unread or platform ancestor
    rules out this proof, as does a competing method of `Object`.
+
+Calls with explicit type arguments can use only proof 3.
 
 Forwarding needs type identity as well as matching spelling. Type parameters need a
 direct binding through the class headers. For an unloaded type, the proof can use matching

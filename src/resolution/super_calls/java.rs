@@ -74,6 +74,7 @@ struct Wanted<'a> {
     class: Type<'a>,
     name: &'a str,
     arguments: usize,
+    explicit_type_arguments: bool,
     forwarded: Option<Signature<'a>>,
 }
 
@@ -127,22 +128,27 @@ impl<'a> Reader<'a> {
             budget: Budget::new(),
             members: BTreeMap::new(),
         };
-        let of_method = call.method.and_then(|method| {
-            let own = parsed
-                .java_methods(class.node, parsed.java_name(method)?)
-                .into_iter()
-                .find(|m| m.node == method)?;
-            let same = own.names.len() == call.arguments.len()
-                && own.names.iter().zip(&call.arguments).all(|(name, arg)| {
-                    arg.kind() == "identifier" && parsed.node_text(arg) == *name
-                });
-            same.then(|| self.signature(class, &own, &Bindings::new(), &mut lookup))
-                .flatten()
-        });
+        let explicit_type_arguments = node.child_by_field_name("type_arguments").is_some();
+        let of_method = call
+            .method
+            .filter(|_| !explicit_type_arguments)
+            .and_then(|method| {
+                let own = parsed
+                    .java_methods(class.node, parsed.java_name(method)?)
+                    .into_iter()
+                    .find(|m| m.node == method)?;
+                let same = own.names.len() == call.arguments.len()
+                    && own.names.iter().zip(&call.arguments).all(|(name, arg)| {
+                        arg.kind() == "identifier" && parsed.node_text(arg) == *name
+                    });
+                same.then(|| self.signature(class, &own, &Bindings::new(), &mut lookup))
+                    .flatten()
+            });
         let wanted = Wanted {
             class,
             name: call.name,
             arguments: call.arguments.len(),
+            explicit_type_arguments,
             forwarded: of_method,
         };
         let outer = call
@@ -379,7 +385,7 @@ impl<'a> Candidates<'a> {
             .into_iter()
             .filter(|m| m.method.admits(wanted.arguments))
             .collect();
-        if wanted.arguments == 0 {
+        if wanted.arguments == 0 && !wanted.explicit_type_arguments {
             if let Some(nearest) = remaining
                 .iter()
                 .find(|m| m.class_path && m.method.types.is_empty())

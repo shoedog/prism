@@ -1,6 +1,6 @@
-use super::names::LANG;
+use super::names::{member_scope, LANG};
 use super::{Lookup, Name, Reader, Type, TypeKey};
-use crate::ast::java::{is_type, java_type_arguments, java_type_parameters, JavaMethod};
+use crate::ast::java::{java_type_arguments, java_type_parameters, JavaMethod};
 use std::collections::BTreeMap;
 
 pub(super) type Bindings<'a> = BTreeMap<&'a str, TypeKey<'a>>;
@@ -52,6 +52,12 @@ impl<'a> Reader<'a> {
         bindings: &Bindings<'a>,
         lookup: &mut Lookup<'a>,
     ) -> Option<Signature<'a>> {
+        let enclosing =
+            std::iter::successors(at.node.parent(), |n| n.parent()).filter_map(member_scope);
+        if enclosing.clone().any(|n| n.kind() == "enum_constant") {
+            return None;
+        }
+        let enclosing = std::iter::once(at.node).chain(enclosing);
         let mut types = Vec::new();
         for parameter in &method.types {
             if parameter.written.is_empty() {
@@ -82,10 +88,7 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 // A member type can change the meaning of the same written name.
-                let enclosing = std::iter::once(at.node).chain(
-                    std::iter::successors(at.node.parent(), |n| n.parent()).filter(|n| is_type(*n)),
-                );
-                for node in enclosing {
+                for node in enclosing.clone() {
                     if !matches!(
                         self.member(Type { node, ..at }, head, lookup),
                         Name::Missing
@@ -96,6 +99,7 @@ impl<'a> Reader<'a> {
                 let key = match self.named(at, *reference, lookup) {
                     Name::Type(ty, true) => Reference::Type(ty.key()),
                     Name::Type(_, false) => return None,
+                    Name::Platform(path) if path.is_empty() => return None,
                     _ => outside(at, head)?,
                 };
                 references.push(key);

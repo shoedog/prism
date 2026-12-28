@@ -35,7 +35,52 @@ fn java_super_call_follows_single_and_on_demand_imports() {
         format!("package c;\n{import}\nclass Child extends {base} {{ int call() {{ return super.run(); }} }}\n")
     };
     let file = "src/c/Child.java";
+    let app = ("app/Child.java", "package app;\nimport java.util.*;\nimport internal.*;\nclass Child extends Date {\n  long go() { super.setTime(42L); return super.getTime(); }\n  public static void main(String[] args) { System.out.println(new Child().go()); }\n}");
+    let date = "package internal;\nclass Date {\n  public void setTime(long value) {}\n  public long getTime() { return -1L; }\n}";
+    let marker = (
+        "internal/Marker.java",
+        "package internal; public class Marker {}",
+    );
+    let single = app.1.replace("import internal.*;", "import internal.Date;");
+    let public = date.replace("class Date", "public class Date");
+    let wildcard_control = app.1.replace("import java.util.*;\n", "");
     check(&[
+        (
+            "wildcard hides package-private Date for singleton proof",
+            &[app, ("internal/Date.java", date), marker],
+            "super.setTime(",
+            &["internal/Date.java:3"],
+        ),
+        (
+            "public Date for singleton proof",
+            &[(app.0, &wildcard_control), ("internal/Date.java", &public)],
+            "super.setTime(",
+            &["internal/Date.java:3!"],
+        ),
+        (
+            "wildcard hides package-private Date for zero-argument proof",
+            &[app, ("internal/Date.java", date), marker],
+            "super.getTime(",
+            &["internal/Date.java:4"],
+        ),
+        (
+            "public Date for zero-argument proof",
+            &[(app.0, &wildcard_control), ("internal/Date.java", &public)],
+            "super.getTime(",
+            &["internal/Date.java:4!"],
+        ),
+        (
+            "inaccessible single import",
+            &[(app.0, &single), ("internal/Date.java", date)],
+            "super.getTime(",
+            &["internal/Date.java:4"],
+        ),
+        (
+            "public single import",
+            &[(app.0, &single), ("internal/Date.java", &public)],
+            "super.getTime(",
+            &["internal/Date.java:4!"],
+        ),
         (
             "single member import",
             &[(file, &child("import a.b.Outer.Inner;", "Inner")), outer],
@@ -173,7 +218,68 @@ fn java_super_call_bounds_long_hierarchies() {
 
 #[test]
 fn java_super_call_review_overloads() {
+    let zero = r#"class Base {
+  <T extends Number> T read() { System.out.println("fixed"); return null; }
+  <T> T read(Object... options) { System.out.println("varargs"); return null; }
+}
+class Child extends Base {
+  String relay() { return super.<String>read(); }
+  public static void main(String[] args) { new Child().relay(); }
+}"#;
+    let zero_control = zero.replace(
+        "String relay() { return super.<String>",
+        "Number relay() { return super.",
+    );
+    let forwarding = r#"class Base {
+  <T extends Number> T decode(String text) { System.out.println("string"); return null; }
+  <T> T decode(CharSequence text) { System.out.println("sequence"); return null; }
+}
+class Child extends Base {
+  String relay(String text) { return super.<String>decode(text); }
+  public static void main(String[] args) { new Child().relay("42"); }
+}"#;
+    let forward_control = forwarding.replace(
+        "String relay(String text) { return super.<String>",
+        "Number relay(String text) { return super.",
+    );
+    let singleton = r#"class Base {
+  <T> T decode(CharSequence text) { System.out.println("sequence"); return null; }
+}
+class Child extends Base {
+  String relay(String text) { return super.<String>decode("42"); }
+  public static void main(String[] args) { new Child().relay("42"); }
+}"#;
     check(&[
+        (
+            "explicit type arguments with no value arguments",
+            &[("Case.java", zero)],
+            "super.<String>read(",
+            &["Case.java:2", "Case.java:3"],
+        ),
+        (
+            "ordinary call with no arguments",
+            &[("Case.java", &zero_control)],
+            "super.read(",
+            &["Case.java:2!"],
+        ),
+        (
+            "explicit type arguments with forwarding",
+            &[("Case.java", forwarding)],
+            "super.<String>decode(",
+            &["Case.java:2", "Case.java:3"],
+        ),
+        (
+            "ordinary call with forwarding",
+            &[("Case.java", &forward_control)],
+            "super.decode(",
+            &["Case.java:2!"],
+        ),
+        (
+            "explicit type arguments with one candidate",
+            &[("Case.java", singleton)],
+            "super.<String>decode(",
+            &["Case.java:2!"],
+        ),
         (
             "java-array",
             &[(
@@ -615,7 +721,50 @@ fn java_super_call_fold_member_types() {
         "q/Hidden.java",
         "package q; public class Hidden { static class Base { public void m() {} } }",
     );
+    let future = r#"class State {}
+class Base {
+  String choose(State value) { return "local"; }
+  String choose(Object value) { return "object"; }
+}
+abstract class Outer implements java.util.concurrent.Future<String> {
+  static class Child extends Base {
+    String relay(State value) { return super.choose(value); }
+  }
+  public static void main(String[] args) {
+    System.out.println(new Child().relay(State.SUCCESS));
+  }
+}"#;
+    let no_future = future
+        .replace(" implements java.util.concurrent.Future<String>", "")
+        .replace("State.SUCCESS", "new State()");
+    let external_base = ("p/Base.java", "package p;\nimport com.example.State;\nclass Base {\n  void m(State s) {}\n  void m(Object o) {}\n}");
+    let external_child = "package p;\nimport com.example.State;\nimport java.util.concurrent.Future;\nabstract class Outer implements Future<String> {\n  static class Child extends Base {\n    void go(State s) { super.m(s); }\n  }\n}";
+    let external_control = external_child.replace(" implements Future<String>", "");
     check(&[
+        (
+            "Future.State hides local State",
+            &[("Case.java", future)],
+            "super.choose(",
+            &["Case.java:3", "Case.java:4"],
+        ),
+        (
+            "local State without Future",
+            &[("Case.java", &no_future)],
+            "super.choose(",
+            &["Case.java:3!"],
+        ),
+        (
+            "Future.State hides imported State",
+            &[("p/Outer.java", external_child), external_base],
+            "super.m(",
+            &["p/Base.java:4", "p/Base.java:5"],
+        ),
+        (
+            "imported State without Future",
+            &[("p/Outer.java", &external_control), external_base],
+            "super.m(",
+            &["p/Base.java:4!"],
+        ),
         (
             "unknown platform members",
             &[("Case.java", platform)],
@@ -667,7 +816,60 @@ fn java_super_call_fold_external_types() {
         "import static java.util.Map.*",
         "import java.util.Map.Entry",
     );
+    let entry_base = ("p/Base.java", "package p;\nimport java.security.KeyStore.Entry;\nclass Base {\n  void m(Entry x) {}\n  void m(Object x) {}\n}");
+    let anonymous = r#"package p;
+import java.security.KeyStore.Entry;
+import java.util.AbstractMap;
+import java.util.Set;
+class Test {
+  Object make() {
+    return new AbstractMap<String, String>() {
+      class Child extends Base {
+        void go(Entry x) { super.m(x); }
+      }
+      @Override public Set<java.util.Map.Entry<String, String>> entrySet() { return null; }
+    };
+  }
+}"#;
+    let anonymous_control = anonymous.replace("new AbstractMap<String, String>()", "new Object()").replace("      @Override public Set<java.util.Map.Entry<String, String>> entrySet() { return null; }\n", "");
+    let constant = r#"package p;
+import java.security.KeyStore.Entry;
+enum Test {
+  VALUE {
+    class Entry {}
+    class Child extends Base {
+      void go(Entry x) { super.m(x); }
+    }
+  };
+}"#;
+    let enum_control = constant
+        .replace("VALUE {\n    class Entry {}", "VALUE;")
+        .replace("  };\n", "");
     check(&[
+        (
+            "anonymous class inherits Entry",
+            &[("p/Test.java", anonymous), entry_base],
+            "super.m(",
+            &["p/Base.java:4", "p/Base.java:5"],
+        ),
+        (
+            "anonymous class without member Entry",
+            &[("p/Test.java", &anonymous_control), entry_base],
+            "super.m(",
+            &["p/Base.java:4", "p/Base.java:4!"],
+        ),
+        (
+            "enum constant body shadows Entry",
+            &[("p/Test.java", constant), entry_base],
+            "super.m(",
+            &["p/Base.java:4", "p/Base.java:5"],
+        ),
+        (
+            "enum without constant body",
+            &[("p/Test.java", &enum_control), entry_base],
+            "super.m(",
+            &["p/Base.java:4!"],
+        ),
         (
             "static on-demand imports",
             &[("Child.java", child), ("Base.java", base)],

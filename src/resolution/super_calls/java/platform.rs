@@ -8,6 +8,7 @@ pub(super) fn excludes_member(path: &str, name: &str) -> bool {
         "java.util.AbstractMap" => &["Entry", "SimpleEntry", "SimpleImmutableEntry"],
         "java.lang.Thread" => &["Builder", "State", "UncaughtExceptionHandler"],
         "java.lang.Enum" => &["EnumDesc"],
+        "java.util.concurrent.Future" => &["State"],
         "java.util.Spliterator"
         | "java.util.Spliterator.OfPrimitive"
         | "java.util.Spliterator.OfInt"
@@ -57,7 +58,6 @@ pub(super) fn excludes_member(path: &str, name: &str) -> bool {
         | "java.util.concurrent.Callable"
         | "java.util.concurrent.Executor"
         | "java.util.concurrent.ExecutorService"
-        | "java.util.concurrent.Future"
         | "java.util.concurrent.ScheduledExecutorService"
         | "java.util.concurrent.locks.ReentrantLock" => &[],
         _ => return false,

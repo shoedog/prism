@@ -125,7 +125,7 @@ pub(crate) fn java_member_access(owner: Node<'_>, member: Node<'_>) -> JavaAcces
     }
 }
 
-fn has_modifier(node: Node<'_>, word: &str) -> bool {
+pub(crate) fn has_modifier(node: Node<'_>, word: &str) -> bool {
     children(node)
         .find(|n| n.kind() == "modifiers")
         .is_some_and(|modifiers| {
