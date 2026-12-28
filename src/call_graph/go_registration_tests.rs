@@ -204,7 +204,7 @@ fn a_literal_of_an_unknown_type_is_recorded_without_a_field_key() {
     assert_eq!(cg.go_registration_unknown_owner_recorded, 1);
 }
 
-/// An assignment is recorded only for a function field of a type that the repository declares.
+/// An assignment needs a known owner and field.
 #[test]
 fn an_assignment_to_a_field_that_is_not_proved_is_skipped_and_counted() {
     for (package_level, declaration, assignment) in [
@@ -214,8 +214,8 @@ fn an_assignment_to_a_field_that_is_not_proved_is_skipped_and_counted() {
             "c ext.Command",
             "c.Run = helper",
         ),
-        // No function field.
-        ("type T struct{ Run any }", "c T", "c.Run = helper"),
+        // No field by that name.
+        ("type T struct{ Hook any }", "c T", "c.Run = helper"),
         // The operand has no declaration in the function.
         (
             "var c = load()\n\nfunc load() any { return nil }",

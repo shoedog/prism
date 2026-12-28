@@ -756,12 +756,14 @@ it unnamed. For an external or unread qualified type, the key must be exported a
 a local or a package-level constant or variable. Only a keyed literal with a written type and
 bare identifiers for the key and value (`C{Run: f}`), or a single assignment `c.Run = f`, can
 carry a field key. This requires a declared function and a proved function field. A literal such
-as `C{Run: (f)}` or one that puts `f` in a field of type `any` still gives a row. Only a field key
-lets a call through the field name the function.
+as `C{Run: (f)}` or an assignment to a known field of type `any` still gives a row. Only a field key
+lets a call through the field name the function. A local `var f = C{Run: f}` can register the package
+function `f` for `c.Run()`, while a locally declared `C` hides the package struct from the literal.
+A row without a field key is omitted if a compatible build can bind the value name to a variable.
 
 Known limits, pinned in `tests/lang/go/registration_test.rs`, include `return f`, `g := f`,
-`g = f`, `c.Run = pkg.F`, method values, `f[int]`, and a name declared by two builds and used
-in a file that both compile. These give no record.
+`g = f`, `c.Run = pkg.F`, method values, `f[int]`, and two versions of a function used in a file
+that both builds compile. These give no record.
 
 ## Go Import Specs & Site-Local Binding
 

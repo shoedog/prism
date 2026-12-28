@@ -504,6 +504,168 @@ fn a_nonfunc_field_still_registers_the_value() {
 }
 
 #[test]
+fn registration_in_a_local_initializer_uses_the_package_function() {
+    let p = vetted(
+        &[(
+            "use.go",
+            "package p
+func f() {}
+type C struct{ Run func() }
+func setup() { var f = C{Run: f}; _ = f }
+func invoke(c C) { c.Run() }
+",
+        )],
+        &[""],
+    );
+    assert_eq!(
+        p.records("use.go", "{ ", "c.Run()"),
+        ["Source Run | use.go:2 FuncValueField NameOnly"]
+    );
+}
+
+#[test]
+fn registration_in_a_shadowing_type_does_not_feed_the_package_field() {
+    let p = vetted(
+        &[(
+            "use.go",
+            "package p
+func f() {}
+func actual() {}
+type C struct{ Run func() }
+func setup() { type C map[string]func(); const Run = \"run\"; _ = C{Run: f} }
+func invoke(c C) { c.Run() }
+func start() { invoke(C{actual}) }
+",
+        )],
+        &[""],
+    );
+    assert_eq!(
+        p.records("use.go", "{ ", "c.Run()"),
+        ["Source Run | drop ExternalReceiver"]
+    );
+}
+
+#[test]
+fn registration_value_must_be_a_function_across_builds() {
+    let linux = "//go:build linux\n\npackage";
+    let windows = "//go:build windows\n\npackage";
+    let p = program(&[
+        (
+            "common.go",
+            "package p
+import \"example/dep\"
+import \"flag\"
+var my = F
+var imported = dep.F
+type C struct{ Run func() }
+func literal() { _ = C{Run: F} }
+func assignment(c *C) { c.Run = F }
+func invoke(c C) { c.Run() }
+func unread() { _ = flag.FlagSet{Usage: F} }
+",
+        ),
+        (
+            "use_linux.go",
+            &format!(
+                "{linux} p\nimport \"example/dep\"\nvar linuxLocal = F\nvar linuxImport = dep.F\n"
+            ),
+        ),
+        ("local_linux.go", &format!("{linux} p\nfunc F() {{}}\n")),
+        (
+            "local_windows.go",
+            &format!("{windows} p\nvar F = func() {{}}\n"),
+        ),
+        ("dep/dep_linux.go", &format!("{linux} dep\nfunc F() {{}}\n")),
+        (
+            "dep/dep_windows.go",
+            &format!("{windows} dep\nvar F = func() {{}}\n"),
+        ),
+    ]);
+    assert_eq!(
+        p.records("common.go", "{ ", "c.Run()"),
+        [
+            "IndirectResolution F | local_linux.go:4 SamePackage Exact",
+            "Source Run | local_linux.go:4 FuncValueField NameOnly",
+        ]
+    );
+    let mut rows: Vec<_> = p
+        .graph
+        .go_registrations
+        .iter()
+        .map(|row| {
+            (
+                row.enclosing.name.as_str(),
+                row.target.file.as_str(),
+                row.field_key.is_some(),
+            )
+        })
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            ("assignment", "local_linux.go", true),
+            ("literal", "local_linux.go", true),
+            ("var linuxImport", "dep/dep_linux.go", false),
+            ("var linuxLocal", "local_linux.go", false),
+        ]
+    );
+    assert_eq!(p.graph.go_registration_unknown_owner_recorded, 0);
+}
+
+#[test]
+fn registration_assignment_names_a_field_without_proving_its_type_is_func() {
+    let p = vetted(
+        &[(
+            "use.go",
+            "package p
+import \"net/http\"
+type Handler func(http.ResponseWriter, *http.Request)
+type Route struct {
+    HTTP http.HandlerFunc
+    Hook any
+    Named Handler
+    Run func(http.ResponseWriter, *http.Request)
+}
+func home(http.ResponseWriter, *http.Request) {}
+func install(r *Route) {
+    r.HTTP = home
+    r.Hook = home
+    r.Named = home
+    r.Run = home
+}
+func getRoute() *Route { return nil }
+func unknown() { r := getRoute(); r.Hook = home }
+",
+        )],
+        &[""],
+    );
+    let mut rows: Vec<_> = p
+        .graph
+        .go_registrations
+        .iter()
+        .map(|row| {
+            (
+                row.enclosing.name.as_str(),
+                row.field.as_deref(),
+                row.field_key.is_some(),
+            )
+        })
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            ("install", Some("HTTP"), false),
+            ("install", Some("Hook"), false),
+            ("install", Some("Named"), true),
+            ("install", Some("Run"), true),
+        ]
+    );
+    assert_eq!(p.graph.go_registration_ambiguous_owner_skips, 1);
+}
+
+#[test]
 fn parenthesized_registrations_do_not_change_call_records() {
     let check = |registration: &str| {
         // Keep call spans identical across the three variants.
