@@ -1,7 +1,7 @@
 //! Language-neutral structured sink matching and tainted-argument checks.
 
 use crate::algorithms::taint::cleansing::{node_contains_line, node_in_ranges};
-use crate::algorithms::taint::go::sinks::{go_call_path_text, go_sink_outcome};
+use crate::algorithms::taint::go::sinks::go_call_path_text;
 use crate::algorithms::taint::js_ts::imports_ssrf::js_ts_ssrf_sink_call_path_matches;
 use crate::algorithms::taint::js_ts::sink_tables::js_yaml_load_call_uses_unsafe_schema;
 use crate::algorithms::taint::js_ts::sinks::{
@@ -9,11 +9,7 @@ use crate::algorithms::taint::js_ts::sinks::{
     js_ts_sink_call_has_inline_framework_source_arg,
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_request_source_access_ranges_for_alias_on_line;
-use crate::algorithms::taint::python::clients::{
-    python_is_aiohttp_client_session_method_call, python_is_aiohttp_request_call,
-    python_is_urllib3_pool_manager_request_call,
-};
-use crate::algorithms::taint::python::sinks::python_sink_outcome;
+use crate::algorithms::taint::python::clients::ClientBindings;
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
 use prism::ast::tree_helpers::{call_path_matches, collect_calls_on_line, is_js_ts_language};
@@ -392,28 +388,7 @@ pub(super) fn sink_call_path_matches(
     if parsed.language != Language::Python || sink_pat.category != SanitizerCategory::Ssrf {
         return false;
     }
-    if sink_pat.call_path == "urllib3.PoolManager.request" {
-        return python_is_urllib3_pool_manager_request_call(parsed, call);
-    }
-    if sink_pat.call_path == "aiohttp.request" {
-        return python_is_aiohttp_request_call(parsed, call);
-    }
-    let Some(method) = sink_pat.call_path.strip_prefix("aiohttp.ClientSession.") else {
-        return false;
-    };
-    python_is_aiohttp_client_session_method_call(parsed, call, method)
-}
-
-pub(super) fn structured_sink_outcome(
-    parsed: &ParsedFile,
-    line: usize,
-    path: Option<&FlowPath>,
-) -> SinkMatchOutcome {
-    match parsed.language {
-        Language::Go => go_sink_outcome(parsed, line, path),
-        Language::Python => python_sink_outcome(parsed, line, path),
-        _ => SinkMatchOutcome::NoMatch,
-    }
+    ClientBindings::new(parsed).matches(call, sink_pat.call_path)
 }
 
 pub(super) fn collect_assignments<'a>(

@@ -5,7 +5,7 @@ pub(crate) mod declared_local;
 pub(crate) mod field_only_formal;
 pub(crate) mod import_specs;
 mod imports;
-mod package_literals;
+pub(crate) mod package_values;
 pub(crate) mod qualifier_scope;
 mod receiver_scope;
 mod registration;

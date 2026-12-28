@@ -396,7 +396,7 @@ impl CodePropertyGraph {
     // -----------------------------------------------------------------------
 
     /// Find the named function containing a specific line in a file.
-    /// Equivalent to `CallGraph::function_at()`.
+    /// Package-level Go variable values are caller nodes and are excluded in both lookup modes.
     ///
     /// Anonymous callable nodes (`<anon@L:C>`) are skipped: an anonymous node
     /// would win the smallest-range tie on any line holding a one-line
@@ -432,7 +432,9 @@ impl CodePropertyGraph {
                     ..
                 } = &self.graph[idx]
                 {
-                    if !include_anonymous && crate::anon_owner::is_anonymous_owner_name(name) {
+                    if crate::anon_owner::is_package_value_owner_name(name)
+                        || (!include_anonymous && crate::anon_owner::is_anonymous_owner_name(name))
+                    {
                         continue;
                     }
                     let (start_line, end_line) = (*start_line, *end_line);

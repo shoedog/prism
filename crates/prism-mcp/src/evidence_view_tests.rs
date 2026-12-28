@@ -80,7 +80,7 @@ fn call_site_source_location_is_line_only() {
 
 #[test]
 fn symbol_next_queries_are_never_suggested_for_anonymous_owners() {
-    for name in ["<anon@2:21>", "<anon@2:21>"] {
+    for name in ["<anon@2:21>", "var Default"] {
         let mut queries = Vec::new();
         let mut seen = BTreeSet::new();
         push_symbol_query(
@@ -94,6 +94,49 @@ fn symbol_next_queries_are_never_suggested_for_anonymous_owners() {
         );
         assert!(queries.is_empty(), "{name}: {queries:?}");
     }
+}
+
+#[test]
+fn package_value_caller_is_visible_in_markdown_and_agent_json() {
+    let session = crate::tools::test_support::session(&[(
+        "app.go",
+        "package p\n\nfunc build(n int) int { return n }\n\nvar Default = build(1)\n",
+    )]);
+    let evidence =
+        prism::navigation::queries::callers(&session, Some("build"), None, None, 1).unwrap();
+    assert_eq!(evidence.items.len(), 1);
+    let view = |format| {
+        build_view(
+            &session,
+            &evidence,
+            ViewOptions {
+                format,
+                ..ViewOptions::default_markdown(EvidenceProfile::Impact)
+            },
+            &NavigationViewKind::Callers {
+                depth: 1,
+                confidence: CallConfidence::All,
+            },
+            1,
+            1,
+            0,
+            false,
+            None,
+            false,
+            ViewDetails::Plain,
+        )
+    };
+    let markdown = render_view(&view(ViewFormat::AgentMarkdown), ViewFormat::AgentMarkdown);
+    assert!(markdown.contains("- app.go:5 in var Default"), "{markdown}");
+    let json_view = view(ViewFormat::AgentJson);
+    let json = render_view(&json_view, ViewFormat::AgentJson);
+    assert!(
+        json.contains(r#""symbol":"var Default @ app.go:5""#),
+        "{json}"
+    );
+    assert!(!serde_json::to_string(&json_view.next_queries)
+        .unwrap()
+        .contains("var Default"));
 }
 
 #[test]

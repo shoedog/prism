@@ -1,11 +1,12 @@
 //! The links of `new C()` (#892) in the module views, and after a cache hit.
 
+use crate::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use crate::js_constructor_support::*;
 use prism::navigation::module_graph::{module_deps, repo_map};
 use prism::navigation::onboarding::{build_report, render};
 use prism::navigation::{queries, NavigationIndex, NavigationSession};
 use prism::repo_loader::load_repo;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // --- module views ---
 
@@ -117,6 +118,9 @@ fn answers(s: &NavigationSession) -> (Vec<String>, Vec<String>, String) {
 
 #[test]
 fn a_cache_hit_and_a_cached_graph_without_edges_answer_as_the_cold_build() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     write_tree(dir.path(), FIRST_FILES);

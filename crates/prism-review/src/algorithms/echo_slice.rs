@@ -11,6 +11,7 @@
 
 use crate::output::mermaid::safe_node_id;
 use anyhow::Result;
+use prism::anon_owner::is_package_value_owner_name;
 use prism::call_graph::FunctionId;
 use prism::cpg::query::ConfidenceFilter;
 use prism::cpg::CpgContext;
@@ -191,6 +192,10 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 })
                 .collect();
             for (caller_id, _depth) in &callers {
+                // The value of a package-level Go `var` can handle nothing.
+                if is_package_value_owner_name(&caller_id.name) {
+                    continue;
+                }
                 let caller_parsed = match ctx.files.get(&caller_id.file) {
                     Some(f) => f,
                     None => continue,
