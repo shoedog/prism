@@ -293,12 +293,14 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
     let app = "module example.test/app\n\ngo 1.22\n\nrequire example.test/dep v1.0.0\n";
     let to_shipped = format!("{app}\nreplace example.test/dep => ./shipped\n");
     let outside = format!("{app}\nreplace example.test/dep => ../outside\n");
+    let renamed = format!("{app}\nreplace example.test/dep => ./dev\n");
     let dep = |ty: &str| {
         format!(
             "package dep\n\ntype {ty} struct{{}}\n\nfunc ({ty}) Run() {{}}\n\ntype Kind = {ty}\n\n\
              func New() {ty} {{ return {ty}{{}} }}\n\nvar Default = {ty}{{}}\n\n\
              var Host = host.{ty}{{}}\n\nfunc NewHost() host.{ty} {{ return host.{ty}{{}} }}\n\n\
-             type Box struct{{ F host.{ty} }}\n"
+             type Box struct{{ F host.{ty} }}\n\n\
+             type Plain struct{{}}\n\nfunc (Plain) Run() {{}}\n"
         )
         .replace(
             "package dep\n",
@@ -307,19 +309,21 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
     };
     let host = "package host\n\ntype Dev struct{}\n\nfunc (Dev) Run() {}\n\n\
                 type Shipped struct{}\n\nfunc (Shipped) Run() {}\n";
-    let caller = "package main\n\nimport \"example.test/dep\"\n\nvar made = dep.New()\n\n\
+    let caller = "package main\n\nimport dep \"example.test/dep\"\n\nvar made = dep.New()\n\n\
                   var lit = dep.Kind{}\n\nvar copied = dep.Default\n\n\
                   var all = []dep.Kind{{}}\n\ntype Alias = dep.Kind\n\nvar alias = Alias{}\n\n\
                   type Outer struct{ dep.Kind }\n\nvar outer = Outer{}\n\n\
-                  var hosted = dep.NewHost()\n\nvar box = dep.Box{}\n\n\
+                  var hosted = dep.NewHost()\n\nvar box = dep.Box{}\n\nvar plain = dep.Plain{}\n\n\
                   func main() {\n\tdep.Default.Run()\n\tmade.Run()\n\t\
                   lit.Run()\n\tcopied.Run()\n\tall[0].Run()\n\talias.Run()\n\touter.Run()\n\t\
-                  dep.Host.Run()\n\thosted.Run()\n\tbox.F.Run()\n}\n";
+                  dep.Host.Run()\n\thosted.Run()\n\tbox.F.Run()\n\tplain.Run()\n}\n";
     let (dev, shipped) = (dep("Dev"), dep("Shipped"));
     let dev_mod = "module example.test/dep\n\ngo 1.22\n";
+    let other_mod = "module example.test/renamed\n\ngo 1.22\n";
     for (what, at, manifest, copy) in [
         ("vendor", "", app, "vendor/example.test/dep/dep.go"),
         ("outside", "", &outside, ""),
+        ("renamed", "", &renamed, "vendor/example.test/dep/dep.go"),
         ("below the root", "app/", &to_shipped, "app/shipped/dep.go"),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -327,7 +331,14 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
         let mut files = vec![
             (main.as_str(), caller),
             (hosts.as_str(), host),
-            ("dev/go.mod", dev_mod),
+            (
+                "dev/go.mod",
+                if what == "renamed" {
+                    other_mod
+                } else {
+                    dev_mod
+                },
+            ),
             ("dev/dep.go", dev.as_str()),
         ];
         if !copy.is_empty() {
@@ -356,6 +367,7 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
             "dep.Host.Run()",
             "hosted.Run()",
             "box.F.Run()",
+            "plain.Run()",
         ] {
             let targets = answer(&graph, caller, &main, call).0;
             let certain = targets.iter().any(|t| t.ends_with(" exact"));
@@ -397,6 +409,59 @@ fn a_variable_of_a_module_that_leads_out_is_not_certain() {
     let (up, down) = run(&[("sub/other/other.go", other)]);
     assert_eq!(up, ["T v/v.go exact"]);
     assert!(!down.iter().any(|t| t.ends_with(" exact")), "{down:?}");
+}
+
+/// Known limit: a variable of an interface type has the implementers of the whole repository, as a
+/// parameter of that type has, also one in a copy of a module that Go does not take.
+#[test]
+fn an_interface_variable_has_the_implementers_that_a_parameter_has() {
+    let root = tempfile::tempdir().unwrap();
+    let app = "module example.test/app\n\ngo 1.22\n\nrequire example.test/bridge v1.0.0\n\n\
+               replace example.test/bridge => ../bridge\n";
+    let caller = "package main\n\nimport \"example.test/bridge\"\n\n\
+                  type Runner interface{ Run() }\n\nvar Default Runner = bridge.New()\n\n\
+                  func main() {\n\tDefault.Run()\n}\n\nfunc with(r Runner) {\n\tr.Run()\n}\n";
+    let copy = "package dep\n\ntype T struct{}\n\nfunc (T) Run() {}\n";
+    let files = [
+        ("main.go", caller),
+        ("copy/go.mod", "module example.test/dep\n\ngo 1.22\n"),
+        ("copy/dep.go", copy),
+    ];
+    write(root.path(), app, &files);
+    let graph = load_graph(root.path());
+    for call in ["Default.Run()", "r.Run()"] {
+        let targets = answer(&graph, caller, "main.go", call).0;
+        assert_eq!(targets, ["T copy/dep.go exact"], "{call}");
+    }
+}
+
+/// A path with an escape is not read, so the import can lead anywhere.
+#[test]
+fn an_import_whose_path_is_not_read_leads_out() {
+    let v = "package v\n\ntype T struct{}\n\nfunc (T) Run() {}\n\nvar Default = T{}\n";
+    let caller = "package a\n\nimport \"example/v\"\n\nfunc f() { v.Default.Run() }\n";
+    for (path, certain) in [("example/v", true), ("example/\\x76", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let other = format!("package b\n\nimport _ \"{path}\"\n");
+        let files = [
+            ("v/v.go", v),
+            ("a/a.go", caller),
+            ("b/b.go", other.as_str()),
+        ];
+        write(root.path(), "module example\n\ngo 1.22\n", &files);
+        let targets = answer(
+            &load_graph(root.path()),
+            caller,
+            "a/a.go",
+            "v.Default.Run()",
+        )
+        .0;
+        assert_eq!(
+            targets == ["T v/v.go exact"],
+            certain,
+            "{path}: {targets:?}"
+        );
+    }
 }
 
 /// The import that leads out of the module stands in a file that the call does not name.

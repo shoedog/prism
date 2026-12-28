@@ -120,6 +120,26 @@ impl GoModules {
                 })
     }
 
+    /// The module paths for which a `go.mod` or `go.work` takes a directory by a relative path.
+    pub(super) fn replaced_by_directories(snapshot: &ManifestSnapshot) -> BTreeSet<String> {
+        let of_go = |path: &str| matches!(base_of(path), "go.mod" | "go.work");
+        let files = snapshot.entries().filter(|(path, _)| of_go(path));
+        let mut out = BTreeSet::new();
+        for all in files.filter_map(|(_, entry)| words(entry)) {
+            for (at, _) in all.iter().enumerate().filter(|(_, word)| *word == "=>") {
+                let leads = all.get(at + 1).is_some_and(|to| to.starts_with('.'));
+                // `old => ./dir` or `old v1.2.3 => ./dir`: the version is no path of an import.
+                out.extend(
+                    all[at.saturating_sub(2)..at]
+                        .iter()
+                        .filter(|_| leads)
+                        .cloned(),
+                );
+            }
+        }
+        out
+    }
+
     /// Reads the snapshot's `go.mod` files; `unread` names more of them that could not be read.
     pub(crate) fn read(snapshot: &ManifestSnapshot, unread: &BTreeSet<String>) -> Self {
         let mut modules: BTreeMap<String, Option<String>> = BTreeMap::new();

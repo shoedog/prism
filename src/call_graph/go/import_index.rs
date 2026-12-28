@@ -358,30 +358,42 @@ impl GoImportIndex {
             facts.tail = tail;
         }
         let loaded = all_files.iter();
-        index.mark_modules_that_lead_out(loaded.chain(texts.iter().map(|(p, f)| (p, f))), &modules);
+        let replaced = GoModules::replaced_by_directories(snapshot);
+        let files = loaded.chain(texts.iter().map(|(path, parsed)| (path, parsed)));
+        index.mark_modules_that_lead_out(files, &modules, &replaced);
         index
     }
 
-    /// Sets `module_leads_out`, by the directories that the imports of `files` name.
+    /// Sets `module_leads_out`, by the directories that the imports of `files` name. An import
+    /// that names none can lead into a directory of `replaced`, whose own path is another; one
+    /// whose path is not read can lead anywhere.
     fn mark_modules_that_lead_out<'a>(
         &mut self,
         files: impl Iterator<Item = (&'a String, &'a ParsedFile)>,
         modules: &GoModules,
+        replaced: &BTreeSet<String>,
     ) {
         if modules.modules.is_empty() {
             return;
         }
-        let mut imports: BTreeSet<(&str, String)> = BTreeSet::new();
+        let mut imports: BTreeSet<(&str, Option<String>)> = BTreeSet::new();
         for (path, parsed) in files.filter(|(_, parsed)| parsed.language == Language::Go) {
             let specs = parsed.go_import_specs().into_iter();
             let root = modules.root_of(dir_of(path));
-            imports.extend(specs.filter_map(|spec| Some((root, spec.path?))));
+            imports.extend(specs.map(|spec| (root, spec.path)));
         }
         let out: BTreeSet<&str> = imports
             .iter()
             .filter(|(root, path)| {
+                let Some(path) = path else { return true };
                 let named = self.lookup(path).dirs;
+                let in_place = || {
+                    replaced
+                        .iter()
+                        .any(|old| modules::below(path, old).is_some())
+                };
                 named.iter().any(|dir| modules.root_of(dir) != *root)
+                    || named.is_empty() && in_place()
             })
             .map(|(root, _)| *root)
             .collect();
