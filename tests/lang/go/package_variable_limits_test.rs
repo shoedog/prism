@@ -286,6 +286,91 @@ fn a_replaced_package_is_not_named_by_its_path() {
     assert_eq!(run("dep ", "dep"), ["Wrong fork/fork.go nameonly"]);
 }
 
+/// `dev` has the module path that the caller requires, and Go takes another copy.
+#[test]
+fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
+    let app = "module example.test/app\n\ngo 1.22\n\nrequire example.test/dep v1.0.0\n";
+    let to_shipped = format!("{app}\nreplace example.test/dep => ./shipped\n");
+    let outside = format!("{app}\nreplace example.test/dep => ../outside\n");
+    let dep = |ty: &str| {
+        format!(
+            "package dep\n\ntype {ty} struct{{}}\n\nfunc ({ty}) Run() {{}}\n\ntype Kind = {ty}\n\n\
+             func New() {ty} {{ return {ty}{{}} }}\n\nvar Default = {ty}{{}}\n"
+        )
+    };
+    let caller = "package main\n\nimport \"example.test/dep\"\n\nvar made = dep.New()\n\n\
+                  var lit = dep.Kind{}\n\nvar copied = dep.Default\n\n\
+                  var all = []dep.Kind{{}}\n\nfunc main() {\n\tdep.Default.Run()\n\tmade.Run()\n\t\
+                  lit.Run()\n\tcopied.Run()\n\tall[0].Run()\n}\n";
+    let (dev, shipped) = (dep("Dev"), dep("Shipped"));
+    let dev_mod = "module example.test/dep\n\ngo 1.22\n";
+    for (what, at, manifest, copy) in [
+        ("vendor", "", app, "vendor/example.test/dep/dep.go"),
+        ("outside", "", &outside, ""),
+        ("below the root", "app/", &to_shipped, "app/shipped/dep.go"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let main = format!("{at}main.go");
+        let mut files = vec![
+            (main.as_str(), caller),
+            ("dev/go.mod", dev_mod),
+            ("dev/dep.go", dev.as_str()),
+        ];
+        if !copy.is_empty() {
+            files.push((copy, &shipped));
+        }
+        let top = if at.is_empty() {
+            manifest
+        } else {
+            files.push(("app/go.mod", manifest));
+            files.push((
+                "app/shipped/go.mod",
+                "module example.test/shipped\n\ngo 1.22\n",
+            ));
+            "module example.test/top\n\ngo 1.22\n"
+        };
+        write(root.path(), top, &files);
+        let graph = load_graph(root.path());
+        for call in [
+            "dep.Default.Run()",
+            "made.Run()",
+            "lit.Run()",
+            "copied.Run()",
+            "all[0].Run()",
+        ] {
+            let targets = answer(&graph, caller, &main, call).0;
+            let certain = targets.iter().any(|t| t.ends_with(" exact"));
+            assert!(!certain, "{what}: {call} {targets:?}");
+        }
+    }
+}
+
+/// A module below another one: its own variables are certain, those of the module above are not.
+#[test]
+fn a_variable_of_the_callers_own_module_is_certain() {
+    let v = "package v\n\ntype T struct{}\n\nfunc (T) Run() {}\n\nvar Default = T{}\n";
+    let caller = "package main\n\nimport (\n\t\"example.test/app/sub/v\"\n\tup \"example.test/app/v\"\n)\n\n\
+                  func main() {\n\tv.Default.Run()\n\tup.Default.Run()\n}\n";
+    let sub = "module example.test/app/sub\n\ngo 1.22\n\nrequire example.test/app v0.0.0\n\n\
+               replace example.test/app => ../\n";
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "module example.test/app\n\ngo 1.22\n",
+        &[
+            ("v/v.go", v),
+            ("sub/go.mod", sub),
+            ("sub/v/v.go", v),
+            ("sub/main.go", caller),
+        ],
+    );
+    let graph = load_graph(root.path());
+    let own = answer(&graph, caller, "sub/main.go", "v.Default.Run()").0;
+    assert_eq!(own, ["T sub/v/v.go exact"]);
+    let above = answer(&graph, caller, "sub/main.go", "up.Default.Run()").0;
+    assert!(!above.iter().any(|t| t.ends_with(" exact")), "{above:?}");
+}
+
 /// The grammar misreads a part of the caller's file, and with it the binding of the name. The
 /// parameter `v` or `V` must not become the variable of the package or of the dot import.
 #[test]
@@ -315,7 +400,7 @@ fn a_misread_file_does_not_lose_the_parameter() {
             let (targets, _) = built.ask("main.go", call);
             let wrong = targets
                 .iter()
-                .any(|t| t.contains("Wrong") && t.ends_with(" exact"));
+                .any(|t| !t.contains("Right") && t.ends_with(" exact"));
             assert!(!wrong, "{tail}: {call} {targets:?}");
         }
     }

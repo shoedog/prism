@@ -6,6 +6,8 @@
 //! the value and not the type. The caller has to see one declaration of the name, in a file that
 //! every build of the caller compiles: Go allows no second one beside it. The package is read
 //! completely. Every name that the value goes through counts as one origin, so that a cycle ends.
+//! The type that comes out has to be one of the caller's own module: of another module the index
+//! knows a directory with its path, and Go may take another copy (`replace`, `vendor`, `go.work`).
 
 use super::binding_memo::NameMemo;
 use super::collection_receiver::list_items;
@@ -120,6 +122,7 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.left = reader.left;
         self.whole = reader.whole;
         self.beyond_fields = true;
+        self.package_variable = true;
         value
     }
 
@@ -170,8 +173,8 @@ impl<'r, 'f> Reader<'r, 'f> {
                     return self.type_in_file(written_result(callee, (0, 1))?);
                 }
                 if self.ctx.parsed.node_text(&callee) == "new" && self.is_builtin(callee) {
-                    let ty = value.child_by_field_name("arguments")?.named_child(0)?;
-                    return self.type_in_file(ty);
+                    let given = list_items(value.child_by_field_name("arguments")?);
+                    return self.type_in_file(*given.first()?);
                 }
                 // A conversion: the name is one of a type.
                 self.type_in_file(callee)

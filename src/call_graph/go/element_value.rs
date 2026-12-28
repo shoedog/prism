@@ -13,7 +13,9 @@
 //! What comes out, a concrete type or an interface, still has to pass `admit_new_receiver`.
 
 use super::asserted_operand::unparenthesized;
-use super::collection_receiver::{element_range, is_plain_name, range_value_collection};
+use super::collection_receiver::{
+    element_range, is_plain_name, list_items, range_value_collection,
+};
 use super::field_local::{declared_values, has_written_type, is_named_literal};
 use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::{complete_package, files_cover_caller};
@@ -66,6 +68,8 @@ pub(super) struct Reader<'r, 'f> {
     pub(super) left: usize,
     /// Whether an element, the result of a call or a package variable is on the way.
     pub(super) beyond_fields: bool,
+    /// Whether a package variable is on the way.
+    pub(super) package_variable: bool,
     /// Whether the package that writes the type of the value is read completely, as an element
     /// asks: the one of the struct when the value is a field.
     pub(super) whole: bool,
@@ -86,12 +90,18 @@ impl CallGraph {
             var_local,
             left: MAX_ORIGINS,
             beyond_fields: false,
+            package_variable: false,
             whole: true,
         };
         let value = reader.path(ctx.receiver_expr, None)?;
         reader.beyond_fields.then_some(())?;
         match value {
-            Value::Owner(owner) => Some(owner),
+            Value::Owner(owner) => {
+                let index = &facts.names.import_facts.index;
+                let declared = &owner.owner().package_dir;
+                (!reader.package_variable || index.same_module(dir_of(ctx.caller_file), declared))
+                    .then_some(owner)
+            }
             Value::Collection(_) => None,
         }
     }
@@ -332,7 +342,7 @@ impl<'r, 'f> Reader<'r, 'f> {
         let parsed = self.ctx.parsed;
         let function = call.child_by_field_name("function")?;
         (parsed.node_text(&function) == "make").then_some(())?;
-        let ty = call.child_by_field_name("arguments")?.named_child(0)?;
+        let ty = *list_items(call.child_by_field_name("arguments")?).first()?;
         let raw = parsed.node_text(&ty);
         // `[]T` can only be a type, and no other function takes one. A name can be a value.
         let known = element_range(self.facts, raw).is_some()

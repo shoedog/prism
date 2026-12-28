@@ -163,6 +163,8 @@ pub(crate) struct GoDirFacts {
     pub(crate) import_path: Option<String>,
     /// T(d), the path below the unknown module root, set only when `import_path` is `None`.
     pub(crate) tail: Option<String>,
+    /// The directory of the `go.mod` at or above, else the repository root.
+    pub(crate) module_root: String,
     /// Loaded Go files directly in the directory, by base name.
     pub(crate) files: Vec<GoInventoryFile>,
 }
@@ -352,6 +354,7 @@ impl GoImportIndex {
                     .push(dir.clone());
             }
             let facts = index.dirs.get_mut(&dir).expect("listed above");
+            facts.module_root = modules.root_of(&dir).to_string();
             facts.import_path = import_path;
             facts.tail = tail;
         }
@@ -403,6 +406,13 @@ impl GoImportIndex {
         let own = self.dirs.get(dir_of(caller));
         let path = own.and_then(|d| d.import_path.as_ref().or(d.tail.as_ref()));
         self.incomplete_for(path.map_or("", String::as_str), caller)
+    }
+
+    /// Whether one `go.mod` is over both directories. No `replace`, `vendor` directory or
+    /// workspace puts another copy in the place of a package of the caller's own module.
+    pub(crate) fn same_module(&self, one: &str, other: &str) -> bool {
+        let root = |dir| self.dirs.get(dir).map(|facts| &facts.module_root);
+        root(one).is_some_and(|found| Some(found) == root(other))
     }
 
     /// Whether every Go file of `dir` is in its inventory, but for the losses.
