@@ -9,6 +9,7 @@ use super::callee::{binding_scope, count_idents, peel, walk, Src};
 use tree_sitter::Node;
 
 /// What the nearest declaration of a name is.
+#[derive(Clone, Copy)]
 pub(super) enum Binding<'t> {
     /// No declaration in this file (a global, or an import the grammar hides).
     Unresolved,
@@ -74,37 +75,52 @@ pub(super) fn is_reassigned(p: Src<'_>, from: Node<'_>, name: &str) -> bool {
     while let Some(parent) = root.parent() {
         root = parent;
     }
+    if let Some(facts) = p.js_bindings {
+        let names = facts.reassigned.get_or_init(|| {
+            let mut names = std::collections::BTreeSet::new();
+            visit_reassigned(p, root, |name| {
+                names.insert(name.to_owned());
+            });
+            names
+        });
+        return names.contains(name);
+    }
     let mut found = false;
-    super::callee::walk(root, &mut |n| {
+    visit_reassigned(p, root, |target| found |= target == name);
+    found
+}
+
+fn visit_reassigned(p: Src<'_>, root: Node<'_>, mut visit: impl FnMut(&str)) {
+    walk(root, &mut |n| {
         if matches!(
             n.kind(),
             "assignment_expression" | "augmented_assignment_expression" | "for_in_statement"
         ) {
             if let Some(left) = n.child_by_field_name("left") {
-                if (left.kind() == "identifier" && p.node_text(&left) == name)
-                    || (left.kind() != "identifier"
-                        && left.kind() != "member_expression"
-                        && contains_ident(p, left, name))
-                {
-                    found = true;
+                match left.kind() {
+                    "identifier" => visit(p.node_text(&left)),
+                    "member_expression" => {}
+                    _ => visit_idents(p, left, &mut visit),
                 }
             }
         }
     });
-    found
+}
+
+fn visit_idents(p: Src<'_>, node: Node<'_>, visit: &mut impl FnMut(&str)) {
+    walk(node, &mut |target| {
+        if matches!(
+            target.kind(),
+            "identifier" | "shorthand_property_identifier_pattern"
+        ) {
+            visit(p.node_text(&target));
+        }
+    });
 }
 
 fn contains_ident(p: Src<'_>, node: Node<'_>, name: &str) -> bool {
     let mut found = false;
-    super::callee::walk(node, &mut |n| {
-        if matches!(
-            n.kind(),
-            "identifier" | "shorthand_property_identifier_pattern"
-        ) && p.node_text(&n) == name
-        {
-            found = true;
-        }
-    });
+    visit_idents(p, node, &mut |target| found |= target == name);
     found
 }
 

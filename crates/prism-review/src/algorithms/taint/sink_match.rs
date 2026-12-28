@@ -6,7 +6,7 @@ use crate::algorithms::taint::js_ts::imports_ssrf::js_ts_ssrf_sink_call_path_mat
 use crate::algorithms::taint::js_ts::sink_tables::js_yaml_load_call_uses_unsafe_schema;
 use crate::algorithms::taint::js_ts::sinks::{
     is_js_yaml_load_sink_pattern, js_ts_js_yaml_bare_load_call_matches,
-    js_ts_sink_call_has_inline_framework_source_arg, js_ts_sink_outcome,
+    js_ts_sink_call_has_inline_framework_source_arg,
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_request_source_access_ranges_for_alias_on_line;
 use crate::algorithms::taint::python::clients::{
@@ -412,9 +412,6 @@ pub(super) fn structured_sink_outcome(
     match parsed.language {
         Language::Go => go_sink_outcome(parsed, line, path),
         Language::Python => python_sink_outcome(parsed, line, path),
-        Language::JavaScript | Language::TypeScript | Language::Tsx => {
-            js_ts_sink_outcome(parsed, line, path)
-        }
         _ => SinkMatchOutcome::NoMatch,
     }
 }

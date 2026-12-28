@@ -163,7 +163,7 @@ const TWO_PATH_API: &[&str] = &[
 ];
 const MAX_DEPTH: usize = 4;
 
-pub(super) fn classify(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> {
+pub(super) fn classify<'t>(p: Src<'t>, id: Node<'t>, text: &str) -> Option<SinkHit> {
     // A bare callee may carry any local name (`import { mkdir as mk }`); a member needs an API name.
     if let Some(hit) = fs_hit(p, id, text) {
         return Some(hit);
@@ -176,7 +176,7 @@ pub(super) fn classify(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> 
 }
 
 /// The module specifier a `require('m')` / `import('m')` expression loads (an unshadowed `require`).
-fn load_of<'p>(p: Src<'p>, node: Node<'_>) -> Option<&'p str> {
+fn load_of<'p>(p: Src<'p>, node: Node<'p>) -> Option<&'p str> {
     let n = peel(node);
     if n.kind() != "call_expression" {
         return None;
@@ -197,7 +197,7 @@ fn in_mods(p: Src<'_>, module: Node<'_>, mods: &[&str]) -> bool {
 }
 
 /// A single-binding, never-written local initialised with an expression.
-pub(super) fn one_hop<'t>(p: Src<'_>, id: Node<'t>, name: &str) -> Option<Node<'t>> {
+pub(super) fn one_hop<'t>(p: Src<'t>, id: Node<'t>, name: &str) -> Option<Node<'t>> {
     match sole(p, id, name)? {
         Binding::Var { init: Some(i) } => Some(i),
         _ => None,
@@ -205,7 +205,7 @@ pub(super) fn one_hop<'t>(p: Src<'_>, id: Node<'t>, name: &str) -> Option<Node<'
 }
 
 /// True when `node` evaluates to a module of `mods` (or, for the fs family, its `promises`).
-pub(super) fn is_module(p: Src<'_>, node: Node<'_>, mods: &[&str], depth: usize) -> bool {
+pub(super) fn is_module<'t>(p: Src<'t>, node: Node<'t>, mods: &[&str], depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
@@ -245,7 +245,7 @@ pub(super) fn is_module(p: Src<'_>, node: Node<'_>, mods: &[&str], depth: usize)
     }
 }
 
-fn fs_hit(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> {
+fn fs_hit<'t>(p: Src<'t>, id: Node<'t>, text: &str) -> Option<SinkHit> {
     let c = callee_of(p, id)?;
     if c.is_new {
         return None;
@@ -268,7 +268,7 @@ fn path_is_not_literal(p: Src<'_>, call: Node<'_>, api: &str) -> bool {
 
 /// The fs API name a bare callee is bound to: `import { mkdir as mk } from 'fs/promises'`,
 /// `const { remove } = require('fs-extra')`, `const rm = require('fs').rm`.
-fn bare_fs_function<'p>(p: Src<'p>, id: Node<'_>, local: &str) -> Option<&'p str> {
+fn bare_fs_function<'p>(p: Src<'p>, id: Node<'p>, local: &str) -> Option<&'p str> {
     let api = match sole(p, id, local)? {
         Binding::Import {
             module,
@@ -298,7 +298,7 @@ fn bare_fs_function<'p>(p: Src<'p>, id: Node<'_>, local: &str) -> Option<&'p str
 }
 
 /// `ssh.execCommand(..)` / `ssh.exec(..)` where `ssh` is a single-binding `new NodeSSH()` local.
-fn ssh_exec(p: Src<'_>, id: Node<'_>) -> Option<SinkHit> {
+fn ssh_exec<'t>(p: Src<'t>, id: Node<'t>) -> Option<SinkHit> {
     let c = callee_of(p, id)?;
     let r = peel(c.receiver?);
     if c.is_new || r.kind() != "identifier" || !SSH_EXEC.contains(&p.node_text(&id)) {
@@ -315,7 +315,7 @@ fn ssh_exec(p: Src<'_>, id: Node<'_>) -> Option<SinkHit> {
 /// True when `node` is the `NodeSSH` class of `node-ssh`: a named import or destructured require
 /// (renames included), `m.NodeSSH`, a local initialised with one of those or with the module
 /// itself (the legacy default export).
-fn is_node_ssh_class(p: Src<'_>, node: Node<'_>, depth: usize) -> bool {
+fn is_node_ssh_class<'t>(p: Src<'t>, node: Node<'t>, depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
@@ -350,7 +350,7 @@ fn is_node_ssh_class(p: Src<'_>, node: Node<'_>, depth: usize) -> bool {
 }
 
 /// `document.execCommand(cmd, ..)` on the unshadowed global document.
-fn document_exec(p: Src<'_>, id: Node<'_>) -> Option<SinkHit> {
+fn document_exec<'t>(p: Src<'t>, id: Node<'t>) -> Option<SinkHit> {
     let c = callee_of(p, id)?;
     let r = c.receiver?;
     if c.is_new {

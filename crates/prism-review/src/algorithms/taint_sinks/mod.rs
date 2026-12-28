@@ -44,6 +44,7 @@ mod structured;
 
 pub(crate) use hit::SinkHit;
 pub(crate) use js::exec_call_is_command as js_exec_call_is_command;
+pub(crate) use js_binding::JsBindingFacts;
 pub(crate) use strength::Strength;
 
 use self::callee::Src;
@@ -64,6 +65,19 @@ struct FileFacts {
 #[derive(Default)]
 pub(crate) struct SinkClassifier {
     facts: RefCell<BTreeMap<String, Rc<FileFacts>>>,
+}
+
+impl JsBindingFacts<'_> {
+    pub(crate) fn classify(
+        &self,
+        parsed: &ParsedFile,
+        id: Node<'_>,
+        text: &str,
+    ) -> Option<SinkHit> {
+        let mut src = Src::of(parsed);
+        src.js_bindings = Some(self);
+        js::classify(src, id, text)
+    }
 }
 
 impl SinkClassifier {

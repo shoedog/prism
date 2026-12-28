@@ -6,6 +6,7 @@
 //! arguments, for JS/TS (`call_expression`, `new_expression`), Python (`call`)
 //! and Go (`call_expression` with a `selector_expression` callee).
 
+use super::js_binding::JsBindingFacts;
 use prism::ast::ParsedFile;
 use prism::languages::Language;
 use tree_sitter::Node;
@@ -16,6 +17,7 @@ pub(super) struct Src<'a> {
     text: &'a str,
     python: bool,
     parsed: Option<&'a ParsedFile>,
+    pub(super) js_bindings: Option<&'a JsBindingFacts<'a>>,
 }
 
 impl<'a> Src<'a> {
@@ -24,6 +26,7 @@ impl<'a> Src<'a> {
             text,
             python: language == Language::Python,
             parsed: None,
+            js_bindings: None,
         }
     }
 

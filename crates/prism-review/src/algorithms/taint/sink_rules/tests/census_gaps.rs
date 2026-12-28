@@ -3,8 +3,8 @@
 
 use super::census_support::*;
 use super::*;
+use crate::algorithms::taint::js_ts::sink_index::JsSinkIndex;
 use crate::algorithms::taint::js_ts::sink_tables::JS_CWE22_SINKS;
-use crate::algorithms::taint::js_ts::sinks::js_ts_sink_outcome;
 use crate::algorithms::taint::python::sinks::python_sink_outcome;
 use crate::algorithms::taint::sink_match::SinkMatchOutcome;
 use crate::algorithms::taint::sink_rules::census::{
@@ -450,7 +450,7 @@ fn a_pathless_html_attribute_probe_selects_only_a_literal_html_payload() {
         let parsed = ParsedFile::parse("a.jsx", source, Language::JavaScript).unwrap();
         let observer = Observer::enable();
         begin_site();
-        let outcome = js_ts_sink_outcome(&parsed, 2, None);
+        let outcome = JsSinkIndex::new(&parsed).outcome(2, None);
         let selected = take_selected();
         flask_inline(&parsed, 2, selected);
         let visits = observer.finish().visits;

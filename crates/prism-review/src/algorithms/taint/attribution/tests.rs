@@ -252,9 +252,8 @@ fn wire_js_without_paths(ctx: &mut CpgContext<'_>) {
         "inadmissible precondition: handler seed reaches a statement"
     );
     let inline =
-        crate::algorithms::taint::js_ts::sinks::js_ts_inline_framework_source_yaml_sink_lines(
-            &ctx.files["app.js"],
-        );
+        crate::algorithms::taint::js_ts::sink_index::JsSinkIndex::new(&ctx.files["app.js"])
+            .inline_yaml_sink_lines();
     assert_eq!(
         inline,
         BTreeSet::from([6]),

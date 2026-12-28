@@ -14,10 +14,8 @@ use crate::algorithms::taint::flat::{
 use crate::algorithms::taint::go::sinks::{
     find_sink_with_inline_framework_source, go_sink_outcome,
 };
-use crate::algorithms::taint::js_ts::sinks::{
-    js_ts_flat_sink_identifier_has_tainted_request_source,
-    js_ts_inline_framework_source_yaml_sink_lines,
-};
+use crate::algorithms::taint::js_ts::sink_index::JsSinkIndex;
+use crate::algorithms::taint::js_ts::sinks::js_ts_flat_sink_identifier_has_tainted_request_source;
 use crate::algorithms::taint::js_ts::source_access::{
     js_ts_framework_source_access_ranges_by_line, js_ts_request_source_identifier,
 };
@@ -45,8 +43,15 @@ use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::EvidencePath;
 use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
+use std::borrow::Cow;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(test)]
+mod cache_tests;
+mod js_path_line;
+
+use js_path_line::JsPathLine;
 
 pub fn slice(
     ctx: &CpgContext,
@@ -297,6 +302,16 @@ pub(super) fn slice_attributed_impl(
     let sink_classifier = taint_sinks::SinkClassifier::default();
     let names = NameSinks::new(&taint_config.extra_sinks, &wrapper_sinks);
     let extra_sinks: Vec<&str> = names.admission_patterns().collect();
+    let mut js_indexes = BTreeMap::new();
+    let mut js_flat_lines = BTreeMap::new();
+    let mut js_bindings = BTreeMap::new();
+    let js_index = |parsed| {
+        #[cfg(test)]
+        if let Some(count) = scope.js_sink_collections {
+            count.set(count.get() + 1);
+        }
+        JsSinkIndex::new(parsed)
+    };
 
     for (at, path) in paths.iter().enumerate() {
         let index = stage_of(at);
@@ -311,6 +326,8 @@ pub(super) fn slice_attributed_impl(
             cpg: &ctx.cpg,
             steps,
         };
+        // Argument taint and cleansing read this path and its stage's walk.
+        let mut js_path_lines = BTreeMap::new();
         for edge in &path.edges {
             let to = (edge.to.file.clone(), edge.to.line);
             let constructor = index == constructor_stage;
@@ -344,19 +361,49 @@ pub(super) fn slice_attributed_impl(
                 // the path is cleansed for `p.category`, suppress the structured
                 // finding and flat identifiers inside that structured call. Do
                 // not suppress unrelated flat sinks that share the same line.
+                let js = is_js_ts_language(parsed.language).then(|| {
+                    &*js_indexes
+                        .entry(edge.to.file.as_str())
+                        .or_insert_with(|| js_index(parsed))
+                });
+                let line = edge.to.line;
+                let js_match = js.filter(|index| index.has_site(line)).map(|index| {
+                    let found = js_path_lines
+                        .entry((edge.to.file.as_str(), line))
+                        .or_insert_with(|| JsPathLine::new(index, walk, line, path));
+                    (index, &*found)
+                });
                 #[cfg(test)]
                 old_visits::begin_site();
-                let outcome = structured_sink_outcome(parsed, edge.to.line, Some(path));
-                #[cfg(test)]
-                let selected = old_visits::take_selected();
-                // Asked for only once a flat sink stands on the line: it reads the whole file.
-                let cleansed_structured_ranges = LazyCell::new(|| {
-                    cleansed_structured_sink_call_ranges(parsed, walk, edge.to.line, path)
-                });
-                let structured_suppressed_by_cleanser = match outcome {
-                    SinkMatchOutcome::Match(p) => {
-                        structured_sink_line_cleansed_for_path(parsed, walk, path, edge.to.line, p)
+                let outcome = match js {
+                    Some(_) => {
+                        js_match.map_or(SinkMatchOutcome::NoMatch, |(_, found)| found.outcome)
                     }
+                    None => structured_sink_outcome(parsed, line, Some(path)),
+                };
+                #[cfg(test)]
+                let selected = js_match
+                    .and_then(|(_, found)| found.selected)
+                    .or_else(old_visits::take_selected);
+
+                let other_ranges = LazyCell::new(|| {
+                    cleansed_structured_sink_call_ranges(parsed, walk, line, path)
+                });
+                let ranges = || -> &[(usize, usize)] {
+                    match js {
+                        Some(_) => js_match.map_or(&[], |(index, found)| {
+                            found
+                                .safe_ranges
+                                .get_or_init(|| index.safe_ranges(walk, line, path))
+                        }),
+                        None => &other_ranges,
+                    }
+                };
+                let structured_suppressed_by_cleanser = match outcome {
+                    SinkMatchOutcome::Match(p) => match js_match {
+                        Some((_, found)) => found.suppressed,
+                        None => structured_sink_line_cleansed_for_path(parsed, walk, path, line, p),
+                    },
                     _ => false,
                 };
                 // A match takes the tainted value, whether it is silenced below or not.
@@ -377,8 +424,34 @@ pub(super) fn slice_attributed_impl(
                     framework_source_target_ranges.get(&(edge.to.file.clone(), edge.to.line));
                 let is_js_ts_framework_source_line =
                     is_framework_source_line && is_js_ts_language(parsed.language);
-                let ids = parsed.identifiers_on_line(edge.to.line);
-                for id in &ids {
+                // Flat candidacy reads syntax, bindings and the configured names.
+                // Request-source and cleanser filters below still read the current path.
+                let is_flat_candidate = |id, text| {
+                    sink_classifier
+                        .classify(&edge.to.file, parsed, id, text, SINK_PATTERNS)
+                        .is_some()
+                        || extra_sinks.iter().any(|s| matches_sink(text, s))
+                };
+                let ids = if js.is_some() {
+                    let ids = js_flat_lines
+                        .entry((edge.to.file.as_str(), line))
+                        .or_insert_with(|| {
+                            let mut ids = parsed.identifiers_on_line(line);
+                            let bindings = js_bindings
+                                .entry(edge.to.file.as_str())
+                                .or_insert_with(|| taint_sinks::JsBindingFacts::collect(parsed));
+                            ids.retain(|id| {
+                                let text = parsed.node_text(id);
+                                bindings.classify(parsed, *id, text).is_some()
+                                    || extra_sinks.iter().any(|s| matches_sink(text, s))
+                            });
+                            ids
+                        });
+                    Cow::Borrowed(ids.as_slice())
+                } else {
+                    Cow::Owned(parsed.identifiers_on_line(line))
+                };
+                for id in &*ids {
                     let text = parsed.node_text(id);
                     if is_framework_source_line
                         && (!is_js_ts_language(parsed.language)
@@ -390,13 +463,10 @@ pub(super) fn slice_attributed_impl(
                     {
                         continue;
                     }
-                    let flat_sink = sink_classifier
-                        .classify(&edge.to.file, parsed, *id, text, SINK_PATTERNS)
-                        .is_some();
-                    if !flat_sink && !extra_sinks.iter().any(|s| matches_sink(text, s)) {
+                    if js.is_none() && !is_flat_candidate(*id, text) {
                         continue;
                     }
-                    if node_in_ranges(id, &cleansed_structured_ranges) {
+                    if node_in_ranges(id, ranges()) {
                         continue;
                     }
                     if is_js_ts_framework_source_line
@@ -485,7 +555,10 @@ pub(super) fn slice_attributed_impl(
         if is_js_ts_language(parsed.language) {
             #[cfg(test)]
             old_visits::begin_site();
-            for line in js_ts_inline_framework_source_yaml_sink_lines(parsed) {
+            let index = js_indexes
+                .entry(file.as_str())
+                .or_insert_with(|| js_index(parsed));
+            for line in index.inline_yaml_sink_lines() {
                 #[cfg(test)]
                 old_visits::yaml(parsed, line);
                 sink_lines.insert((file.clone(), line));
