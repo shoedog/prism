@@ -10,6 +10,7 @@ use super::sink_tables::{
     JS_CWE918_SINKS,
 };
 use super::sinks::{collect_nodes_of_kind, js_ts_sink_call_has_inline_framework_source_arg};
+use crate::algorithms::taint::call_index::spanned_lines;
 use crate::algorithms::taint::cleansing::{flow_path_cleansed_for_sink_call, SinkWalk};
 use crate::algorithms::taint::sink_match::{
     arg_node_taints_match, call_passes_sink_semantics, sink_call_has_tainted_arg_in_path,
@@ -283,8 +284,4 @@ impl<'a> JsSinkIndex<'a> {
         ranges.dedup();
         ranges
     }
-}
-
-fn spanned_lines(node: Node<'_>) -> std::ops::RangeInclusive<usize> {
-    node.start_position().row + 1..=node.end_position().row + 1
 }
