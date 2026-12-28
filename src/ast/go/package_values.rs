@@ -66,35 +66,62 @@ impl ParsedFile {
                 return found;
             }
             let mut names = BTreeSet::new();
-            let mut top = self.tree.walk();
-            let declarations = self.tree.root_node().children(&mut top);
-            for declaration in declarations.filter(|n| n.kind() == "var_declaration") {
-                let mut cursor = declaration.walk();
-                let mut group = declaration.named_children(&mut cursor);
-                let group = group.find(|node| node.kind() == "var_spec_list");
-                let list = group.unwrap_or(declaration);
-                for spec in list.named_children(&mut list.walk()) {
-                    let Some(value) = spec.child_by_field_name("value") else {
-                        continue;
-                    };
-                    let calls = found.calls.len();
-                    found.read(self, value);
-                    if found.calls.len() == calls {
-                        continue;
-                    }
-                    let mut cursor = spec.walk();
-                    let bound = spec.children_by_field_name("name", &mut cursor);
-                    let bound: Vec<_> = bound.map(|name| self.node_text(&name)).collect();
-                    let name = crate::anon_owner::package_value_owner_name(&bound.join(", "));
-                    // A caller is known by its name and first line. Only `_` can stand twice: the
-                    // second one on a line is no caller.
-                    if names.insert((value.start_position().row, name.clone())) {
-                        found.values.insert(span(&value), name);
-                    }
+            for (value, name) in self.go_package_values() {
+                let calls = found.calls.len();
+                found.read(self, value);
+                // A caller is known by its name and first line. Only `_` can stand twice: the
+                // second one on a line is no caller.
+                if found.calls.len() > calls
+                    && names.insert((value.start_position().row, name.clone()))
+                {
+                    found.values.insert(span(&value), name);
                 }
             }
             found
         })
+    }
+
+    /// The value of every package-level `var` declaration, and the name it has as a caller or as
+    /// the place that hands a function on: `var client, err`.
+    pub(crate) fn go_package_values(&self) -> Vec<(Node<'_>, String)> {
+        let mut out = Vec::new();
+        let mut top = self.tree.walk();
+        let declarations = self.tree.root_node().children(&mut top);
+        for declaration in declarations.filter(|n| n.kind() == "var_declaration") {
+            let mut cursor = declaration.walk();
+            let mut group = declaration.named_children(&mut cursor);
+            let group = group.find(|node| node.kind() == "var_spec_list");
+            let list = group.unwrap_or(declaration);
+            for spec in list.named_children(&mut list.walk()) {
+                let Some(value) = spec.child_by_field_name("value") else {
+                    continue;
+                };
+                let mut cursor = spec.walk();
+                let bound = spec.children_by_field_name("name", &mut cursor);
+                let bound: Vec<_> = bound.map(|name| self.node_text(&name)).collect();
+                let name = crate::anon_owner::package_value_owner_name(&bound.join(", "));
+                out.push((value, name));
+            }
+        }
+        out
+    }
+
+    /// The bytes of the package-level `var` value with this name as a caller and this first line.
+    pub(crate) fn go_package_value_bytes(&self, name: &str, line: usize) -> Option<(usize, usize)> {
+        let mut values = self.go_package_values().into_iter();
+        let (value, _) =
+            values.find(|(value, own)| own == name && value.start_position().row + 1 == line)?;
+        Some(span(&value))
+    }
+
+    /// The outermost function literals in package-level `var` values.
+    pub(crate) fn go_package_literals(&self) -> Vec<Node<'_>> {
+        let root = self.tree.root_node();
+        let literals = self.go_package_callers().literals.iter();
+        literals
+            .filter_map(|&(start, end)| root.descendant_for_byte_range(start, end))
+            .filter(|node| self.is_go_package_literal(node))
+            .collect()
     }
 
     /// The outermost function literals in package-level `var` values, then the values with a call
@@ -103,7 +130,6 @@ impl ParsedFile {
         let found = self.go_package_callers();
         let root = self.tree.root_node();
         let node = |&(start, end): &Span| root.descendant_for_byte_range(start, end);
-        let literals = found.literals.iter().filter_map(node);
         // A value with one expression has the bytes of that expression, which is found first.
         let values = found.values.keys().filter_map(node).filter_map(|mut node| {
             while node.kind() != "expression_list" {
@@ -111,10 +137,9 @@ impl ParsedFile {
             }
             Some(node)
         });
-        literals
-            .filter(|node| self.is_go_package_literal(node))
-            .chain(values)
-            .collect()
+        let mut nodes = self.go_package_literals();
+        nodes.extend(values);
+        nodes
     }
 
     /// Whether `node` is an outermost function literal in the value of a package-level `var`.

@@ -29,7 +29,7 @@ impl ViewDetails<'_> {
     ) -> Option<String> {
         let constructor = ["python_constructor_call", "js_constructor_call"];
         if !item.why.iter().any(
-            |reason| matches!(reason, Reason::Resolution { kind } if constructor.contains(&kind.as_str())),
+            |reason| matches!(reason, Reason::Resolution { kind, .. } if constructor.contains(&kind.as_str())),
         ) {
             return None;
         }

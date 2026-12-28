@@ -232,7 +232,15 @@ fn note(item: &ViewItem) -> String {
     let note = match kind {
         "r6_single_owner" => "matched by name, one owner or function selected".into(),
         "r6_multi_owner_candidate" => "matched by name, one of several matching owners".into(),
-        "callback_registration" => "registered as a function here".into(),
+        "callback_registration" => item.registered_field.as_ref().map_or_else(
+            || "registered as a function here".into(),
+            |field| {
+                format!(
+                    "registered as a function here, field {}",
+                    inline_code(field)
+                )
+            },
+        ),
         "property_access" if item.trust == "exact" => "property read, resolved getter".into(),
         "property_access" => "property read, getter matched by name".into(),
         "property_write" if item.trust == "exact" => "property write, resolved accessor".into(),
