@@ -383,3 +383,143 @@ def handle(request):
     assert!(!g.mermaid.is_empty());
     assert!(g.mermaid.starts_with("flowchart TD"));
 }
+
+fn assert_go_vertical_graph(
+    sources: &[(&str, &str)],
+    diff_file: &str,
+    lines: &[usize],
+    expected_nodes: &[&str],
+    expected_edges: &[(&str, &str)],
+) {
+    let files = sources
+        .iter()
+        .map(|&(file, source)| {
+            (
+                file.to_owned(),
+                ParsedFile::parse(file, source, Language::Go).unwrap(),
+            )
+        })
+        .collect();
+    let diff = DiffInput {
+        files: vec![DiffInfo {
+            file_path: diff_file.to_owned(),
+            modify_type: ModifyType::Modified,
+            diff_lines: lines.iter().copied().collect(),
+        }],
+    };
+    let config = SliceConfig::default().with_algorithm(SlicingAlgorithm::VerticalSlice);
+    let result = algorithms::run_slicing_compat(&files, &diff, &config, None).unwrap();
+    assert_eq!(result.blocks.len(), lines.len());
+    assert_eq!(result.diagrams.len(), 1);
+    let diagram = &result.diagrams[0];
+    let names: BTreeMap<_, _> = diagram
+        .nodes
+        .iter()
+        .map(|node| {
+            let (_, name) = node.label.split_once('\n').unwrap();
+            if diagram
+                .nodes
+                .iter()
+                .filter(|other| other.line == node.line && other.file == node.file)
+                .count()
+                == 1
+            {
+                let file = node.file.as_deref().unwrap().replace('.', "_");
+                assert_eq!(node.id, format!("n_{file}_{}", node.line.unwrap()));
+            }
+            (node.id.as_str(), name)
+        })
+        .collect();
+    assert_eq!(names.len(), diagram.nodes.len(), "duplicate node IDs");
+    let mut actual_nodes: Vec<_> = names.values().copied().collect();
+    actual_nodes.sort_unstable();
+    assert_eq!(actual_nodes, expected_nodes);
+    let mut actual_edges: Vec<_> = diagram
+        .edges
+        .iter()
+        .map(|edge| (names[edge.from.as_str()], names[edge.to.as_str()]))
+        .collect();
+    actual_edges.sort_unstable();
+    assert_eq!(actual_edges, expected_edges);
+}
+
+#[test]
+fn vertical_go_callers_each_point_at_serve() {
+    assert_go_vertical_graph(
+        &[
+            ("lib.go", "package p\n\nfunc serve() error { return nil }\n"),
+            (
+                "use.go",
+                "package p\n\nfunc hook() { serve() }\nfunc h0() { serve() }; func h1() { panic(\"elsewhere\") }\nfunc shadow(serve func()) { serve() }\n",
+            ),
+        ],
+        "lib.go",
+        &[3],
+        &["h0", "hook", "serve"],
+        &[("h0", "serve"), ("hook", "serve")],
+    );
+}
+
+#[test]
+fn vertical_go_chain_keeps_its_edges() {
+    assert_go_vertical_graph(
+        &[(
+            "chain.go",
+            "package p\nfunc a() { b() }\nfunc b() { c() }\nfunc c() {}\n",
+        )],
+        "chain.go",
+        &[3],
+        &["a", "b", "c"],
+        &[("a", "b"), ("b", "c")],
+    );
+}
+
+#[test]
+fn vertical_go_diamond_has_only_call_edges_and_each_once() {
+    assert_go_vertical_graph(
+        &[(
+            "diamond.go",
+            "package p\nfunc a() { b(); c() }\nfunc b() { d() }\nfunc c() { d() }\nfunc d() {}\n",
+        )],
+        "diamond.go",
+        &[2, 5],
+        &["a", "b", "c", "d"],
+        &[("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")],
+    );
+}
+
+#[test]
+fn vertical_go_keeps_a_self_call() {
+    assert_go_vertical_graph(
+        &[("self.go", "package p\nfunc recur() { recur() }\n")],
+        "self.go",
+        &[2],
+        &["recur"],
+        &[("recur", "recur")],
+    );
+}
+
+#[test]
+fn vertical_go_keeps_both_functions_that_start_on_one_line() {
+    assert_go_vertical_graph(
+        &[(
+            "inline.go",
+            "package p\nfunc a() { b() }; func b() {}\nfunc entry() { a() }\n",
+        )],
+        "inline.go",
+        &[3],
+        &["a", "b", "entry"],
+        &[("a", "b"), ("entry", "a")],
+    );
+}
+
+#[test]
+fn vertical_go_resolved_method_has_one_caller() {
+    assert_go_vertical_graph(
+        &[("methods.go", "package p\ntype Server struct{}; func (Server) Run() {}\ntype Worker struct{}; func (Worker) Run() {}\nfunc start() { w := Worker{}; w.Run() }\n")],
+        "methods.go",
+        &[3],
+        &["Run", "start"],
+        &[("start", "Run")],
+    );
+}

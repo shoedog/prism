@@ -1,4 +1,5 @@
-//! Shared owner-name helper for anonymous JS/TS/TSX callables (lane A2, S1).
+//! Shared owner-name helper for anonymous JS/TS/TSX callables (lane A2, S1), and for the function
+//! literals in package-level Go `var` values (`ast/go/package_literals.rs`), which are callers only.
 //!
 //! One module owns the name format and the predicate that recognises it, so
 //! every guard (position lookups, symbol seeds, navigation visibility, MCP
@@ -10,7 +11,7 @@
 //! `<` cannot start an ECMAScript identifier, and every name `function_name`
 //! can return for JS/TS is an identifier, a property name, a string literal
 //! (with its quotes) or a computed key (with its bracket), so no real owner can
-//! spell this prefix.
+//! spell this prefix. A Go function name is an identifier.
 
 /// Prefix of an anonymous callable's owner name (lane A2 key format).
 pub const ANON_OWNER_PREFIX: &str = "<anon@";
@@ -51,7 +52,8 @@ pub(crate) fn identity(parsed: &ParsedFile, node: &Node<'_>, file: &str) -> Opti
     ) && matches!(
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
-    ) {
+    ) || parsed.is_go_package_literal(node)
+    {
         let p = node.start_position();
         anonymous_owner_name(p.row + 1, p.column + 1)
     } else {
@@ -75,7 +77,8 @@ pub(crate) fn emitted_identity(
         .filter(|id| EMIT_ANONYMOUS_OWNERS || !is_anonymous_owner_name(&id.name))
 }
 
-/// Existing eager inventory plus unnamed generators when emission is enabled.
+/// Existing eager inventory plus unnamed generators, and the function literals of package-level Go
+/// `var` values, when emission is enabled.
 /// Keep the extra AST walk out of the disabled production path.
 pub(crate) fn owner_nodes(parsed: &ParsedFile) -> Vec<Node<'_>> {
     candidate_nodes(parsed, EMIT_ANONYMOUS_OWNERS)
@@ -87,6 +90,9 @@ pub(crate) fn candidate_nodes(parsed: &ParsedFile, include_generators: bool) -> 
     let mut nodes = parsed.all_functions();
     if include_generators && module::is_module_node(parsed, &parsed.tree.root_node()) {
         nodes.push(parsed.tree.root_node());
+    }
+    if include_generators {
+        nodes.extend(parsed.go_package_literals());
     }
     if include_generators
         && matches!(
@@ -164,6 +170,10 @@ pub(crate) fn may_mint_call(
     if parsed.language.function_name(owner).is_some() {
         return true;
     }
+    // The call that takes a Go literal as its argument starts before the literal.
+    if parsed.is_go_package_literal(owner) {
+        return owner.start_byte() <= start && end <= owner.end_byte();
+    }
     !claims.contains(&(start, end))
         && parsed.js_ts_span_in_own_scope(owner, start, end)
         && (!module::is_module_node(parsed, owner) || module::ordinary_region(parsed, start, end))
@@ -205,11 +215,17 @@ pub(crate) fn shadows(
         .is_some_and(|locals| locals.contains(name))
 }
 
+/// An anonymous JS/TS caller needs a proof of its lexical binding for a certain target. A Go
+/// function literal in a package-level `var` is resolved by the rules of a declared Go function.
+pub(crate) fn needs_binding_certificate(caller: &FunctionId) -> bool {
+    is_anonymous_owner_name(&caller.name) && !caller.file.ends_with(".go")
+}
+
 /// After proven local/alias routes, anonymous bare names need import proof.
 /// Refused, uncertain and unchecked facts cannot authorize same-name Exacts.
 /// Named owners retain their existing resolution contract.
 pub(crate) fn permits_unqualified_fallback(site: &crate::call_graph::CallSite) -> bool {
-    !is_anonymous_owner_name(&site.caller.name)
+    !needs_binding_certificate(&site.caller)
         || matches!(&site.local_binding, crate::call_graph::JsLocalBinding::Unproven(r) if r == "import")
 }
 

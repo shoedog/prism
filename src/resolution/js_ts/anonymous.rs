@@ -280,7 +280,7 @@ impl Certificate {
 }
 fn anonymous(site: &CallSite) -> bool {
     // Only the shared JS/TS minting helper can create this reserved owner identity.
-    crate::anon_owner::is_anonymous_owner_name(&site.caller.name)
+    crate::anon_owner::needs_binding_certificate(&site.caller)
 }
 impl CallGraph {
     /// R4/R5 spelling fallback requires a lexical name visible at this site.

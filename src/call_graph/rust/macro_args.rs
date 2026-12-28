@@ -543,11 +543,11 @@ fn starts_uppercase(text: &str) -> bool {
 
 /// Flatten a `token_tree`'s DIRECT children (including anonymous ones, via
 /// `node.child(i)`/`.children()` rather than `named_children`) into the `Tok`
-/// sequence used for pattern matching.
+/// sequence used for pattern matching. Comments are no tokens of the macro.
 fn flatten<'a>(parsed: &'a ParsedFile, tt: Node<'a>) -> Vec<Tok<'a>> {
     let mut seq = Vec::new();
     let mut cursor = tt.walk();
-    for child in tt.children(&mut cursor) {
+    for child in tt.children(&mut cursor).filter(|c| !c.is_extra()) {
         if child.is_named() {
             match child.kind() {
                 "identifier" => seq.push(Tok::Ident(child)),
@@ -709,6 +709,8 @@ fn scan_token_tree<'a>(
                         // a local `b: B` could otherwise falsely resolve
                         // `.c()` via receiver recovery.
                         let qualifier = match i.checked_sub(1).and_then(|p| seq.get(p)) {
+                            // A keyword: it begins its operand, also in `..self.f()`.
+                            Some(Tok::Other("self")) => Some("self".to_string()),
                             Some(Tok::Ident(q)) => {
                                 let chained = i
                                     .checked_sub(2)

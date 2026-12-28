@@ -235,7 +235,7 @@ For a per-algorithm operator's guide — what each one answers, when its output 
 | **CircularSlice** | `-a circular` | Detects data-flow cycles across function boundaries |
 | **QuantumSlice** | `-a quantum` | Enumerates concurrent states around async boundaries |
 | **HorizontalSlice** | `-a horizontal` | Finds peer constructs that should follow the same pattern |
-| **VerticalSlice** | `-a vertical` | End-to-end feature path across architectural layers |
+| **VerticalSlice** | `-a vertical` | Traces architectural layers and draws Exact calls from caller to callee. |
 | **AngleSlice** | `-a angle` | Cross-cutting concern trace (errors, logging, auth) |
 | **3DSlice** | `-a 3d` | Risk scoring: structural coupling * git churn * change size |
 
@@ -249,7 +249,7 @@ For a per-algorithm operator's guide — what each one answers, when its output 
 | **GradientSlice** | `-a gradient` | Continuous relevance scoring (decaying) instead of binary include/exclude |
 | **ProvenanceSlice** | `-a provenance` | Traces data origin (user_input, config, database, env_var, etc.) |
 | **PhantomSlice** | `-a phantom` | Surfaces recently deleted code this change might depend on |
-| **MembraneSlice** | `-a membrane` | Shows cross-file callers of changed API functions |
+| **MembraneSlice** | `-a membrane` | Shows cross-file callers of changed API functions and checks for error handling within each caller's own source span. |
 | **EchoSlice** | `-a echo` | Ripple effect: flags callers missing error handling or null checks |
 | **ContractSlice** | `-a contract` | Extracts implicit behavioral contracts and flags violations |
 | **PeerConsistencySlice** | `-a peer` | Sibling-function NULL-guard divergence (C/C++ clusters sharing a first-parameter name) |
@@ -435,7 +435,7 @@ prism --repo . --diff /tmp/diff.patch -a delta --old-repo /path/to/old/version
 | JSON | `json` | Full `SliceResult`/`MultiReviewOutput` — algorithm name, blocks, line maps, diff metadata |
 | Paper | `paper` | Paper-format JSON for a single algorithm. Multiple algorithms use the per-algorithm text output. |
 | Review | `review` | Compact, findings-first JSON for code-review agents (severity floor + block retention; see `--review-*` flags) |
-| Callers | `callers` | Raw call graph for the diff's changed functions — no algorithm runs |
+| Callers | `callers` | Reverse call graph for changed functions. `"match": "name"` means that every path relies on a call with the function's name that Prism did not resolve to it, so it may call another function. |
 | Mermaid | `mermaid` | Mermaid flowchart diagrams of the slice graph |
 | SARIF | `sarif` | [SARIF](https://sarifweb.azurewebsites.net/) 2.1 — upload as GitHub code-scanning annotations |
 
@@ -957,7 +957,7 @@ Cache behavior:
   rebuild only changed files, merge results
 - **Miss:** Cache stale or absent → full rebuild
 
-The current CPG cache format is v292. DataFlow confidence labels, reaching-definition function
+The current CPG cache format is v297. DataFlow confidence labels, reaching-definition function
 statistics, bounded Go interface return bindings, Python constructor bindings, and direct call
 result bindings agree across cold builds, full hits, and partial hits. Capture reads inside deferred or nested
 callables currently use `NameOnly(CfgIncomplete)`; this B8 capture rule is **PROVISIONAL** pending
@@ -970,7 +970,7 @@ so adding a new language provider never invalidates the cache.
 diff-review CPG cache: it's opt-in and covers only the files referenced in
 the *current diff*, so it's effectively per-diff/per-MR — a different diff
 touching different files misses and triggers a full rebuild. `prism nav`
-(whole-repo navigation) uses a separate cache (call edges at v138): a prism-owned,
+(whole-repo navigation) uses a separate cache (call edges at v141): a prism-owned,
 per-repo store under `dirs::cache_dir()/prism/nav/<hash(canonical repo
 root)>/`, gated by `nav`'s own `--cache-dir`/`--no-cache` (see [`prism
 nav`](#prism-nav--the-same-navigation-no-mcp-client-needed)). The two never

@@ -87,34 +87,20 @@ fn walk_case() {
         );
         return;
     }
-    if case == "l04" || case == "l04-compare" {
+    if case == "l04" {
         let files = parse_files(Language::JavaScript, &[("a", L04)], "js");
-        let mut cpg = CodePropertyGraph::build(&files);
+        let cpg = CodePropertyGraph::build(&files);
         let inner = L04.find("g(t)").unwrap();
         let from = occurrence(&cpg, inner + 2, Use);
         let to = occurrence(&cpg, L04.find("g(p)").unwrap() + 2, Def);
-        if case == "l04-compare" {
-            // Isolate the proof hook by giving the legacy gate a singleton.
-            // Keep the outer call in the caller's calls and in the AST.
-            cpg.call_graph
-                .callers
-                .get_mut("g")
-                .unwrap()
-                .retain(|site| site.start_byte == inner);
-            assert_eq!(cpg.binding_site(from, to).unwrap().start_byte, inner);
-        }
+        // The gate itself takes the inner call of `g(g(t))` (#1325).
+        assert_eq!(cpg.binding_site(from, to).unwrap().start_byte, inner);
         let order = AstOrderView::new(&cpg, &files);
         let trace = cpg.taint_trace_nodes(&[from], Some(&order));
-        if case == "l04" {
-            assert!(trace.boundary.iter().any(|hop| hop.from == from
-                && hop.to == to
-                && hop.reason == LossReason::AmbiguousSite));
-        } else {
-            assert_eq!(
-                trace.parents_by_root[&(from, to)],
-                (from, Relation::CallDescent)
-            );
-        }
+        assert_eq!(
+            trace.parents_by_root[&(from, to)],
+            (from, Relation::CallDescent)
+        );
         println!("DEBUG {trace:?}");
         return;
     }
@@ -314,10 +300,8 @@ fn l01_second_occurrence_is_proved_and_compare_is_observational() {
 
 #[test]
 fn l04_compare_reports_ii_ambiguity_without_changing_the_walk() {
-    let (_, guarded) = succeeded(child("l04", &[(COMPARE, "1")]));
-    assert!(!guarded.contains("taint-walk-proof-compare"), "{guarded}");
-    let (off, _) = succeeded(child("l04-compare", &[]));
-    let (observed, stderr) = succeeded(child("l04-compare", &[(COMPARE, "1")]));
+    let (off, _) = succeeded(child("l04", &[]));
+    let (observed, stderr) = succeeded(child("l04", &[(COMPARE, "1")]));
     let debug = |text: &str| {
         text.lines()
             .find(|line| line.starts_with("DEBUG "))
@@ -487,11 +471,10 @@ fn l04_nested_same_target_is_ambiguous_under_ii() {
         L04.find("g(p)").unwrap() + 2,
         unchanged,
         |cpg, view, from, to| {
+            // The walk enters the inner call (#1325); rule ii alone still names none.
             let trace = cpg.taint_trace_nodes(&[from], Some(view));
-            assert!(trace
-                .boundary
-                .iter()
-                .any(|b| b.to == to && b.reason == LossReason::AmbiguousSite));
+            assert!(trace.frontier_by_root[&from].contains(&to));
+            assert!(trace.boundary.is_empty());
             assert_eq!(
                 prove("ii", cpg, view, from, to),
                 Proof::Refused(LossReason::AmbiguousSite)

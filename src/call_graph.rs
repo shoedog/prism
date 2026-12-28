@@ -1235,12 +1235,12 @@ impl CallGraph {
                         end_byte,
                         // build_skeleton is a lightweight scope-computation pass;
                         // preserve its pre-existing behavior of ignoring the
-                        // extraction-time qualifier (None input) and falling back
-                        // to the self/this/cls line-text heuristic only.
+                        // extraction-time qualifier (None input) and reading a
+                        // `self` receiver from the call's text only.
                         qualifier: Self::recover_self_receiver_qualifier(
                             parsed,
                             &callee_name,
-                            line,
+                            start_byte..end_byte,
                             None,
                         ),
                         receiver_lexically_bound: false,
@@ -1622,7 +1622,7 @@ impl CallGraph {
                         let qualifier = Self::recover_self_receiver_qualifier(
                             parsed,
                             &callee_name,
-                            line,
+                            start_byte..end_byte,
                             meta.qualifier,
                         );
                         let classification = classifier.classify(crate::resolution::ReceiverCtx {
@@ -4269,7 +4269,7 @@ impl CallGraph {
                     let qualifier = Self::recover_self_receiver_qualifier(
                         parsed,
                         &callee_name,
-                        line,
+                        start_byte..end_byte,
                         meta.qualifier,
                     );
                     let classification = classifier.classify(crate::resolution::ReceiverCtx {
@@ -4706,7 +4706,7 @@ impl CallGraph {
     fn recover_self_receiver_qualifier(
         parsed: &ParsedFile,
         callee_name: &str,
-        line: usize,
+        call: std::ops::Range<usize>,
         qualifier: Option<String>,
     ) -> Option<String> {
         if qualifier.is_some() {
@@ -4715,11 +4715,10 @@ impl CallGraph {
         if !matches!(parsed.language, crate::languages::Language::Rust) {
             return None;
         }
-        let line_text = parsed.source.lines().nth(line.saturating_sub(1))?;
-        ["self", "this", "cls"]
-            .into_iter()
-            .find(|receiver| line_text.contains(&format!("{receiver}.{callee_name}")))
-            .map(str::to_string)
+        // Only this call's receiver, not one elsewhere on the line: `self.f(0) + f(a)`.
+        let text = parsed.source.get(call)?;
+        text.starts_with(&format!("self.{callee_name}"))
+            .then(|| "self".to_string())
     }
 
     /// Source-byte JS binding query; unsupported/synthetic callees remain Unchecked.

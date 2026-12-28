@@ -498,6 +498,9 @@ pub struct ParsedFile {
     /// Lazily-built: whether Tree-sitter ends a list element at every semicolon Go inserts
     /// (`go::boundary_cert`, #1088).
     go_boundary_agreed: std::sync::OnceLock<bool>,
+    /// Lazily-built: the outermost function literals in package-level Go `var` values
+    /// (`go::package_literals`).
+    go_package_literals: std::sync::OnceLock<std::collections::BTreeSet<(usize, usize)>>,
     /// Lazily-built: every `identifier` spelling of a C file, the objects a `T * x;` statement's
     /// `T` can name (#630 slice 6c fold 7, `c_phantom`).
     c_object_names: std::sync::OnceLock<std::collections::BTreeSet<String>>,
@@ -643,6 +646,7 @@ impl ParsedFile {
             python_hidden_hazard: std::sync::OnceLock::new(),
             java_spelling_limit: std::sync::OnceLock::new(),
             go_boundary_agreed: std::sync::OnceLock::new(),
+            go_package_literals: std::sync::OnceLock::new(),
             c_object_names: std::sync::OnceLock::new(),
             c_family_skipped_in_repo: false,
             c_census_texts: None,

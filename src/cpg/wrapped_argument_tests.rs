@@ -376,7 +376,7 @@ fn import_target_binds() {
 }
 
 #[test]
-fn repeated_call_on_a_line_stays_ambiguous() {
+fn repeated_calls_on_a_line_take_their_own_arguments() {
     for (first, second) in [("x", "y"), ("x as string", "y as string")] {
         let source = format!(
             "{H}function run(x: string, y: string) {{\n  show({first}); show({second});\n}}\n"
@@ -395,23 +395,15 @@ fn repeated_call_on_a_line_stays_ambiguous() {
                 "{case}"
             );
             let file = format!("a.{ext}");
-            let from = node_at(&cpg, &file, x, VarAccess::Use);
             let to = node_at(&cpg, &file, P.0, VarAccess::Def);
-            assert_eq!(
-                cpg.binding_site(from, to).err(),
-                Some(LossReason::AmbiguousSite),
-                "{case}"
-            );
-            let trace = cpg.taint_trace_nodes(&[from], None);
-            assert!(!trace.frontier_by_root[&from].contains(&to), "{case}");
-            assert!(
-                trace
-                    .boundary
-                    .iter()
-                    .any(|edge| (edge.from, edge.to, edge.reason)
-                        == (from, to, LossReason::AmbiguousSite)),
-                "{case}"
-            );
+            for read in [x, y] {
+                let from = node_at(&cpg, &file, read, VarAccess::Use);
+                let site = cpg.binding_site(from, to).unwrap();
+                assert_eq!(site.start_byte, read - "show(".len(), "{case}");
+                let trace = cpg.taint_trace_nodes(&[from], None);
+                assert!(trace.frontier_by_root[&from].contains(&to), "{case}");
+                assert!(trace.boundary.is_empty(), "{case}");
+            }
         }
     }
 }

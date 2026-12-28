@@ -7,6 +7,7 @@ use crate::resolution::ResolutionConfidence;
 use petgraph::graph::NodeIndex;
 
 use super::trace::Relation;
+use super::trace_cuts::byte_span;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowDoubt, VarAccess};
 use petgraph::visit::EdgeRef;
 
@@ -124,33 +125,36 @@ impl CodePropertyGraph {
         else {
             return false;
         };
-        let CpgNode::Variable {
-            file: caller_file,
-            function: caller_name,
-            function_start_line: caller_start_line,
-            line: source_line,
-            start_byte: source_start_byte,
-            end_byte: source_end_byte,
-            ..
-        } = &self.graph[from]
-        else {
-            return false;
-        };
+        // Here the line counts too: a JSX prop is filed at the first read of its name on the line,
+        // which can stand before the element (`next && <Node current={next} />`).
+        let line = self.graph[from].line();
+        self.own_calls(callee_name, from)
+            .any(|site| site.line == line || holds(site, byte_span(&self.graph[from])))
+    }
+
+    /// The calls of `from`'s owner that write the name `callee`; none for a `from` that is no
+    /// variable.
+    fn own_calls<'a>(
+        &'a self,
+        callee: &str,
+        from: NodeIndex,
+    ) -> impl Iterator<Item = &'a CallSite> {
+        let owner = self
+            .node_owner(from)
+            .filter(|_| matches!(self.graph[from], CpgNode::Variable { .. }));
         self.call_graph
             .callers
-            .get(callee_name)
-            .is_some_and(|sites| {
-                sites.iter().any(|site| {
-                    Self::call_site_is_candidate(
-                        site,
-                        caller_file,
-                        caller_name,
-                        *caller_start_line,
-                        *source_line,
-                        *source_start_byte,
-                        *source_end_byte,
-                    )
-                })
+            .get(callee)
+            .into_iter()
+            .flatten()
+            .filter(move |site| {
+                let caller = &site.caller;
+                owner
+                    == Some((
+                        caller.file.as_str(),
+                        caller.name.as_str(),
+                        caller.start_line,
+                    ))
             })
     }
 
@@ -245,9 +249,9 @@ impl CodePropertyGraph {
     /// existing read-side doubts can proceed to the site check, so the
     /// lane-9 `builtin_callback` doubt is refused when it becomes available.
     ///
-    /// Count the legacy candidates first (`ambiguous_site` for several).
-    /// The unique site must contain the occurrence (`no_matching_site` for
-    /// zero candidates or failed containment) and resolve Exactly to the target owner.
+    /// The call is the one whose argument the occurrence is ([`Self::binding_site`]):
+    /// `no_matching_site` if no call of the name holds it, `ambiguous_site` if the bytes do not
+    /// name one. That call must resolve Exactly to the target owner.
     pub(super) fn descend_target(
         &self,
         from: NodeIndex,
@@ -323,9 +327,6 @@ impl CodePropertyGraph {
         }
 
         let result = self.binding_site(from, to).and_then(|site| {
-            if !site_contains_occurrence(site, *source_start_byte, *source_end_byte) {
-                return Err(LossReason::NoMatchingSite);
-            }
             self.call_graph
                 .resolve_call_site_binding_targets(site)
                 .into_iter()
@@ -342,6 +343,10 @@ impl CodePropertyGraph {
         result
     }
 
+    /// The call that binds the argument occurrence `from` to the parameter `to`: of the calls that
+    /// write the target's name and hold the occurrence, the innermost one that has it as an
+    /// argument. In `total(new) - total(old)` one call holds `old`; in `f(a, f(b))` both hold `b`
+    /// and the inner one binds it.
     pub(super) fn binding_site(
         &self,
         from: NodeIndex,
@@ -359,58 +364,12 @@ impl CodePropertyGraph {
         else {
             return Err(LossReason::TargetNotBinding);
         };
-        let CpgNode::Variable {
-            file,
-            function,
-            function_start_line,
-            line,
-            start_byte,
-            end_byte,
-            ..
-        } = &self.graph[from]
-        else {
-            return Err(LossReason::NoMatchingSite);
-        };
-        let mut sites = self
-            .call_graph
-            .callers
-            .get(target)
-            .into_iter()
-            .flatten()
-            .filter(|site| {
-                Self::call_site_is_candidate(
-                    site,
-                    file,
-                    function,
-                    *function_start_line,
-                    *line,
-                    *start_byte,
-                    *end_byte,
-                )
-            });
-        let site = sites.next().ok_or(LossReason::NoMatchingSite)?;
-        if sites.next().is_some() {
-            return Err(LossReason::AmbiguousSite);
-        }
-        Ok(site)
-    }
-
-    /// Nominate sites from the executing caller by the legacy line or byte
-    /// rule. A same-line collision remains ambiguous before containment.
-    pub(super) fn call_site_is_candidate(
-        site: &CallSite,
-        caller_file: &str,
-        caller_name: &str,
-        caller_start_line: usize,
-        source_line: usize,
-        source_start_byte: usize,
-        source_end_byte: usize,
-    ) -> bool {
-        site.caller.file == caller_file
-            && site.caller.name == caller_name
-            && site.caller.start_line == caller_start_line
-            && (site.line == source_line
-                || (site.start_byte <= source_start_byte && source_end_byte <= site.end_byte))
+        let span = byte_span(&self.graph[from]);
+        let holding: Vec<_> = self
+            .own_calls(target, from)
+            .filter(|site| holds(site, span))
+            .collect();
+        argument_site(&holding, span)
     }
 
     pub(super) fn return_flow_ascent(
@@ -510,11 +469,45 @@ impl CodePropertyGraph {
     }
 }
 
-fn site_contains_occurrence(site: &CallSite, start_byte: usize, end_byte: usize) -> bool {
-    if start_byte == end_byte {
-        // An empty occurrence has no actual bytes: it is inside the call only strictly before its
-        // exclusive end (`g(t)` ending at byte 168 does not contain `[168, 168)`).
-        return site.start_byte <= start_byte && start_byte < site.end_byte;
+/// Do the call's bytes hold `span`?
+fn holds(site: &CallSite, (start, end): (usize, usize)) -> bool {
+    site.start_byte <= start && end <= site.end_byte
+}
+
+/// The call of `holding` (one caller's calls that write the target's name and hold the occurrence)
+/// whose argument the occurrence is.
+fn argument_site<'a>(
+    holding: &[&'a CallSite],
+    (start, end): (usize, usize),
+) -> Result<&'a CallSite, LossReason> {
+    match holding {
+        [] => Err(LossReason::NoMatchingSite),
+        // An empty occurrence is inside a call only strictly before the call's exclusive end
+        // (`g(t)` ending at byte 168 does not contain `[168, 168)`).
+        [site] if start == site.end_byte => Err(LossReason::NoMatchingSite),
+        [site] => Ok(site),
+        _ if start == end => Err(LossReason::AmbiguousSite),
+        _ => {
+            // Calls that hold the same bytes are nested, so the innermost is the shortest. A call
+            // that has the occurrence in its receiver (`x` in `x.f(y)`, `(x).f(y)`, `g(x).f(y)`)
+            // does not have it as an argument.
+            let width = |site: &CallSite| site.end_byte - site.start_byte;
+            // A receiver that is one name has no value inside it, and may stand before the bytes of
+            // the call: a method call in a Rust macro starts at the method's name.
+            let compound =
+                |receiver: &&String| receiver.contains(|c: char| !c.is_alphanumeric() && c != '_');
+            let receives = |site: &CallSite| {
+                let receiver = site.qualifier.as_ref().filter(compound);
+                let receiver = receiver.map_or(0, String::len);
+                site.start_byte == start || end <= site.start_byte + receiver
+            };
+            let taking = || holding.iter().filter(|site| !receives(site));
+            let least = taking().map(|site| width(site)).min();
+            let mut innermost = taking().filter(|site| Some(width(site)) == least);
+            match (innermost.next(), innermost.next()) {
+                (Some(site), None) => Ok(site),
+                _ => Err(LossReason::AmbiguousSite),
+            }
+        }
     }
-    site.start_byte <= start_byte && end_byte <= site.end_byte
 }
