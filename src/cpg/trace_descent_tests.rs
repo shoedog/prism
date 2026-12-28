@@ -146,8 +146,9 @@ fn proof_cache_distinguishes_occurrence_end() {
     assert_boundary(&trace, wider, to, LossReason::NoMatchingSite);
 }
 
+/// `g(t); g(u)`: each value enters its own call (#1325).
 #[test]
-fn two_sites_report_ambiguous_site() {
+fn two_sites_on_one_line_take_their_own_arguments() {
     for (language, ext, source, formal) in [
         (
             Language::Python,
@@ -164,13 +165,18 @@ fn two_sites_report_ambiguous_site() {
     ] {
         let cpg = build(language, &[("a", source)], ext);
         let from = occurrence(&cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
+        let other = occurrence(&cpg, source.find("g(u)").unwrap() + 2, VarAccess::Use);
         let to = occurrence(&cpg, source.find(formal).unwrap() + 2, VarAccess::Def);
-        assert_boundary(
-            &cpg.taint_trace_nodes(&[from], None),
-            from,
-            to,
-            LossReason::AmbiguousSite,
-        );
+        let trace = cpg.taint_trace_nodes(&[from, other], None);
+        for (root, call) in [(from, "g(t)"), (other, "g(u)")] {
+            assert_eq!(
+                trace.parents_by_root[&(root, to)],
+                (root, Relation::CallDescent)
+            );
+            let site = cpg.binding_site(root, to).unwrap();
+            assert_eq!(site.start_byte, source.find(call).unwrap());
+        }
+        assert!(trace.boundary.is_empty());
     }
 }
 
@@ -255,9 +261,9 @@ fn nameonly_site_reports_not_exact() {
 }
 
 #[test]
-fn nomination_keeps_the_inclusive_base_predicate_so_an_outer_call_still_makes_it_ambiguous() {
-    // `g(g(\n x))`: an empty occurrence at the inner call's exclusive end is nominated by BOTH sites
-    // (base predicate), so the unique-candidate rule must not turn it into a single accepted site.
+fn an_empty_occurrence_at_the_end_of_a_nested_call_stays_ambiguous() {
+    // `g(g(\n x))`: an empty occurrence at the inner call's exclusive end touches both calls and
+    // has no bytes that would name one of them.
     let source = "function g(a) { sink(a); }\nfunction f(x) {\n  g(g(\n x));\n}\n";
     let mut cpg = build(Language::JavaScript, &[("a", source)], "js");
     let inner_end = source.find("x));").unwrap() + 2;
@@ -454,10 +460,12 @@ fn crossing_trace_lists_accepted_and_refused_hops() {
     const CHILD: &str = "PRISM_I1_CROSSING_TRACE_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let source =
-            "function g(x) { sink(x); }\nfunction f(t) {\n  g(t);\n  g(t); g('fixed');\n}\n";
-        let cpg = build(Language::JavaScript, &[("a", source)], "js");
+            "function g(x) { sink(x); }\nfunction f(t) {\n  g(t);\n  log(t); g('fixed');\n}\n";
+        let mut cpg = build(Language::JavaScript, &[("a", source)], "js");
         let first = occurrence(&cpg, source.find("g(t)").unwrap() + 2, VarAccess::Use);
-        let second = occurrence(&cpg, source.rfind("g(t)").unwrap() + 2, VarAccess::Use);
+        let second = occurrence(&cpg, source.find("log(t)").unwrap() + 4, VarAccess::Use);
+        let formal = occurrence(&cpg, source.find("x)").unwrap(), VarAccess::Def);
+        add_binding(&mut cpg, second, formal, FlowConfidence::Exact);
         let parsed = crate::ast::ParsedFile::parse("a.js", source, Language::JavaScript).unwrap();
         let files = [("a.js".into(), parsed)].into();
         let view = crate::reasoning::order::AstOrderView::new(&cpg, &files);
@@ -510,7 +518,7 @@ fn crossing_trace_lists_accepted_and_refused_hops() {
             assert!(lines[0].starts_with("taint-crossing "));
             assert!(lines[0].contains("grades=[Exact]"));
             assert!(lines[1].starts_with("taint-refusal "));
-            assert!(lines[1].contains("reason=ambiguous_site"));
+            assert!(lines[1].contains("reason=no_matching_site"));
         }
     }
 }
