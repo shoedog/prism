@@ -6,7 +6,13 @@ use crate::languages::Language;
 use std::{collections::BTreeMap, ops::Range};
 use tree_sitter::Node;
 
-pub(super) type HeaderRanges = BTreeMap<usize, BTreeMap<String, Vec<Range<usize>>>>;
+#[derive(Clone)]
+pub(crate) struct TemplateHeader {
+    bytes: Range<usize>,
+    pub(crate) legacy_wrapper: Option<Range<usize>>,
+}
+
+pub(super) type HeaderRanges = BTreeMap<usize, BTreeMap<String, Vec<TemplateHeader>>>;
 
 fn is_wrapper(node: &Node<'_>) -> bool {
     matches!(node.kind(), "template_declaration" | "friend_declaration")
@@ -86,14 +92,14 @@ impl ParsedFile {
             .collect()
     }
 
-    pub(crate) fn cpp_template_header_contains(
+    pub(crate) fn cpp_template_header_at(
         &self,
         name: &str,
         line: usize,
-        byte: usize,
-    ) -> bool {
+        bytes: &Range<usize>,
+    ) -> Option<&TemplateHeader> {
         if self.language != Language::Cpp {
-            return false;
+            return None;
         }
         let ranges = self.cpp_template_header_ranges.get_or_init(|| {
             let mut ranges = HeaderRanges::new();
@@ -106,12 +112,23 @@ impl ParsedFile {
                     continue;
                 }
                 if let Some(name) = self.dfg_owner_name(&definition) {
+                    // Main named only a template wrapper with a direct function definition.
+                    let legacy_wrapper = definition
+                        .parent()
+                        .filter(|p| p.kind() == "template_declaration");
                     ranges
                         .entry(definition.start_position().row + 1)
                         .or_default()
                         .entry(name)
                         .or_default()
-                        .extend(headers.into_iter().map(|header| header.byte_range()));
+                        .extend(headers.into_iter().map(|header| {
+                            TemplateHeader {
+                                bytes: header.byte_range(),
+                                legacy_wrapper: legacy_wrapper
+                                    .filter(|wrapper| Some(*wrapper) == header.parent())
+                                    .map(|wrapper| wrapper.byte_range()),
+                            }
+                        }));
                 }
             }
             ranges
@@ -119,7 +136,11 @@ impl ParsedFile {
         ranges
             .get(&line)
             .and_then(|owners| owners.get(name))
-            .is_some_and(|headers| headers.iter().any(|range| range.contains(&byte)))
+            .and_then(|headers| {
+                headers.iter().find(|header| {
+                    header.bytes.start <= bytes.start && bytes.end <= header.bytes.end
+                })
+            })
     }
 
     pub(crate) fn cpp_function_header_start(&self, start: usize, end: usize) -> Option<usize> {

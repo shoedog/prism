@@ -313,7 +313,7 @@ fn cpp_template_header_extent_and_calls_match_cold() {
 
 #[test]
 fn cpp_template_same_line_arguments_match_after_another_file_changes() {
-    let caller = "constexpr int take(int x) { return x + 1; }\nint other(int v);\nconstexpr int seed = 17;\ntemplate<class T> requires (take(seed) == 18) int work() { return other(seed); }\n";
+    let caller = "constexpr int take(int x) { return x + 1; }\nint other(int v);\nconstexpr int seed[] = {17, 18};\ntemplate<class T> requires (take(seed[0] + seed[1]) == 36) int work() { return other(seed[0]); }\n";
     let original = sources(&[
         ("a.cc", caller),
         ("b.cc", "int other(int v) { return v; }\n"),
@@ -387,8 +387,8 @@ fn cpp_template_same_line_arguments_match_after_another_file_changes() {
             })
             .collect::<BTreeSet<_>>()
     };
-    let header = caller.find("take(seed)").unwrap() + "take(".len();
-    let body = caller.find("other(seed)").unwrap() + "other(".len();
+    let header = caller.find("take(seed[0] + seed[1])").unwrap() + "take(".len();
+    let body = caller.find("other(seed[0])").unwrap() + "other(".len();
     let expected = BTreeSet::from([
         (
             (header, header + 4),
@@ -407,6 +407,11 @@ fn cpp_template_same_line_arguments_match_after_another_file_changes() {
     ]);
     assert_eq!(observe(&partial), observe(&cold));
     assert_eq!(observe(&partial), expected);
+    save_cache(&partial, &hashes, false, cache.path()).unwrap();
+    let CacheResult::Hit(stored) = load_cache(&hashes, false, cache.path()) else {
+        panic!("expected stored hit");
+    };
+    assert_eq!(observe(&stored), expected);
     for cpg in [&cold, &partial] {
         for start in [header, body] {
             let node = CodePropertyGraph::argument_var_node_in_span(

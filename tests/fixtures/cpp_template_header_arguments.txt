@@ -1,0 +1,202 @@
+// case review_compact_default
+constexpr int align8(int @n@) {
+  return (n + 7) & ~7;
+}
+constexpr int tile[] = {4, 8};
+template<int N = align8(`tile`[0] + tile[1])> int size() { return N * tile[0]; }
+int main() { return size<>() != 64; }
+// case review_multiline_constraint
+constexpr bool enabled(int n) { return n > 0; }
+constexpr bool fits(int @n@) { return n <= 16; }
+constexpr int tile[] = {4, 8};
+template<class T>
+  requires (enabled(tile[0]) && fits(tile[0] +
+                                     `tile`[1]))
+constexpr int size() { return 16; }
+static_assert(size<int>() == 16);
+int main() {}
+// case random_2538.cc
+struct Pair_2538 { int x; int y; };
+constexpr int a_2538 = 1, b_2538[] = {2, 3}, m_2538[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2538 o_2538{2, 3};
+constexpr auto p_2538 = &o_2538;
+template<class T, int N> concept C_2538 = (N > 0);
+constexpr int take0_2538(int x_2538, int @y_2538@) { return x_2538 + y_2538; }
+template
+< class T > requires C_2538 < T , ( take0_2538(
+b_2538 [ 1 ] , b_2538
+[ 0
+] + `b_2538` [ 0 ] ) )
+>
+int work_2538 ( int n_2538 ) { return take0_2538 ( n_2538 ,
+a_2538 ) ; }
+// case random_1061.cc
+struct Pair_1061 { int x; int y; };
+constexpr int a_1061 = 1, b_1061[] = {2, 3}, m_1061[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_1061 o_1061{2, 3};
+constexpr auto p_1061 = &o_1061;
+template<class T, int N> concept C_1061 = (N > 0);
+constexpr int take0_1061(int x_1061, int @y_1061@) { return x_1061 + y_1061; }
+template <
+class T > requires C_1061
+< T
+, ( take0_1061( m_1061 [ 0 ] [ 1 ]
++ m_1061 [ 0 ] [ 1 ] , m_1061 [ 1 ]
+[ 0 ] + `m_1061` [ 1 ]
+[ 0 ]
+) ) >
+int work_1061
+( int n_1061 ) { return n_1061 ;
+}
+// case random_2270.cc
+struct Pair_2270 { int x; int y; };
+constexpr int a_2270 = 1, b_2270[] = {2, 3}, m_2270[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2270 o_2270{2, 3};
+constexpr auto p_2270 = &o_2270;
+template<class T, int N> concept C_2270 = (N > 0);
+constexpr int take0_2270(int x_2270, int @y_2270@) { return x_2270 + y_2270; }
+template < class T
+= decltype ( take0_2270( p_2270 -> x
++ p_2270 -> x + p_2270 -> x , `o_2270` . x + o_2270 . x ) ) > int work_2270 ( int n_2270 ) { return o_2270 . y ; }
+// case random_2530.cc
+struct Pair_2530 { int x; int y; };
+constexpr int a_2530 = 1, b_2530[] = {2, 3}, m_2530[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2530 o_2530{2, 3};
+constexpr auto p_2530 = &o_2530;
+template<class T, int N> concept C_2530 = (N > 0);
+constexpr int take0_2530(int x_2530, int @y_2530@) { return x_2530 + y_2530; }
+template < class T = decltype ( take0_2530(
+b_2530 [ 0 ] , b_2530
+[ 1 ] + `b_2530` [ 1 ] ) ) > int
+work_2530 ( int
+n_2530 ) { return take0_2530 ( p_2530 -> x , a_2530 ) ; }
+// case random_3962.cc
+struct Pair_3962 { int x; int y; };
+constexpr int a_3962 = 1, b_3962[] = {2, 3}, m_3962[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_3962 o_3962{2, 3};
+constexpr auto p_3962 = &o_3962;
+template<class T, int N> concept C_3962 = (N > 0);
+constexpr int take0_3962(int @x_3962@, int y_3962) { return x_3962 + y_3962; }
+template < class T > requires requires { requires ( ( take0_3962( `m_3962` [ 1 ] [ 0 ] + m_3962 [ 1 ] [ 0 ] , b_3962 [ 0 ] + b_3962 [ 0 ] ) ) > 0 ) ; } int work_3962 ( int n_3962 ) { return take0_3962 ( m_3962 [ 1 ] [ 0 ] , a_3962 ) ; }
+// case random_2608.cc
+struct Pair_2608 { int x; int y; };
+constexpr int a_2608 = 1, b_2608[] = {2, 3}, m_2608[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2608 o_2608{2, 3};
+constexpr auto p_2608 = &o_2608;
+template<class T, int N> concept C_2608 = (N > 0);
+constexpr int take0_2608(int x_2608, int @y_2608@) { return x_2608 + y_2608; }
+template < class T > requires
+requires { requires ( ( take0_2608(
+o_2608 . x + o_2608 . x , o_2608
+.
+y + `o_2608` . y + o_2608 . y ) ) >
+0 ) ; } int work_2608 ( int n_2608 ) requires ( a_2608 > 0 ) { return take0_2608 ( b_2608 [ 0 ] , a_2608 ) ; }
+// case random_2719.cc
+struct Pair_2719 { int x; int y; };
+constexpr int a_2719 = 1, b_2719[] = {2, 3}, m_2719[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2719 o_2719{2, 3};
+constexpr auto p_2719 = &o_2719;
+template<class T, int N> concept C_2719 = (N > 0);
+constexpr int take0_2719(int @x_2719@) { return x_2719; }
+template < class T > requires ( ( take0_2719( `o_2719` . y + o_2719 . y ) ) > 0 ) int work_2719 ( int n_2719 ) { return o_2719 .
+x ; }
+// case random_0993.cc
+struct Pair_0993 { int x; int y; };
+constexpr int a_0993 = 1, b_0993[] = {2, 3}, m_0993[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_0993 o_0993{2, 3};
+constexpr auto p_0993 = &o_0993;
+template<class T, int N> concept C_0993 = (N > 0);
+constexpr int take0_0993(int x_0993, int @y_0993@) { return x_0993 + y_0993; }
+template < class T > requires
+( ( take0_0993( p_0993 ->
+x +
+p_0993 -> x + p_0993 -> x , p_0993 -> x +
+`p_0993` -> x ) ) > 0
+)
+int work_0993 ( int n_0993 ) { return n_0993 ; }
+// case random_3254.cc
+struct Pair_3254 { int x; int y; };
+constexpr int a_3254 = 1, b_3254[] = {2, 3}, m_3254[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_3254 o_3254{2, 3};
+constexpr auto p_3254 = &o_3254;
+template<class T, int N> concept C_3254 = (N > 0);
+constexpr int take0_3254(int x_3254) { return x_3254; }
+constexpr int take1_3254(int x_3254, int @y_3254@) { return x_3254 + y_3254; }
+template<class T> requires ((take0_3254( o_3254 . y + p_3254 -> y + o_3254 . y )) > 0) struct Box_3254 { template<int N> requires ((take1_3254( p_3254 -> y +
+p_3254 -> y , p_3254 -> y
++ p_3254 -> y
+)) > 0) static int work_3254(int n_3254) ; };
+template < class T >
+requires ( ( take0_3254( o_3254 . y + p_3254 -> y + o_3254 . y ) ) > 0 ) template < int N > requires ( ( take1_3254( p_3254 -> y +
+p_3254 -> y , p_3254 -> y
++ `p_3254` -> y
+) ) > 0 )
+int Box_3254 < T > :: work_3254 ( int n_3254 ) { return take0_3254 ( m_3254 [ 1 ] [ 0
+] ) ; }
+// case random_3422.cc
+struct Pair_3422 { int x; int y; };
+constexpr int a_3422 = 1, b_3422[] = {2, 3}, m_3422[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_3422 o_3422{2, 3};
+constexpr auto p_3422 = &o_3422;
+template<class T, int N> concept C_3422 = (N > 0);
+constexpr int take0_3422(int x_3422, int y_3422) { return x_3422 + y_3422; }
+constexpr int take1_3422(int @x_3422@) { return x_3422; }
+template<class T> requires ((take0_3422( p_3422 -> x
++ p_3422 -> x , b_3422 [ 0 ] + b_3422 [ 0 ] )) > 0) struct Box_3422 { template<int N> requires ((take1_3422( p_3422 -> x + p_3422 -> x
+)) > 0) static int work_3422(int n_3422) requires ( a_3422 > 0 ); };
+template <
+class T >
+requires (
+( take0_3422( p_3422 -> x
++ p_3422 -> x , b_3422 [ 0 ] + b_3422 [ 0 ] ) ) > 0 ) template < int N > requires ( ( take1_3422( `p_3422` -> x + p_3422 -> x
+) ) > 0 )
+int Box_3422 < T > :: work_3422 ( int n_3422 ) requires ( a_3422 > 0
+) { return n_3422
+; }
+// case random_0503.cc
+struct Pair_0503 { int x; int y; };
+constexpr int a_0503 = 1, b_0503[] = {2, 3}, m_0503[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_0503 o_0503{2, 3};
+constexpr auto p_0503 = &o_0503;
+template<class T, int N> concept C_0503 = (N > 0);
+constexpr int take0_0503(int x_0503, int @y_0503@) { return x_0503 + y_0503; }
+template < int
+N
+=
+( take0_0503( m_0503 [ 1 ] [ 0 ] + m_0503 [ 1 ] [ 0 ]
++ m_0503 [ 1 ] [ 0 ] , m_0503 [ 1 ] [
+0 ]
++ `m_0503` [ 1 ] [ 0 ] ) ) >
+int work_0503 (
+int n_0503 ) requires ( a_0503 > 0 ) {
+return p_0503 -> x ; }
+// case random_2846.cc
+struct Pair_2846 { int x; int y; };
+constexpr int a_2846 = 1, b_2846[] = {2, 3}, m_2846[2][2] = {{1, 2}, {3, 4}};
+constexpr Pair_2846 o_2846{2, 3};
+constexpr auto p_2846 = &o_2846;
+template<class T, int N> concept C_2846 = (N > 0);
+constexpr int take0_2846(int x_2846) { return x_2846; }
+constexpr int take1_2846(int @x_2846@) { return x_2846; }
+template < int N = ( take0_2846( m_2846 [ 1 ] [ 0 ] + m_2846 [ 1
+]
+[ 0 ] + m_2846 [ 1 ] [ 0 ] ) + take1_2846( m_2846 [
+0 ] [
+1 ] + `m_2846` [ 0 ] [ 1 ]
+) ) > int work_2846 (
+int n_2846 ) requires (
+a_2846 > 0 ) { return o_2846 . y ; }
+// case control_plain
+int take(int @x@) { return x; }
+constexpr int seed[] = {1, 2};
+int plain() { return take(`seed`[0] + seed[1]); }
+// case control_ambiguous
+constexpr int take(int @x@) { return x; }
+constexpr int seed[] = {1, 2};
+template<int N = take(seed[0] +
+                      seed[1])> int work() { return N; }
+// case control_supplemental
+constexpr bool owns(int x) { return x > 0; }
+constexpr bool take(int @y@) { return y > 0; }
+constexpr int seed = 1;
+template<class T> requires (owns(seed) && take(`seed`)) int work() { return 1; }

@@ -1010,7 +1010,9 @@ impl CodePropertyGraph {
                     && !matches!(&graph[existing], CpgNode::Variable { start_byte, end_byte, .. }
                         if (*start_byte, *end_byte) == (loc.start_byte, loc.end_byte))
                     && files.get(file).is_some_and(|parsed| {
-                        parsed.cpp_template_header_contains(function, *start_line, loc.start_byte)
+                        let span = loc.start_byte..loc.end_byte;
+                        let header = parsed.cpp_template_header_at(function, *start_line, &span);
+                        header.is_some()
                     });
                 if !materialize_exact {
                     return existing;

@@ -4,6 +4,7 @@
 
 The uses in a C++ template header (defaults and constraints) supply the arguments of its calls under the definition's owner; whether the compiler evaluates them is not told apart.
 Each C++ template header read keeps its own byte span for argument binding even when the definition or another header read already occupies its line and access-path slot.
+Argument binding first reproduces the former template wrapper's line-slot choices across the whole operand. With no such candidate, a single read of the path inside the operand can supply the edge.
 
 ## DFG Label Statistics & Go Field/Element Recall
 

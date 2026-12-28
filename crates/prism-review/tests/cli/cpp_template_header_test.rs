@@ -324,6 +324,61 @@ fn cpp_template_header_argument_flow() {
 }
 
 #[test]
+fn cpp_template_header_arguments_keep_main_occurrences() {
+    let mut failures = Vec::new();
+    for case in include_str!("../../../../tests/fixtures/cpp_template_header_arguments.txt")
+        .split("// case ")
+        .filter(|case| !case.is_empty())
+    {
+        let (name, marked) = case.split_once('\n').unwrap();
+        let take_span = |text: &str, marker| {
+            let (before, marked) = text.split_once(marker)?;
+            let (span, after) = marked.split_once(marker).unwrap();
+            Some((
+                [before.len(), before.len() + span.len()],
+                format!("{before}{span}{after}"),
+            ))
+        };
+        let (target, source) = take_span(marked, '@').unwrap();
+        let (expected, source) = match take_span(&source, '`') {
+            Some((span, source)) => (Some(json!(span)), source),
+            None => (None, source),
+        };
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.cc"), &source).unwrap();
+        let graph = crate::prism_bin()
+            .unwrap()
+            .env("PRISM_EDGES_BYTES", "1")
+            .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+            .arg(repo.path())
+            .output()
+            .unwrap();
+        assert!(graph.status.success(), "{name}: {:?}", graph.stderr);
+        let reads: Vec<_> = String::from_utf8(graph.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|edge| {
+                edge["to"]["start_byte"] == target[0]
+                    && edge["to"]["end_byte"] == target[1]
+                    && edge["to"]["access"] == "def"
+                    && edge["from"]["access"] == "use"
+                    && edge["confidence"] == "exact"
+            })
+            .map(|edge| json!([edge["from"]["start_byte"], edge["from"]["end_byte"]]))
+            .collect();
+        let passed = match &expected {
+            Some(span) => reads.contains(span),
+            None => reads.is_empty(),
+        };
+        if !passed {
+            failures.push(format!("{name}: expected {expected:?}, got {reads:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn cpp_template_header_review_finds_first_same_line_overload() {
     let source = "template<class T>\nint f(T v) { return v; } int f() {\n    return 2;\n}\nint main() { return f(1) != 1; }\n";
     for (line, expected) in [(1, json!([1, 2])), (3, json!([2, 3, 4]))] {
