@@ -20,6 +20,7 @@ use prism::slice::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
+use tree_sitter::Node;
 
 // --- Review output types ---
 
@@ -490,17 +491,33 @@ impl<'a> CallerSites<'a> {
     }
 }
 
+/// The function that `node` defines. A C++ template header leads to its definition, through
+/// further headers and `friend`.
+fn definition(node: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(node.kind(), "template_declaration" | "friend_declaration") {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    let inner = node.children(&mut cursor).find(|child| {
+        matches!(
+            child.kind(),
+            "function_definition" | "template_declaration" | "friend_declaration"
+        )
+    })?;
+    definition(inner)
+}
+
 /// The function on a changed line, with the identity that the call graph gives it.
 fn touched_function(ctx: &CpgContext<'_>, file: &str, line: usize) -> Option<FunctionId> {
     let parsed = ctx.files.get(file)?;
-    let named = parsed
-        .enclosing_function(line)
-        .and_then(|node| Some((node, parsed.language.function_name(&node)?)));
-    let Some((node, name)) = named else {
-        // An anonymous function has no callers by name; the named one around it may have.
-        return ctx.cpg.function_at(file, line).map(|(_, seed)| seed);
-    };
-    // A C++ template and its definition are one function.
+    let kinds = parsed.language.function_node_types();
+    // An anonymous function has no callers by name; the named one around it may have.
+    let around = std::iter::successors(parsed.enclosing_function(line), |node| node.parent());
+    let (node, name) = around
+        .filter(|node| kinds.contains(&node.kind()))
+        .filter_map(definition)
+        .find_map(|node| Some((node, parsed.language.function_name(&node)?)))?;
+    // The graph counts the nearest template header to the definition.
     let whole = node
         .parent()
         .filter(|parent| parent.kind() == "template_declaration")

@@ -620,6 +620,17 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
             &[1, 3][..],
             vec![json!([1, 4])],
         ),
+        // Two headers, and a friend.
+        (
+            "template<class T> struct Box { template<class U> int run(U); };\ntemplate<class T>\ntemplate<class U>\nint Box<T>::run(U x) {\n  return x;\n}\nint caller() { return Box<int>{}.run(7); }\n",
+            &[2, 3, 4, 5][..],
+            vec![json!([3, 6])],
+        ),
+        (
+            "struct Box {\n  template<class U>\n  friend int run(Box, U x) {\n    return x;\n  }\n};\nint caller() { return run(Box{}, 1); }\n",
+            &[2, 4][..],
+            vec![json!([3, 5])],
+        ),
         // A method of a local class is a function of its own.
         (
             "template<class T>\nint run(T x) { struct Local {\n  int run() {\n    return 1; } }; return Local().run(); }\nint caller() { return run(1); }\n",
@@ -631,4 +642,16 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
         let ranges: Vec<_> = entries(&out).into_iter().map(|entry| entry.1).collect();
         assert_eq!(ranges, expected, "{source}");
     }
+}
+
+/// The named function around an anonymous one is meant, not a neighbour on the line.
+#[test]
+fn fold_an_anonymous_function_leads_to_the_function_around_it() {
+    let owner = "function owner() {\n  return [1].map(x => {\n    return x;\n  }); } function sibling() { return 2; }\nfunction useOwner() { return owner(); }\nfunction useSibling() { return sibling(); }\n";
+    let out = callers(&[("a.js", owner)], &[("a.js", &[3, 4])], 1);
+    assert_eq!(entries(&out), [("owner".into(), json!([1, 4]), 1)]);
+    // Nothing named is around it: no entry.
+    let top = "[1].map((x) => {\n  return x; }); function sibling() { return 2; }\nfunction useSibling() { return sibling(); }\n";
+    let out = callers(&[("a.js", top)], &[("a.js", &[2])], 1);
+    assert_eq!(entries(&out), []);
 }
