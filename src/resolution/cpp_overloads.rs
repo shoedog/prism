@@ -1,12 +1,11 @@
 //! Refine certain C and C++ targets only when the syntax proves an argument count (#1331).
 
-use crate::ast::cpp_parameters::{any_node, arity, has_directive, Arity, CppDefinition};
+use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
 use crate::ast::ParsedFile;
 use crate::call_graph::c::macro_census::ArityMacroScopes;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionOutcome};
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -21,7 +20,6 @@ struct Definition {
     at: usize,
     arity: Option<Arity>,
     destructor: bool,
-    other_defaults: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -32,7 +30,7 @@ enum Fit {
 }
 
 impl Definition {
-    fn fit(&self, arguments: usize) -> Fit {
+    fn fit(&self, arguments: usize, c_source: bool) -> Fit {
         if self.destructor {
             return Fit::DoesNotTake;
         }
@@ -41,12 +39,14 @@ impl Definition {
         };
         if arity.max.is_some_and(|max| arguments > max) {
             Fit::DoesNotTake
-        } else if (arguments == 0 && arity.zero_unknown)
-            || (arguments < arity.min && self.other_defaults)
-        {
+        } else if arguments == 0 && arity.zero_unknown {
             Fit::Unknown
         } else if arguments < arity.min {
-            Fit::DoesNotTake
+            if c_source {
+                Fit::DoesNotTake
+            } else {
+                Fit::Unknown
+            }
         } else {
             Fit::Takes
         }
@@ -59,31 +59,8 @@ pub(crate) struct CppOverloads {
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
 }
 
-#[derive(Default)]
-struct NameSummary<'a> {
-    lowest_call: Option<usize>,
-    defaults: BTreeSet<(&'a str, usize)>,
-}
-
 fn is_c_family(language: Language) -> bool {
     matches!(language, Language::C | Language::Cpp)
-}
-
-fn last_name(mut node: Node<'_>) -> Option<Node<'_>> {
-    loop {
-        node = match node.kind() {
-            "identifier" | "field_identifier" | "type_identifier" | "operator_name" => {
-                return Some(node)
-            }
-            "field_expression" => node.child_by_field_name("field")?,
-            "qualified_identifier" | "template_function" | "template_method" => {
-                let mut cursor = node.walk();
-                node.children_by_field_name("name", &mut cursor).last()?
-            }
-            "dependent_name" | "destructor_name" => node.named_child(0)?,
-            _ => return None,
-        };
-    }
 }
 
 fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
@@ -166,45 +143,71 @@ fn definition_for_arity<'a>(
                 .is_some_and(|b| b.byte_range() == body)
     })?;
     let found = parsed.cpp_definition(definition)?;
-    let recovered_name = parsed.node_text(&last_name(found.name)?);
+    let recovered_name = parsed.node_text(&last_name(found.name)?.0);
     (recovered_name == name && !found.parameters.has_error()).then_some(found)
+}
+
+fn unproved_arguments(list: Node<'_>) -> bool {
+    // A group inside the list protects its commas until the closing token.
+    let (mut depth, mut left, mut comma, mut grouped) = (0, false, false, false);
+    any_node(list, &mut |node| {
+        match node.kind() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                grouped &= depth > 1;
+            }
+            "<" if !left => {
+                left = true;
+                grouped = depth > 1;
+            }
+            "," if left => comma = true,
+            ">" | ">>" if comma && !grouped => return true,
+            "..." => return true,
+            _ => {}
+        }
+        has_directive(node)
+    })
 }
 
 pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
     let mut out = CppOverloads::default();
-    let family: Vec<_> = files.values().filter(|p| is_c_family(p.language)).collect();
-    let trees: CppTrees<'_> = family
-        .iter()
+    let trees: CppTrees<'_> = files
+        .values()
         // Only a header can be C++ that was read as C.
         .filter(|p| p.path.ends_with(".h") && p.language == Language::C)
         .filter(|p| p.tree.root_node().has_error())
         .map(|p| (p.path.as_str(), OnceLock::new()))
         .collect();
     let mut macros = None;
-    let mut names = BTreeMap::<&str, NameSummary<'_>>::new();
+    let mut names = BTreeSet::new();
     let mut wanted = BTreeMap::<&str, BTreeSet<&FunctionId>>::new();
     for (caller, sites) in &cg.calls {
         let Some(parsed) = files.get(&caller.file).filter(|p| is_c_family(p.language)) else {
             continue;
         };
         let mut scope = None;
-        for site in sites {
+        for site in sites
+            .iter()
+            .filter(|site| site.origin == CallSiteOrigin::Source)
+        {
             let span = (site.start_byte, site.end_byte);
             let (call, language) = call_for_arity(parsed, &trees, span);
-            let name = call
-                .and_then(|node| last_name(node.child_by_field_name("function")?))
-                .map(|node| parsed.node_text(&node));
-            let Some(ids) = cg.functions.get(name.unwrap_or(&site.callee_name)) else {
+            let callee = call
+                .and_then(|node| node.child_by_field_name("function"))
+                .and_then(last_name);
+            let name = callee.map_or(site.callee_name.as_str(), |(node, _)| {
+                parsed.node_text(&node)
+            });
+            let Some(ids) = cg.functions.get(name) else {
                 continue;
             };
-            let name = name.unwrap_or(&site.callee_name);
-            let summary = names.entry(name).or_insert_with(|| {
+            if names.insert(name) {
                 for id in ids {
                     wanted.entry(&id.file).or_default().insert(id);
                 }
-                NameSummary::default()
-            });
-            if site.origin != CallSiteOrigin::Source {
+            }
+            if callee.is_some_and(|(_, destructor)| destructor) {
                 continue;
             }
             let Some(list) = call
@@ -213,7 +216,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             else {
                 continue;
             };
-            if list.has_error() || any_node(list, &|n| has_directive(n) || n.kind() == "...") {
+            if list.has_error() || unproved_arguments(list) {
                 continue;
             }
             let macros = scope.get_or_insert_with(|| {
@@ -229,11 +232,6 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
                     .children(&mut cursor)
                     .filter(Language::is_positional_list_child)
                     .count();
-                summary.lowest_call = Some(
-                    summary
-                        .lowest_call
-                        .map_or(arguments, |old| old.min(arguments)),
-                );
                 out.proved_calls
                     .entry(caller.file.clone())
                     .or_default()
@@ -241,7 +239,6 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             }
         }
     }
-    let mut need_defaults = BTreeSet::new();
     for (file, ids) in wanted {
         let Some(parsed) = files.get(file).filter(|p| is_c_family(p.language)) else {
             continue;
@@ -273,28 +270,23 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
                     .get_or_insert_with(|| ArityMacroScopes::new(files))
                     .for_file(file)
             });
-            if ArityMacroScopes::is_source(file) && macros.changes_name(&id.name) {
-                continue;
-            }
-            let arity = arity(
-                definition.parameters,
-                &parsed.source,
-                file.ends_with(".c"),
-                macros,
-            );
-            if arity
-                .zip(names[&*id.name].lowest_call)
-                .is_some_and(|(a, n)| n < a.min)
-            {
-                need_defaults.insert(id.name.clone());
-            }
+            let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
+            let arity = (!name_changes)
+                .then(|| {
+                    arity(
+                        definition.parameters,
+                        &parsed.source,
+                        file.ends_with(".c"),
+                        macros,
+                    )
+                })
+                .flatten();
             definitions.insert(
                 id,
                 Definition {
                     at: definition.at,
                     arity,
-                    destructor: definition.destructor,
-                    other_defaults: false,
+                    destructor: definition.destructor && !name_changes,
                 },
             );
         }
@@ -304,93 +296,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
                 .filter(|(id, _)| places[&(id.name.clone(), id.start_line)].is_some()),
         );
     }
-    if !need_defaults.is_empty() {
-        let defaults: Vec<Vec<_>> = crate::build_pool::per_item(&family)
-            .map(|parsed| {
-                let mut found = Vec::new();
-                if !parsed.source.contains('=') {
-                    return found;
-                }
-                let mut declarations = Vec::new();
-                find_defaults(
-                    parsed.tree.root_node(),
-                    &parsed.source,
-                    &need_defaults,
-                    &mut declarations,
-                );
-                // The second parse is the dear part.
-                let named = || {
-                    need_defaults
-                        .iter()
-                        .any(|name| parsed.source.contains(name))
-                };
-                if let Some(tree) = trees
-                    .contains_key(parsed.path.as_str())
-                    .then(named)
-                    .filter(|named| *named)
-                    .and_then(|_| cpp_tree(&trees, parsed))
-                {
-                    find_defaults(
-                        tree.root_node(),
-                        &parsed.source,
-                        &need_defaults,
-                        &mut declarations,
-                    );
-                }
-                found.extend(
-                    declarations
-                        .into_iter()
-                        .map(|(name, byte)| (name, parsed.path.as_str(), byte)),
-                );
-                found
-            })
-            .collect();
-        for (name, file, byte) in defaults.into_iter().flatten() {
-            if let Some(summary) = names.get_mut(name) {
-                summary.defaults.insert((file, byte));
-            }
-        }
-        for (id, definition) in &mut out.definitions {
-            let defaults = &names[id.name.as_str()].defaults;
-            definition.other_defaults = defaults.len() > 1
-                || defaults
-                    .first()
-                    .is_some_and(|&place| place != (id.file.as_str(), definition.at));
-        }
-    }
     out
-}
-
-fn find_defaults<'a>(
-    node: Node<'_>,
-    source: &'a str,
-    names: &BTreeSet<String>,
-    found: &mut Vec<(&'a str, usize)>,
-) {
-    if !source[node.byte_range()].contains('=') {
-        return;
-    }
-    if node.kind() == "function_declarator" {
-        if let (Some(name), Some(list)) = (
-            node.child_by_field_name("declarator").and_then(last_name),
-            node.child_by_field_name("parameters"),
-        ) {
-            let name = &source[name.byte_range()];
-            let mut cursor = list.walk();
-            if names.contains(name)
-                && (list.has_error() && source[list.byte_range()].contains('=')
-                    || list
-                        .named_children(&mut cursor)
-                        .any(|n| n.kind() == "optional_parameter_declaration"))
-            {
-                found.push((name, node.start_byte()));
-            }
-        }
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        find_defaults(child, source, names, found);
-    }
 }
 
 impl CallGraph {
@@ -399,6 +305,9 @@ impl CallGraph {
         site: &CallSite,
         mut outcome: ResolutionOutcome<'a>,
     ) -> ResolutionOutcome<'a> {
+        if site.origin != CallSiteOrigin::Source {
+            return outcome;
+        }
         let Some(language) = Language::from_path(&site.caller.file).filter(|l| is_c_family(*l))
         else {
             return outcome;
@@ -408,8 +317,7 @@ impl CallGraph {
             .proved_calls
             .get(&site.caller.file)
             .and_then(|spans| spans.get(&(site.start_byte, site.end_byte)))
-            .copied()
-            .filter(|_| site.origin == CallSiteOrigin::Source);
+            .copied();
         let place =
             |id: &'a FunctionId| index.definitions.get(id).map(|d| (id.file.as_str(), d.at));
         let mut seen = BTreeSet::new();
@@ -431,7 +339,7 @@ impl CallGraph {
                 .definitions
                 .get(target)
                 .zip(arguments)
-                .map_or(Fit::Unknown, |(d, n)| d.fit(n))
+                .map_or(Fit::Unknown, |(d, n)| d.fit(n, target.file.ends_with(".c")))
             {
                 Fit::Takes => {
                     takes += 1;

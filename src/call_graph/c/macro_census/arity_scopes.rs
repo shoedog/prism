@@ -1,6 +1,6 @@
 use super::{
-    collect, is_c_family, normalize_target, source_includes, ArityMacros, Inc, MacroReplacement,
-    RawDef,
+    collect, is_c_family, normalize_target, source_includes, text_includes, ArityMacros, Inc,
+    MacroReplacement, RawDef,
 };
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -10,7 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 struct MacroFile<'a> {
-    parsed: &'a ParsedFile,
+    source: &'a str,
+    language: Option<Language>,
     includes: OnceCell<Option<Vec<&'a str>>>,
     facts: OnceCell<FileFacts>,
 }
@@ -21,21 +22,32 @@ struct FileFacts {
     incomplete: bool,
 }
 
-impl MacroFile<'_> {
+impl<'a> MacroFile<'a> {
+    fn new(source: &'a str, language: Option<Language>) -> Self {
+        Self {
+            source,
+            language,
+            includes: OnceCell::new(),
+            facts: OnceCell::new(),
+        }
+    }
+
     fn facts(&self) -> &FileFacts {
         self.facts.get_or_init(|| {
             let mut facts = FileFacts::default();
-            let source = &self.parsed.source;
-            if source.contains(['#', '%']) || source.contains("??=") {
+            let source = self.source;
+            if self.language.is_none() && source.contains('\0') {
+                facts.incomplete = true;
+            } else if source.contains(['#', '%']) || source.contains("??=") {
                 let mut incomplete = Inc::default();
                 collect(
                     source,
-                    self.parsed.language == Language::Cpp,
+                    self.language == Some(Language::Cpp),
                     &mut facts.definitions,
                     &mut incomplete,
+                    true,
                 );
                 facts.incomplete = incomplete.on;
-                facts.definitions.retain(|_, def| def.arity.is_some());
             }
             facts
         })
@@ -58,28 +70,33 @@ impl<'a> ArityMacroScopes<'a> {
     }
 
     pub(crate) fn new(files: &'a BTreeMap<String, ParsedFile>) -> Self {
-        let mut by_basename = BTreeMap::<_, Vec<_>>::new();
+        let mut sources = BTreeMap::new();
+        let mut seen_texts = BTreeSet::new();
         let mut incomplete = false;
-        let files = files
-            .iter()
-            .filter(|(_, parsed)| is_c_family(parsed))
-            .map(|(path, parsed)| {
-                let path = path.as_str();
-                let basename = path.rsplit('/').next().unwrap_or(path);
-                by_basename.entry(basename).or_default().push(path);
-                incomplete |= parsed.c_family_skipped_in_repo();
-                (
-                    path,
-                    MacroFile {
-                        parsed,
-                        includes: OnceCell::new(),
-                        facts: OnceCell::new(),
-                    },
-                )
-            })
-            .collect();
+        for (path, parsed) in files.iter().filter(|(_, parsed)| is_c_family(parsed)) {
+            sources.insert(
+                path.as_str(),
+                MacroFile::new(&parsed.source, Some(parsed.language)),
+            );
+            incomplete |= parsed.c_family_skipped_in_repo();
+            if let Some(texts) = parsed
+                .c_census_texts()
+                .filter(|texts| seen_texts.insert(Arc::as_ptr(texts)))
+            {
+                for (path, text) in texts.iter() {
+                    sources
+                        .entry(path.as_str())
+                        .or_insert_with(|| MacroFile::new(text, None));
+                }
+            }
+        }
+        let mut by_basename = BTreeMap::<_, Vec<_>>::new();
+        for &path in sources.keys() {
+            let basename = path.rsplit('/').next().unwrap_or(path);
+            by_basename.entry(basename).or_default().push(path);
+        }
         Self {
-            files,
+            files: sources,
             by_basename,
             source_scopes: BTreeMap::new(),
             shared: BTreeMap::new(),
@@ -89,7 +106,7 @@ impl<'a> ArityMacroScopes<'a> {
     }
 
     pub(crate) fn for_file(&mut self, path: &'a str) -> Arc<ArityMacros> {
-        if !Self::is_source(path) {
+        if self.incomplete || !Self::is_source(path) {
             return self.whole_repo();
         }
         if let Some(scope) = self.source_scopes.get(path) {
@@ -106,10 +123,7 @@ impl<'a> ArityMacroScopes<'a> {
             if let Some(scope) = self.shared.get(&key) {
                 Arc::clone(scope)
             } else {
-                let scope = Arc::new(Self::merge(
-                    key.iter().map(|path| self.files[path].facts()),
-                    self.incomplete,
-                ));
+                let scope = Arc::new(Self::merge(key.iter().map(|path| self.files[path].facts())));
                 self.shared.insert(key, Arc::clone(&scope));
                 scope
             }
@@ -122,10 +136,14 @@ impl<'a> ArityMacroScopes<'a> {
 
     fn whole_repo(&self) -> Arc<ArityMacros> {
         Arc::clone(self.whole_repo.get_or_init(|| {
-            Arc::new(Self::merge(
-                self.files.values().map(MacroFile::facts),
-                self.incomplete,
-            ))
+            Arc::new(if self.incomplete {
+                ArityMacros {
+                    incomplete: true,
+                    ..ArityMacros::default()
+                }
+            } else {
+                Self::merge(self.files.values().map(MacroFile::facts))
+            })
         }))
     }
 
@@ -137,19 +155,24 @@ impl<'a> ArityMacroScopes<'a> {
                 continue;
             }
             let file = &self.files[path];
-            let includes = file.includes.get_or_init(|| self.includes(file));
+            let includes = file.includes.get_or_init(|| self.includes(path, file));
             pending.extend(includes.as_ref()?.iter().copied());
         }
         Some(reached)
     }
 
-    fn includes(&self, file: &MacroFile<'_>) -> Option<Vec<&'a str>> {
-        let (targets, computed) = source_includes(&file.parsed.source);
+    fn includes(&self, including: &str, file: &MacroFile<'_>) -> Option<Vec<&'a str>> {
+        let (targets, computed) = if file.language.is_some() {
+            source_includes(file.source)
+        } else {
+            text_includes(file.source)
+        };
         // A name that the repository does not define comes from the command line.
         let undefined = |operand: &String| {
-            operand.bytes().all(super::is_ident_byte)
-                && !self.incomplete
-                && !self.whole_repo().replacements.contains_key(operand)
+            operand.bytes().all(super::is_ident_byte) && {
+                let macros = self.whole_repo();
+                !macros.incomplete && !macros.replacements.contains_key(operand)
+            }
         };
         if !computed.iter().all(undefined) {
             return None;
@@ -157,8 +180,9 @@ impl<'a> ArityMacroScopes<'a> {
         let mut includes = Vec::new();
         for (written, quoted) in targets {
             // `"x.h"` is looked for beside the file first.
-            let beside = quoted
-                .then(|| beside(&file.parsed.path, &written))
+            let absolute = Path::new(&written).is_absolute();
+            let beside = (quoted && !absolute)
+                .then(|| beside(including, &written))
                 .flatten();
             if let Some((path, _)) = beside.and_then(|p| self.files.get_key_value(p.as_str())) {
                 includes.push(*path);
@@ -169,21 +193,18 @@ impl<'a> ArityMacroScopes<'a> {
             };
             let basename = target.rsplit('/').next().unwrap_or(&target);
             if let Some(paths) = self.by_basename.get(basename) {
-                includes.extend(
-                    paths
-                        .iter()
-                        .copied()
-                        .filter(|path| Path::new(path).ends_with(&target)),
-                );
+                includes.extend(paths.iter().copied().filter(|&path| {
+                    path != including
+                        && (Path::new(path).ends_with(&target)
+                            || (absolute && Path::new(&target).ends_with(path)))
+                }));
             }
         }
         Some(includes)
     }
 
-    fn merge<'facts>(
-        files: impl Iterator<Item = &'facts FileFacts>,
-        mut incomplete: bool,
-    ) -> ArityMacros {
+    fn merge<'facts>(files: impl Iterator<Item = &'facts FileFacts>) -> ArityMacros {
+        let mut incomplete = false;
         let mut replacements = BTreeMap::new();
         let mut literals = Vec::new();
         for facts in files {

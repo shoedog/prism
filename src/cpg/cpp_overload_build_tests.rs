@@ -90,13 +90,14 @@ fn check(files: &[(&str, &str)], path: &str, text: &str, before: &[&str], after:
 #[test]
 fn cpp_overload_edits_in_other_files_match_cold() {
     const CALL: (&str, &str) = ("a.cc", "int go() { return run(1); }\n");
+    const CALL_TWO: (&str, &str) = ("a.cc", "int go() { return run(1, 2); }\n");
     const ONE: &str = "int run(int a) { return a; }\n";
     const TWO: &str = "int run(int a, int b) { return a; }\n";
     let wrong: &[&str] = &["b.cc:1"];
     let right: &[&str] = &["b.cc:1!"];
     // The parameters change.
-    check(&[CALL, ("b.cc", ONE)], "b.cc", TWO, right, wrong);
-    check(&[CALL, ("b.cc", TWO)], "b.cc", ONE, wrong, right);
+    check(&[CALL_TWO, ("b.cc", ONE)], "b.cc", TWO, wrong, right);
+    check(&[CALL_TWO, ("b.cc", TWO)], "b.cc", ONE, right, wrong);
     // Another overload comes and goes.
     let both = &["b.cc:1", "c.cc:1"];
     check(
@@ -113,44 +114,28 @@ fn cpp_overload_edits_in_other_files_match_cold() {
         both,
         right,
     );
-    // The default argument in the header, and a macro.
-    let header = "int run(int a, int b = 1);\n";
-    check(
-        &[CALL, ("b.cc", TWO), ("b.h", "")],
-        "b.h",
-        header,
-        wrong,
-        right,
-    );
-    check(
-        &[CALL, ("b.cc", TWO), ("b.h", header)],
-        "b.h",
-        "",
-        right,
-        wrong,
-    );
     let call = ("a.cc", "#include \"m.h\"\nint go() { return run(PAIR); }\n");
     let pair = "#define PAIR 1, 2\n";
     check(
-        &[call, ("b.cc", TWO), ("m.h", "")],
+        &[call, ("b.c", TWO), ("m.h", "")],
         "m.h",
         pair,
-        wrong,
-        right,
+        &["b.c:1"],
+        &["b.c:1!"],
     );
     check(
-        &[call, ("b.cc", TWO), ("m.h", pair)],
+        &[call, ("b.c", TWO), ("m.h", pair)],
         "m.h",
         "",
-        right,
-        wrong,
+        &["b.c:1!"],
+        &["b.c:1"],
     );
 }
 
 #[test]
-fn cpp_header_default_edit_changes_argument_flow_in_a_partial_build() {
+fn cpp_header_default_edit_keeps_flow_uncertain_in_a_partial_build() {
     let original = sources(&[
-        ("a.cc", "#include \"run.h\"\nint run(int a) { return a; }\nint run(int a, int b) { return b; }\nint go(int input) { return run(input); }\n"),
+        ("a.cc", "#include \"run.h\"\nint run(double a) { return int(a); }\nint run(int a, int b) { return b; }\nint go(int input) { return run(input); }\n"),
         ("run.h", "template<int A, int B> constexpr int k = A + B;\n"),
     ]);
     let mut edited = original.clone();
@@ -199,9 +184,7 @@ fn cpp_header_default_edit_changes_argument_flow_in_a_partial_build() {
                     if file == "a.cc" && function == "run" && path.base == "a")
         })
     };
-    assert!(flow(&first, FlowConfidence::Exact));
-    assert_eq!(targets(&first), BTreeSet::from(["a.cc:2!".to_owned()]));
-    for graph in [&cold, &partial, &stored, &scoped] {
+    for graph in [&first, &cold, &partial, &stored, &scoped] {
         assert_eq!(
             targets(graph),
             BTreeSet::from(["a.cc:2".to_owned(), "a.cc:3".to_owned()])
@@ -218,7 +201,7 @@ fn cpp_header_default_edit_changes_argument_flow_in_a_partial_build() {
 fn cpp_adding_an_include_changes_the_grade_in_a_partial_build() {
     let original = sources(&[
         ("a.cc", "int go() { return run(1); }\n"),
-        ("b.cc", "int run(int a, int b) { return b; }\n"),
+        ("b.c", "int run(int a, int b) { return b; }\n"),
         ("m.h", "#define run(a) run(a, 2)\n"),
     ]);
     let mut edited = original.clone();
@@ -227,7 +210,7 @@ fn cpp_adding_an_include_changes_the_grade_in_a_partial_build() {
         .unwrap()
         .insert_str(0, "#include \"m.h\"\n");
     let first = CodePropertyGraph::build(&parse(&original));
-    assert_eq!(targets(&first), BTreeSet::from(["b.cc:1".to_owned()]));
+    assert_eq!(targets(&first), BTreeSet::from(["b.c:1".to_owned()]));
     let cache = tempfile::tempdir().unwrap();
     save_cache(&first, &compute_file_hashes(&original), false, cache.path()).unwrap();
     let hashes = compute_file_hashes(&edited);
@@ -251,6 +234,6 @@ fn cpp_adding_an_include_changes_the_grade_in_a_partial_build() {
             None,
         )
     });
-    assert_eq!(targets(&cold), BTreeSet::from(["b.cc:1!".to_owned()]));
+    assert_eq!(targets(&cold), BTreeSet::from(["b.c:1!".to_owned()]));
     assert_eq!(targets(&partial), targets(&cold));
 }

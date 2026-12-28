@@ -1,7 +1,7 @@
 //! Parameter counts from the C and C++ syntax trees (#1331).
 
 use super::ParsedFile;
-use crate::call_graph::c::macro_census::{ArityMacros, MacroReplacement};
+use crate::call_graph::c::macro_census::ArityMacros;
 use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
@@ -21,16 +21,19 @@ pub(crate) struct CppDefinition<'a> {
 
 impl ParsedFile {
     /// `node` is a function node of a C or C++ file.
-    pub(crate) fn cpp_definition<'tree>(&self, node: Node<'tree>) -> Option<CppDefinition<'tree>> {
-        let mut cursor = node.walk();
-        let definition = match node.kind() {
-            "template_declaration" => node
-                .children(&mut cursor)
-                .find(|c| c.kind() == "function_definition")?,
-            _ => node,
-        };
+    pub(crate) fn cpp_definition<'tree>(
+        &self,
+        mut node: Node<'tree>,
+    ) -> Option<CppDefinition<'tree>> {
+        while node.kind() == "template_declaration" {
+            let mut cursor = node.walk();
+            let inner = node
+                .named_children(&mut cursor)
+                .find(|c| matches!(c.kind(), "template_declaration" | "function_definition"))?;
+            node = inner;
+        }
         // The declarator next to the name is the last one: `int (*f(int a))(double)`.
-        let mut next = definition.child_by_field_name("declarator");
+        let mut next = node.child_by_field_name("declarator");
         let mut found = None;
         while let Some(declarator) = next {
             if declarator.kind() == "function_declarator" {
@@ -51,14 +54,33 @@ impl ParsedFile {
         let before = self.source.get(..found.start_byte())?.trim_end();
         Some(CppDefinition {
             at: found.start_byte(),
-            destructor: self.node_text(&name).contains('~') || before.ends_with('~'),
+            destructor: last_name(name).is_some_and(|(_, destructor)| destructor)
+                || (self.language == crate::languages::Language::C && before.ends_with('~')),
             name,
             parameters: list,
         })
     }
 }
 
-pub(crate) fn any_node(node: Node<'_>, predicate: &impl Fn(Node<'_>) -> bool) -> bool {
+pub(crate) fn last_name(mut node: Node<'_>) -> Option<(Node<'_>, bool)> {
+    loop {
+        node = match node.kind() {
+            "identifier" | "field_identifier" | "type_identifier" | "operator_name" => {
+                return Some((node, false))
+            }
+            "field_expression" => node.child_by_field_name("field")?,
+            "qualified_identifier" | "template_function" | "template_method" => {
+                let mut cursor = node.walk();
+                node.children_by_field_name("name", &mut cursor).last()?
+            }
+            "destructor_name" => return Some((node.named_child(0)?, true)),
+            "dependent_name" => node.named_child(0)?,
+            _ => return None,
+        };
+    }
+}
+
+pub(crate) fn any_node(node: Node<'_>, predicate: &mut impl FnMut(Node<'_>) -> bool) -> bool {
     if predicate(node) {
         return true;
     }
@@ -79,10 +101,7 @@ pub(crate) fn arity(
     c_source: bool,
     macros: &ArityMacros,
 ) -> Option<Arity> {
-    if list.has_error()
-        || any_node(list, &has_directive)
-        || macros.changes_list(&source[list.byte_range()], !c_source, true)
-    {
+    if list.has_error() || any_node(list, &mut has_directive) {
         return None;
     }
     let mut cursor = list.walk();
@@ -90,46 +109,34 @@ pub(crate) fn arity(
         .children(&mut cursor)
         .filter(|n| !n.is_extra() && (n.is_named() || n.kind() == "..."))
         .peekable();
+    let first = parameters.next();
+    let lone = first.is_some() && parameters.peek().is_none();
+    if macros.changes_list(&source[list.byte_range()], !c_source, !lone) {
+        return None;
+    }
     let mut count = 0;
     let mut min = 0;
     let mut variadic = false;
     let mut zero_unknown = false;
-    while let Some(parameter) = parameters.next() {
+    for parameter in first.into_iter().chain(parameters) {
         match parameter.kind() {
-            "..." | "variadic_parameter" | "variadic_parameter_declaration" => variadic = true,
+            "..." | "variadic_parameter" => variadic = true,
             "optional_parameter_declaration" => count += 1,
             "parameter_declaration" => {
                 let first = parameter.child(0)?;
                 if &source[first.byte_range()] == "this" {
                     return None;
                 }
-                if count == 0 && !variadic && parameters.peek().is_none() {
-                    let mut cursor = parameter.walk();
-                    let mut parts = parameter
-                        .named_children(&mut cursor)
-                        .filter(|n| !n.is_extra());
-                    if let Some(ty) = parts
-                        .next()
-                        .filter(|n| Some(*n) == parameter.child_by_field_name("type"))
-                    {
-                        let name = &source[ty.byte_range()];
-                        let only_type = parts.all(|n| {
-                            macros.replacement(&source[n.byte_range()])
-                                == Some(MacroReplacement::Empty)
+                if lone && parameter.child_by_field_name("declarator").is_none() {
+                    let ty = parameter.child_by_field_name("type")?;
+                    if &source[ty.byte_range()] == "void" {
+                        return Some(Arity {
+                            min: 0,
+                            max: Some(0),
+                            zero_unknown: false,
                         });
-                        if only_type && macros.replacement(name) == Some(MacroReplacement::Empty) {
-                            return None;
-                        }
-                        if only_type && name == "void" {
-                            return Some(Arity {
-                                min: 0,
-                                max: Some(0),
-                                zero_unknown: false,
-                            });
-                        }
-                        zero_unknown = only_type
-                            && matches!(ty.kind(), "type_identifier" | "qualified_identifier");
                     }
+                    zero_unknown = !matches!(ty.kind(), "primitive_type" | "sized_type_specifier");
                 }
                 count += 1;
                 min = count;
@@ -169,7 +176,7 @@ mod tests {
             ("int a = 1'000, int b = 2'000", Some((0, Some(2)))),
             ("V v = {1, 2}", None),
             ("const char* f, ...", Some((1, None))),
-            ("int n, Args&&... args", Some((1, None))),
+            ("int n, Args&&... args", None),
             (
                 "std::function<auto(int) -> int> f, int b",
                 Some((2, Some(2))),

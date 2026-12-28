@@ -31,15 +31,15 @@
 //! C-like files; it never reads every file. Without a parsed C/C++ file nothing is walked.
 //!
 //! The cache identity is one aggregate `c-census:` entry of `LoadedRepo::manifest_hashes`:
-//! the digest of the facts the texts yield, the files read (discovered and net), the files
-//! that contributed facts and the files lost. An unrelated edit does not move it.
+//! the facts, files read, content of files that contribute facts or include edges, and
+//! files lost. An unrelated edit does not move it.
 //!
 //! Review mode parses only the diff files: [`review_gap`] reports whether the repository
 //! holds census inputs the review did not read, in which case the census fails closed.
 use super::{rel, SkipReason, SkippedFile};
 use crate::ast::ParsedFile;
 use crate::call_graph::c::macro_census::{
-    normalize_target, source_include_targets, text_has_facts, text_include_targets, texts_digest,
+    normalize_target, source_include_targets, text_has_facts, text_includes, texts_digest,
 };
 use crate::languages::Language;
 use sha2::{Digest, Sha256};
@@ -343,9 +343,27 @@ impl<'a> PathIndex<'a> {
     /// and the include directories are not known), each segment is a real directory or a
     /// directory link, and the last is a file. Yields the listed paths.
     fn resolve(&self, target: &str) -> Vec<&'a str> {
+        let absolute = Path::new(target).is_absolute();
         let Some(norm) = normalize_target(target) else {
             return Vec::new();
         };
+        if absolute {
+            let name = norm.rsplit('/').next().unwrap_or(&norm);
+            return self
+                .parents
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter_map(|dir| match self.dirs[dir][name] {
+                    Child::File(path)
+                        if Path::new(&norm).ends_with(path) || Path::new(path).ends_with(&norm) =>
+                    {
+                        Some(path)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
         let segs: Vec<&str> = norm.split('/').collect();
         let Some(starts) = self.parents.get(segs[0]) else {
             return Vec::new();
@@ -433,8 +451,10 @@ fn scan_tree(root: &Path, files: &BTreeMap<String, ParsedFile>) -> Scan {
             continue;
         };
         let text = decode(&bytes);
-        push_targets(text_include_targets(&text), &mut queue, &scan.read);
-        if text_has_facts(&text) {
+        let (targets, computed) = text_includes(&text);
+        let relay = !targets.is_empty() || !computed.is_empty();
+        push_targets(targets, &mut queue, &scan.read);
+        if relay || text_has_facts(&text) {
             scan.texts.insert(path, text);
         }
     }
@@ -462,7 +482,7 @@ pub(crate) fn tree_walks() -> usize {
 /// What the loader found for the census.
 #[derive(Default)]
 pub(crate) struct CensusInputs {
-    /// Census inputs yielding a fact or an `incomplete` trigger, `(path, text)`.
+    /// Text inputs yielding a macro fact or an include edge.
     pub(crate) texts: BTreeMap<String, String>,
     /// Paths of lost inputs (the census is `incomplete`).
     pub(crate) lost: BTreeSet<String>,
@@ -491,8 +511,7 @@ impl CensusInputs {
     }
 }
 
-/// The aggregate identity: the facts of the text inputs, the files read, the files that
-/// contributed facts and the files lost, `path\0reason`.
+/// The aggregate identity of the text inputs, the files read and the files lost.
 fn aggregate(scan: &Scan, lost: &BTreeMap<String, String>) -> String {
     let mut s = String::from("c-census-aggregate-v4\nfacts\n");
     s.push_str(&texts_digest(&scan.texts));
@@ -502,8 +521,10 @@ fn aggregate(scan: &Scan, lost: &BTreeMap<String, String>) -> String {
         s.push('\n');
     }
     s.push_str("contributors\n");
-    for p in scan.texts.keys() {
+    for (p, text) in &scan.texts {
         s.push_str(p);
+        s.push('\0');
+        s.push_str(&sha(text.as_bytes()));
         s.push('\n');
     }
     s.push_str("lost\n");

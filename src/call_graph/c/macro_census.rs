@@ -1046,31 +1046,9 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
     // The C pass also reads `::` as one token (C23): the facts are the union of the readings.
     let mut facts = None;
     let mut pure = !p.malformed && !p.bad_params && !p.complex;
-    for lex in Lex::readings(cxx)
-        .iter()
-        .copied()
-        .chain((!cxx).then_some(Lex::Cxx))
-    {
+    for &lex in Lex::readings(cxx) {
         let mut s = Vec::new();
         let reading = tokenize_seq_lex(p.body, lex, Some(&mut s));
-        if lex.cxx() {
-            let object = reading.ok && !reading.paste && p.params.is_none();
-            def.arity = Some(match s.as_slice() {
-                [] if object => MacroReplacement::Empty,
-                [Tok::Literal] | [Tok::Ident(_, true), Tok::Literal] if object => {
-                    MacroReplacement::Literal
-                }
-                [Tok::Ident(name, false)]
-                    if object && matches!(name.as_str(), "true" | "false" | "nullptr") =>
-                {
-                    MacroReplacement::Literal
-                }
-                _ => MacroReplacement::Unknown,
-            });
-            if !cxx {
-                break; // Only the replacement shape uses this reading.
-            }
-        }
         pure &= reading.ok && !reading.paste && purity::body(&s, &def.params);
         if reading.ok {
             let f = brackets::scan_body(&s, &def.params, false, p.named_variadic);
@@ -1100,6 +1078,37 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
     }
 }
 
+fn arity_entry(p: &Parsed<'_>, pos: usize) -> Entry {
+    let mut tokens = Vec::new();
+    let body = tokenize_seq(p.body, true, Some(&mut tokens));
+    let object = body.ok && !body.paste && !p.complex && p.params.is_none();
+    let replacement = match tokens.as_slice() {
+        [] if object => MacroReplacement::Empty,
+        [Tok::Literal] | [Tok::Ident(_, true), Tok::Literal] if object => MacroReplacement::Literal,
+        [Tok::Ident(name, false)]
+            if object && matches!(name.as_str(), "true" | "false" | "nullptr") =>
+        {
+            MacroReplacement::Literal
+        }
+        _ => MacroReplacement::Unknown,
+    };
+    Entry {
+        name: p.name.clone(),
+        def: RawDef {
+            arity: Some(replacement),
+            free: if replacement == MacroReplacement::Literal {
+                body.idents
+            } else {
+                BTreeSet::new()
+            },
+            ..RawDef::default()
+        },
+        hard: false,
+        soft: false,
+        pos,
+    }
+}
+
 /// Every logical `#define` line of `text`, with the directive prefix read through blanks
 /// and in-line comments. A line that looks like a define but names no macro sets
 /// `incomplete` in every pass, except in a comment-kept pass (`kept` is `Some`): there the
@@ -1114,6 +1123,7 @@ fn defs_in(
     cxx: bool,
     kept: Option<&dyn Fn(usize) -> bool>,
     incomplete: &mut Inc,
+    arity_only: bool,
 ) -> Vec<Entry> {
     let mut found = Vec::new();
     let mut line_start = 0;
@@ -1147,12 +1157,12 @@ fn defs_in(
                 incomplete.flag("bad_params_unclosed_param_list", line_no + 1, line);
             }
         }
-        let mut entry = entry(&p, cxx, origin(start + (line.len() - t.len())));
-        if kept.is_some() {
-            // Only comment-stripped passes can certify a replacement.
-            entry.def.arity = None;
+        let pos = origin(start + (line.len() - t.len()));
+        if !arity_only {
+            found.push(entry(&p, cxx, pos));
+        } else if kept.is_none() {
+            found.push(arity_entry(&p, pos));
         }
-        found.push(entry);
     }
     found
 }
@@ -1300,7 +1310,13 @@ fn exotic_directive(spliced: &[u8]) -> Option<(&'static str, usize, String)> {
 /// stripped) sets `incomplete` for lexer state; every other pass only adds definitions, so a
 /// lexer divergence cannot lose one. A soft-poisoned definition keeps its poison unless
 /// another pass over the same buffer read that very definition without trouble.
-fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, incomplete: &mut Inc) {
+fn collect(
+    source: &str,
+    precise: bool,
+    out: &mut BTreeMap<String, RawDef>,
+    incomplete: &mut Inc,
+    arity_only: bool,
+) {
     let translated = translate(source, true);
     let plain = translate(source, false);
     // Names spelled with non-ASCII bytes, UCNs or trigraphs inside a directive: fail closed.
@@ -1382,6 +1398,7 @@ fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, inco
                     cxx,
                     None,
                     incomplete,
+                    arity_only,
                 ));
                 let unstripped = String::from_utf8_lossy(&spliced).into_owned();
                 group.extend(defs_in(
@@ -1391,6 +1408,7 @@ fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, inco
                     cxx,
                     Some(&kept),
                     incomplete,
+                    arity_only,
                 ));
             }
             let recovered: BTreeSet<(usize, String)> = group
@@ -1642,10 +1660,10 @@ pub(crate) fn texts_digest(texts: &BTreeMap<String, String>) -> String {
     CMacroCensus::close(raw, Inc::default()).digest()
 }
 
-/// The include targets spelled in `variants`, `(target, quoted)`: `#include`,
-/// `#include_next` and `#import` with a quoted or angle target, found after any directive
-/// leader on a line. Second, the operands that are neither.
-fn include_targets_in(variants: &[String]) -> (BTreeSet<(String, bool)>, BTreeSet<String>) {
+// Literal targets carry a flag for lookup beside the includer.
+type Includes = (BTreeSet<(String, bool)>, BTreeSet<String>);
+
+fn include_targets_in(variants: &[String]) -> Includes {
     let mut out = BTreeSet::new();
     let mut computed = BTreeSet::new();
     for text in variants {
@@ -1658,11 +1676,11 @@ fn include_targets_in(variants: &[String]) -> (BTreeSet<(String, bool)>, BTreeSe
             }
             for rest in leader_rests(line) {
                 let r = skip_blanks(rest);
-                let Some(r) = r
-                    .strip_prefix("include")
-                    .map(|r| r.strip_prefix("_next").unwrap_or(r))
-                    .or_else(|| r.strip_prefix("import"))
-                else {
+                let (r, next) = if let Some(r) = r.strip_prefix("include") {
+                    r.strip_prefix("_next").map_or((r, false), |r| (r, true))
+                } else if let Some(r) = r.strip_prefix("import") {
+                    (r, false)
+                } else {
                     continue;
                 };
                 if r.as_bytes().first().is_some_and(|&c| is_ident_byte(c)) {
@@ -1676,7 +1694,7 @@ fn include_targets_in(variants: &[String]) -> (BTreeSet<(String, bool)>, BTreeSe
                     },
                 );
                 if let Some((target, quoted)) = literal {
-                    out.insert((target.to_owned(), quoted));
+                    out.insert((target.to_owned(), quoted && !next));
                 } else if !t.is_empty() && !t.starts_with("/*") && !t.starts_with("//") {
                     // The variants with their comments end the operand here; the others have it whole.
                     let end = t.find("//").into_iter().chain(t.find("/*")).min();
@@ -1689,8 +1707,8 @@ fn include_targets_in(variants: &[String]) -> (BTreeSet<(String, bool)>, BTreeSe
 }
 
 /// The include targets of a census text (permissive variants only).
-pub(crate) fn text_include_targets(source: &str) -> BTreeSet<(String, bool)> {
-    include_targets_in(&permissive_variants(source)).0
+pub(crate) fn text_includes(source: &str) -> Includes {
+    include_targets_in(&permissive_variants(source))
 }
 
 /// The include targets of a parsed C/C++ source, read on the comment-kept and the
@@ -1699,7 +1717,7 @@ pub(crate) fn source_include_targets(source: &str) -> BTreeSet<(String, bool)> {
     source_includes(source).0
 }
 
-fn source_includes(source: &str) -> (BTreeSet<(String, bool)>, BTreeSet<String>) {
+fn source_includes(source: &str) -> Includes {
     if !source.contains("include")
         && !source.contains("import")
         && !source.contains('\\')
@@ -1779,7 +1797,7 @@ impl ArityMacros {
             )
     }
 
-    pub(crate) fn changes_list(&self, text: &str, cpp: bool, parameters: bool) -> bool {
+    pub(crate) fn changes_list(&self, text: &str, cpp: bool, allow_empty: bool) -> bool {
         if self.incomplete || self.replacements.is_empty() {
             return self.incomplete;
         }
@@ -1794,7 +1812,7 @@ impl ArityMacros {
         !body.ok
             || body.idents.iter().any(|name| match self.replacement(name) {
                 None | Some(MacroReplacement::Literal) => false,
-                Some(MacroReplacement::Empty) => !parameters,
+                Some(MacroReplacement::Empty) => !allow_empty,
                 Some(MacroReplacement::Unknown) => true,
             })
     }
@@ -1822,6 +1840,7 @@ impl CMacroCensus {
                 parsed.language == Language::Cpp,
                 &mut raw,
                 &mut incomplete,
+                false,
             );
             if let Some(t) = parsed.c_census_texts() {
                 texts.extend(t.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -1853,6 +1872,7 @@ impl CMacroCensus {
                 parsed.language == Language::Cpp,
                 &mut raw,
                 &mut incomplete,
+                false,
             );
             for text in parsed.c_census_texts().into_iter().flat_map(|t| t.values()) {
                 collect_permissive(text, &mut raw);
