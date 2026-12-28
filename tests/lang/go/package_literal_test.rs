@@ -69,7 +69,8 @@ fn a_nested_literal_belongs_to_the_outermost_one() {
         \tdescribe(\"c\", func() {\n\t\tgo func() { t.Go() }()\n\t\tdefer serve()\n\t})\n})\n";
     let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
     let owner = "<anon@3:23>".to_string();
-    assert_eq!(callers(&p, "use.go", "describe"), vec![owner.clone(); 2]);
+    let describe = [owner.as_str(), &owner, "<var _>"];
+    assert_eq!(callers(&p, "use.go", "describe"), describe);
     for callee in ["newT", "Go", "serve"] {
         assert_eq!(callers(&p, "use.go", callee), [owner.as_str()], "{callee}");
     }
@@ -266,16 +267,16 @@ fn control_the_function_table_has_declared_functions_only() {
     assert!(parsed.enclosing_function(3).is_none());
 }
 
-/// Known limit: a call that stands in the value itself, outside every literal, has no record.
+/// A call that stands in the value itself belongs to the variable (`package_value_test.rs`).
 #[test]
-fn known_limit_a_call_outside_a_literal_has_no_record() {
+fn a_call_outside_a_literal_belongs_to_the_variable() {
     let source = "package p\n\nvar a = serve()\n\nvar _ = describe(\"a\", func() { newT() })\n\n\
         var t = func() *T { return newT() }()\n";
     let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
-    for callee in ["serve", "describe"] {
-        assert_eq!(callers(&p, "use.go", callee), [""; 0], "{callee}");
-    }
-    assert_eq!(callers(&p, "use.go", "newT").len(), 2);
+    assert_eq!(callers(&p, "use.go", "serve"), ["<var a>"]);
+    assert_eq!(callers(&p, "use.go", "describe"), ["<var _>"]);
+    let literals = ["<anon@5:23>", "<anon@7:9>"];
+    assert_eq!(callers(&p, "use.go", "newT"), literals);
 }
 
 /// Known limit: a local that holds a function is followed in a declared function only.

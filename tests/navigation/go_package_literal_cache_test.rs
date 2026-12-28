@@ -1,6 +1,6 @@
 //! The calls inside a function literal of a package-level Go `var` have the same caller and the
 //! same targets without a cache, with a new one, from the CPG cache, from the call-edge sidecar
-//! and after a partial rebuild.
+//! and after a partial rebuild. The runs of `go_package_value_cache_test` are the same.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use prism::api::{build_context, load_review_inputs, ReviewOptions};
@@ -15,25 +15,26 @@ use std::sync::{Arc, Mutex};
 
 const USE: &str = "package p\n\nimport \"example/q\"\n\n\
     var c = &C{Run: func(t *T) {\n\tserve()\n\tt.Go()\n\tq.Do()\n}}\n";
-const LIB: &str = "package p\n\ntype C struct{ Run func(*T) }\n\nfunc serve() {}\n";
-const T: &str = "package p\n\ntype T struct{}\n\nfunc (*T) Go() {}\n";
-const Q: &str = "package q\n\ntype T struct{}\n\nfunc (*T) Go() {}\n\nfunc Do() {}\n";
+pub(super) const LIB: &str =
+    "package p\n\ntype C struct{ Run func(*T) }\n\nfunc serve() int { return 1 }\n";
+pub(super) const T: &str = "package p\n\ntype T struct{}\n\nfunc (*T) Go() int { return 1 }\n";
+const Q: &str = "package q\n\ntype T struct{}\n\nfunc (*T) Go() int { return 1 }\n\nfunc Do() int { return 1 }\n";
 
 /// One change to the files as written, and the certain targets of the calls of `use.go` after it.
-struct Step {
-    name: &'static str,
-    edit: (&'static str, String),
-    said: Vec<String>,
+pub(super) struct Step {
+    pub(super) name: &'static str,
+    pub(super) edit: (&'static str, String),
+    pub(super) said: Vec<String>,
 }
 
 /// `caller callee target` of each call with a target.
-fn said(caller: &str, targets: &[&str]) -> Vec<String> {
+pub(super) fn said(caller: &str, targets: &[&str]) -> Vec<String> {
     targets.iter().map(|t| format!("{caller} {t}")).collect()
 }
 
-const GO: &str = "Go t.go:5";
-const DO: &str = "Do q/q.go:7";
-const SERVE: &str = "serve lib.go:5";
+pub(super) const GO: &str = "Go t.go:5";
+pub(super) const DO: &str = "Do q/q.go:7";
+pub(super) const SERVE: &str = "serve lib.go:5";
 
 fn steps() -> Vec<Step> {
     let caller = "<anon@5:17>";
@@ -98,10 +99,11 @@ fn steps() -> Vec<Step> {
     ]
 }
 
-fn sources() -> BTreeMap<&'static str, String> {
+/// The files of the module `example`, with `source` as `use.go`.
+pub(super) fn sources(source: &str) -> BTreeMap<&'static str, String> {
     [
         ("go.mod", "module example\n\ngo 1.22\n"),
-        ("use.go", USE),
+        ("use.go", source),
         ("lib.go", LIB),
         ("t.go", T),
         ("q/q.go", Q),
@@ -111,15 +113,16 @@ fn sources() -> BTreeMap<&'static str, String> {
     .collect()
 }
 
-/// The files as written, then each step followed by its undo.
-fn sequence() -> Vec<Step> {
+/// The files as written, with the answers `first`, then each step followed by its undo.
+pub(super) fn sequence(source: &str, first: &[String], steps: Vec<Step>) -> Vec<Step> {
+    let files = sources(source);
     let written = |name, path| Step {
         name,
-        edit: (path, sources()[path].clone()),
-        said: said("<anon@5:17>", &[DO, GO, SERVE]),
+        edit: (path, files[path].clone()),
+        said: first.to_vec(),
     };
     let mut out = vec![written("as written", "use.go")];
-    for step in steps() {
+    for step in steps {
         let undo = written("undone", step.edit.0);
         out.extend([step, undo]);
     }
@@ -171,16 +174,19 @@ fn check(cpg: &CodePropertyGraph, step: &Step, build: &str) {
             _ => {}
         }
     }
-    let callers = step.said.iter().filter_map(|row| row.split(' ').next());
+    let callers = step
+        .said
+        .iter()
+        .filter_map(|row| row.rsplitn(3, ' ').nth(2));
     let callers: BTreeSet<_> = callers.map(str::to_string).collect();
     assert_eq!(functions, callers, "{name}");
 }
 
-#[test]
-fn partial_review_builds_equal_cold_builds() {
+/// Each step in a review: a partial build gives the answers of a cold one.
+pub(super) fn review(source: &str, sequence: &[Step]) {
     let repo = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    for file in sources() {
+    for file in sources(source) {
         write(repo.path(), &file);
     }
     let changed = ["use.go", "lib.go", "t.go", "q/q.go"].map(
@@ -191,7 +197,7 @@ fn partial_review_builds_equal_cold_builds() {
     cached.cache_dir = Some(cache.path().into());
     let mut cold = ReviewOptions::new(repo.path());
     cold.no_cache = true;
-    for (at, step) in sequence().iter().enumerate() {
+    for (at, step) in sequence.iter().enumerate() {
         write(repo.path(), &step.edit);
         let inputs = load_review_inputs(&cached, &diff).unwrap();
         let hashes = cpg_cache::compute_file_hashes(&inputs.sources);
@@ -226,17 +232,17 @@ fn queried(session: &NavigationSession) -> Vec<String> {
     out
 }
 
-#[test]
-fn cached_navigation_builds_equal_cold_builds() {
+/// Each step in navigation: the CPG cache and the stored call edges give the answers of a cold build.
+pub(super) fn navigation(source: &str, sequence: &[Step]) {
     let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
     std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    for file in sources() {
+    for file in sources(source) {
         write(root.path(), &file);
     }
-    for step in sequence() {
+    for step in sequence {
         write(root.path(), &step.edit);
         let repo = Arc::new(load_repo(root.path()).unwrap());
         let session = |index| NavigationSession {
@@ -244,26 +250,35 @@ fn cached_navigation_builds_equal_cold_builds() {
             index: Arc::new(index),
         };
         let cold = session(NavigationIndex::build(&repo));
-        check(cold.index.cpg(), &step, "cold");
+        check(cold.index.cpg(), step, "cold");
         let answers = queried(&cold);
-        for (row, query) in ["serve", "Go", "Do"].into_iter().zip(&answers) {
-            let caller = step
-                .said
-                .iter()
-                .find(|said| said.contains(&format!(" {row} ")));
-            let own = step.name != "the parameter has another type" || row != "Go";
-            if let Some(said) = caller.filter(|_| own) {
-                let name = said.split(' ').next().unwrap();
-                assert!(query.contains(name), "{}: {query}", step.name);
+        for (row, query) in [SERVE, GO, DO].into_iter().zip(&answers) {
+            for said in step.said.iter().filter_map(|said| said.strip_suffix(row)) {
+                let caller = said.trim_end();
+                assert!(query.contains(caller), "{}: {query}", step.name);
             }
         }
         // The first build after the edit, then the hit on what it stored.
         for hit in [false, true] {
             let cached = session(NavigationIndex::build_cached_under(&repo, cache.path()));
-            check(cached.index.cpg(), &step, "navigation");
+            check(cached.index.cpg(), step, "navigation");
             assert_eq!(queried(&cached), answers, "{}", step.name);
             let loaded = cached.index.call_edges_loaded_from_cache();
             assert_eq!(loaded, Some(hit), "{}: the call edges", step.name);
         }
     }
+}
+
+fn literal() -> Vec<Step> {
+    sequence(USE, &said("<anon@5:17>", &[DO, GO, SERVE]), steps())
+}
+
+#[test]
+fn partial_review_builds_equal_cold_builds() {
+    review(USE, &literal());
+}
+
+#[test]
+fn cached_navigation_builds_equal_cold_builds() {
+    navigation(USE, &literal());
 }

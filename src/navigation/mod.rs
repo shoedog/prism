@@ -655,6 +655,12 @@ impl NavigationIndex {
             .iter()
             .filter(|&&(s, e, _)| s <= line && line <= e)
             .filter_map(|&(s, e, idx)| match self.cpg.node(idx) {
+                // The value of a package-level Go `var` encloses calls, but is no callable.
+                CpgNode::Function { name, .. }
+                    if crate::anon_owner::is_package_value_owner_name(name) =>
+                {
+                    None
+                }
                 CpgNode::Function { name, .. }
                     if include_anonymous || !crate::anon_owner::is_anonymous_owner_name(name) =>
                 {

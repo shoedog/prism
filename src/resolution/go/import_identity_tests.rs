@@ -266,11 +266,12 @@ fn the_trace_block_counts_m1c_plain_and_is_absent_by_default() {
     let block = super::super::import_identity_trace::trace_block(&cg);
     let sites = &block["sites"];
     // `lit_u.go`'s default spec has no plain path: a candidate all the same, and no class.
-    assert_eq!(sites["entered"], 31);
+    // Seven sites are values of package variables (`var _ [1]byte = x.F()`): 3 exact, 4 name-only.
+    assert_eq!(sites["entered"], 38);
     assert_eq!(sites["unknown_sites"], 2);
-    assert_eq!(sites["exact"], 20);
+    assert_eq!(sites["exact"], 23);
     assert_eq!(sites["pool_sites"], 2);
-    assert_eq!(sites["nameonly_sites"], 5);
+    assert_eq!(sites["nameonly_sites"], 9);
     // R7b and R7c `Build` are shadowed sites; a proved local never reaches the legacy filter.
     assert_eq!(sites["shadowed_legacy_hit"], 0);
     assert_eq!(block["specs"]["pseudo_c"], 3);

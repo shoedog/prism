@@ -718,14 +718,18 @@ holds whatever was converted to `Fn`; `f := f` is not followed either). Known li
 without certified boundaries keeps the wrong function, and `f := g; f()` has no target, since the scan for aliases skips a name that a
 function has.
 
-A call inside a function literal belongs to the declared function around it. In the value of a package-level `var` there is none
-(`var cmd = &C{Run: func() { .. }}`, `var _ = Describe("a", func() { .. })`), so the outermost literal is the caller, named
-`<anon@line:column>` as an anonymous JS/TS callable is (`src/ast/go/package_literals.rs`, `src/anon_owner.rs`, CPG v296). The calls of the
-literals inside it are its own. Its calls are resolved by the rules of a declared Go function and need no JS/TS binding certificate
-(`needs_binding_certificate`). These literals are callers only: they are not in the function table (`nav functions`, the parent function of a
-diff line), and have no data flow and no control flow. Known limits, pinned in `tests/lang/go/package_literal_test.rs`: a call that stands in the value
-outside every literal (`var a = f()`) has no record, a local that holds a function (`run := serve; run()`)
-is not followed inside a literal, and a function that is put into a struct field there (`D{Run: a}`) is no possible target of `d.Run()`.
+A call belongs to the declared function around it. In the value of a package-level `var` there is none, so two parts of such a value are
+callers themselves (`src/ast/go/package_values.rs`, `src/anon_owner.rs`). The outermost function literal (`var cmd = &C{Run: func() { .. }}`,
+CPG v296) is named `<anon@line:column>` as an anonymous JS/TS callable is, and the calls of the literals inside it are its own. A call
+outside every literal (`var client = dial(addr)`, `var _ = Describe(..)`, CPG v298) belongs to the value, which is named after its variables:
+`<var client>`, `<var a, err>`, `<var _>`; each line of a group is a caller of its own. A value without such a call is no caller, and a constant or a type
+(`[len("a")]int`) runs nothing. Both kinds are resolved by the rules of a declared Go function and need no JS/TS binding certificate
+(`needs_binding_certificate`). They are callers only: they are not in the function table (`nav functions`, the parent function of a
+diff line), a symbol seed cannot name them, and they have no data flow and no control flow. A value can check nothing, so `membrane` and `echo` make no finding that blames it for a call
+without a check. Known limits, pinned in `tests/lang/go/package_literal_test.rs`
+and `package_value_test.rs`: a local that holds a function (`run := serve; run()`)
+is not followed inside a literal, a function that a value or a literal in it hands on (`D{Run: a}`, `pick(a)`) is no target of the call
+that runs it, and of two `var _ = ..` on one line only the first is a caller.
 
 ## Go Import Specs & Site-Local Binding
 

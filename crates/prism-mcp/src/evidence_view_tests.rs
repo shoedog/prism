@@ -80,7 +80,7 @@ fn call_site_source_location_is_line_only() {
 
 #[test]
 fn symbol_next_queries_are_never_suggested_for_anonymous_owners() {
-    for name in ["<anon@2:21>", "<anon@2:21>"] {
+    for name in ["<anon@2:21>", "<var Default>"] {
         let mut queries = Vec::new();
         let mut seen = BTreeSet::new();
         push_symbol_query(

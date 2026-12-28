@@ -180,7 +180,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v140: the receiver of a Rust call is read at that call (#1325, CPG v295).
 // v141: the calls inside a function literal of a package-level Go `var` have the literal as their
 // caller (CPG v296).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 141;
+// variable as their caller (CPG v298).
+// v143: the calls in the value of a package-level Go `var`, outside every function literal, have the
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 143;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -818,7 +820,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 141);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 143);
     }
 
     #[test]
