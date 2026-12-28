@@ -869,6 +869,7 @@ The definition supplies its identity, displayed span, CFG entry and data flow. R
 navigation assign header lines to that function, and the call inventory includes header
 calls once. Class, variable and alias templates have no function entry. A template
 parameter (`template <int N>`) is outside the function's parameter list.
+Line lookup considers header extents even when same-name definitions share a start line.
 
 A C or C++ call to a template definition in another file keeps that target as possible.
 A `.h` file still uses the C grammar and its local function inventory. The candidate

@@ -95,6 +95,175 @@ fn cpp_template_header_only_review_slices() {
 }
 
 #[test]
+fn cpp_template_header_cleanup_does_not_release_body_lock() {
+    let cases = [
+        (
+            "requires",
+            "struct Mutex {\n    bool held = false;\n    void lock() { held = true; }\n    void unlock() { held = false; }\n};\ntemplate<class T>\nrequires requires(T &m) { m.unlock(); }\nvoid work(T &m) {\n    m.lock();\n}\nint main() {\n    Mutex m;\n    work(m);\n    return m.held ? 0 : 1;\n}\n",
+            9,
+            "m.lock();",
+            "m.lock(); m.unlock();",
+        ),
+        (
+            "default",
+            "int lock() { return 0; }\nconstexpr int unlock() { return 0; }\ntemplate<int N = unlock()>\nint work() {\n    lock();\n    return N;\n}\nint main() { return work(); }\n",
+            5,
+            "    lock();",
+            "    lock(); unlock();",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (case, source, line, lock, release) in cases {
+        let released = source.replace(lock, release);
+        for (program, expected) in [(source, 2), (released.as_str(), 0)] {
+            let doc = review(&[("a.cc", program)], &[("a.cc", &[line])], "absence");
+            let count = doc["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|finding| {
+                    finding["function_name"] == "work"
+                        && finding["line"] == line
+                        && finding["description"].as_str().unwrap().contains("without")
+                })
+                .count();
+            if count != expected {
+                failures.push(format!("{case}: expected {expected} warnings, got {count}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn cpp_template_header_argument_flow() {
+    let cases = [
+        (
+            "default",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\n\ntemplate<int N = transform(seed)>\nint work() {\n    return N;\n}\nint main() { return work() != 18; }\n",
+            6,
+            true,
+        ),
+        (
+            "constraint",
+            "constexpr bool accept(int x) {\n    return x == 17;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nrequires (accept(seed))\nint work(T x) {\n    return x;\n}\nint main() { return work(18) != 18; }\n",
+            6,
+            true,
+        ),
+        (
+            "requires expression",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nrequires requires { transform(seed); }\nint work() { return 0; }\n",
+            6,
+            false,
+        ),
+        (
+            "decltype",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nauto work() -> decltype(transform(seed)) { return 0; }\n",
+            6,
+            false,
+        ),
+        (
+            "noexcept",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nint work() noexcept(transform(seed) != 0) { return 0; }\n",
+            6,
+            false,
+        ),
+        (
+            "noexcept expression",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nint work(T) requires (noexcept(transform(seed))) { return 0; }\n",
+            6,
+            false,
+        ),
+        (
+            "sizeof",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\n\ntemplate<int N = sizeof(transform(seed))>\nint work() { return N; }\n",
+            6,
+            false,
+        ),
+        (
+            "body",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T> int work() {\n    int result = transform(seed);\n    return result;\n}\n",
+            6,
+            true,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (case, source, line, expected) in cases {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.cc"), source).unwrap();
+        let nav = |args: &[&str]| {
+            crate::prism_bin()
+                .unwrap()
+                .args(["nav", "--no-cache"])
+                .args(args)
+                .arg("--repo")
+                .arg(repo.path())
+                .output()
+                .unwrap()
+        };
+        let graph = nav(&["dfg-stats", "--edges"]);
+        assert!(graph.status.success(), "{case}: {:?}", graph.stderr);
+        let edges = String::from_utf8(graph.stdout).unwrap();
+        let argument_edges: Vec<Value> = edges
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|edge| {
+                edge["from"]["line"] == line
+                    && edge["from"]["path"]["base"] == "seed"
+                    && edge["from"]["access"] == "use"
+                    && edge["to"]["line"] == 1
+                    && edge["to"]["path"]["base"] == "x"
+                    && edge["to"]["access"] == "def"
+            })
+            .collect();
+        let flow = nav(&[
+            "taint-reaches",
+            "--source",
+            &format!("a.cc:{line}"),
+            "--sink",
+            "a.cc:2",
+            "--format",
+            "json",
+        ]);
+        let answer: Value = serde_json::from_slice(&flow.stdout).unwrap();
+        let reached = answer["reasoning"]["reachability"] == "Reached";
+        let refused = answer["reasoning"]["reachability"] == "NotReached"
+            || answer["error"].get("SymbolNotFound").is_some();
+        let ok = if expected {
+            argument_edges.len() == 1 && argument_edges[0]["confidence"] == "exact" && reached
+        } else {
+            argument_edges.is_empty() && refused
+        };
+        if !ok {
+            failures.push(format!("{case}: edges {argument_edges:?}, reach {answer}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn cpp_template_header_review_finds_first_same_line_overload() {
+    let source = "template<class T>\nint f(T v) { return v; } int f() {\n    return 2;\n}\nint main() { return f(1) != 1; }\n";
+    for (line, expected) in [(1, json!([1, 2])), (3, json!([2, 3, 4]))] {
+        let doc = review(
+            &[("a.cc", source)],
+            &[("a.cc", &[line])],
+            "barrier,vertical",
+        );
+        for result in doc["results"].as_array().unwrap() {
+            let covers_owner = result["slices"].as_array().unwrap().iter().any(|block| {
+                block["diff_lines"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(line))
+                    && block["slice_lines"] == expected
+            });
+            assert!(covers_owner, "line {line}: {result}");
+        }
+    }
+}
+
+#[test]
 fn cpp_template_header_seeds_cycles_peers_and_boundary_review() {
     let cycle = [("a.cc", "int caller(int);\ntemplate<class T>\nint run(T x) { return caller(x); }\nint caller(int x) { return run(x); }\n")];
     let peers = [("a.cc", "struct R { int v; };\ntemplate<int N = 0>\nint first(R *p) { return p->v; }\nint second(R *p) { return p->v; }\nint third(R *p) { return p->v; }\n")];

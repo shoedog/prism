@@ -440,9 +440,17 @@ impl CodePropertyGraph {
         include_anonymous: bool,
     ) -> Option<(NodeIndex, FunctionId)> {
         let mut best: Option<(NodeIndex, usize)> = None;
-        for (&(ref f, ref _name, ref _sl), &idx) in &self.func_index {
-            if f == file {
-                if let CpgNode::Function { name, .. } = &self.graph[idx] {
+        // Same-line overloads share a func_index key, but their header extents can differ.
+        let header_nodes = self
+            .function_header_starts
+            .iter()
+            .filter(|(_, first)| **first <= line)
+            .map(|(&idx, _)| NodeIndex::new(idx))
+            .filter(|&idx| matches!(&self.graph[idx], CpgNode::Function { start_line, .. } if line < *start_line));
+        let of_file = self.func_index.iter().filter(|((f, ..), _)| f == file);
+        for idx in of_file.map(|(_, &idx)| idx).chain(header_nodes) {
+            if let CpgNode::Function { file: f, name, .. } = &self.graph[idx] {
+                if f == file {
                     if crate::anon_owner::is_package_value_owner_name(name)
                         || (!include_anonymous && crate::anon_owner::is_anonymous_owner_name(name))
                     {

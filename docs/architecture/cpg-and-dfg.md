@@ -2,6 +2,8 @@
 
 > Subsystem specifications referenced from `AGENTS.md` (loaded on demand).
 
+An evaluated C++ template default or constraint supplies call argument uses under the definition's owner, while requires-expressions and operands of `decltype`, `noexcept` and `sizeof` supply no value flow in the header.
+
 ## DFG Label Statistics & Go Field/Element Recall
 
 `prism nav dfg-stats --repo <dir>` reports `dfg_label_exact`,

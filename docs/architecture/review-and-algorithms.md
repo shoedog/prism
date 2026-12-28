@@ -52,6 +52,7 @@
 
 ### Novel Extensions
 - `absence_slice.rs` → Missing counterpart detection (open/close, lock/unlock)
+  A C++ template header can select the function, and cleanup evidence comes from the definition's lines.
 - `resonance_slice.rs` → Git co-change coupling (requires git history)
 - `symmetry_slice.rs` → Broken symmetry detection (serialize/deserialize, encode/decode)
 - `gradient_slice.rs` → Continuous relevance scoring (decaying scores)

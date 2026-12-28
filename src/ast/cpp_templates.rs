@@ -1,7 +1,7 @@
 //! C++ `template <..>` headers (#529). A template function is one function: the definition inside
 //! its headers. A header line belongs to it, and a class template is no function.
 
-use super::ParsedFile;
+use super::{ParsedFile, PathSpan};
 use crate::languages::Language;
 use tree_sitter::Node;
 
@@ -48,6 +48,59 @@ impl ParsedFile {
                 && outer
                     .named_children(&mut outer.walk())
                     .any(|child| child.kind() == "template_declaration"))
+    }
+
+    pub(crate) fn cpp_template_header_uses(
+        &self,
+        definition: Node<'_>,
+        definition_uses: &mut Vec<PathSpan>,
+    ) -> Vec<PathSpan> {
+        if !self.cpp_template_definition(definition) {
+            return Vec::new();
+        }
+        let extent = self.function_extent(definition);
+        let body_start = definition
+            .child_by_field_name("body")
+            .map_or(definition.end_byte(), |body| body.start_byte());
+        let evaluated = |span: &PathSpan| {
+            let node = extent.descendant_for_byte_range(span.start_byte, span.end_byte);
+            !std::iter::successors(node, Node::parent)
+                .take_while(|node| *node != extent)
+                .any(|node| {
+                    matches!(
+                        node.kind(),
+                        "requires_expression" | "decltype" | "noexcept" | "sizeof_expression"
+                    ) || node.kind() == "call_expression"
+                        && node
+                            .child_by_field_name("function")
+                            .is_some_and(|callee| self.node_text(&callee) == "noexcept")
+                })
+        };
+        definition_uses.retain(|span| span.start_byte >= body_start || evaluated(span));
+
+        // Read only wrapper parameter lists and constraints. The caller already read
+        // the definition, including its trailing constraint, once.
+        let mut uses = Vec::new();
+        let mut child = definition;
+        while let Some(wrapper) = child.parent().filter(is_wrapper) {
+            for header in wrapper
+                .named_children(&mut wrapper.walk())
+                .filter(|node| matches!(node.kind(), "template_parameter_list" | "requires_clause"))
+            {
+                let (start, end) = self.node_line_range(&header);
+                uses.extend(
+                    self.rvalue_identifier_spans_on_lines(&header, &(start..=end).collect())
+                        .into_iter()
+                        .filter(|span| {
+                            header.start_byte() <= span.start_byte
+                                && span.end_byte <= header.end_byte()
+                                && evaluated(span)
+                        }),
+                );
+            }
+            child = wrapper;
+        }
+        uses
     }
 
     pub(crate) fn cpp_function_header_start(&self, start: usize, end: usize) -> Option<usize> {

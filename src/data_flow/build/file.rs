@@ -450,6 +450,7 @@ impl Producer {
             // anchors so CPG var-node dedup keeps the real span.
             let mut rvalue_spans =
                 parsed.rvalue_identifier_spans_on_lines(&func_node, &all_lines);
+            let header_uses = parsed.cpp_template_header_uses(func_node, &mut rvalue_spans);
             rvalue_spans.retain(|span| keep_path(&span.path));
             if synthetic {
                 // PR-B D9: new passes never count non-reference
@@ -466,7 +467,8 @@ impl Producer {
             }
             let mut preferred_use_locs: BTreeMap<(AccessPath, usize), VarLocation> =
                 BTreeMap::new();
-            for span in &rvalue_spans {
+            for (span, in_definition) in rvalue_spans.iter().map(|span| (span, true))
+                .chain(header_uses.iter().map(|span| (span, false))) {
                 let use_loc = VarLocation {
                     file: file_path.clone(),
                     function: func_name.clone(),
@@ -477,9 +479,11 @@ impl Producer {
                     end_byte: span.end_byte,
                     kind: VarAccessKind::Use,
                 };
-                preferred_use_locs
-                    .entry((span.path.clone(), span.line))
-                    .or_insert(use_loc.clone());
+                if in_definition {
+                    preferred_use_locs
+                        .entry((span.path.clone(), span.line))
+                        .or_insert(use_loc.clone());
+                }
                 uses.entry((
                     file_path.clone(),
                     func_name.clone(),
