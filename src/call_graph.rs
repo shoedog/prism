@@ -1235,8 +1235,8 @@ impl CallGraph {
                         end_byte,
                         // build_skeleton is a lightweight scope-computation pass;
                         // preserve its pre-existing behavior of ignoring the
-                        // extraction-time qualifier (None input) and falling back
-                        // to the self/this/cls line-text heuristic only.
+                        // extraction-time qualifier (None input) and reading a
+                        // `self` receiver from the call's text only.
                         qualifier: Self::recover_self_receiver_qualifier(
                             parsed,
                             &callee_name,
@@ -4718,17 +4718,12 @@ impl CallGraph {
         // Only this call's receiver, not one elsewhere on the line: `self.f(0) + f(a)`. A call in
         // a macro starts at its name, so the receiver stands before it.
         let (before, text) = (parsed.source.get(..call.start)?, parsed.source.get(call)?);
-        let names = |c: char| c.is_alphanumeric() || c == '_';
-        ["self", "this", "cls"]
-            .into_iter()
-            .find(|receiver| {
-                let own = before
-                    .strip_suffix('.')
-                    .and_then(|b| b.strip_suffix(receiver));
-                own.is_some_and(|b| !b.ends_with(names))
-                    || text.starts_with(&format!("{receiver}.{callee_name}"))
-            })
-            .map(str::to_string)
+        // `// see self.` on the line above a call is no receiver.
+        let own = before.strip_suffix('.');
+        let own = own.and_then(|b| b.trim_end().strip_suffix("self"));
+        let in_macro =
+            own.is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || "_.#".contains(c)));
+        (in_macro || text.starts_with(&format!("self.{callee_name}"))).then(|| "self".to_string())
     }
 
     /// Source-byte JS binding query; unsupported/synthetic callees remain Unchecked.

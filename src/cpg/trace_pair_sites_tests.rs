@@ -251,7 +251,7 @@ fn a_free_rust_call_beside_a_method_call_keeps_its_own_target() {
 /// A method call in a macro starts at its name; the receiver before it still names the owner.
 #[test]
 fn a_rust_call_in_a_macro_keeps_its_receiver() {
-    let source = "struct S;\nfn f() -> bool {\n    true\n}\nimpl S {\n    fn f(&self) -> bool {\n        true\n    }\n    fn run(&self, myself: S) {\n        assert!(self.f());\n        assert!(!self.f() || f());\n    }\n}\n";
+    let source = "struct S;\nfn f() -> bool {\n    true\n}\nimpl S {\n    fn f(&self) -> bool {\n        true\n    }\n    fn run(&self, a: A) {\n        assert!(self.f());\n        assert!(!self.f() || f());\n        assert!(self .f() && self\n            .f());\n        // through self.\n        f();\n        assert!(a.this.f());\n    }\n}\nstruct A { this: B }\n";
     let files = parse_files(Language::Rust, &[("a", source)], "rs");
     let graph = CodePropertyGraph::build(&files).call_graph;
     let mut found: Vec<_> = (graph.calls.values().flatten())
@@ -264,7 +264,13 @@ fn a_rust_call_in_a_macro_keeps_its_receiver() {
         .collect();
     found.sort();
     let found: Vec<_> = found.into_iter().map(|(line, _, to)| (line, to)).collect();
-    assert_eq!(found, [(10, vec![6]), (11, vec![6]), (11, vec![2])]);
+    let method = |line| (line, vec![6]);
+    assert_eq!(found[..3], [method(10), method(11), (11, vec![2])]);
+    assert_eq!(found[3..5], [method(12), method(13)]);
+    // A field named `this` is not the receiver of the function around the call.
+    assert_eq!(found[5], (15, vec![2]));
+    assert_eq!(found[6].0, 16);
+    assert_ne!(found[6], method(16));
 }
 
 /// One name, two functions: each value enters the function of its own call only.
@@ -326,6 +332,23 @@ fn control_the_other_refusals_stay() {
     let own = "function f(p) {\n  return f(«p) - f(1);\n}\n";
     let reach = walk(Language::JavaScript, "js", own);
     assert_eq!(reach.refused, set(&["1:p self_param"]), "{reach:?}");
+}
+
+/// Known limit: in a macro, a receiver in parentheses is not read, so the call counts as a free one,
+/// whatever stands beside it.
+#[test]
+fn limit_a_grouped_receiver_in_a_rust_macro_is_not_read() {
+    for beside in ["true", "self.f()"] {
+        let source = format!("fn f() -> bool {{\n    false\n}}\nstruct S;\nimpl S {{\n    fn f(&self) -> bool {{\n        true\n    }}\n    fn run(&self) {{\n        assert_eq!({beside}, (&*self).f());\n    }}\n}}\n");
+        let files = parse_files(Language::Rust, &[("a", &source)], "rs");
+        let graph = CodePropertyGraph::build(&files).call_graph;
+        let at = source.find("(&*self).f").unwrap() + "(&*self).".len();
+        let mut sites = graph.calls.values().flatten();
+        let site = sites.find(|site| site.start_byte == at).unwrap();
+        let targets = graph.resolve_call_site(site);
+        assert_eq!(targets.len(), 1, "{beside}");
+        assert_eq!(targets[0].target.start_line, 1, "{beside}");
+    }
 }
 
 /// Known limit: Java parameters have no definition in the graph (#945), so no walk enters them.
