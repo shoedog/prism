@@ -1189,6 +1189,73 @@ Remaining limits cover parameter-driven bases, reserved decorator slots such as 
 without naming it. The reader can withhold for two harmless conditional arms or an outside class
 written before the caller (`src/resolution/python/super_call_cases.json`).
 
+## `super.m()` in Java, JavaScript and TypeScript (#1331)
+
+`super.m()` starts its lookup above the class `K` around the call, so a method of `K` is never its
+target. `src/resolution/super_calls.rs` computes an index of these calls first in
+`recompute_indirect_calls`; it is applied last in a full resolution (`admit_super_call`), after the
+ladder. The kind is `super_call`. Python has its own rule (`super()`, above).
+
+The lookup uses one budget for the call. When the budget runs out or the way up cannot
+be read, the ladder can supply possible targets after excluding the calling class's methods.
+Only the function that runs the call can get an Exact target. An enclosing function that
+also lists a nested class's call gets NameOnly.
+
+JS/TS (`super_calls/js_ts.rs`, syntax in `src/ast/js_ts/super_calls.rs`): `extends` is a
+plain class name or an import whose module route and export facts lead to one class.
+Star exports agree when they lead to the same class. A competing value export blocks the
+lookup. An ambient export claims its own name. An unread export claim leaves a known
+target possible. Static calls look at static members, and a static field uses the
+ladder's possible targets. A base decorator, parse error, computed or escaped member name
+that cannot be matched, or static block on any class from caller to target prevents
+certainty. The prototype guard checks class files and the modules that pass the
+class on for `setPrototypeOf`, `__proto__` and `prototype`, including escaped
+identifiers. Static calls also lose certainty for writes or deletes of the called
+key on any receiver, writes or deletes of a nonliteral key on a named class along
+the path, and calls to `defineProperty`, `defineProperties`, `Object.assign`,
+`Reflect.set` or `Reflect.deleteProperty` with such a class as the first argument.
+The guards are limited to these files and can miss writes through aliases.
+A decorator on the calling class does not by itself change the result.
+
+Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the
+enclosing blocks, switch groups and classes, then the single imports, package and on-demand
+imports. The lookup reads anonymous classes, enum constants, `Outer.super.m()` and
+`I.super.m()`. It computes which signatures accessible methods override before filtering
+by argument count. An abstract redeclaration hides the overridden method and supplies
+no target. Exact uses one of three proofs.
+
+1. For a call without arguments, take the nearest zero-parameter method on a read class path.
+2. If the caller passes its parameters unchanged and in order, take the unique matching
+   fixed-arity method when no nearer class has an accessible method of the same name and
+   applicable arity. A class target needs a read path to its declaration. An interface target
+   needs a complete hierarchy and no potentially overriding candidate before it.
+3. Take the one accessible method that accepts the argument count when the class chain is
+   read to `Object` and every visited interface is read. An unread or platform ancestor
+   rules out this proof, as does a competing method of `Object`.
+
+Calls with explicit type arguments can use only proof 3.
+
+Forwarding needs type identity as well as matching spelling. Type parameters need a
+direct binding through the class headers. For an unloaded type, the proof can use matching
+single-type imports, a known `java.lang` name in files without on-demand imports, or the
+shared scope of top-level classes in one file. A same-package type outside the repository
+can still hide a `java.lang` name. Member types are excluded from the written-type proof.
+A type from an uncertain source folder gives only NameOnly.
+
+The platform member-type table is keyed by fully qualified type name and includes
+inherited public and protected members through Java 21. The members of unlisted
+platform types are unknown. Private member types are never inherited, and package
+members are inherited only within the package. Body syntax errors can prevent certainty
+when a brace is missing or the parse error could hide a method.
+
+Known limits include a calling-class decorator that swaps prototypes, a base bound as
+`const Base = class { … }`, `(super.m)()`, escapes in call names, calls in field initializers and
+static blocks, and Java wildcard imports of platform types. JS mixins, `extends ns.Base`,
+CommonJS, object literals, `super.m.call(..)` and `super["m"](..)` are also outside this lookup.
+
+Limit: a review loads the files with a method of the called name, not a class between without it;
+the call then has no target from here.
+
 ## JavaScript and TypeScript `new C()` links (#892)
 
 `new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the

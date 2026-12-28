@@ -73,6 +73,8 @@ pub(crate) struct ProofIndex {
     pub(crate) arg_follow: super::arg_follow::ArgIndex,
     /// The links of `new C()`, read by navigation only (#892).
     pub(crate) constructors: super::constructors::ConstructorIndex,
+    /// `super.m()`, also in Java (#1331).
+    pub(crate) super_calls: crate::resolution::super_calls::SuperCalls,
 }
 
 impl ProofIndex {
@@ -89,6 +91,7 @@ impl ProofIndex {
     pub(crate) fn remove_files(&mut self, files: &BTreeSet<String>) {
         self.arg_follow = Default::default();
         self.constructors = Default::default();
+        self.super_calls = Default::default();
         // Dependencies may cross file boundaries; invalidate all authority on any removal.
         if !files.is_empty() {
             self.files.retain(|file, _| !files.contains(file));
@@ -106,6 +109,7 @@ impl ProofIndex {
     pub(crate) fn merge(&mut self, other: Self) {
         self.arg_follow = Default::default();
         self.constructors = Default::default();
+        self.super_calls = Default::default();
         self.files.extend(other.files);
     }
     /// `build_file` keeps an entry for every file parsed as JS/TS/TSX, whatever its path.
