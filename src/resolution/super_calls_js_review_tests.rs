@@ -374,6 +374,8 @@ fn js_super_call_fold_mutable_path() {
     let base_block = base.replace("  run()", "  static { initialize(); }\n  run()");
     let caller_block = A.replace("  run(x)", "  static { initialize(); }\n  run(x)");
     let proto = format!("{base}\nBase.__proto__ = other;");
+    let mention =
+        format!("{base}\n// no-prototype-builtins, prototype, setPrototypeOf\nconst prototypes = 'a prototype';");
     check(&[
         (
             "bracket key",
@@ -410,6 +412,12 @@ fn js_super_call_fold_mutable_path() {
             &[static_child, ("base.ts", &proto)],
             S,
             &["base.ts:3"],
+        ),
+        (
+            "a comment, a longer name and a sentence",
+            &[child, ("base.ts", &mention)],
+            S,
+            &["base.ts:2!"],
         ),
         (
             "instance control",

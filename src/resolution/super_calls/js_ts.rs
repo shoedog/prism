@@ -111,12 +111,8 @@ impl<'a> Reader<'a> {
 
     fn dispatch_readable(&mut self, class: Class<'a>) -> bool {
         let prototype_access = self.prototype_access.entry(class.file).or_insert_with(|| {
-            let source = &class.parsed.source;
-            source.contains("setPrototypeOf")
-                || source.contains("__proto__")
-                || source
-                    .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                    .any(|word| word == "prototype")
+            PROTOTYPE.iter().any(|w| class.parsed.source.contains(w))
+                && names_prototype(class.parsed)
         });
         !*prototype_access && !class.node.has_error() && !has_static_block(class.node)
     }
@@ -248,4 +244,19 @@ fn has_static_block(class: Node<'_>) -> bool {
             .any(|n| n.kind() == "class_static_block");
         found
     })
+}
+
+/// The names under which a file can reach the prototype of a class.
+const PROTOTYPE: [&str; 3] = ["prototype", "__proto__", "setPrototypeOf"];
+
+/// Whether a name or a string of the file is one of `PROTOTYPE`. A comment is neither.
+fn names_prototype(parsed: &ParsedFile) -> bool {
+    let mut left = vec![parsed.tree.root_node()];
+    while let Some(node) = left.pop() {
+        if node.child_count() == 0 && PROTOTYPE.contains(&parsed.node_text(&node)) {
+            return true;
+        }
+        left.extend((0..node.child_count()).filter_map(|i| node.child(i)));
+    }
+    false
 }
