@@ -14,6 +14,7 @@ use crate::name_resolution::types::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod cpp_overloads;
 mod free;
 mod kinds;
 use go::concrete_receiver::GoConcreteReceiverRoute;

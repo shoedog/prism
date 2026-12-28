@@ -68,6 +68,7 @@ mod call_args;
 mod callable_entry;
 mod calls;
 mod control_flow;
+pub(crate) mod cpp_parameters;
 mod fptr_text;
 pub(crate) mod go;
 mod imports;

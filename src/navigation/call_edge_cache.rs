@@ -185,7 +185,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v144: elements of named Go collections, and elements that are interfaces (#1257, CPG v300).
 // v145: the functions that the value of a package-level Go `var` hands on, and more forms of handing
 // on in declared functions, are registration edges (CPG v301).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 145;
+// v149: C and C++ calls against the number of parameters (#1331, CPG v305).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 149;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -823,7 +824,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 145);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 149);
     }
 
     #[test]

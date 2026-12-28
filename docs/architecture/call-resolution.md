@@ -822,6 +822,28 @@ The certificate compares names as spelled, so line splices within names, `\u` es
 `##`, header macros and linker names are outside its model, and it names both definitions
 of a function under `#if` as it would for a direct call.
 
+## Overloads of C++ and the number of arguments in C (#1331)
+
+A name binds a call to a function, and a C++ name can have several. `src/resolution/cpp_overloads.rs`
+holds the certain targets of a call against its number of arguments. The index is computed first in
+`recompute_indirect_calls` and applied last in a full resolution (`weigh_cpp_overloads`). Possible
+targets are not touched, and no target is added.
+
+- C++ caller, by its path: the certain targets that do not take the arguments go if another one does.
+  If one is left, it stays certain; if several are left, or none takes them, all are possible. A
+  template is listed twice in the graph, with and without its `template <..>`, and counts as one.
+- C caller, and that includes every `.h` file: one certain target that does not take the arguments
+  makes all of them possible. Several that all take them stay certain (the alternatives of an `#if`).
+
+`src/ast/cpp_parameters.rs` reads the parameter list from its text, since a header with C++ in it is
+parsed as C: default arguments, `...`, packs and `void`. A default may stand in any declaration of
+the name with the same number of parameters. A destructor takes no call. What is not plain counts as
+fitting: a directive in the list, `()` in a `.c` file, a class that is parsed as a function, a pack
+among the arguments, and a macro of the file or of any header that stands for no or several arguments.
+
+Limits: types are not read. The targets that a struct field or a function pointer gives have no
+argument count. In a `.h` file two overloads that both take the arguments stay certain.
+
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 
 `Exact` is a static-binding grade: the site's name resolves, by the language's declaration, scope, import

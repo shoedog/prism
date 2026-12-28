@@ -498,7 +498,9 @@ mod stream;
 ///   when the element is an interface (#1257).
 /// - v301: a Go registration names its field, and the value of a package-level `var` hands functions
 ///   on too (#1326). The record has a new field.
-const CACHE_VERSION: u32 = 301;
+/// - v305: the number of arguments of a C or C++ call is held against its certain targets (#1331):
+///   the graph stores the overloads (`CppOverloads`), call edges and their flows change.
+const CACHE_VERSION: u32 = 305;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1048,7 +1050,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 301);
+        assert_eq!(super::CACHE_VERSION, 305);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
