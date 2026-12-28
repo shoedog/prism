@@ -7,7 +7,7 @@ use super::owner_partition::go_ignores;
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::call_graph::go::import_index::{plain_import_path, GoCoverage, GoLookupKind};
 use crate::call_graph::go::import_sites::{
-    GoImportFacts, GoSiteBinding, GoStoredName, GoStoredSpec,
+    GoFileImports, GoImportFacts, GoSiteBinding, GoStoredName, GoStoredSpec,
 };
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::{
@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy)]
 pub(crate) struct GoTypeNames<'a> {
     pub(crate) import_facts: &'a GoImportFacts,
+    pub(crate) value_files: Option<&'a BTreeMap<String, GoFileImports>>,
     pub(crate) imports: &'a BTreeMap<String, BTreeMap<String, String>>,
     pub(crate) package_basenames: &'a BTreeMap<String, BTreeSet<String>>,
     pub(crate) profiles: &'a BTreeMap<String, GoBuildProfile>,
@@ -49,6 +50,7 @@ impl CallGraph {
     pub(crate) fn go_type_names(&self) -> GoTypeNames<'_> {
         GoTypeNames {
             import_facts: &self.go_import_facts,
+            value_files: None,
             imports: &self.imports,
             package_basenames: &self.go_package_basenames,
             profiles: &self.go_file_profiles,
@@ -242,9 +244,20 @@ impl<'a> GoTypeNames<'a> {
         file: &str,
         span: (usize, usize),
     ) -> Option<&'a GoSiteBinding> {
-        let imports = self.import_facts.files.get(file)?;
-        let sites = [&imports.sites, &imports.bases, &imports.operands];
-        let binding = sites.into_iter().find_map(|bindings| bindings.get(&span));
+        let lookup = |imports: &'a GoFileImports| {
+            [&imports.sites, &imports.bases, &imports.operands]
+                .into_iter()
+                .find_map(|bindings| bindings.get(&span))
+        };
+        // A value's receiver can contain a stored call.
+        let binding = self
+            .value_files
+            .and_then(|values| lookup(values.get(file)?))
+            .or_else(|| lookup(self.import_facts.files.get(file)?));
         binding.filter(|binding| !matches!(binding, GoSiteBinding::Unknown { .. }))
+    }
+
+    pub(crate) fn receiver_files(self) -> &'a BTreeMap<String, GoFileImports> {
+        self.value_files.unwrap_or(&self.import_facts.files)
     }
 }

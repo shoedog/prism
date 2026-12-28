@@ -45,7 +45,7 @@ impl CallGraph {
             .ok()?;
         let new = typed(named.name.clone(), Some(named.clone()), recovery);
         let targets = |classification: &ReceiverClassification| {
-            let written = site_with_receiver(site, classification, facts.files);
+            let written = site_with_receiver(site, classification, Some((ctx.parsed, ctx.fn_node)));
             facts
                 .satisfiers
                 .resolve_call_site_reported(&written)

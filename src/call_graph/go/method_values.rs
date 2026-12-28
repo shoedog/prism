@@ -3,14 +3,18 @@
 //!
 //! The question "which method is `c.serve`" is the one that the call `c.serve()` at the same
 //! place asks. So each value is read as such a call, by the receiver pass and by the call
-//! resolution, and only an answer from a type is taken. The call itself is recorded nowhere.
+//! resolution. Only receiver-based method answers are kept.
 
+use super::asserted_operand::{assertion_operand, read_direct_operand, GoAssertedOperands};
 use super::binding_memo::{NameMemo, NamesAt};
-use super::import_sites::{first_name, FileNames, GoSiteBinding};
+use super::import_sites::{
+    assertion_initializer_bindings, first_name, FileNames, GoFileImports, GoSiteBinding,
+};
 use super::receiver_declaration::typed;
 use super::receiver_index::GoReceiverCtx;
 use super::receiver_update::{site_with_receiver, ReceiverPass};
 use super::registrations::{RegistrationRecord, RegistrationSite};
+use crate::ast::go::qualifier_scope::{GoBindingKind, GoTopKind};
 use crate::ast::go_receiver_walk::Session;
 use crate::ast::ParsedFile;
 use crate::call_graph::{
@@ -31,6 +35,13 @@ pub struct GoMethodValue {
     pub(super) owner: (&'static str, usize, usize),
     pub(super) site: RegistrationSite,
     pub(super) field: Option<String>,
+}
+
+/// The receiver facts used only while asking about method values.
+#[derive(Default)]
+pub(crate) struct GoMethodValueFacts {
+    pub(crate) files: BTreeMap<String, GoFileImports>,
+    pub(crate) asserted: GoAssertedOperands,
 }
 
 /// The node of `kind` with exactly these bytes.
@@ -84,83 +95,116 @@ impl CallGraph {
         named.any(|id| self.method_owners.contains_key(id))
     }
 
-    /// Takes the values that `apply_go_registrations` left to this pass, and stores the binding of
-    /// the first name of each. The readers ask the import facts for it, by the bytes of the call.
-    /// A selector never has the bytes of a call, so these are free until the values are recorded.
-    pub(in crate::call_graph) fn bind_go_method_values(
-        &mut self,
+    pub(super) fn bind_go_method_values<'v>(
+        &self,
         files: &BTreeMap<String, ParsedFile>,
-    ) -> Vec<GoMethodValue> {
-        let values = std::mem::take(&mut self.go_method_values);
+        values: &'v [GoMethodValue],
+    ) -> (Vec<&'v GoMethodValue>, GoMethodValueFacts) {
         let by_file: Vec<_> = values.chunk_by(|a, b| a.site.file == b.site.file).collect();
-        let bound: Vec<Vec<(&GoMethodValue, Option<(bool, GoSiteBinding)>)>> =
-            crate::build_pool::per_item(&by_file)
-                .map(|values| self.go_method_value_bindings(files, values))
-                .collect();
+        let bound: Vec<_> = crate::build_pool::per_item(&by_file)
+            .filter_map(|values| self.go_method_value_bindings(files, values))
+            .collect();
+        let mut overlay = GoMethodValueFacts::default();
         let mut kept = Vec::new();
-        for (value, binding) in bound.into_iter().flatten() {
-            if let (Some((plain, binding)), Some(file)) = (
-                binding,
-                self.go_import_facts.files.get_mut(&value.site.file),
-            ) {
-                file.insert_qualifier(span(value), plain, binding);
-            }
-            kept.push(value.clone());
+        for (file, bindings, values) in bound {
+            overlay.files.insert(file.clone(), bindings);
+            kept.extend(values);
         }
-        kept
+        (kept, overlay)
     }
 
-    /// Records the rows and removes the bindings of the values.
-    pub(in crate::call_graph) fn record_go_method_values(
-        &mut self,
-        values: Vec<GoMethodValue>,
-        rows: Vec<RegistrationRecord>,
-    ) {
-        for value in values {
-            if let Some(file) = self.go_import_facts.files.get_mut(&value.site.file) {
-                file.remove_qualifier(span(&value));
-            }
-        }
-        self.go_registrations.extend(rows);
-    }
-
-    /// The binding of the first name of each value's operand, and whether that name is the whole
-    /// operand. A value whose name cannot be read is left out.
     fn go_method_value_bindings<'v>(
         &self,
         files: &BTreeMap<String, ParsedFile>,
         values: &'v [GoMethodValue],
-    ) -> Vec<(&'v GoMethodValue, Option<(bool, GoSiteBinding)>)> {
-        let Some((parsed, imports)) = values.first().and_then(|value| {
-            let file = &value.site.file;
-            Some((files.get(file)?, self.go_import_facts.files.get(file)?))
-        }) else {
-            return Vec::new();
-        };
+    ) -> Option<(&'v String, GoFileImports, Vec<&'v GoMethodValue>)> {
+        let file = &values.first()?.site.file;
+        let parsed = files.get(file)?;
+        let specs = &self.go_import_facts.files.get(file)?.specs;
         let mut names = FileNames::new(parsed);
+        let mut bindings = GoFileImports::default();
         let mut out = Vec::new();
         for value in values {
             let Some((operand, _)) = parts(parsed, &value.site) else {
                 continue;
             };
-            let binding = first_name(operand).map(|name| {
-                let plain = name == operand;
-                (plain, names.binding(name, &imports.specs))
-            });
-            if !matches!(binding, Some((_, GoSiteBinding::Unknown { .. }))) {
-                out.push((value, binding));
+            if let Some((base, assertion_span)) = assertion_operand(operand) {
+                if let Some(name) = first_name(base) {
+                    let binding = names.binding(name, specs);
+                    if matches!(binding, GoSiteBinding::Unknown { .. }) {
+                        continue;
+                    }
+                    bindings.operands.insert(assertion_span, binding);
+                }
+            } else if let Some(name) = first_name(operand) {
+                let binding = names.binding(name, specs);
+                if matches!(binding, GoSiteBinding::Unknown { .. }) {
+                    continue;
+                }
+                bindings.insert_qualifier(span(value), name == operand, binding);
+            }
+            out.push(value);
+        }
+        let initializers = assertion_initializer_bindings(parsed, &mut names, specs, &bindings);
+        bindings.operands.extend(initializers);
+        Some((file, bindings, out))
+    }
+
+    pub(super) fn go_method_value_assertions(
+        &self,
+        pass: &ReceiverPass<'_, '_>,
+        values: &[&GoMethodValue],
+    ) -> GoAssertedOperands {
+        let mut asserted = GoAssertedOperands::new();
+        for values in values.chunk_by(|a, b| a.enclosing == b.enclosing && a.owner == b.owner) {
+            let first = values[0];
+            let file = &first.site.file;
+            let parsed = &pass.facts.files[file];
+            let mut owner_node = None;
+            for value in values {
+                let Some(assertion) =
+                    parts(parsed, &value.site).and_then(|(operand, _)| assertion_operand(operand))
+                else {
+                    continue;
+                };
+                let (kind, start, end) = first.owner;
+                let Some(node) = owner_node.or_else(|| node_at(parsed, kind, start, end)) else {
+                    break;
+                };
+                owner_node = Some(node);
+                let scope = (file.as_str(), parsed, node, value.site.line);
+                if let Some(owner) = read_direct_operand(
+                    scope,
+                    assertion,
+                    pass.facts,
+                    pass.classifier,
+                    pass.var_local,
+                ) {
+                    asserted
+                        .entry(file.clone())
+                        .or_default()
+                        .insert(span(value), owner);
+                }
             }
         }
-        out
+        if pass.var_local {
+            super::assertion_locals::read_local_operands(
+                pass.facts.files,
+                pass.facts,
+                pass.classifier,
+                &mut asserted,
+            );
+        }
+        asserted
     }
 
     /// The rows of the values of one function or package value. `walked` is the node that the
     /// receiver pass has walked for the calls, with the names of its file.
-    pub(super) fn go_method_value_rows<'f>(
+    pub(super) fn go_method_value_rows(
         &self,
-        pass: &ReceiverPass<'_, 'f>,
+        pass: &ReceiverPass<'_, '_>,
         values: &[&GoMethodValue],
-        walked: Option<(Node<'f>, &NameMemo<'f>)>,
+        walked: Option<(Node<'_>, &dyn NamesAt)>,
     ) -> Vec<RegistrationRecord> {
         let mut rows = Vec::new();
         let file = values.first().map(|value| &value.site.file);
@@ -168,7 +212,7 @@ impl CallGraph {
             return rows;
         };
         let own;
-        let names = match walked {
+        let names: &dyn NamesAt = match walked {
             Some((_, names)) => names,
             None => {
                 own = NameMemo::new(parsed);
@@ -204,7 +248,7 @@ impl CallGraph {
         pass: &ReceiverPass<'_, '_>,
         parsed: &ParsedFile,
         fn_node: Node<'_>,
-        names: &NameMemo<'_>,
+        names: &dyn NamesAt,
         value: &GoMethodValue,
     ) -> Option<Vec<FunctionId>> {
         let (operand, method) = parts(parsed, &value.site)?;
@@ -218,7 +262,7 @@ impl CallGraph {
         let site = match self.go_written_type(parsed, names, file, operand) {
             Some(owner) => {
                 let of = typed(owner.name.clone(), Some(owner), ReceiverRecovery::VarDecl);
-                site_with_receiver(&site, &of, pass.facts.files)
+                site_with_receiver(&site, &of, Some((parsed, fn_node)))
             }
             None => {
                 let ctx = GoReceiverCtx {
@@ -241,7 +285,7 @@ impl CallGraph {
                     &site,
                     pass.var_local,
                 )?;
-                site_with_receiver(&site, &settled, pass.facts.files)
+                site_with_receiver(&site, &settled, Some((parsed, fn_node)))
             }
         };
         let answer = pass.facts.satisfiers.resolve_call_site_reported(&site);
@@ -257,7 +301,7 @@ impl CallGraph {
     fn go_written_type(
         &self,
         parsed: &ParsedFile,
-        names: &NameMemo<'_>,
+        names: &dyn NamesAt,
         file: &str,
         operand: Node<'_>,
     ) -> Option<GoOwnerIdentity> {
@@ -277,21 +321,29 @@ impl CallGraph {
         if !matches!(
             first.kind(),
             "identifier" | "type_identifier" | "package_identifier"
-        ) || names
-            .binding(parsed.node_text(&first), first.start_byte())
-            .is_local()
-        {
+        ) {
             return None;
         }
-        let (package_dir, package_clause) = match package {
-            None => {
+        let text = parsed.node_text(&first);
+        let binding = names.binding(text, first.start_byte()).kind;
+        let (package_dir, package_clause) = match (package, &binding) {
+            (None, GoBindingKind::PackageLevel(GoTopKind::Type) | GoBindingKind::Unresolved) => {
                 let profile = self.go_file_profiles.get(file)?;
                 (dir_of(file).to_string(), profile.package_clause.clone())
             }
-            Some(q) => match self.go_type_names().package_of(file, parsed.node_text(&q)) {
-                GoTypePackage::Package { dir, clause } => (dir, clause),
-                _ => return None,
-            },
+            (None, GoBindingKind::ImportDefault(_))
+                if !self.go_registration_may_be_import(file, text, &binding) =>
+            {
+                let profile = self.go_file_profiles.get(file)?;
+                (dir_of(file).to_string(), profile.package_clause.clone())
+            }
+            (Some(_), GoBindingKind::ImportAlias(_) | GoBindingKind::ImportDefault(_)) => {
+                match self.go_type_names().package_of(file, text) {
+                    GoTypePackage::Package { dir, clause } => (dir, clause),
+                    _ => return None,
+                }
+            }
+            _ => return None,
         };
         let owner = GoOwnerIdentity {
             package_dir,

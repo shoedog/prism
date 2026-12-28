@@ -15,7 +15,8 @@ use crate::resolution::go::concrete_receiver::{GoConcreteReceiverRoute, GoDeclar
 use crate::resolution::go::owner_partition::{self, GoPartitionEvidence};
 use crate::resolution::go::receiver_base::GoReceiverBase;
 use crate::resolution::{
-    ReceiverClassification, ReceiverClassifier, ReceiverRecovery, ResolutionConfidence,
+    GoFieldTarget, GoOwnerIdentity, ReceiverClassification, ReceiverClassifier, ReceiverRecovery,
+    ReceiverRecoveryConfig, ResolutionConfidence,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,11 +62,11 @@ impl CallGraph {
                     GoDeclarationKind::Interface { .. }
                         | GoDeclarationKind::AliasToInterface { .. }
                 )
-            }) && !self
-                .go_import_facts
-                .asserted
-                .get(ctx.caller_file)
-                .is_some_and(|calls| calls.contains_key(&ctx.span()))
+            }) && facts
+                .satisfiers
+                .graph()
+                .go_assertion_operand(site, Some(&facts.satisfiers))
+                .is_none()
             {
                 return Some(Default::default());
             }
@@ -195,22 +196,60 @@ pub(super) struct ReceiverPass<'a, 'f> {
 }
 
 impl CallGraph {
+    pub(in crate::call_graph) fn rematerialize_go_receiver_keys(
+        &mut self,
+        files: &BTreeMap<String, ParsedFile>,
+        config: &ReceiverRecoveryConfig,
+        field_targets: &BTreeMap<(GoOwnerIdentity, String), GoFieldTarget>,
+    ) {
+        self.go_import_facts.asserted = {
+            let facts = self.go_receiver_facts(field_targets, files);
+            self.go_asserted_operands(files, &facts, config)
+        };
+        let values = std::mem::take(&mut self.go_method_values);
+        let (updates, rows) = {
+            let (values, mut overlay) = self.bind_go_method_values(files, &values);
+            let classifier = config.classifier();
+            let pass = |facts| ReceiverPass {
+                facts,
+                classifier: classifier.as_ref(),
+                var_local: config.var_local,
+            };
+            let call_facts = self.go_receiver_facts(field_targets, files);
+            let value_facts = if values.is_empty() {
+                None
+            } else {
+                let mut facts = self.go_receiver_facts(field_targets, files);
+                facts.names.value_files = Some(&overlay.files);
+                let assertion_pass = ReceiverPass {
+                    facts: &facts,
+                    classifier: classifier.as_ref(),
+                    var_local: config.var_local,
+                };
+                overlay.asserted = self.go_method_value_assertions(&assertion_pass, &values);
+                facts.satisfiers.method_values = Some(&overlay);
+                Some(facts)
+            };
+            self.compute_go_receiver_updates(
+                &pass(&call_facts),
+                value_facts.as_ref().map(pass),
+                &values,
+            )
+        };
+        self.go_registrations.extend(rows);
+        self.apply_go_receiver_updates(files, updates);
+    }
+
     /// Parallel per-caller recompute, mirroring compute_rust_receiver_updates in calls order. The
     /// method values of a caller are read with it, because its walk serves both.
-    pub(crate) fn compute_go_receiver_updates(
+    fn compute_go_receiver_updates(
         &self,
-        facts: &GoReceiverFacts<'_>,
-        receiver_config: &crate::resolution::ReceiverRecoveryConfig,
-        values: &[GoMethodValue],
+        pass: &ReceiverPass<'_, '_>,
+        value_pass: Option<ReceiverPass<'_, '_>>,
+        values: &[&GoMethodValue],
     ) -> (Vec<GoReceiverUpdate>, Vec<RegistrationRecord>) {
         use rayon::prelude::*;
 
-        let classifier = receiver_config.classifier();
-        let pass = ReceiverPass {
-            facts,
-            classifier: classifier.as_ref(),
-            var_local: receiver_config.var_local,
-        };
         let mut by_caller: BTreeMap<&FunctionId, Vec<&GoMethodValue>> = BTreeMap::new();
         for value in values {
             by_caller.entry(&value.enclosing).or_default().push(value);
@@ -222,13 +261,21 @@ impl CallGraph {
             .collect();
         let (updates, rows): (Vec<Vec<_>>, Vec<Vec<_>>) = crate::build_pool::per_item(&ordered)
             .map(|(caller, sites, values)| {
-                self.go_receiver_updates_for_caller(caller, sites, &pass, values)
+                self.go_receiver_updates_for_caller(
+                    caller,
+                    sites,
+                    pass,
+                    value_pass.as_ref(),
+                    values,
+                )
             })
             .unzip();
         let rest: Vec<_> = by_caller.into_values().collect();
-        let of_no_caller: Vec<Vec<_>> = crate::build_pool::per_item(&rest)
-            .map(|values| self.go_method_value_rows(&pass, values, None))
-            .collect();
+        let of_no_caller: Vec<Vec<_>> = value_pass.as_ref().map_or_else(Vec::new, |pass| {
+            crate::build_pool::per_item(&rest)
+                .map(|values| self.go_method_value_rows(pass, values, None))
+                .collect()
+        });
         let rows = rows.into_iter().chain(of_no_caller).flatten().collect();
         (updates.into_iter().flatten().collect(), rows)
     }
@@ -238,6 +285,7 @@ impl CallGraph {
         caller: &FunctionId,
         sites: &BTreeSet<CallSite>,
         pass: &ReceiverPass<'_, '_>,
+        value_pass: Option<&ReceiverPass<'_, '_>>,
         values: &[&GoMethodValue],
     ) -> (Vec<GoReceiverUpdate>, Vec<RegistrationRecord>) {
         let facts = pass.facts;
@@ -298,7 +346,9 @@ impl CallGraph {
                 out.push((caller.clone(), site.clone(), classification, evidence, drop));
             }
         }
-        let rows = self.go_method_value_rows(pass, values, Some((fn_node, &names)));
+        let rows = value_pass.map_or_else(Vec::new, |pass| {
+            self.go_method_value_rows(pass, values, Some((fn_node, &names)))
+        });
         (out, rows)
     }
 
@@ -309,14 +359,15 @@ impl CallGraph {
         updates: Vec<GoReceiverUpdate>,
     ) {
         // Each update asks for the types that its caller declares: walk the function once.
-        let mut walked: Option<(FunctionId, Option<Session<'_>>)> = None;
+        let mut walked = None;
         for (caller, old_site, classification, evidence, prereq_drop) in updates {
-            if walked.as_ref().is_none_or(|(of, _)| *of != caller) {
-                let session = files.get(&caller.file).and_then(|parsed| {
+            if walked.as_ref().is_none_or(|(of, _, _)| *of != caller) {
+                let scope = files.get(&caller.file).and_then(|parsed| {
                     let function = crate::anon_owner::node_for_id(parsed, &caller)?;
-                    Session::new(parsed, function)
+                    Some((parsed, function))
                 });
-                walked = Some((caller.clone(), session));
+                let session = scope.and_then(|(parsed, node)| Session::new(parsed, node));
+                walked = Some((caller.clone(), scope, session));
             }
             if let Some(reason) = prereq_drop {
                 *self
@@ -331,7 +382,8 @@ impl CallGraph {
                 self.go_owner_identity_partition_sites
                     .insert(owner_partition::site_key(&old_site), site_telemetry);
             }
-            let updated = site_with_receiver(&old_site, &classification, files);
+            let scope = walked.as_ref().and_then(|(_, scope, _)| *scope);
+            let updated = site_with_receiver(&old_site, &classification, scope);
             if updated == old_site {
                 continue; // no change -- skip the take/insert churn.
             }
@@ -361,7 +413,7 @@ impl CallGraph {
 pub(crate) fn site_with_receiver(
     old: &CallSite,
     classification: &ReceiverClassification,
-    files: &BTreeMap<String, ParsedFile>,
+    scope: Option<(&ParsedFile, tree_sitter::Node<'_>)>,
 ) -> CallSite {
     let mut updated = old.clone();
     updated.receiver_type = classification
@@ -372,7 +424,7 @@ pub(crate) fn site_with_receiver(
         .recovered
         .as_ref()
         .and_then(|r| r.owner_identity.clone());
-    updated.receiver_local_type_shadowed = receiver_type_shadowed(classification, files, old);
+    updated.receiver_local_type_shadowed = receiver_type_shadowed(classification, scope, old);
     updated.receiver_recovery = classification.recovered.as_ref().map(|r| r.recovery);
     updated.receiver_outcome = classification
         .recovered
@@ -382,18 +434,9 @@ pub(crate) fn site_with_receiver(
     updated.receiver_materialized = classification.materialized;
     let function_literal_parameter_recovery = classification.recovered.is_some()
         && old.qualifier.as_deref().is_some_and(|receiver| {
-            files
-                .get(&old.caller.file)
-                .and_then(|parsed| {
-                    crate::anon_owner::node_for_id(parsed, &old.caller).map(|func_node| {
-                        parsed.go_func_literal_parameter_binds_receiver(
-                            &func_node,
-                            receiver,
-                            old.start_byte,
-                        )
-                    })
-                })
-                .unwrap_or(false)
+            scope.is_some_and(|(parsed, node)| {
+                parsed.go_func_literal_parameter_binds_receiver(&node, receiver, old.start_byte)
+            })
         });
     updated.receiver_newly_recovered =
         old.receiver_newly_recovered || function_literal_parameter_recovery;
@@ -402,7 +445,7 @@ pub(crate) fn site_with_receiver(
 
 fn receiver_type_shadowed(
     classification: &ReceiverClassification,
-    files: &BTreeMap<String, ParsedFile>,
+    scope: Option<(&ParsedFile, tree_sitter::Node<'_>)>,
     site: &CallSite,
 ) -> bool {
     classification.proof_shadowed
@@ -413,10 +456,8 @@ fn receiver_type_shadowed(
                 recovered.recovery,
                 crate::resolution::ReceiverRecovery::TypeAssertion
                     | crate::resolution::ReceiverRecovery::SliceElem
-            ) && files.get(&site.caller.file).is_some_and(|parsed| {
-                crate::anon_owner::node_for_id(parsed, &site.caller).is_some_and(|function| {
-                    parsed.go_local_type_shadows(&function, &recovered.static_type, site.start_byte)
-                })
+            ) && scope.is_some_and(|(parsed, node)| {
+                parsed.go_local_type_shadows(&node, &recovered.static_type, site.start_byte)
             })
         })
 }

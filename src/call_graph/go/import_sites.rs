@@ -249,11 +249,6 @@ impl GoFileImports {
             }
         }
     }
-
-    pub(super) fn remove_qualifier(&mut self, key: (usize, usize)) {
-        self.sites.remove(&key);
-        self.bases.remove(&key);
-    }
 }
 
 /// Computes the per-file facts for every Go file of `files` and every source site of
@@ -348,21 +343,25 @@ pub(crate) fn compute_file_imports(
                 Some(name) => file.insert_qualifier(key, name == q, binding),
             }
         }
-        for at in super::assertion_locals::local_receiver_declarations(file) {
-            let Some((operand, span)) = parsed
-                .go_assertion_initializer(at)
-                .and_then(assertion_operand)
-            else {
-                continue;
-            };
-            let Some(base) = first_name(operand) else {
-                continue;
-            };
-            let binding = names.binding(base, &file.specs);
-            file.operands.insert(span, binding);
-        }
+        let initializers = assertion_initializer_bindings(parsed, &mut names, &file.specs, file);
+        file.operands.extend(initializers);
     }
     out
+}
+
+pub(super) fn assertion_initializer_bindings(
+    parsed: &ParsedFile,
+    names: &mut FileNames<'_>,
+    specs: &[GoStoredSpec],
+    file: &GoFileImports,
+) -> BTreeMap<(usize, usize), GoSiteBinding> {
+    super::assertion_locals::local_receiver_declarations(file)
+        .into_iter()
+        .filter_map(|at| {
+            let (operand, span) = assertion_operand(parsed.go_assertion_initializer(at)?)?;
+            Some((span, names.binding(first_name(operand)?, specs)))
+        })
+        .collect()
 }
 
 fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSiteBinding {

@@ -1912,8 +1912,8 @@ impl CallGraph {
         }
 
         match site.qualifier.as_deref() {
-            Some(q) if self.is_self_qualifier(site, q) => {
-                if let Some(outcome) = self.go_own_receiver(site) {
+            Some(q) if self.is_self_qualifier(site, q, memo) => {
+                if let Some(outcome) = self.go_own_receiver(site, memo) {
                     return outcome;
                 }
                 if let Some(owner) = self.method_owners.get(caller) {
@@ -1932,7 +1932,7 @@ impl CallGraph {
                         self.owner_lookup(owner, name)
                     };
                     if let Some(mut resolved) = looked_up {
-                        let hidden = self.go_is_other_local(site);
+                        let hidden = self.go_is_other_local(site, memo);
                         for callee in &mut resolved {
                             if callee.kind == ResolutionKind::QualifiedOwner {
                                 callee.kind = ResolutionKind::SelfReceiver;
@@ -1997,7 +1997,7 @@ impl CallGraph {
                 };
                 // R3: imported-module qualifier. If an import matches, the
                 // narrowed set is final; empty means the call is external.
-                let bound = js_ts_receiver_lexically_bound || self.go_is_local(site);
+                let bound = js_ts_receiver_lexically_bound || self.go_is_local(site, memo);
                 if !recv_materialized && !bound && !namespace_refused {
                     if let Some(file_imports) = self.imports.get(&caller.file) {
                         if let Some(module_path) = file_imports.get(q) {
@@ -2048,10 +2048,8 @@ impl CallGraph {
                     }
                 }
 
-                // R3b: qualifier text is itself an owner key.
                 if !recv_materialized && is_simple_ident(q) {
-                    let found = self.owner_lookup(q, name);
-                    if let Some(mut resolved) = found.and_then(|f| self.go_type_or_guess(site, f)) {
+                    if let Some(mut resolved) = self.go_type_or_guess(site, q, name, memo) {
                         for callee in &mut resolved {
                             if callee.kind == ResolutionKind::QualifiedOwner {
                                 callee.kind = ResolutionKind::QualifierOwner;

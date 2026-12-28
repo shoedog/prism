@@ -334,7 +334,10 @@ impl CallGraph {
         let local = binding.as_ref().is_some_and(GoBinding::is_local);
         let binding = binding.map(|binding| binding.kind);
         let unknown = matches!(binding, Some(GoBindingKind::Unknown(_)));
-        let imported = binding.as_ref().is_some_and(is_import);
+        let imported = !unknown
+            && binding
+                .as_ref()
+                .is_some_and(|kind| self.go_registration_may_be_import(file, first, kind));
         // In a file that cannot be read exactly the older search decides.
         let seen = || parsed.receiver_type_in_fn(&registrar.node, first, line, start_byte, true);
         let method = method && !unknown && !imported;
@@ -413,7 +416,11 @@ impl CallGraph {
                             return;
                         }
                         // Without its type `x.Run` is still a field, but `pkg.Hook` is none.
-                        known = !is_import(&binding_at_site(operand_name).kind);
+                        known = !self.go_registration_may_be_import(
+                            file,
+                            operand_name,
+                            &binding_at_site(operand_name).kind,
+                        );
                     }
                 }
                 field = known.then(|| field_name.clone());
@@ -426,8 +433,10 @@ impl CallGraph {
                     return;
                 }
                 let package = operand_name.as_deref();
-                field = (!package.is_some_and(|q| is_import(&binding_at_site(q).kind)))
-                    .then(|| field_name.clone());
+                field = (!package.is_some_and(|q| {
+                    self.go_registration_may_be_import(file, q, &binding_at_site(q).kind)
+                }))
+                .then(|| field_name.clone());
             }
             GoRegistrationForm::BareArgument if registrar.declared => {}
             GoRegistrationForm::BareArgument | GoRegistrationForm::Unnamed => {
@@ -475,11 +484,19 @@ impl CallGraph {
             field,
         });
     }
-}
 
-fn is_import(kind: &GoBindingKind) -> bool {
-    matches!(
-        kind,
-        GoBindingKind::ImportAlias(_) | GoBindingKind::ImportDefault(_)
-    )
+    pub(super) fn go_registration_may_be_import(
+        &self,
+        file: &str,
+        name: &str,
+        kind: &GoBindingKind,
+    ) -> bool {
+        match kind {
+            GoBindingKind::ImportAlias(_) | GoBindingKind::Unknown(_) => true,
+            GoBindingKind::ImportDefault(_) => {
+                self.go_type_names().package_of(file, name) != GoTypePackage::Refused
+            }
+            _ => false,
+        }
+    }
 }

@@ -3596,28 +3596,6 @@ impl CallGraph {
         self.rematerialize_go_receiver_keys(files, receiver_config, &field_targets);
     }
 
-    fn rematerialize_go_receiver_keys(
-        &mut self,
-        files: &BTreeMap<String, ParsedFile>,
-        receiver_config: &crate::resolution::ReceiverRecoveryConfig,
-        field_targets: &BTreeMap<
-            (crate::resolution::GoOwnerIdentity, String),
-            crate::resolution::GoFieldTarget,
-        >,
-    ) {
-        self.go_import_facts.asserted = {
-            let facts = self.go_receiver_facts(field_targets, files);
-            self.go_asserted_operands(files, &facts, receiver_config)
-        };
-        let values = self.bind_go_method_values(files);
-        let (updates, rows) = {
-            let facts = self.go_receiver_facts(field_targets, files);
-            self.compute_go_receiver_updates(&facts, receiver_config, &values)
-        };
-        self.record_go_method_values(values, rows);
-        self.apply_go_receiver_updates(files, updates);
-    }
-
     fn clear_python_property_accesses(&mut self) {
         self.property_getters.clear();
         self.cached_property_getters.clear();

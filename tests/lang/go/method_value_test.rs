@@ -1,7 +1,7 @@
 //! `nav callers` of a method that is handed on: `use(c.serve)`, `T{Run: h.inner.serve}`,
 //! `(*T).serve`. The type of the receiver decides, as for the call `c.serve()` in its place.
 
-use super::call_answers::{vetted, LINUX, OTHER};
+use super::call_answers::{program, vetted, LINUX, OTHER};
 use super::registration_test::{rows, session};
 use prism::navigation::queries;
 
@@ -17,7 +17,7 @@ const LIB: &str = "package p\n\nimport \"example/q\"\n\ntype F func()\n\n\
     type B struct{}\n\nfunc (*B) answer() {}\n\n\
     type C struct {\n\tRun F\n\tAny any\n}\n\n\
     func newConn() *Conn { return nil }\n\nfunc newOther() *Other { return nil }\n\n\
-    var global *Conn\n\nfunc use(...any) {}\n";
+    var global *Conn\n\nvar config C\n\nfunc handler() {}\n\nfunc use(...any) {}\n";
 /// `q.Go` is the function, although a method has the name too.
 const Q: &str = "package q\n\ntype Svc struct{}\n\nfunc (Svc) Far() {}\n\nvar Def *Svc\n\n\
     var Hook func()\n\nfunc Go() {}\n\nfunc (Svc) Go() {}\n";
@@ -427,4 +427,185 @@ fn a_value_and_its_call_agree() {
         assert_eq!(handed, called, "{value}");
         assert_eq!(handed.len(), targets, "{value}");
     }
+}
+
+#[test]
+fn review_value_and_call_targets_agree() {
+    let files = [
+        (
+            "lib.go",
+            "package p; type T struct{}; func (T) Run() {}; var srv T;
+             type U struct{}; func (U) Run() {}; func (U) Side() {};
+             type I interface { Run() }; type J interface { Side() };
+             func use(...any) {}",
+        ),
+        ("q/q.go", Q_REVIEW),
+    ];
+    let readable = "package p
+import \"fmt\"
+import \"example/q\"
+func control(x q.Svc) { use(x.Run); x.Run() }
+func sibling() { fmt.Println(1); use(srv.Run); srv.Run() }
+func direct(j J) { use(j.(I).Run); j.(I).Run() }
+func empty(j any) { use(j.(I).Run); j.(I).Run() }
+func local(j J) { x := j.(I); use(x.Run); x.Run() }
+func checked(j J) { x, ok := j.(I); if ok { use(x.Run); x.Run() } }
+func changed(j J) { x := j.(I); x = T{}; use(x.Run); x.Run() }
+func addressed(j J) { x := j.(I); use(&x); use(x.Run); x.Run() }
+";
+    let shadowed = "package p
+import \"example/q\"
+var _ q.T
+func control() { use(U{}.Run); U{}.Run() }
+func literal() { type T struct{ U }; use(T{}.Run); T{}.Run() }
+func conversion(x struct{ U }) { type T struct{ U }; use(T(x).Run); T(x).Run() }
+";
+    let broken = format!(
+        "{shadowed}
+func qualified() {{
+    type q struct{{ T U }}
+    use(q.T{{}}.Run); q.T{{}}.Run()
+}}
+func broken() {{ x := }}
+"
+    );
+    let boundary = format!("{shadowed}\nvar (\n    x func() /*\n    */ y = 1\n)\n");
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (source, cases) in [
+        (
+            readable,
+            &[
+                ("control", &["q/q.go:Svc"][..]),
+                ("sibling", &["lib.go:T"]),
+                ("direct", &["lib.go:U"]),
+                ("empty", &["lib.go:T", "lib.go:U", "q/q.go:Svc", "q/q.go:T"]),
+                ("local", &["lib.go:U"]),
+                ("checked", &["lib.go:U"]),
+                (
+                    "changed",
+                    &["lib.go:T", "lib.go:U", "q/q.go:Svc", "q/q.go:T"],
+                ),
+                (
+                    "addressed",
+                    &["lib.go:T", "lib.go:U", "q/q.go:Svc", "q/q.go:T"],
+                ),
+            ][..],
+        ),
+        (
+            &broken,
+            &[
+                ("control", &[][..]),
+                ("literal", &[]),
+                ("conversion", &[]),
+                ("qualified", &[]),
+            ],
+        ),
+        (
+            &boundary,
+            &[("control", &[][..]), ("literal", &[]), ("conversion", &[])],
+        ),
+    ] {
+        let p = program(&[files[0], files[1], ("use.go", source)]);
+        let graph = &p.graph;
+        let describe =
+            |id: &prism::call_graph::FunctionId| format!("{}:{}", id.file, graph.method_owners[id]);
+        for (caller, want) in cases {
+            let site = graph
+                .calls
+                .values()
+                .flatten()
+                .find(|site| site.caller.name == *caller && site.callee_name == "Run")
+                .expect(caller);
+            let mut called: Vec<_> = graph
+                .resolve_call_site_full(site)
+                .resolved
+                .iter()
+                .filter(|hit| !hit.kind.as_str().starts_with("r6_"))
+                .filter(|hit| graph.method_owners.contains_key(hit.target))
+                .map(|hit| describe(hit.target))
+                .collect();
+            let mut handed: Vec<_> = graph
+                .go_registrations
+                .iter()
+                .filter(|row| row.enclosing.name == *caller)
+                .map(|row| describe(&row.target))
+                .collect();
+            called.sort_unstable();
+            handed.sort_unstable();
+            observed.push(format!("{caller}: value={handed:?} call={called:?}"));
+            expected.push(format!("{caller}: value={want:?} call={want:?}"));
+        }
+    }
+    assert_eq!(observed.join("\n"), expected.join("\n"));
+}
+
+const Q_REVIEW: &str = "package q; type T struct{}; func (T) Run() {};
+    type Svc struct{}; func (Svc) Run() {}";
+
+#[test]
+fn review_default_import_and_sibling_declarations() {
+    let source = "import \"fmt\"
+func f() {
+    use((&Conn{}).serve)
+    use((*Conn).serve)
+    use(Conn.value)
+    config.Run = handler
+    config.Run, config.Any = handler, 1
+    fmt.Println(config)
+}
+";
+    assert_eq!(
+        said(source),
+        [
+            "Conn.serve: f",
+            "Conn.serve: f",
+            "Conn.value: f",
+            "handler: f field Run",
+            "handler: f field Run"
+        ]
+    );
+}
+
+#[test]
+fn review_blank_and_parenthesized_destinations() {
+    let source = "package p
+var _ = global.serve
+func f(t *Conn, c C) {
+    _ = t.serve
+    (_) = t.serve
+    var _ = t.serve
+    var a, /* blank */ _ = handler, t.serve
+    use(a)
+    c.Run = handler
+    (c.Run) = handler
+    a, b := handler
+    var d, e = handler
+    use(a, b, d, e)
+}
+";
+    let p = program(&[("lib.go", LIB), ("q/q.go", Q), ("use.go", source)]);
+    let mut rows: Vec<_> = p
+        .graph
+        .go_registrations
+        .iter()
+        .map(|row| {
+            (
+                row.enclosing.name.as_str(),
+                row.target.name.as_str(),
+                row.field.as_deref(),
+                row.field_key.is_some(),
+            )
+        })
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            ("f", "handler", None, false),
+            ("f", "handler", Some("Run"), false),
+            ("f", "handler", Some("Run"), true),
+            ("var _", "serve", None, false),
+        ]
+    );
 }

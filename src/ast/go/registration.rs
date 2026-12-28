@@ -114,7 +114,14 @@ impl ParsedFile {
                 "assignment_statement" | "short_var_declaration" => {
                     self.collect_go_assignment(node, &mut out)
                 }
-                "var_spec" => self.push_go_values(node.child_by_field_name("value"), &mut out),
+                "var_spec" => {
+                    if let Some(list) = node.child_by_field_name("value") {
+                        let targets = node
+                            .children_by_field_name("name", &mut node.walk())
+                            .collect();
+                        self.collect_go_paired_values(node, targets, expressions(list), &mut out);
+                    }
+                }
                 "return_statement" => {
                     let children = node.named_children(&mut node.walk()).collect::<Vec<_>>();
                     let list = children.into_iter().find(|c| c.kind() == "expression_list");
@@ -239,16 +246,27 @@ impl ParsedFile {
             let list = node.child_by_field_name(name);
             list.iter().flat_map(|list| expressions(*list)).collect()
         };
-        let (targets, values) = (side("left"), side("right"));
+        self.collect_go_paired_values(node, side("left"), side("right"), out);
+    }
+
+    fn collect_go_paired_values<'a>(
+        &'a self,
+        node: Node<'a>,
+        targets: Vec<Node<'a>>,
+        values: Vec<Node<'a>>,
+        out: &mut Vec<GoRegistrationCandidate<'a>>,
+    ) {
         if targets.len() != values.len() {
             return;
         }
         let single = values.len() == 1;
         for (target, value) in targets.into_iter().zip(values) {
-            if self.node_text(&target) == "_" {
+            let bare_target = inner(target).unwrap_or(target);
+            if self.node_text(&bare_target) == "_" {
                 continue;
             }
-            let form = self.go_assigned_form(node, target, single && value.kind() == "identifier");
+            let old_form = single && target == bare_target && value.kind() == "identifier";
+            let form = self.go_assigned_form(node, bare_target, old_form);
             self.push_go_registration(value, form, out);
         }
     }
@@ -279,8 +297,9 @@ impl ParsedFile {
         GoRegistrationForm::AssignedSelector {
             field_name,
             // `pkg.Hook = helper` assigns to no field; `pkg.Conf.Hook` does.
-            operand_name: (operand.kind() == "identifier")
-                .then(|| self.node_text(&operand).to_string()),
+            operand_name: inner(operand)
+                .filter(|operand| operand.kind() == "identifier")
+                .map(|operand| self.node_text(&operand).to_string()),
         }
     }
 
