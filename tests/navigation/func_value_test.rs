@@ -51,7 +51,7 @@ func main() {\n\tc := Command{Run: helper}\n\t_ = c\n}\n",
         hit.score
     );
     assert!(hit.why.iter().any(|r| matches!(r,
-        prism::navigation::types::Reason::Resolution { kind } if kind == "callback_registration"
+        prism::navigation::types::Reason::Resolution { kind, .. } if kind == "callback_registration"
     )));
 }
 
@@ -113,7 +113,7 @@ func invoke(cmd *Command) {\n\tcmd.Run()\n}\n",
         hit.score
     );
     assert!(hit.why.iter().any(|r| matches!(r,
-        prism::navigation::types::Reason::Resolution { kind } if kind == "func_value_field"
+        prism::navigation::types::Reason::Resolution { kind, .. } if kind == "func_value_field"
     )));
 }
 
@@ -155,7 +155,7 @@ func invoke(cmd *Command) {\n\tcmd.Run()\n}\n",
             hit.score
         );
         assert!(hit.why.iter().any(|r| matches!(r,
-            prism::navigation::types::Reason::Resolution { kind } if kind == "func_value_field"
+            prism::navigation::types::Reason::Resolution { kind, .. } if kind == "func_value_field"
         )));
     }
 }

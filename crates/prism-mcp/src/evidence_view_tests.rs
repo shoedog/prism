@@ -139,6 +139,70 @@ fn package_value_caller_is_visible_in_markdown_and_agent_json() {
         .contains("var Default"));
 }
 
+/// A function that a variable hands on: no view says that the variable calls it, and each names the
+/// field.
+#[test]
+fn package_value_registration_names_the_field_in_every_view() {
+    let session = crate::tools::test_support::session(&[(
+        "app.go",
+        "package p\n\ntype C struct{ Run func() }\n\nfunc serve() {}\n\nvar cmd = C{Run: serve}\n\n\
+         var all = []func(){serve}\n",
+    )]);
+    let evidence =
+        prism::navigation::queries::callers(&session, Some("serve"), None, None, 1).unwrap();
+    assert_eq!(evidence.items.len(), 2);
+    for profile in [EvidenceProfile::Impact, EvidenceProfile::Audit] {
+        let view = |format| {
+            let kind = NavigationViewKind::Callers {
+                depth: 1,
+                confidence: CallConfidence::All,
+            };
+            let options = ViewOptions {
+                format,
+                ..ViewOptions::default_markdown(profile)
+            };
+            let details = ViewDetails::Plain;
+            build_view(
+                &session, &evidence, options, &kind, 2, 2, 0, false, None, false, details,
+            )
+        };
+        let markdown = render_view(&view(ViewFormat::AgentMarkdown), ViewFormat::AgentMarkdown);
+        let json = serde_json::to_value(view(ViewFormat::AgentJson)).unwrap();
+        let list = |of: &serde_json::Value, key: &str| -> Vec<serde_json::Value> {
+            of[key].as_array().cloned().unwrap_or_default()
+        };
+        let mut rows = list(&json, "items");
+        rows.extend(
+            list(&json, "groups")
+                .iter()
+                .flat_map(|group| list(group, "items")),
+        );
+        rows.sort_by_key(|row| row["loc"].to_string());
+        assert_eq!(rows.len(), 2, "{json:#}");
+        let said = |at: usize| rows[at]["reason"].as_str().unwrap();
+        let cmd = "registered by `var cmd` at line 7 (callback_registration), field `Run`";
+        let all = "registered by `var all` at line 9 (callback_registration)";
+        assert!(
+            said(0).starts_with(cmd) && said(1).starts_with(all),
+            "{json:#}"
+        );
+        assert_eq!(rows[0]["registered_field"], "Run");
+        assert_eq!(rows[1].get("registered_field"), None);
+        for row in &rows {
+            let label = row["reasons"][0]["label"].as_str().unwrap();
+            assert!(label.starts_with("registered by `var "), "{label}");
+        }
+        if profile == EvidenceProfile::Impact {
+            for row in [
+                "- app.go:7 in var cmd [registered as a function here, field `Run`]",
+                "- app.go:9 in var all [registered as a function here]",
+            ] {
+                assert!(markdown.contains(row), "{markdown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn symbol_next_queries_are_still_suggested_for_named_functions() {
     let mut queries = Vec::new();

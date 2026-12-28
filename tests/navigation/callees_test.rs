@@ -42,7 +42,7 @@ fn callees_resolves_qualified_import() {
     assert!(ev.items.iter().any(|i| i
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "import_qualified"))));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "import_qualified"))));
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn demoted_callee_scores_0_6_with_resolution_reason() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "r6_single_owner")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "r6_single_owner")));
 }
 
 // F4 (P3 review-fix wave): a 2-owner unknown-receiver collision must surface
@@ -100,7 +100,7 @@ fn taint_boundary_negative_fixture_candidate_remains_name_only() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "r6_single_owner")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "r6_single_owner")));
 }
 
 #[test]
@@ -129,10 +129,9 @@ fn multi_owner_candidate_callee_scores_0_6_with_resolution_reason() {
         })
         .expect("R6 multi-owner candidate callee");
     assert_eq!(item.score, 0.6);
-    assert!(item
-        .why
-        .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "r6_multi_owner_candidate")));
+    assert!(item.why.iter().any(
+        |r| matches!(r, Reason::Resolution { kind, .. } if kind == "r6_multi_owner_candidate")
+    ));
 }
 
 #[test]
@@ -157,7 +156,7 @@ fn exact_callee_scores_1_0_with_resolution_reason() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "qualified_owner")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "qualified_owner")));
 }
 
 #[test]
@@ -237,7 +236,7 @@ fn disabled_level3_emits_no_callback_edges_in_either_direction() {
             .why
             .iter()
             .filter_map(|reason| match reason {
-                Reason::Resolution { kind } => Some(kind.as_str()),
+                Reason::Resolution { kind, .. } => Some(kind.as_str()),
                 _ => None,
             })
             .collect();
@@ -253,7 +252,7 @@ fn disabled_level3_emits_no_callback_edges_in_either_direction() {
                     Some(SymbolRef::Function { file, name, .. })
                         if file == "a.js" && name == "invoke"
                 ) && item.why.iter().any(|reason| {
-                    matches!(reason, Reason::Resolution { kind } if kind == "parameter_callback")
+                    matches!(reason, Reason::Resolution { kind, .. } if kind == "parameter_callback")
                 })
             }),
             "disabled Level-3 must not report a.js::invoke as caller of {file}::safe"
@@ -281,7 +280,7 @@ fn go_level3_callback_surfaces_exactly_in_both_navigation_directions() {
         })
         .expect("invoke must navigate to the proven callback target");
     assert!(callback_callee.why.iter().any(
-        |reason| matches!(reason, Reason::Resolution { kind } if kind == "parameter_callback")
+        |reason| matches!(reason, Reason::Resolution { kind, .. } if kind == "parameter_callback")
     ));
 
     let callers = queries::callers(&s, Some("safe"), Some("callbacks.go"), None, 1).unwrap();
@@ -297,6 +296,6 @@ fn go_level3_callback_surfaces_exactly_in_both_navigation_directions() {
         })
         .expect("safe must navigate back to its callback invocation");
     assert!(callback_caller.why.iter().any(
-        |reason| matches!(reason, Reason::Resolution { kind } if kind == "parameter_callback")
+        |reason| matches!(reason, Reason::Resolution { kind, .. } if kind == "parameter_callback")
     ));
 }

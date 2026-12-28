@@ -248,10 +248,14 @@ fn render_reasoning_text(s: &mut String, reasoning: &ReasoningSummary) {
 }
 
 /// Whether the reason after a call line says that the function is only registered there: a handler
-/// or callback that the line hands on, and does not call.
-fn is_registration(kind: Option<&Reason>) -> bool {
-    matches!(kind, Some(Reason::Resolution { kind })
-        if matches!(kind.as_str(), "callback_registration" | "framework_entry"))
+/// or callback that the line hands on, and does not call. The text is the field it is handed to.
+fn registration(kind: Option<&Reason>) -> Option<String> {
+    let Some(Reason::Resolution { kind, field }) = kind else {
+        return None;
+    };
+    let field = field.as_ref().map(|field| format!(", field {field}"));
+    matches!(kind.as_str(), "callback_registration" | "framework_entry")
+        .then(|| field.unwrap_or_default())
 }
 
 pub fn render(ev: &Evidence, format: &str) -> String {
@@ -284,7 +288,8 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                     )),
                 }
                 for (index, reason) in it.why.iter().enumerate() {
-                    let registration = is_registration(it.why.get(index + 1));
+                    let registration = registration(it.why.get(index + 1));
+                    let field = registration.as_deref().unwrap_or_default();
                     match reason {
                         Reason::Calls {
                             callee,
@@ -299,23 +304,27 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                             // `it.location.file` (target-side for module_deps) — that would
                             // name the wrong file (holistic-review MAJOR). The target file is
                             // already shown in the item header line above.
-                            let (verb, site) = if registration {
+                            let (verb, site) = if registration.is_some() {
                                 ("registers", "line")
                             } else {
                                 ("calls", "call-site line")
                             };
-                            s.push_str(&format!("    {verb} {callee} @ {site} {call_site_line}\n"));
+                            s.push_str(&format!(
+                                "    {verb} {callee} @ {site} {call_site_line}{field}\n"
+                            ));
                         }
                         Reason::CalledBy {
                             caller,
                             call_site_line,
                         } => {
-                            let verb = if registration {
+                            let verb = if registration.is_some() {
                                 "registered by"
                             } else {
                                 "called by"
                             };
-                            s.push_str(&format!("    {verb} {caller} @ line {call_site_line}\n"));
+                            s.push_str(&format!(
+                                "    {verb} {caller} @ line {call_site_line}{field}\n"
+                            ));
                         }
                         Reason::EnclosingFunction { function } => {
                             s.push_str(&format!("    in {}\n", format_symbol_site(function)));
@@ -326,7 +335,7 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                                 format_symbol_site(parent)
                             ));
                         }
-                        Reason::Resolution { kind } => {
+                        Reason::Resolution { kind, .. } => {
                             s.push_str(&format!("    resolution: {kind}\n"));
                         }
                         Reason::ResolvedImport {

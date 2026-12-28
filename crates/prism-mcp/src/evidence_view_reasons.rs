@@ -4,6 +4,13 @@ pub(super) fn is_registration(kind: &str) -> bool {
     matches!(kind, "callback_registration" | "framework_entry")
 }
 
+pub(super) fn registered_field(item: &EvidenceItem) -> Option<String> {
+    item.why.iter().find_map(|reason| match reason {
+        Reason::Resolution { field, .. } => field.clone(),
+        _ => None,
+    })
+}
+
 pub(super) fn call_verb(incoming: bool, registration: bool) -> &'static str {
     match (incoming, registration) {
         (true, true) => "registered by",
@@ -22,7 +29,7 @@ pub(super) fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec
             }),
         );
     } else if let Some(first) = item.why.first() {
-        reasons.push(view_reason(first));
+        reasons.push(registration_reason(first, registration_after(item, 0)));
         if !matches!(first, Reason::Resolution { .. }) {
             if let Some(resolution) = item
                 .why
@@ -47,7 +54,7 @@ pub(super) fn view_reasons(item: &EvidenceItem, profile: EvidenceProfile) -> Vec
 }
 
 fn registration_after(item: &EvidenceItem, index: usize) -> bool {
-    matches!(item.why.get(index + 1), Some(Reason::Resolution { kind }) if is_registration(kind))
+    matches!(item.why.get(index + 1), Some(Reason::Resolution { kind, .. }) if is_registration(kind))
 }
 
 pub(super) fn view_reason(reason: &Reason) -> ViewReason {
@@ -93,7 +100,7 @@ fn registration_reason(reason: &Reason, registration: bool) -> ViewReason {
             file: None,
             line: Some(*call_site_line),
         },
-        Reason::Resolution { kind } => ViewReason {
+        Reason::Resolution { kind, .. } => ViewReason {
             kind: "resolution".into(),
             label: format!("resolution {kind}"),
             detail: Some(kind.clone()),
@@ -177,16 +184,20 @@ pub(super) fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> Str
     };
     let resolution_suffix = if !matches!(reason, Reason::Resolution { .. }) {
         item.why.iter().find_map(|entry| match entry {
-            Reason::Resolution { kind } => Some(format!(" ({kind})")),
+            Reason::Resolution { kind, field } => {
+                let field = field.as_ref().map(|field| format!(", field `{field}`"));
+                Some(format!(" ({kind}){}", field.unwrap_or_default()))
+            }
             _ => None,
         })
     } else {
         None
     };
-    let mut base = if profile == EvidenceProfile::Audit
+    let registration = registration_after(item, 0);
+    let mut base = if (profile == EvidenceProfile::Audit || registration)
         && matches!(reason, Reason::Calls { .. } | Reason::CalledBy { .. })
     {
-        registration_reason(reason, registration_after(item, 0)).label
+        registration_reason(reason, registration).label
     } else {
         match reason {
             Reason::Calls {
@@ -216,7 +227,7 @@ pub(super) fn reason_label(item: &EvidenceItem, profile: EvidenceProfile) -> Str
                 caller,
                 call_site_line,
             } => format!("called by `{caller}` at line {call_site_line}"),
-            Reason::Resolution { kind } => format!("resolution {kind}"),
+            Reason::Resolution { kind, .. } => format!("resolution {kind}"),
             Reason::EnclosingFunction { function } => {
                 format!("inside {}", symbol_label(function))
             }

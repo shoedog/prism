@@ -108,7 +108,7 @@ fn module_deps_python_cross_file_call_and_import() {
     // in util.py (import_member). Previously it fell through to R5 free_single.
     assert!(call_item.why.iter().any(|r| matches!(
         r,
-        Reason::Resolution { kind } if kind == "import_member"
+        Reason::Resolution { kind, .. } if kind == "import_member"
     )));
 
     // Extracted import labeled UnresolvedImport (HeuristicImport).
@@ -314,7 +314,7 @@ fn module_deps_uses_resolution_score_and_reason() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "r6_single_owner")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "r6_single_owner")));
 }
 
 #[test]
@@ -339,12 +339,12 @@ fn module_deps_aggregates_file_pair_with_max_resolution_score() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "r6_single_owner")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "r6_single_owner")));
     // `from owner import exact; exact()` now resolves via R4c import_member.
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "import_member")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "import_member")));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! Mirrors the P5 (`go_registrations`)/P7 (`property_accesses`) dedicated-
 //! table pattern: candidate detection lives in the `python`/`express`
 //! submodules as pure, owned-data extraction (no `tree_sitter::Node` leaks
-//! into `call_graph.rs`, mirroring `ast.rs`'s `GoRegistrationCandidate`/
+//! into `call_graph.rs`, mirroring the Go `GoRegistrationCandidate`/
 //! `PythonAttributeLoadCandidate`), and `CallGraph::apply_framework_entries`
 //! (call_graph.rs) owns the whole-program table + telemetry fields and
 //! orchestrates `apply` below against the CallGraph's own state.

@@ -42,7 +42,7 @@ fn module_level_flask_route_surfaces_as_nameonly_caller_with_registration_line()
     assert!(hit
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "framework_entry")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "framework_entry")));
     assert!(
         hit.why
             .iter()
@@ -67,7 +67,7 @@ fn express_registration_surfaces_at_the_registration_call_line() {
     assert!(hit
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "framework_entry")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "framework_entry")));
     assert!(hit
         .why
         .iter()

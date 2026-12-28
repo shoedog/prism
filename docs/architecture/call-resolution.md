@@ -740,6 +740,18 @@ and `package_value_test.rs`: a local that holds a function (`run := serve; run()
 is not followed inside a literal, a function that a value or a literal in it hands on (`D{Run: a}`, `pick(a)`) is no target of the call
 that runs it, and of two `var _ = ..` on one line only the first is a caller.
 
+A Go function that is handed on, not called, has a registration record (`src/call_graph/go/registrations.rs`, `src/ast/go/registration.rs`):
+`nav callers` says "registered by var cmd @ line 33, field RunE" (`callback_registration`, always NameOnly). The places are a value in a
+literal (`C{Run: f}`, `[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or a conversion (`use(f)`), `c.Run = f` with a known owner, and
+the whole value of a package-level `var`; `f` is a function of the package that no local hides, or `pkg.F`, read by the file's imports. The registrar is the declared
+function around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326, CPG v301). A value that only registers is
+no caller of the graph: it has no function node and no edge. The field is named if the literal is of a struct of the repository or a
+struct written in place, or if its type is of another module and the key is exported; a map or list has none. Only `C{Run: f}` and
+`c.Run = f` in a declared function carry a field key, and only a key lets a call through the field name the function: no other record is a target of a
+call. Known limits, pinned in `tests/lang/go/registration_test.rs`: `return f`, `g := f`, `g = f`, `c.Run = pkg.F`, a method value and
+`f[int]` give no record, and neither does a name that two builds declare in a file
+that both compile. An exported constant as a key of another module's map type is shown as a field (`template.FuncMap{Key: f}`).
+
 ## Go Import Specs & Site-Local Binding
 
 Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.

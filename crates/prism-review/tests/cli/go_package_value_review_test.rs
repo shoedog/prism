@@ -1,5 +1,7 @@
 //! The value of a package-level Go `var` is a caller in a review, named after the variable. It is
 //! no function: a changed line in it has no entry of its own.
+//!
+//! `var table` hands `build` and `check` on and calls neither: no review names it.
 
 use prism::ast::ParsedFile;
 use prism::cpg::CpgContext;
@@ -12,7 +14,7 @@ use serde_json::{json, Value};
 
 const APP: &str = "package p\n\nvar cfg = 1\n\nvar Default = build(cfg)\n\n\
     var a, err = check(func() int {\n\treturn build(2)\n})\n\n\
-    func use() {\n\tbuild(3)\n\tcheck(nil)\n}\n";
+    func use() {\n\tbuild(3)\n\tcheck(nil)\n}\n\nvar table = []any{build, check}\n";
 const LIB: &str = "package p\n\nfunc build(n int) int { return n }\n\n\
     func check(f func() int) (int, error) { return f(), nil }\n";
 

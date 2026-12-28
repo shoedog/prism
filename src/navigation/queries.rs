@@ -972,12 +972,6 @@ fn confidence_score(c: crate::resolution::ResolutionConfidence) -> f32 {
     }
 }
 
-fn resolution_reason(kind: crate::resolution::ResolutionKind) -> Reason {
-    Reason::Resolution {
-        kind: kind.as_str().to_string(),
-    }
-}
-
 fn function_bytes(s: &NavigationSession, fid: &FunctionId) -> (usize, usize) {
     s.index
         .cpg
@@ -991,6 +985,12 @@ fn function_bytes(s: &NavigationSession, fid: &FunctionId) -> (usize, usize) {
                 ..
             } if *start_line == fid.start_line => Some((*start_byte, *end_byte)),
             _ => None,
+        })
+        .or_else(|| {
+            // A value that hands a function on and holds no call has no node.
+            let parsed = s.repo.files.get(&fid.file)?;
+            crate::anon_owner::is_package_value_owner_name(&fid.name)
+                .then(|| parsed.go_package_value_bytes(&fid.name, fid.start_line))?
         })
         .unwrap_or((0, 0))
 }

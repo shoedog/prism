@@ -126,6 +126,9 @@ struct ViewItem {
     symbol_ref: Option<SymbolRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     constructor_class: Option<String>,
+    /// The struct field that a registered function is handed to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registered_field: Option<String>,
     score: f32,
     trust: &'static str,
     reason: String,
@@ -430,6 +433,7 @@ fn build_items(
                 symbol: item.symbol.as_ref().map(symbol_label),
                 symbol_ref: item.symbol.clone(),
                 constructor_class: details.constructor_class(session, item, kind, index),
+                registered_field: reasons::registered_field(item),
                 score: item.score,
                 trust: trust_label(item),
                 reason: reason_label(item, view.profile),

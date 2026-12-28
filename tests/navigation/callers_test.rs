@@ -73,7 +73,7 @@ fn call_execution_owner_navigation_callers_and_callees() {
                 107,
                 140,
                 0,
-                "[CalledBy { caller: \"direct\", call_site_line: 6 }, Resolution { kind: \"import_member\" }]".to_string(),
+                "[CalledBy { caller: \"direct\", call_site_line: 6 }, Resolution { kind: \"import_member\", field: None }]".to_string(),
             ),
             (
                 "app.js".to_string(),
@@ -83,7 +83,7 @@ fn call_execution_owner_navigation_callers_and_callees() {
                 59,
                 91,
                 0,
-                "[CalledBy { caller: \"inner\", call_site_line: 3 }, Resolution { kind: \"import_member\" }]".to_string(),
+                "[CalledBy { caller: \"inner\", call_site_line: 3 }, Resolution { kind: \"import_member\", field: None }]".to_string(),
             ),
         ]
     );
@@ -109,14 +109,14 @@ fn call_execution_owner_navigation_callers_and_callees() {
         callee_rows(&inner_callees.items),
         vec![(
             item_symbol.clone(),
-            "[Calls { callee: \"item\", call_site_line: 3, qualifier: None }, Resolution { kind: \"import_member\" }]".to_string(),
+            "[Calls { callee: \"item\", call_site_line: 3, qualifier: None }, Resolution { kind: \"import_member\", field: None }]".to_string(),
         )]
     );
     assert_eq!(
         callee_rows(&direct_callees.items),
         vec![(
             item_symbol,
-            "[Calls { callee: \"item\", call_site_line: 6, qualifier: None }, Resolution { kind: \"import_member\" }]".to_string(),
+            "[Calls { callee: \"item\", call_site_line: 6, qualifier: None }, Resolution { kind: \"import_member\", field: None }]".to_string(),
         )]
     );
     let outer_callees = queries::callees(&s, Some("outer"), Some("app.js"), None, 1).unwrap();
@@ -524,7 +524,7 @@ fn callers_of_check_includes_the_assert_site_with_a_normal_resolution_reason() {
     assert!(
         item.why
             .iter()
-            .any(|r| matches!(r, Reason::Resolution { kind } if kind == "local_def")),
+            .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "local_def")),
         "expected a normal (non-macro) resolution reason; got {:?}",
         item.why
     );
@@ -573,7 +573,7 @@ fn callers_of_a_wrapped_export_are_its_jsx_import_sites() {
     assert!(item
         .why
         .iter()
-        .any(|r| matches!(r, Reason::Resolution { kind } if kind == "import_member")));
+        .any(|r| matches!(r, Reason::Resolution { kind, .. } if kind == "import_member")));
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn python_constructor_alias_is_indexed_by_initializer_identity() {
     for item in &edges.items {
         assert_eq!(item.location.start_line, 2);
         assert!(item.why.iter().any(|r| matches!(
-            r, Reason::Resolution { kind } if kind == "python_constructor_call"
+            r, Reason::Resolution { kind, .. } if kind == "python_constructor_call"
         )));
     }
     let incoming = queries::callers(&s, None, None, Some("model.py:2"), 1).unwrap();
