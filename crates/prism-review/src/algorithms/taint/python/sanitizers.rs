@@ -1,26 +1,14 @@
 //! Python XSS and SSRF sanitizers and guards, and the safe structured-sink call ranges.
 
 use crate::algorithms::taint::cleansing::{
-    collect_if_statements, flow_path_cleansed_for_sink_call, guard_controls_sink,
-    node_contains_line, GuardControl, SinkWalk,
-};
-use crate::algorithms::taint::python::sink_tables::{
-    PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
-};
-use crate::algorithms::taint::python::sinks::{
-    python_render_autoescape_disabled, python_render_tainted_context_matches,
-    python_render_unsafe_template_vars, python_sql_call_is_parametrized,
-    python_yaml_load_uses_safe_loader,
+    collect_if_statements, guard_controls_sink, GuardControl, SinkWalk,
 };
 use crate::algorithms::taint::sink_match::{
-    assignment_lhs_identifiers, assignment_rhs_expressions, call_literal_arg,
-    call_passes_sink_semantics, collect_assignments, path_targets_var_at_line,
-    sink_call_has_tainted_arg_in_path, sink_call_path_matches, sink_call_uses_var_in_tainted_arg,
+    assignment_lhs_identifiers, assignment_rhs_expressions, call_literal_arg, collect_assignments,
+    path_targets_var_at_line, sink_call_uses_var_in_tainted_arg,
 };
 use crate::algorithms::taint::{SafeFormatHtmlBinding, UrlSanitizerBinding};
-use prism::ast::tree_helpers::{
-    call_path_matches, call_path_text, collect_calls_on_line, unwrap_parenthesized,
-};
+use prism::ast::tree_helpers::{call_path_matches, call_path_text, unwrap_parenthesized};
 use prism::ast::ParsedFile;
 use prism::data_flow::FlowPath;
 use prism::frameworks::{SanitizerCategory, SinkPattern};
@@ -254,79 +242,4 @@ fn python_url_condition_targets_binding(
     condition_text.contains(&parsed_host)
         || condition_text.contains(&direct_urlparse)
         || condition_text.contains(&qualified_urlparse)
-}
-
-pub(in crate::algorithms::taint) fn python_safe_structured_sink_call_ranges(
-    parsed: &ParsedFile,
-    walk: SinkWalk<'_>,
-    line: usize,
-    path: &FlowPath,
-) -> Vec<(usize, usize)> {
-    let mut calls = Vec::new();
-    collect_calls_on_line(parsed, line, &mut calls);
-    let mut ranges = Vec::new();
-    for call in &calls {
-        if !node_contains_line(call, line) {
-            continue;
-        }
-        let actual = match call_path_text(parsed, call) {
-            Some(s) => s,
-            None => continue,
-        };
-        for pat in PY_CWE79_SINKS
-            .iter()
-            .chain(PY_CWE89_SINKS.iter())
-            .chain(PY_CWE918_SINKS.iter())
-            .chain(PY_CWE502_SINKS.iter())
-        {
-            if !sink_call_path_matches(parsed, call, &actual, pat) {
-                continue;
-            }
-            if !call_passes_sink_semantics(parsed, call, pat) {
-                continue;
-            }
-            if sink_call_has_tainted_arg_in_path(parsed, call, pat, path)
-                && flow_path_cleansed_for_sink_call(parsed, walk, path, line, pat, call)
-            {
-                ranges.push((call.start_byte(), call.end_byte()));
-                break;
-            }
-        }
-        if call_path_matches(parsed, &actual, "render_template_string") {
-            let unsafe_vars = python_render_unsafe_template_vars(parsed, call);
-            let autoescape_disabled = python_render_autoescape_disabled(parsed, call);
-            if (unsafe_vars.is_empty() && !autoescape_disabled)
-                || !python_render_tainted_context_matches(
-                    parsed,
-                    call,
-                    path,
-                    &unsafe_vars,
-                    autoescape_disabled,
-                )
-            {
-                ranges.push((call.start_byte(), call.end_byte()));
-            }
-        }
-        if call_path_matches(parsed, &actual, "execute")
-            && python_sql_call_is_parametrized(parsed, call)
-        {
-            ranges.push((call.start_byte(), call.end_byte()));
-        }
-        if call_path_matches(parsed, &actual, "executemany")
-            && python_sql_call_is_parametrized(parsed, call)
-        {
-            ranges.push((call.start_byte(), call.end_byte()));
-        }
-        if python_yaml_load_uses_safe_loader(parsed, call) {
-            ranges.push((call.start_byte(), call.end_byte()));
-        }
-        if call_path_matches(parsed, &actual, "format_html")
-            && call_literal_arg(parsed, call, 0).is_some()
-        {
-            ranges.push((call.start_byte(), call.end_byte()));
-        }
-    }
-    ranges.sort_unstable();
-    ranges.dedup();
-    ranges
 }

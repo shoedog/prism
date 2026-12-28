@@ -4,127 +4,109 @@ use crate::algorithms::taint::python::sources::python_assignment_items;
 use crate::algorithms::taint::sink_match::collect_assignments;
 use prism::ast::tree_helpers::unwrap_parenthesized;
 use prism::ast::ParsedFile;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
-pub(in crate::algorithms::taint) fn python_is_aiohttp_request_call(
-    parsed: &ParsedFile,
-    call: &Node<'_>,
-) -> bool {
-    let Some(function) = call.child_by_field_name("function") else {
-        return false;
-    };
-    let imports = parsed.extract_imports();
-    let function = unwrap_parenthesized(function);
-    if function.kind() == "identifier" {
-        let name = parsed.node_text(&function);
-        return name == "request" && python_imports_resolve_to_module(&imports, name, "aiohttp");
-    }
-    if function.kind() != "attribute" {
-        return false;
-    }
-    let Some(attribute) = function.child_by_field_name("attribute") else {
-        return false;
-    };
-    if parsed.node_text(&attribute) != "request" {
-        return false;
-    }
-    let Some(object) = function.child_by_field_name("object") else {
-        return false;
-    };
-    python_expression_resolves_to_module(parsed, &imports, object, "aiohttp")
+type ReceiverStarts = BTreeMap<String, usize>;
+
+pub(in crate::algorithms::taint) struct ClientBindings<'a> {
+    parsed: &'a ParsedFile,
+    imports: std::cell::OnceCell<BTreeMap<String, String>>,
+    receivers: BTreeMap<(usize, &'static str), ReceiverStarts>,
 }
 
-pub(in crate::algorithms::taint) fn python_is_aiohttp_client_session_method_call(
-    parsed: &ParsedFile,
-    call: &Node<'_>,
-    expected_method: &str,
-) -> bool {
-    let Some(function) = call.child_by_field_name("function") else {
-        return false;
-    };
-    let function = unwrap_parenthesized(function);
-    if function.kind() != "attribute" {
-        return false;
+impl<'a> ClientBindings<'a> {
+    pub(in crate::algorithms::taint) fn new(parsed: &'a ParsedFile) -> Self {
+        Self {
+            parsed,
+            imports: std::cell::OnceCell::new(),
+            receivers: BTreeMap::new(),
+        }
     }
-    let Some(attribute) = function.child_by_field_name("attribute") else {
-        return false;
-    };
-    if parsed.node_text(&attribute) != expected_method {
-        return false;
-    }
-    let Some(object) = function.child_by_field_name("object") else {
-        return false;
-    };
-    let object = unwrap_parenthesized(object);
-    if python_is_aiohttp_client_session_constructor_call(parsed, object) {
-        return true;
-    }
-    if object.kind() != "identifier" {
-        return false;
-    }
-    let receiver = parsed.node_text(&object);
-    python_aiohttp_client_session_vars(parsed, call.start_position().row + 1).contains(receiver)
-}
 
-pub(in crate::algorithms::taint) fn python_is_urllib3_pool_manager_request_call(
-    parsed: &ParsedFile,
-    call: &Node<'_>,
-) -> bool {
-    let Some(function) = call.child_by_field_name("function") else {
-        return false;
-    };
-    let function = unwrap_parenthesized(function);
-    if function.kind() != "attribute" {
-        return false;
+    pub(in crate::algorithms::taint) fn matches(&mut self, call: &Node<'_>, pattern: &str) -> bool {
+        let (module, constructor, method) = match pattern {
+            "aiohttp.request" => ("aiohttp", None, "request"),
+            "urllib3.PoolManager.request" => ("urllib3", Some("PoolManager"), "request"),
+            _ => {
+                let Some(method) = pattern.strip_prefix("aiohttp.ClientSession.") else {
+                    return false;
+                };
+                ("aiohttp", Some("ClientSession"), method)
+            }
+        };
+        let parsed = self.parsed;
+        let Some(function) = call
+            .child_by_field_name("function")
+            .map(unwrap_parenthesized)
+        else {
+            return false;
+        };
+        if function.kind() == "identifier" && constructor.is_none() {
+            let name = parsed.node_text(&function);
+            return name == method
+                && python_imports_resolve_to_module(
+                    self.imports.get_or_init(|| parsed.extract_imports()),
+                    name,
+                    module,
+                );
+        }
+        if function.kind() != "attribute"
+            || function
+                .child_by_field_name("attribute")
+                .is_none_or(|attr| parsed.node_text(&attr) != method)
+        {
+            return false;
+        }
+        let Some(object) = function
+            .child_by_field_name("object")
+            .map(unwrap_parenthesized)
+        else {
+            return false;
+        };
+        let imports = self.imports.get_or_init(|| parsed.extract_imports());
+        let Some(constructor) = constructor else {
+            return python_expression_resolves_to_module(parsed, imports, object, module);
+        };
+        if python_is_constructor_call_from_module(parsed, imports, object, module, constructor) {
+            return true;
+        }
+        if object.kind() != "identifier"
+            || !imports
+                .values()
+                .any(|name| python_module_matches(name, module))
+        {
+            return false;
+        }
+        let line = call.start_position().row + 1;
+        let Some(function) = parsed.enclosing_function(line) else {
+            return false;
+        };
+        // The old query accumulates qualifying assignments and with headers up to
+        // the call's start row. The first qualifying row per name answers every cutoff.
+        self.receivers
+            .entry((function.id(), module))
+            .or_insert_with(|| {
+                python_constructor_receiver_vars(parsed, imports, function, module, constructor)
+            })
+            .get(parsed.node_text(&object))
+            .is_some_and(|&start| start <= line)
     }
-    let Some(attribute) = function.child_by_field_name("attribute") else {
-        return false;
-    };
-    if parsed.node_text(&attribute) != "request" {
-        return false;
-    }
-    let Some(object) = function.child_by_field_name("object") else {
-        return false;
-    };
-    let object = unwrap_parenthesized(object);
-    if python_is_urllib3_pool_manager_constructor_call(parsed, object) {
-        return true;
-    }
-    if object.kind() != "identifier" {
-        return false;
-    }
-    let receiver = parsed.node_text(&object);
-    python_urllib3_pool_manager_vars(parsed, call.start_position().row + 1).contains(receiver)
-}
-
-fn python_aiohttp_client_session_vars(parsed: &ParsedFile, sink_line: usize) -> BTreeSet<String> {
-    python_constructor_receiver_vars(parsed, sink_line, "aiohttp", "ClientSession", true)
-}
-
-fn python_urllib3_pool_manager_vars(parsed: &ParsedFile, sink_line: usize) -> BTreeSet<String> {
-    python_constructor_receiver_vars(parsed, sink_line, "urllib3", "PoolManager", false)
 }
 
 fn python_constructor_receiver_vars(
     parsed: &ParsedFile,
-    sink_line: usize,
+    imports: &BTreeMap<String, String>,
+    func_node: Node<'_>,
     module_name: &str,
     constructor_name: &str,
-    include_with_aliases: bool,
-) -> BTreeSet<String> {
-    let Some(func_node) = parsed.enclosing_function(sink_line) else {
-        return BTreeSet::new();
-    };
-    let imports = parsed.extract_imports();
-    let mut names = BTreeSet::new();
+) -> ReceiverStarts {
+    let mut names = ReceiverStarts::new();
 
     let mut assignments = Vec::new();
     collect_assignments(func_node, parsed, &mut assignments);
     for assignment in assignments {
-        if assignment.start_position().row + 1 > sink_line {
-            continue;
-        }
+        let line = assignment.start_position().row + 1;
         let (Some(lhs), Some(rhs)) = (
             parsed.language.assignment_target(&assignment),
             parsed.language.assignment_value(&assignment),
@@ -137,79 +119,60 @@ fn python_constructor_receiver_vars(
             for (lhs_item, rhs_item) in lhs_items.into_iter().zip(rhs_items) {
                 if python_is_constructor_call_from_module(
                     parsed,
-                    &imports,
+                    imports,
                     rhs_item,
                     module_name,
                     constructor_name,
                 ) {
-                    collect_bare_identifier_name(parsed, lhs_item, &mut names);
+                    collect_bare_identifier_name(parsed, lhs_item, line, &mut names);
                 }
             }
         } else if python_is_constructor_call_from_module(
             parsed,
-            &imports,
+            imports,
             rhs,
             module_name,
             constructor_name,
         ) {
-            collect_bare_identifier_name(parsed, lhs, &mut names);
+            collect_bare_identifier_name(parsed, lhs, line, &mut names);
         }
     }
 
-    if include_with_aliases {
-        collect_constructor_with_aliases_from_with(
-            parsed,
-            &imports,
-            func_node,
-            sink_line,
-            module_name,
-            constructor_name,
-            &mut names,
-        );
+    if module_name == "aiohttp" {
+        collect_session_with_aliases(parsed, imports, func_node, &mut names);
     }
     names
 }
 
-fn collect_bare_identifier_name(parsed: &ParsedFile, node: Node<'_>, names: &mut BTreeSet<String>) {
+fn record_start(names: &mut ReceiverStarts, name: String, line: usize) {
+    let start = names.entry(name).or_insert(line);
+    *start = (*start).min(line);
+}
+
+fn collect_bare_identifier_name(
+    parsed: &ParsedFile,
+    node: Node<'_>,
+    line: usize,
+    names: &mut ReceiverStarts,
+) {
     let node = unwrap_parenthesized(node);
     if node.kind() == "identifier" {
-        names.insert(parsed.node_text(&node).to_string());
+        record_start(names, parsed.node_text(&node).to_string(), line);
     }
 }
 
-fn collect_constructor_with_aliases_from_with(
+fn collect_session_with_aliases(
     parsed: &ParsedFile,
     imports: &BTreeMap<String, String>,
     node: Node<'_>,
-    sink_line: usize,
-    module_name: &str,
-    constructor_name: &str,
-    names: &mut BTreeSet<String>,
+    names: &mut ReceiverStarts,
 ) {
-    if node.start_position().row + 1 > sink_line {
-        return;
-    }
     if node.kind() == "with_statement" {
-        collect_constructor_as_pattern_aliases(
-            parsed,
-            imports,
-            node,
-            module_name,
-            constructor_name,
-            names,
-        );
+        collect_constructor_as_pattern_aliases(parsed, imports, node, names);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_constructor_with_aliases_from_with(
-            parsed,
-            imports,
-            child,
-            sink_line,
-            module_name,
-            constructor_name,
-            names,
-        );
+        collect_session_with_aliases(parsed, imports, child, names);
     }
 }
 
@@ -217,9 +180,7 @@ fn collect_constructor_as_pattern_aliases(
     parsed: &ParsedFile,
     imports: &BTreeMap<String, String>,
     with_node: Node<'_>,
-    module_name: &str,
-    constructor_name: &str,
-    names: &mut BTreeSet<String>,
+    names: &mut ReceiverStarts,
 ) {
     let header_end = with_node
         .child_by_field_name("body")
@@ -230,8 +191,7 @@ fn collect_constructor_as_pattern_aliases(
         imports,
         with_node,
         header_end,
-        module_name,
-        constructor_name,
+        with_node.start_position().row + 1,
         names,
     );
 }
@@ -241,30 +201,21 @@ fn collect_constructor_as_patterns_before_body(
     imports: &BTreeMap<String, String>,
     node: Node<'_>,
     header_end: usize,
-    module_name: &str,
-    constructor_name: &str,
-    names: &mut BTreeSet<String>,
+    with_line: usize,
+    names: &mut ReceiverStarts,
 ) {
     if node.start_byte() >= header_end {
         return;
     }
     if node.kind() == "as_pattern" {
-        if let Some(alias) =
-            constructor_as_pattern_alias(parsed, imports, node, module_name, constructor_name)
-        {
-            names.insert(alias);
+        if let Some(alias) = constructor_as_pattern_alias(parsed, imports, node) {
+            record_start(names, alias, with_line);
         }
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         collect_constructor_as_patterns_before_body(
-            parsed,
-            imports,
-            child,
-            header_end,
-            module_name,
-            constructor_name,
-            names,
+            parsed, imports, child, header_end, with_line, names,
         );
     }
 }
@@ -273,8 +224,6 @@ fn constructor_as_pattern_alias(
     parsed: &ParsedFile,
     imports: &BTreeMap<String, String>,
     as_pattern: Node<'_>,
-    module_name: &str,
-    constructor_name: &str,
 ) -> Option<String> {
     let mut alias = None;
     let mut has_constructor = false;
@@ -291,8 +240,8 @@ fn constructor_as_pattern_alias(
             parsed,
             imports,
             child,
-            module_name,
-            constructor_name,
+            "aiohttp",
+            "ClientSession",
         ) {
             has_constructor = true;
         }
@@ -324,16 +273,6 @@ fn node_contains_constructor_call_from_module(
         }
     }
     false
-}
-
-fn python_is_aiohttp_client_session_constructor_call(parsed: &ParsedFile, node: Node<'_>) -> bool {
-    let imports = parsed.extract_imports();
-    python_is_constructor_call_from_module(parsed, &imports, node, "aiohttp", "ClientSession")
-}
-
-fn python_is_urllib3_pool_manager_constructor_call(parsed: &ParsedFile, node: Node<'_>) -> bool {
-    let imports = parsed.extract_imports();
-    python_is_constructor_call_from_module(parsed, &imports, node, "urllib3", "PoolManager")
 }
 
 fn python_is_constructor_call_from_module(

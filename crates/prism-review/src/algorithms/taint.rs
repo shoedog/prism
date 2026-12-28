@@ -6,6 +6,7 @@
 
 mod attribution;
 pub(crate) mod boundary;
+mod call_index;
 mod cleansing;
 #[allow(dead_code)] // S4c2 is the first production caller.
 pub(crate) mod context_budget;
@@ -282,7 +283,7 @@ struct SafeFormatHtmlBinding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::algorithms::taint::go::sinks::go_sink_outcome;
+    use crate::algorithms::taint::go::sink_index::GoSinkIndex;
     use crate::algorithms::taint::report::build_taint_chain_diagram;
     use prism::access_path::AccessPath;
     use prism::data_flow::FlowPath;
@@ -331,10 +332,11 @@ func handler(input string) {
 "#;
         let parsed = ParsedFile::parse("main.go", source, Language::Go).unwrap();
 
+        let index = GoSinkIndex::new(&parsed);
         for line in [4, 5, 6, 7] {
             let path = flow_path_to(line, "input");
             assert!(matches!(
-                go_sink_outcome(&parsed, line, Some(&path)),
+                index.outcome(line, Some(&path)),
                 SinkMatchOutcome::Match(p) if p.category == SanitizerCategory::OsCommand
             ));
         }
@@ -351,10 +353,11 @@ func handler(input string) {
 "#;
         let parsed = ParsedFile::parse("main.go", source, Language::Go).unwrap();
 
+        let index = GoSinkIndex::new(&parsed);
         for line in [4, 5] {
             let path = flow_path_to(line, "input");
             assert!(matches!(
-                go_sink_outcome(&parsed, line, Some(&path)),
+                index.outcome(line, Some(&path)),
                 SinkMatchOutcome::SemanticallyExcluded
             ));
         }

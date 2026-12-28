@@ -10,7 +10,13 @@ pub(super) fn hit(language: Language, source: &str, line: usize, name: &str) -> 
         .iter()
         .find(|n| parsed.node_text(n) == name)
         .unwrap_or_else(|| panic!("no identifier {name} on line {line}"));
-    SinkClassifier::default().classify("t", &parsed, *id, name, &["exec", "get_user"])
+    let hit = SinkClassifier::default().classify("t", &parsed, *id, name, &["exec", "get_user"]);
+    if language.is_js_family() {
+        // The taint run asks with the bindings of the file collected; the answer is the same.
+        let collected = JsBindingFacts::collect(&parsed).classify(&parsed, *id, name);
+        assert_eq!(tag(collected), tag(hit), "{source}");
+    }
+    hit
 }
 
 pub(super) fn tag(h: Option<SinkHit>) -> Option<(&'static str, &'static str)> {

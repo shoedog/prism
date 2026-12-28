@@ -22,6 +22,8 @@ pub(crate) struct RunScope<'a> {
     crossing: Option<&'a TaintCrossingPolicy<'a>>,
     united: bool,
     #[cfg(test)]
+    pub(crate) py_go_sink_collections: Option<&'a std::cell::Cell<usize>>,
+    #[cfg(test)]
     pub(crate) js_sink_collections: Option<&'a std::cell::Cell<usize>>,
 }
 
@@ -31,6 +33,8 @@ impl<'a> RunScope<'a> {
             source: Some(original_files),
             crossing: None,
             united: false,
+            #[cfg(test)]
+            py_go_sink_collections: None,
             #[cfg(test)]
             js_sink_collections: None,
         }
@@ -54,6 +58,8 @@ impl<'a> RunScope<'a> {
             source: Some(original_files),
             crossing: Some(crossing),
             united: true,
+            #[cfg(test)]
+            py_go_sink_collections: None,
             #[cfg(test)]
             js_sink_collections: None,
         }

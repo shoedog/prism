@@ -5,7 +5,7 @@ use super::census_support::*;
 use super::*;
 use crate::algorithms::taint::js_ts::sink_index::JsSinkIndex;
 use crate::algorithms::taint::js_ts::sink_tables::JS_CWE22_SINKS;
-use crate::algorithms::taint::python::sinks::python_sink_outcome;
+use crate::algorithms::taint::python::sink_index::PythonSinkIndex;
 use crate::algorithms::taint::sink_match::SinkMatchOutcome;
 use crate::algorithms::taint::sink_rules::census::{
     join, Admission, Child, Decision, DetectorFamily, Parent, Refusal,
@@ -529,7 +529,7 @@ fn a_pathless_render_probe_selects_only_a_template_that_turns_escaping_off() {
         let parsed = ParsedFile::parse("a.py", &source, Language::Python).unwrap();
         let observer = Observer::enable();
         begin_site();
-        let outcome = python_sink_outcome(&parsed, 3, None);
+        let outcome = PythonSinkIndex::new(&parsed).outcome(3, None);
         let selected = take_selected();
         flask_inline(&parsed, 3, selected);
         let visits = observer.finish().visits;

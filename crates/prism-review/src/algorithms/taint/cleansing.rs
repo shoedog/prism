@@ -1,7 +1,6 @@
 //! Language-neutral sanitizer, guard and CFG-reachability plumbing for structured sinks.
 
 use crate::algorithms::taint::go::sanitizers::go_path_traversal_cleansed_for_sink;
-use crate::algorithms::taint::go::sinks::{go_call_path_text, GO_CWE22_SINKS, GO_CWE78_SINKS};
 use crate::algorithms::taint::js_ts::exec_sql::{
     js_ts_exec_file_is_literal_binary, js_ts_sql_call_is_parametrized,
     js_ts_yaml_load_uses_safe_schema,
@@ -10,16 +9,9 @@ use crate::algorithms::taint::js_ts::sanitizers::{
     js_ts_path_traversal_cleansed_for_sink, js_ts_ssrf_cleansed_for_sink,
 };
 use crate::algorithms::taint::python::sanitizers::{
-    python_safe_structured_sink_call_ranges, python_ssrf_cleansed_for_sink,
-    python_xss_cleansed_for_sink,
+    python_ssrf_cleansed_for_sink, python_xss_cleansed_for_sink,
 };
-use crate::algorithms::taint::python::sinks::{
-    python_sql_call_is_parametrized, python_yaml_load_uses_safe_loader,
-};
-use crate::algorithms::taint::sink_match::{
-    call_passes_sink_semantics, sink_call_has_tainted_arg_in_path, sink_call_path_matches,
-};
-use prism::ast::tree_helpers::{call_path_text, collect_calls_on_line, is_js_ts_language};
+use prism::ast::tree_helpers::is_js_ts_language;
 use prism::ast::ParsedFile;
 use prism::cpg::{CodePropertyGraph, ExitWalk};
 use prism::data_flow::FlowPath;
@@ -71,27 +63,7 @@ pub(super) fn flow_path_cleansed_for_sink_call(
     sink_pat: &'static SinkPattern,
     call: &Node<'_>,
 ) -> bool {
-    if parsed.language == Language::Go && sink_pat.category == SanitizerCategory::PathTraversal {
-        return go_path_traversal_cleansed_for_sink(
-            parsed,
-            walk.cpg,
-            Some(path),
-            sink_line,
-            Some(sink_pat),
-            Some(call),
-        );
-    }
     if parsed.language == Language::Python {
-        if sink_pat.category == SanitizerCategory::Sqli
-            && python_sql_call_is_parametrized(parsed, call)
-        {
-            return true;
-        }
-        if sink_pat.category == SanitizerCategory::Deserialization
-            && python_yaml_load_uses_safe_loader(parsed, call)
-        {
-            return true;
-        }
         if sink_pat.category == SanitizerCategory::Xss
             && python_xss_cleansed_for_sink(parsed, path, sink_line, sink_pat, call)
         {
@@ -146,74 +118,6 @@ pub(super) fn source_line_cleansed_for_sink(
         );
     }
     function_body_cleansed_for(parsed, sink_line, sink_pat.category)
-}
-
-pub(super) fn structured_sink_line_cleansed_for_path(
-    parsed: &ParsedFile,
-    walk: SinkWalk<'_>,
-    path: &FlowPath,
-    line: usize,
-    sink_pat: &'static SinkPattern,
-) -> bool {
-    if parsed.language == Language::Python {
-        let mut calls = Vec::new();
-        collect_calls_on_line(parsed, line, &mut calls);
-
-        let mut matched = false;
-        for call in &calls {
-            if call.start_position().row + 1 != line {
-                continue;
-            }
-            let actual = match call_path_text(parsed, call) {
-                Some(s) => s,
-                None => continue,
-            };
-            if !sink_call_path_matches(parsed, call, &actual, sink_pat)
-                || !call_passes_sink_semantics(parsed, call, sink_pat)
-            {
-                continue;
-            }
-            if !sink_call_has_tainted_arg_in_path(parsed, call, sink_pat, path) {
-                continue;
-            }
-            matched = true;
-            if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
-                return false;
-            }
-        }
-
-        return matched;
-    }
-
-    if parsed.language != Language::Go || sink_pat.category != SanitizerCategory::PathTraversal {
-        return path.cleansed_for.contains(&sink_pat.category);
-    }
-
-    let mut calls = Vec::new();
-    collect_calls_on_line(parsed, line, &mut calls);
-
-    let mut matched = false;
-    for call in &calls {
-        if call.start_position().row + 1 != line {
-            continue;
-        }
-        let actual = match go_call_path_text(parsed, call) {
-            Some(s) => s,
-            None => continue,
-        };
-        if actual != sink_pat.call_path || !call_passes_sink_semantics(parsed, call, sink_pat) {
-            continue;
-        }
-        if !sink_call_has_tainted_arg_in_path(parsed, call, sink_pat, path) {
-            continue;
-        }
-        matched = true;
-        if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
-            return false;
-        }
-    }
-
-    matched
 }
 
 pub(super) fn collect_if_statements<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
@@ -321,138 +225,6 @@ fn safe_successor_line(
 pub(super) fn node_contains_line(node: &Node<'_>, line: usize) -> bool {
     let row = line.saturating_sub(1);
     node.start_position().row <= row && row <= node.end_position().row
-}
-
-fn push_cleansed_structured_sink_range(
-    ranges: &mut Vec<(usize, usize)>,
-    parsed: &ParsedFile,
-    walk: SinkWalk<'_>,
-    call: &Node<'_>,
-    actual: &str,
-    sink_pat: &'static SinkPattern,
-    path: &FlowPath,
-) -> bool {
-    if actual != sink_pat.call_path {
-        return false;
-    }
-    if !call_passes_sink_semantics(parsed, call, sink_pat) {
-        return false;
-    }
-    if parsed.language == Language::Go && sink_pat.category == SanitizerCategory::PathTraversal {
-        let call_line = call.start_position().row + 1;
-        if sink_call_has_tainted_arg_in_path(parsed, call, sink_pat, path) {
-            if !flow_path_cleansed_for_sink_call(parsed, walk, path, call_line, sink_pat, call) {
-                return false;
-            }
-        } else if path
-            .cleansed_for
-            .contains(&SanitizerCategory::PathTraversal)
-        {
-            // Flat substring matching has no per-arg precision. For diff-line
-            // artifact paths whose structured sink is SemanticallyExcluded, still
-            // suppress only identifiers inside this specific safely-guarded call.
-            if !go_path_traversal_cleansed_for_sink(
-                parsed,
-                walk.cpg,
-                None,
-                call_line,
-                Some(sink_pat),
-                Some(call),
-            ) {
-                return false;
-            }
-        } else {
-            return false;
-        }
-    } else if !path.cleansed_for.contains(&sink_pat.category) {
-        return false;
-    }
-    ranges.push((call.start_byte(), call.end_byte()));
-    true
-}
-
-/// Returns byte ranges for structured sink calls on `line` whose own flat
-/// identifier matches should be suppressed because this flow is cleansed for the
-/// sink's category. Suppression is intentionally scoped to the call expression:
-/// unrelated flat sinks that happen to share the same source line still run.
-pub(super) fn cleansed_structured_sink_call_ranges(
-    parsed: &ParsedFile,
-    walk: SinkWalk<'_>,
-    line: usize,
-    path: &FlowPath,
-) -> Vec<(usize, usize)> {
-    if parsed.language == Language::Python {
-        return python_safe_structured_sink_call_ranges(parsed, walk, line, path);
-    }
-    if parsed.language != Language::Go {
-        return Vec::new();
-    }
-
-    let mut calls = Vec::new();
-    collect_calls_on_line(parsed, line, &mut calls);
-
-    let mut ranges = Vec::new();
-    for call in &calls {
-        if call.start_position().row + 1 != line {
-            continue;
-        }
-        let actual = match go_call_path_text(parsed, call) {
-            Some(s) => s,
-            None => continue,
-        };
-
-        let mut pushed = false;
-        for pat in GO_CWE78_SINKS {
-            if push_cleansed_structured_sink_range(
-                &mut ranges,
-                parsed,
-                walk,
-                call,
-                &actual,
-                pat,
-                path,
-            ) {
-                pushed = true;
-                break;
-            }
-        }
-        if pushed {
-            continue;
-        }
-        for pat in GO_CWE22_SINKS {
-            if push_cleansed_structured_sink_range(
-                &mut ranges,
-                parsed,
-                walk,
-                call,
-                &actual,
-                pat,
-                path,
-            ) {
-                pushed = true;
-                break;
-            }
-        }
-        if pushed {
-            continue;
-        }
-        if let Some(spec) = parsed.framework() {
-            for pat in spec.sinks {
-                if push_cleansed_structured_sink_range(
-                    &mut ranges,
-                    parsed,
-                    walk,
-                    call,
-                    &actual,
-                    pat,
-                    path,
-                ) {
-                    break;
-                }
-            }
-        }
-    }
-    ranges
 }
 
 pub(super) fn node_in_ranges(node: &Node<'_>, ranges: &[(usize, usize)]) -> bool {

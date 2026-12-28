@@ -6,12 +6,9 @@
 //! later walk can add a finding and take none away. Coming to a line is no judgement: on a changed
 //! `r = get(url)` the line's own `url` reaches `r`, whoever `url` is.
 
-use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_source;
 use crate::algorithms::taint::source_scope::admission::RunScope;
-use prism::ast::ParsedFile;
 use prism::cpg::ExitWalk;
 use prism::data_flow::FlowPath;
-use prism::languages::Language;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -36,15 +33,13 @@ impl ExitPaths {
     pub(super) fn leave_inline(
         &mut self,
         sources: &[(String, usize)],
-        files: &BTreeMap<String, ParsedFile>,
+        mut is_inline: impl FnMut(&str, usize) -> bool,
     ) {
         if self.paths.iter().all(Vec::is_empty) {
             return;
         }
         for source in sources {
-            let parsed = files.get(&source.0);
-            let python = parsed.filter(|parsed| parsed.language == Language::Python);
-            if python.is_some_and(|p| python_sink_with_inline_flask_source(p, source.1).is_some()) {
+            if is_inline(&source.0, source.1) {
                 self.judge(source, None);
             }
         }
