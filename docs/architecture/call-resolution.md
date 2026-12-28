@@ -648,7 +648,9 @@ writes its type; for `make(L)` the reader proves that `make` is the built-in one
 function, no declaration in any build of the caller's package, which is read completely) and that
 `L` is no local name. A result is that of a function of a package, or of a method of the value
 before it (declared, promoted, or of an interface): its type is what the signature writes at the
-position of the name, a collection too, read in the file of the declaration. Exactly one declaration
+position of the name, a collection too, read in the file of the declaration. For a package function,
+the base must be an identifier, with a proved import directory and package clause for `q.F`, or a
+known nonlocal lexical binding for bare `F`. Exactly one declaration
 of the function is visible to the caller, in a file that every build of the caller compiles, and its
 package and that of a named result type are read completely. The reader passes `&` and `*` on the
 way. A slice expression has the elements of its operand. Nested collections such as `[][]T` and

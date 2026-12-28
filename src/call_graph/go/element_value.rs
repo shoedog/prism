@@ -26,7 +26,7 @@ use crate::ast::go::qualifier_scope::GoBindingKind;
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
-use crate::resolution::go::owner_partition::exact_declaration_visibility;
+use crate::resolution::go::owner_partition::{exact_declaration_visibility, GoOwnerReferenceMode};
 use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery};
 use tree_sitter::Node;
@@ -264,23 +264,31 @@ impl<'r, 'f> Reader<'r, 'f> {
     fn function(&self, call: Node<'_>) -> Option<(&'f str, Node<'f>)> {
         let (ctx, facts) = (self.ctx, self.facts);
         let callee = call.child_by_field_name("function")?;
-        let base = if callee.kind() == "selector_expression" {
+        let qualified = callee.kind() == "selector_expression";
+        let base = if qualified {
             callee.child_by_field_name("operand")?
         } else {
             callee
         };
-        // Go also allows these predeclared identifiers as names.
-        matches!(
-            base.kind(),
-            "identifier" | "nil" | "true" | "false" | "iota"
-        )
-        .then_some(())?;
+        (base.kind() == "identifier").then_some(())?;
         let rhs = GoCallRhs {
             callee: ctx.parsed.node_text(&callee).to_owned(),
             span: (call.start_byte(), call.end_byte()),
         };
-        let (owner, mode, declarations) =
-            function_result_declarations(&rhs, ctx.caller_file, facts)?;
+        let (owner, mode, declarations) = if qualified {
+            let names = facts.names;
+            names
+                .callee_is_package_level(&rhs.callee, ctx.caller_file, rhs.span)
+                .then_some(())?;
+            let owner = names.owner(&rhs.callee, ctx.caller_file).flatten()?;
+            let declarations = facts.return_types.get(&owner)?;
+            (owner, GoOwnerReferenceMode::Qualified, declarations)
+        } else {
+            let binding = ctx.binding_of(base);
+            (!binding.is_local() && !matches!(binding.kind, GoBindingKind::Unknown(_)))
+                .then_some(())?;
+            function_result_declarations(&rhs, ctx.caller_file, facts)?
+        };
         let mut seen = declarations
             .iter()
             .map(|declaration| declaration.defining_file.as_str())
@@ -290,6 +298,12 @@ impl<'r, 'f> Reader<'r, 'f> {
             });
         let file = seen.next()?;
         seen.next().is_none().then_some(())?;
+        if qualified {
+            let index = &facts.names.import_facts.index;
+            (dir_of(file) == owner.package_dir
+                && index.clause_of(file) == Some(owner.package_clause.as_str()))
+            .then_some(())?;
+        }
         let decl = package_function(facts.files.get(file)?, &owner.name)?;
         Some((file, decl))
     }

@@ -2,9 +2,10 @@
 //! functions of one build, packages that a review loaded only in part. What is read stands in
 //! `element_result_test.rs`; the programs are those of `element_receiver_test.rs`.
 
-use super::call_answers::{reviewed_answer, Program};
+use super::call_answers::{answer, reviewed_answer, Program};
 use super::element_receiver_test::{answers, write, KEPT, OTHER, OTHER_RUN, Q, SHARED, T_RUN};
 use super::promoted_result_test::{all, vetted, Is};
+use super::test_support::load_graph;
 
 #[test]
 fn generic_functions_and_methods_give_no_answer() {
@@ -471,4 +472,117 @@ func load() Runner { return Right{} }
     built.certain("main.go", call, &["Right iface.go"]);
     let built = vetted(&[("main.go", caller), ("iface.go", declarations)], &[""]);
     no_certain_boundary_targets(&built, &[call]);
+}
+
+fn replacement_call_targets(in_workspace: bool) -> Vec<String> {
+    let root = tempfile::tempdir().unwrap();
+    let caller = "package main\nimport \"example.test/dep\"\n\
+                  func main() { _ = real.Keep; dep.Load()[0].Run() }\n";
+    let go_mod = "module example.test/app\n\ngo 1.23\n\nrequire example.test/dep v0.0.0\n";
+    let replace = "replace example.test/dep => ./fork\n";
+    let mut manifest = go_mod.to_owned();
+    if in_workspace {
+        std::fs::write(
+            root.path().join("go.work"),
+            format!("go 1.23\n\nuse .\n\n{replace}"),
+        )
+        .unwrap();
+    } else {
+        manifest.push_str(replace);
+    }
+    write(root.path(), &manifest, &[
+        ("main.go", caller),
+        ("decl.go", "package main\ntype Right struct{}\nfunc (Right) Run() {}\n\
+                     type Client struct{}\nfunc (Client) Load() []Right { return nil }\nvar dep Client\n"),
+        ("fork/go.mod", "module example.test/fork\n\ngo 1.23\n"),
+        ("fork/fork.go", "package real\nconst Keep = 0\ntype Wrong struct{}\n\
+                          func (Wrong) Run() {}\nfunc Load() []Wrong { return nil }\n"),
+    ]);
+    let graph = load_graph(root.path());
+    answer(&graph, caller, "main.go", "dep.Load()[0].Run()").0
+}
+
+#[test]
+fn result_qualifier_requires_proof_with_module_replace() {
+    assert_eq!(
+        replacement_call_targets(false),
+        ["drop MultiOwnerCollision"]
+    );
+}
+
+#[test]
+fn result_qualifier_requires_proof_with_workspace_replace() {
+    assert_eq!(replacement_call_targets(true), ["drop MultiOwnerCollision"]);
+}
+
+fn unread_dot_import_caller(tail: &str) -> Program {
+    let caller = format!(
+        "package main\nimport . \"example/inner\"\n\
+                          type Right struct{{}}\nfunc (Right) Run() {{}}\n\
+                          func right() []Right {{ return nil }}\n\
+                          func use(Load func() []Right) {{ Load()[0].Run() }}\n\
+                          func main() {{ use(right); _ = Load() }}\n{tail}"
+    );
+    let provider = "package inner\ntype Wrong struct{}\nfunc (Wrong) Run() {}\n\
+                    func Load() []Wrong { return nil }\n";
+    vetted(&[("main.go", &caller), ("inner/inner.go", provider)], &[""])
+}
+
+#[test]
+fn result_bare_name_requires_binding_in_a_parse_error_file() {
+    unread_dot_import_caller("var (unused = 1)\n").possible(
+        "main.go",
+        "Load()[0].Run()",
+        &["Right main.go"],
+    );
+}
+
+#[test]
+fn result_bare_name_requires_binding_in_a_boundary_disagreement_file() {
+    unread_dot_import_caller("type Holder struct {\n    Callback func() /*\n    */ Right\n}\n")
+        .possible("main.go", "Load()[0].Run()", &["Right main.go"]);
+}
+
+#[test]
+fn result_function_requires_an_identifier_node() {
+    let caller = "package main\ntype Right struct{}\nfunc (Right) Run() {}\n\
+                  type Wrong struct{}\nfunc (Wrong) Run() {}\n\
+                  func nil() []Wrong { return []Wrong{} }\n\
+                  func true() []Wrong { return []Wrong{} }\n\
+                  func false() []Wrong { return []Wrong{} }\n\
+                  func iota() []Wrong { return []Wrong{} }\n\
+                  func invoke(nil, true, false, iota func() []Right) {\n\
+                      nil()[0].Run()\ntrue()[0].Run()\nfalse()[0].Run()\niota()[0].Run()\n}\n\
+                  func main() {}\n";
+    let built = vetted(&[("main.go", caller)], &[""]);
+    let targets = ["nil", "true", "false", "iota"]
+        .map(|name| built.ask("main.go", &format!("{name}()[0].Run()")).0);
+    assert_eq!(targets, [["drop MultiOwnerCollision"]; 4]);
+}
+
+#[test]
+fn result_import_ignores_boundary_disagreement_in_documentation() {
+    let built = vetted(
+        &[
+            (
+                "main.go",
+                "package main\nimport \"example/inner\"\nfunc main() { inner.Load().Run() }\n",
+            ),
+            (
+                "inner/inner.go",
+                "package inner\ntype T struct{}\nfunc (T) Run() {}\nfunc Load() T { return T{} }\n",
+            ),
+            (
+                "inner/doc.go",
+                "package documentation\ntype Right struct{}\n\
+                          type Holder struct {\n    Callback func() /*\n    */ Right\n}\n",
+            ),
+        ],
+        &[""],
+    );
+    assert_eq!(
+        built.ask("main.go", "inner.Load()").0,
+        ["? inner/inner.go exact"]
+    );
+    built.direct("main.go", "inner.Load().Run()", "T inner/inner.go");
 }
