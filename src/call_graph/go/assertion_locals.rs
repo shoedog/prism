@@ -33,7 +33,7 @@ pub(super) fn read_local_operands(
     classifier: &dyn ReceiverClassifier,
     out: &mut GoAssertedOperands,
 ) {
-    for (path, imports) in &facts.names.import_facts.files {
+    for (path, imports) in facts.names.receiver_files() {
         if imports.operands.is_empty() {
             continue;
         }

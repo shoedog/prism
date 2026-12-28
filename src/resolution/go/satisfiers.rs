@@ -2,6 +2,7 @@
 use super::asserted_operand::{OperandMethodCache, OperandMethods};
 use super::interface_methods::same_package;
 use super::owner_partition_s4::GoInterfaceReads;
+use crate::call_graph::go::method_values::GoMethodValueFacts;
 use crate::resolution::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -383,6 +384,7 @@ const SHARDS: usize = 16;
 
 pub(crate) struct GoSatisfierMemo<'a> {
     graph: &'a CallGraph,
+    pub(crate) method_values: Option<&'a GoMethodValueFacts>,
     entries: [Shard<'a>; SHARDS],
     operand_methods: Mutex<OperandMethodCache>,
     #[cfg(test)]
@@ -409,6 +411,7 @@ impl<'a> GoSatisfierMemo<'a> {
     fn with_phase_observation(graph: &'a CallGraph, _observe_assembly_phases: bool) -> Self {
         Self {
             graph,
+            method_values: None,
             entries: std::array::from_fn(|_| Mutex::new(BTreeMap::new())),
             operand_methods: Mutex::new(OperandMethodCache::new()),
             #[cfg(test)]
@@ -507,7 +510,7 @@ impl<'a> GoSatisfierMemo<'a> {
     /// The binding outcome (`CallGraph::resolve_call_site_binding`): the CPG decides by it.
     pub(crate) fn resolve_call_site_full(&self, site: &CallSite) -> ResolutionOutcome<'a> {
         #[cfg(test)]
-        if self.reference {
+        if self.reference && self.method_values.is_none() {
             return with_reference(|| self.graph.resolve_call_site_binding(site));
         }
         let outcome = self

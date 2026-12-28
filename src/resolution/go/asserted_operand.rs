@@ -116,9 +116,15 @@ impl CallGraph {
         Some(methods)
     }
 
-    pub(super) fn go_assertion_operand(&self, site: &CallSite) -> Option<&Option<GoOwnerIdentity>> {
-        self.go_import_facts
-            .asserted
+    pub(crate) fn go_assertion_operand<'a>(
+        &'a self,
+        site: &CallSite,
+        memo: Option<&'a GoSatisfierMemo<'_>>,
+    ) -> Option<&'a Option<GoOwnerIdentity>> {
+        let facts = memo
+            .and_then(|memo| memo.method_values)
+            .map_or(&self.go_import_facts.asserted, |values| &values.asserted);
+        facts
             .get(&site.caller.file)?
             .get(&(site.start_byte, site.end_byte))
     }
@@ -150,7 +156,7 @@ impl CallGraph {
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
         let caller = &site.caller.file;
-        let operand = match self.go_assertion_operand(site)? {
+        let operand = match self.go_assertion_operand(site, memo)? {
             Some(operand) => Some(self.go_assertion_methods(operand, caller, memo)?),
             None => None,
         };
@@ -205,7 +211,7 @@ impl CallGraph {
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> Vec<&'a FunctionId> {
         targets.retain(|target| self.go_assertion_arity(site, target));
-        let Some(Some(operand)) = self.go_assertion_operand(site) else {
+        let Some(Some(operand)) = self.go_assertion_operand(site, memo) else {
             return targets;
         };
         if !site

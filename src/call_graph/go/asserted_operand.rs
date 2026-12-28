@@ -92,20 +92,13 @@ impl CallGraph {
                     continue;
                 };
                 let scope = (caller.file.as_str(), parsed, fn_node, site.line);
-                let legacy = direct_operand_type(
+                let owner = read_direct_operand(
                     scope,
                     operand,
                     facts,
                     classifier.as_ref(),
                     config.var_local,
                 );
-                let owner =
-                    operand_type(scope, operand, facts, classifier.as_ref(), config.var_local);
-                let owner = match (legacy, owner) {
-                    (Some(legacy), _) => Some(legacy),
-                    (None, Some(Some(owner))) => Some(Some(direct_proof_only_operand(owner))),
-                    (None, _) => None,
-                };
                 if let Some(owner) = owner {
                     let file = out.entry(caller.file.clone()).or_default();
                     file.insert((site.start_byte, site.end_byte), owner);
@@ -122,6 +115,19 @@ impl CallGraph {
         }
         out
     }
+}
+
+pub(super) fn read_direct_operand(
+    scope: (&str, &ParsedFile, Node<'_>, usize),
+    operand: (Node<'_>, (usize, usize)),
+    facts: &GoReceiverFacts<'_>,
+    classifier: &dyn ReceiverClassifier,
+    var_local: bool,
+) -> Option<Option<GoOwnerIdentity>> {
+    direct_operand_type(scope, operand, facts, classifier, var_local).or_else(|| {
+        let owner = operand_type(scope, operand, facts, classifier, var_local)??;
+        Some(Some(direct_proof_only_operand(owner)))
+    })
 }
 
 fn call_operand<'a>(parsed: &'a ParsedFile, site: &CallSite) -> Option<(Node<'a>, (usize, usize))> {
