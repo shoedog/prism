@@ -496,6 +496,8 @@ mod stream;
 ///   outside every function literal (#1326): function nodes and call edges are added. Same layout.
 /// - v300: the element of a Go collection is read when the collection has a name of its own, and
 ///   when the element is an interface (#1257).
+/// - v301: a Go registration names its field, and the value of a package-level `var` hands functions
+///   on too (#1326). The record has a new field.
 /// - v302: the result of a Go function or method gives a receiver, an element or a field its
 ///   type (`rows := load(); rows[0].Run()`, `load().f.Run()`) (#1257).
 const CACHE_VERSION: u32 = 302;

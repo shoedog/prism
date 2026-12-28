@@ -1,8 +1,65 @@
-//! Go functions that a value hands on: `C{Run: serve}`, `c.Run = serve`, `use(serve)` (P5 S2).
+//! Go functions that are handed on, not called: `C{Run: serve}`, `c.Run = serve`, `use(serve)`,
+//! `[]F{serve}`, `var run = serve`, with `pkg.Serve` for `serve` as well (P5 S2, #1326).
 
+use super::binding_memo::{NameMemo, NamesAt};
+use super::import_index::{dir_of, go_reads, GoMemberKind};
+use crate::ast::go::qualifier_scope::GoBindingKind;
+use crate::ast::go::registration::{GoLiteralOwner, GoRegistrationCandidate, GoRegistrationForm};
 use crate::ast::ParsedFile;
-use crate::call_graph::{CallGraph, FunctionId, RegistrationRecord, RegistrationSite};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::call_graph::{CallGraph, FunctionId};
+use crate::languages::Language;
+use crate::resolution::go::build_profile::go_builds_together;
+use crate::resolution::go::type_name::GoTypePackage;
+use crate::resolution::GoOwnerIdentity;
+use std::{cell::OnceCell, collections::BTreeMap};
+use tree_sitter::Node;
+
+/// The place of the name that hands a function on. The bytes keep two on one line apart.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct RegistrationSite {
+    pub file: String,
+    pub line: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+/// One Go function that is handed on, as a value.
+///
+/// It is no `CallSite`: as one it would be a certain call. Navigation shows it as a
+/// `callback_registration` edge (NameOnly, `NavigationIndex::build_resolved_call_edges`), and a
+/// call through a function field reads `field_key`, and nothing else (`resolve_call_site_full`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct RegistrationRecord {
+    /// The function around the place, or the value of a package-level `var` (`var cmd`), or the
+    /// function literal in it. A value without a call is no caller of the graph otherwise.
+    pub enclosing: FunctionId,
+    pub target: FunctionId,
+    pub site: RegistrationSite,
+    /// The function field that a call may read the target from. Only `T{Run: serve}` and
+    /// `t.Run = serve` in a declared function have one, and only if the owner is known.
+    pub field_key: Option<(crate::resolution::GoOwnerIdentity, String)>,
+    /// The name of the field, for the reader of the row. No call reads it.
+    pub field: Option<String>,
+}
+
+/// Where a registration stands.
+struct Registrar<'a, 'memo> {
+    parsed: &'a ParsedFile,
+    id: FunctionId,
+    node: Node<'a>,
+    names: &'memo OnceCell<NameMemo<'a>>,
+    /// A declared function. In a package-level `var` no registration is a target of a call.
+    declared: bool,
+}
+
+enum RegistrationField {
+    Function(GoOwnerIdentity),
+    Known,
+    Missing,
+    UnknownOwner,
+}
 
 impl CallGraph {
     pub(in crate::call_graph) fn clear_go_registrations(&mut self) {
@@ -13,70 +70,110 @@ impl CallGraph {
         self.go_bare_value_ref_ambiguous = 0;
     }
 
-    /// P5 S2: scan `files` for recognized Go function-value registrations
-    /// (composite-literal keyed field, field assignment, bare call argument)
-    /// and record them in `go_registrations`. Whole-program derived (needs
-    /// declaration snapshots already applied by `apply_go_interface_dispatch`,
-    /// and target resolution needs the complete `functions`/`method_owners`
-    /// index) — clears and recomputes from
-    /// scratch, never incrementally patched.
-    ///
-    /// Walks `parsed.all_functions()` per file (the same per-function
-    /// iteration convention Phase 1/2 and `apply_go_embedding_promotion` use)
-    /// so `caller_id` falls out naturally — no line-based `enclosing_function`
-    /// lookup (spec: prefer the existing per-function extraction convention).
+    /// Records the functions that the declared functions and the package-level `var` values of
+    /// `files` hand on. Needs the whole program (declarations, import facts, the function table), so
+    /// every build computes the records anew.
     pub fn apply_go_registrations(&mut self, files: &BTreeMap<String, ParsedFile>) {
         self.clear_go_registrations();
-        if !files
-            .values()
-            .any(|p| p.language == crate::languages::Language::Go)
-        {
-            return;
-        }
-        for (file_path, parsed) in files {
-            if parsed.language != crate::languages::Language::Go {
-                continue;
-            }
-            for func_node in parsed.all_functions() {
-                let func_name = match parsed.language.function_name(&func_node) {
-                    Some(n) => parsed.node_text(&n).to_string(),
-                    None => continue,
-                };
-                let (start, end) = parsed.node_line_range(&func_node);
-                let caller_id = FunctionId {
-                    file: file_path.clone(),
-                    name: func_name,
-                    start_line: start,
-                    end_line: end,
-                };
-                let all_lines: BTreeSet<usize> = (start..=end).collect();
-                for cand in parsed.go_registration_candidates(&func_node, &all_lines) {
-                    self.apply_go_registration_candidate(parsed, &func_node, &caller_id, cand);
+        for (file, parsed) in files.iter().filter(|(_, p)| p.language == Language::Go) {
+            let names = OnceCell::new();
+            for node in parsed.all_functions() {
+                if parsed.language.function_name(&node).is_some() {
+                    self.apply_go_function_registrar(parsed, file, node, &names, true);
                 }
+            }
+            for node in parsed.go_package_literals() {
+                self.apply_go_function_registrar(parsed, file, node, &names, false);
+            }
+            for (value, name) in parsed.go_package_values() {
+                let (start_line, end_line) = parsed.node_line_range(&value);
+                let id = FunctionId {
+                    file: file.clone(),
+                    name,
+                    start_line,
+                    end_line,
+                };
+                self.apply_go_registrar(&Registrar {
+                    parsed,
+                    id,
+                    node: value,
+                    names: &names,
+                    declared: false,
+                });
             }
         }
     }
 
-    /// Resolve one P5 field key against all visible declaration snapshots.
-    /// `Err` means the owner itself is unknown (composite literals retain the
-    /// legacy nav-only fallback); `Ok(None)` means a known owner whose visible
-    /// field cannot be proven func-typed and must not register.
-    fn go_func_field_key(
+    fn apply_go_function_registrar<'a>(
+        &mut self,
+        parsed: &'a ParsedFile,
+        file: &str,
+        node: Node<'a>,
+        names: &OnceCell<NameMemo<'a>>,
+        declared: bool,
+    ) {
+        let Some(id) = crate::anon_owner::identity(parsed, &node, file) else {
+            return;
+        };
+        self.apply_go_registrar(&Registrar {
+            parsed,
+            id,
+            node,
+            names,
+            declared,
+        });
+    }
+
+    fn apply_go_registrar(&mut self, registrar: &Registrar<'_, '_>) {
+        let mut candidates = registrar.parsed.go_registration_candidates(&registrar.node);
+        candidates.sort_unstable_by_key(|candidate| candidate.start_byte);
+        for candidate in candidates {
+            self.apply_go_registration_candidate(registrar, candidate);
+        }
+    }
+
+    /// The name of the field that the registration at this place hands `target` to.
+    pub(crate) fn go_registered_field(
+        &self,
+        enclosing: &FunctionId,
+        target: &FunctionId,
+        span: (usize, usize),
+    ) -> Option<&str> {
+        // The records are sorted by these parts first.
+        let first = RegistrationRecord {
+            enclosing: enclosing.clone(),
+            target: target.clone(),
+            site: RegistrationSite::default(),
+            field_key: None,
+            field: None,
+        };
+        let at = |r: &RegistrationRecord| (r.site.start_byte, r.site.end_byte);
+        self.go_registrations
+            .range(first..)
+            .take_while(|r| r.enclosing == *enclosing && r.target == *target)
+            .find(|r| at(r) == span)?
+            .field
+            .as_deref()
+    }
+
+    /// Find the field in the visible declarations and check whether it can feed a call.
+    fn go_registration_field(
         &self,
         owner_type_text: &str,
         caller_file: &str,
         field_name: &str,
-    ) -> Result<Option<(crate::resolution::GoOwnerIdentity, String)>, ()> {
-        let owner = crate::resolution::resolve_go_owner_identity(
+    ) -> RegistrationField {
+        let Some(owner) = crate::resolution::resolve_go_owner_identity(
             owner_type_text,
             caller_file,
             &self.imports,
             &self.go_package_basenames,
             &self.go_file_profiles,
-        )
-        .ok_or(())?;
+        ) else {
+            return RegistrationField::UnknownOwner;
+        };
         let Some(declarations) = self.go_field_types.get(&owner) else {
-            return Err(());
+            return RegistrationField::UnknownOwner;
         };
         let selected = crate::resolution::go::owner_partition::select_struct_field(
             &owner,
@@ -86,113 +183,255 @@ impl CallGraph {
             declarations,
             &self.go_file_profiles,
         );
-        Ok(selected
-            .value
-            .as_deref()
-            .is_some_and(|ty| self.go_field_type_is_func(&owner, ty))
-            .then(|| (owner, field_name.to_string())))
+        match selected.value {
+            Some(ty) if self.go_field_type_is_func(&owner, &ty) => {
+                RegistrationField::Function(owner)
+            }
+            Some(_) => RegistrationField::Known,
+            None => RegistrationField::Missing,
+        }
     }
 
-    /// One raw S2 candidate -> zero or one `RegistrationRecord`, applying the
-    /// shared gates (target resolution, shadow check) and the per-form owner
-    /// recovery / field-typing gate.
+    /// The function that `package.name` means in `file`: exactly one, in a package of the
+    /// repository that an import of the file binds.
+    fn go_imported_function(&self, file: &str, package: &str, name: &str) -> Option<FunctionId> {
+        let free = self.functions.get(name)?.iter();
+        let mut free = free
+            .filter(|id| !self.method_owners.contains_key(id))
+            .peekable();
+        free.peek()?;
+        let GoTypePackage::Package { dir, clause } = self.go_type_names().package_of(file, package)
+        else {
+            return None;
+        };
+        let own = self.go_file_profiles.get(file)?;
+        let mut visible = free.filter(|id| {
+            dir_of(&id.file) == dir
+                && go_reads(super::import_index::base_of(&id.file))
+                && self.go_file_profiles.get(&id.file).is_some_and(|profile| {
+                    !profile.is_test_file
+                        && profile.package_clause == clause
+                        && go_builds_together(own, profile)
+                })
+        });
+        let target = visible.next()?.clone();
+        visible.next().is_none().then_some(target)
+    }
+
+    /// A build of the registration file can see a variable in place of the function.
+    fn go_registration_can_name_var(&self, file: &str, package_file: &str, name: &str) -> bool {
+        let dir = dir_of(package_file);
+        let own = self.go_file_profiles.get(file);
+        self.go_import_facts
+            .index
+            .package_files(package_file)
+            .any(|sibling| {
+                if !sibling
+                    .members
+                    .iter()
+                    .any(|member| member.name == name && member.kind == GoMemberKind::Var)
+                {
+                    return false;
+                }
+                let profile = sibling.outside_build.as_ref().or_else(|| {
+                    if dir.is_empty() {
+                        self.go_file_profiles.get(&sibling.base)
+                    } else {
+                        self.go_file_profiles
+                            .get(&format!("{dir}/{}", sibling.base))
+                    }
+                });
+                own.zip(profile)
+                    .is_none_or(|(own, other)| go_builds_together(own, other))
+            })
+    }
+
+    /// Use a struct declaration when available. For an unread qualified type, an exported key
+    /// can be a field if it does not name a variable or constant here.
+    fn go_key_is_field(
+        &self,
+        file: &str,
+        type_name: &str,
+        name: &str,
+        key_is_local: impl FnOnce() -> bool,
+    ) -> bool {
+        let clause = |file| Some(self.go_file_profiles.get(file)?.package_clause.clone());
+        let (package_dir, package_clause, type_name) = match type_name.rsplit_once('.') {
+            None => (Some(dir_of(file).to_string()), clause(file), type_name),
+            Some((package, type_name)) => match self.go_type_names().package_of(file, package) {
+                GoTypePackage::Package { dir, clause } => (Some(dir), Some(clause), type_name),
+                _ => {
+                    return name.starts_with(char::is_uppercase)
+                        && !key_is_local()
+                        && !self
+                            .go_import_facts
+                            .index
+                            .package_files(file)
+                            .any(|sibling| {
+                                sibling.members.iter().any(|member| {
+                                    member.name == name
+                                        && matches!(
+                                            member.kind,
+                                            GoMemberKind::Var | GoMemberKind::Const
+                                        )
+                                })
+                            });
+                }
+            },
+        };
+        let (Some(package_dir), Some(package_clause)) = (package_dir, package_clause) else {
+            return false;
+        };
+        self.go_field_types
+            .contains_key(&crate::resolution::GoOwnerIdentity {
+                package_dir,
+                package_clause,
+                name: type_name.to_string(),
+            })
+    }
+
+    /// Records the candidate if its name is a function here and not a local.
     fn apply_go_registration_candidate(
         &mut self,
-        parsed: &ParsedFile,
-        func_node: &tree_sitter::Node,
-        caller_id: &FunctionId,
-        cand: crate::ast::GoRegistrationCandidate,
+        registrar: &Registrar<'_, '_>,
+        candidate: GoRegistrationCandidate,
     ) {
-        use crate::ast::GoRegistrationForm;
-        use crate::resolution::resolve_go_bare_value_ref;
-
-        // Shared gate (ALL forms): the value must resolve to a known in-repo
-        // free function via same-package/import helpers (never bare
-        // cross-package matching), and must not be shadowed by a local
-        // binding in the enclosing function (checked with the SAME Go
-        // binding machinery `receiver_type_in_fn` uses for receiver recovery,
-        // src/ast/receiver_typing.rs — a real local-binding check, not a same-file/package
-        // substitute; spec-review MAJOR).
-        let Some(target) = resolve_go_bare_value_ref(
-            &self.functions,
-            &self.method_owners,
-            &self.go_file_profiles,
-            &mut self.go_bare_value_ref_ambiguous,
-            &caller_id.file,
-            &cand.value_name,
-        ) else {
-            return;
+        let Registrar { parsed, id, .. } = registrar;
+        let file = &id.file;
+        let name = &candidate.value_name;
+        let target = match &candidate.package {
+            Some(package) => self.go_imported_function(file, package, name),
+            None => crate::resolution::resolve_go_bare_value_ref(
+                &self.functions,
+                &self.method_owners,
+                &self.go_file_profiles,
+                &mut self.go_bare_value_ref_ambiguous,
+                file,
+                name,
+            ),
         };
-        let (_, binding_count) = parsed.receiver_type_in_fn(
-            func_node,
-            &cand.value_name,
-            cand.line,
-            cand.start_byte,
-            true,
-        );
-        if binding_count > 0 {
+        let Some(target) = target else { return };
+        let names = registrar.names.get_or_init(|| NameMemo::new(parsed));
+        // The value, its literal's type and its key share a scope.
+        let binding_at_site = |name: &str| names.binding(name, candidate.start_byte);
+        let first = candidate.package.as_deref().unwrap_or(name);
+        let binding = binding_at_site(first);
+        let unknown = matches!(binding.kind, GoBindingKind::Unknown(_));
+        // In a file that cannot be read exactly the older search decides.
+        let seen = || {
+            let (line, byte) = (candidate.line, candidate.start_byte);
+            parsed.receiver_type_in_fn(&registrar.node, first, line, byte, true)
+        };
+        if binding.is_local() || unknown && seen().1 > 0 {
             self.go_registration_shadowed_skips += 1;
             return;
         }
-
-        let site = RegistrationSite {
-            file: caller_id.file.clone(),
-            line: cand.line,
-            start_byte: cand.start_byte,
-            end_byte: cand.end_byte,
-        };
-
-        let field_key = match &cand.form {
-            GoRegistrationForm::CompositeLiteralField {
-                struct_type_text,
-                field_name,
-            } => match self.go_func_field_key(struct_type_text, &caller_id.file, field_name) {
-                Ok(Some(key)) => Some(key),
-                Ok(None) => return,
-                Err(()) => {
-                    // Unknown/ambiguous struct: fall back to recording WITHOUT
-                    // a field key (nav-only, never feeds S3).
-                    self.go_registration_unknown_owner_recorded += 1;
-                    None
+        if candidate.package.is_some()
+            && !matches!(
+                binding.kind,
+                GoBindingKind::ImportAlias(_) | GoBindingKind::ImportDefault(_)
+            )
+        {
+            return;
+        }
+        let mut field = None;
+        let mut field_key = None;
+        let mut unknown_owner = false;
+        match &candidate.form {
+            GoRegistrationForm::LiteralKey {
+                name,
+                owner,
+                written_type,
+            } => {
+                let local_owner = matches!(owner, GoLiteralOwner::Named(ty) if !ty.contains('.') && binding_at_site(ty).is_local());
+                let written_type = written_type.as_deref().filter(|_| registrar.declared);
+                match written_type.filter(|_| !local_owner) {
+                    Some(ty) => match self.go_registration_field(ty, file, name) {
+                        RegistrationField::Function(owner) => {
+                            field_key = Some((owner, name.clone()))
+                        }
+                        RegistrationField::Known | RegistrationField::Missing if unknown => return,
+                        RegistrationField::Known | RegistrationField::Missing => {}
+                        RegistrationField::UnknownOwner => unknown_owner = true,
+                    },
+                    None if unknown => return,
+                    None => {}
                 }
-            },
+                let is_field = match owner {
+                    GoLiteralOwner::Named(ty) => {
+                        !local_owner
+                            && self.go_key_is_field(file, ty, name, || {
+                                binding_at_site(name).is_local()
+                            })
+                    }
+                    GoLiteralOwner::InlineStruct => true,
+                    GoLiteralOwner::Other => false,
+                };
+                field = is_field.then(|| name.clone());
+            }
             GoRegistrationForm::FieldAssignment {
                 operand_name,
                 field_name,
                 assign_line,
                 assign_start_byte,
             } => {
-                let (type_found, op_bindings) = parsed.receiver_type_in_fn(
-                    func_node,
+                if unknown && !registrar.declared {
+                    return;
+                }
+                let resolved_field = match parsed.receiver_type_in_fn(
+                    &registrar.node,
                     operand_name,
                     *assign_line,
                     *assign_start_byte,
                     true,
-                );
-                let Some((operand_type, _)) = type_found else {
-                    self.go_registration_ambiguous_owner_skips += 1;
-                    return;
+                ) {
+                    (Some((owner, _)), 1) => self.go_registration_field(&owner, file, field_name),
+                    _ => RegistrationField::UnknownOwner,
                 };
-                if op_bindings != 1 {
-                    self.go_registration_ambiguous_owner_skips += 1;
-                    return;
-                }
-                match self.go_func_field_key(&operand_type, &caller_id.file, field_name) {
-                    Ok(Some(key)) => Some(key),
-                    _ => {
+                match resolved_field {
+                    RegistrationField::Function(owner) => {
+                        field_key = registrar.declared.then(|| (owner, field_name.clone()));
+                    }
+                    RegistrationField::Known => {}
+                    RegistrationField::Missing | RegistrationField::UnknownOwner => {
                         self.go_registration_ambiguous_owner_skips += 1;
                         return;
                     }
                 }
+                field = Some(field_name.clone());
             }
-            GoRegistrationForm::CallArgument => None,
+            GoRegistrationForm::BareArgument if registrar.declared => {}
+            GoRegistrationForm::BareArgument | GoRegistrationForm::Unnamed => {
+                if unknown {
+                    return;
+                }
+            }
+        }
+        // Keep the legacy target choice for rows that feed calls.
+        let package_file = if candidate.package.is_some() {
+            &target.file
+        } else {
+            file
         };
-
+        // Every build of this file has the functions that it declares.
+        if field_key.is_none()
+            && target.file != *file
+            && self.go_registration_can_name_var(file, package_file, name)
+        {
+            return;
+        }
+        self.go_registration_unknown_owner_recorded += usize::from(unknown_owner);
         self.go_registrations.insert(RegistrationRecord {
-            enclosing: caller_id.clone(),
+            enclosing: id.clone(),
             target,
-            site,
+            site: RegistrationSite {
+                file: file.clone(),
+                line: candidate.line,
+                start_byte: candidate.start_byte,
+                end_byte: candidate.end_byte,
+            },
             field_key,
+            field,
         });
     }
 }

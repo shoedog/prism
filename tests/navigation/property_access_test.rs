@@ -47,7 +47,7 @@ fn self_attr_property_access_surfaces_as_exact_caller() {
         hit.score
     );
     assert!(hit.why.iter().any(|r| matches!(r,
-        prism::navigation::types::Reason::Resolution { kind } if kind == "property_access"
+        prism::navigation::types::Reason::Resolution { kind, .. } if kind == "property_access"
     )));
 }
 

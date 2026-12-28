@@ -112,6 +112,7 @@ fn every_reason_has_its_line() {
         (
             Reason::Resolution {
                 kind: "SameFile".into(),
+                field: None,
             },
             "    resolution: SameFile\n".into(),
         ),
@@ -148,7 +149,10 @@ fn every_reason_has_its_line() {
 /// follows it, so a real call beside a registration keeps its verb.
 #[test]
 fn a_registration_is_not_shown_as_a_call() {
-    let resolution = |kind: &str| Reason::Resolution { kind: kind.into() };
+    let resolution = |kind: &str| Reason::Resolution {
+        kind: kind.into(),
+        field: None,
+    };
     let called_by = |caller: &str| Reason::CalledBy {
         caller: caller.into(),
         call_site_line: 4,
@@ -178,6 +182,15 @@ fn a_registration_is_not_shown_as_a_call() {
             format!("    calls serve @ call-site line 4\n    resolution: {kind}\n")
         );
     }
+    let field = || Reason::Resolution {
+        kind: "callback_registration".into(),
+        field: Some("Run".into()),
+    };
+    assert_eq!(
+        lines(vec![called_by("build"), field(), calls(), field()]),
+        "    registered by build @ line 4, field Run\n    resolution: callback_registration\n    \
+         registers serve @ line 4, field Run\n    resolution: callback_registration\n"
+    );
     let both = vec![
         called_by("run"),
         resolution("SameFile"),

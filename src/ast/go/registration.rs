@@ -1,184 +1,263 @@
-//! Go callback registration candidates.
+//! Go function values that are handed on: the places in the syntax where a name may be a function.
+//!
+//! Whether the name is one, and of which package, needs the whole program: see
+//! `call_graph/go/registrations.rs`.
 
-use crate::ast::{GoRegistrationCandidate, GoRegistrationForm, ParsedFile};
-use std::collections::BTreeSet;
+use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
-/// A `keyed_element`'s `key`/`value` field is a `literal_element`, which wraps
-/// a single `_expression` (or `literal_value`) child. Returns that child when
-/// it is a plain `identifier` — the shape form (a) needs for both the field
-/// name and the registered value (tree-sitter-go does not use
-/// `field_identifier` for composite-literal keys, since the parser can't
-/// distinguish a struct field key from a map key syntactically).
-fn literal_element_identifier<'a>(node: &Node<'a>) -> Option<Node<'a>> {
-    if node.kind() != "literal_element" {
-        return None;
+/// The place that a name is handed to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GoRegistrationForm {
+    /// A value with an identifier key in a composite literal.
+    LiteralKey {
+        name: String,
+        owner: GoLiteralOwner,
+        /// The written type, when both key and value are bare identifiers.
+        written_type: Option<String>,
+    },
+    /// `x.Run = helper`. The assignment's place says which `x` it is.
+    FieldAssignment {
+        operand_name: String,
+        field_name: String,
+        assign_line: usize,
+        assign_start_byte: usize,
+    },
+    /// A bare identifier passed directly to a call.
+    BareArgument,
+    /// Other places without a field name, such as `use((helper))` or `var run = helper`.
+    Unnamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GoLiteralOwner {
+    Named(String),
+    InlineStruct,
+    Other,
+}
+
+/// A name in a place that hands a value on, not resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoRegistrationCandidate {
+    pub form: GoRegistrationForm,
+    /// The qualifier of `pkg.Helper`.
+    pub package: Option<String>,
+    pub value_name: String,
+    /// The 1-based line and the bytes of the value.
+    pub line: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+/// The expression in a `literal_element` or in parentheses.
+fn inner(mut node: Node<'_>) -> Option<Node<'_>> {
+    while matches!(node.kind(), "literal_element" | "parenthesized_expression") {
+        node = node
+            .named_children(&mut node.walk())
+            .find(|child| !child.is_extra())?;
     }
-    let inner = node.named_child(0)?;
-    (inner.kind() == "identifier").then_some(inner)
+    Some(node)
+}
+
+fn bare_literal_identifier(node: Node<'_>) -> bool {
+    node.kind() == "literal_element"
+        && node
+            .named_child(0)
+            .is_some_and(|n| n.kind() == "identifier")
+}
+
+/// The type of a literal, or of an element whose type is not written: `T` for `*T`.
+fn literal_type(mut node: Node<'_>) -> Option<Node<'_>> {
+    while matches!(node.kind(), "pointer_type" | "parenthesized_type") {
+        node = node.named_child(0)?;
+    }
+    Some(node)
 }
 
 impl ParsedFile {
-    /// P5 S2 (Go func-value callbacks): find registration candidates within
-    /// `func_node`, restricted to `lines` (the same `_on_lines` gating idiom
-    /// `function_calls_with_qualifier_and_spans_on_lines` uses). Raw
-    /// extraction only — target resolution, the shadow check, and per-form
-    /// owner recovery/field-typing gates all live in `call_graph/go/registrations.rs`
-    /// (`CallGraph::apply_go_registration_candidate`), since they need
-    /// whole-program CallGraph state (`functions`, `imports`,
-    /// `go_func_typed_fields`) this AST layer doesn't have.
-    ///
-    /// Go has no anonymous-function node in `function_node_types()`
-    /// (`languages/mod.rs`: only `function_declaration`/`method_declaration`),
-    /// so `all_functions()` never visits a nested closure separately — a
-    /// registration inside one is naturally attributed to the enclosing named
-    /// function by this recursive walk, with no double-counting to guard
-    /// against.
+    /// The names that `owner` hands on. A function owns its function literals; the value of a
+    /// package-level `var` does not, since they are callers of their own.
     pub(crate) fn go_registration_candidates(
         &self,
-        func_node: &Node<'_>,
-        lines: &BTreeSet<usize>,
+        owner: &Node<'_>,
     ) -> Vec<GoRegistrationCandidate> {
         let mut out = Vec::new();
-        self.collect_go_registration_candidates(*func_node, lines, &mut out);
-        out
+        let package_value = owner.kind() == "expression_list";
+        if package_value {
+            for value in owner.named_children(&mut owner.walk()) {
+                self.push_go_registration(value, GoRegistrationForm::Unnamed, &mut out);
+            }
+        }
+        let mut cursor = owner.walk();
+        loop {
+            let node = cursor.node();
+            match node.kind() {
+                "composite_literal" => {
+                    if let (Some(ty), Some(body)) = (
+                        node.child_by_field_name("type"),
+                        node.child_by_field_name("body"),
+                    ) {
+                        self.collect_go_literal(body, literal_type(ty), Some(ty), &mut out);
+                    }
+                }
+                "assignment_statement" => self.collect_go_field_assignment(node, &mut out),
+                "call_expression" => {
+                    if let Some(arguments) = node.child_by_field_name("arguments") {
+                        for argument in arguments.named_children(&mut arguments.walk()) {
+                            let form = if argument.kind() == "identifier" {
+                                GoRegistrationForm::BareArgument
+                            } else {
+                                GoRegistrationForm::Unnamed
+                            };
+                            self.push_go_registration(argument, form, &mut out);
+                        }
+                    }
+                }
+                // `F[int](helper)` and `(func())(helper)`; the grammar reads `F(helper)` as a call.
+                "type_conversion_expression" => {
+                    if let Some(operand) = node.child_by_field_name("operand") {
+                        self.push_go_registration(operand, GoRegistrationForm::Unnamed, &mut out);
+                    }
+                }
+                _ => {}
+            }
+            let own = !(package_value && node.kind() == "func_literal");
+            if own && cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return out;
+                }
+            }
+        }
     }
 
-    fn collect_go_registration_candidates(
+    /// The elements of a literal, and those of the literals in it whose type is not written.
+    fn collect_go_literal(
         &self,
-        node: Node<'_>,
-        lines: &BTreeSet<usize>,
+        body: Node<'_>,
+        ty: Option<Node<'_>>,
+        written: Option<Node<'_>>,
         out: &mut Vec<GoRegistrationCandidate>,
     ) {
-        match node.kind() {
-            // Form (a): `Command{Run: helper}` — a keyed field in a composite
-            // literal whose value is a bare identifier.
-            "composite_literal" => {
-                if let (Some(type_node), Some(body)) = (
-                    node.child_by_field_name("type"),
-                    node.child_by_field_name("body"),
-                ) {
-                    let struct_type_text = self.node_text(&type_node).trim().to_string();
-                    let mut cursor = body.walk();
-                    for child in body.children(&mut cursor) {
-                        if child.kind() != "keyed_element" {
-                            continue;
-                        }
-                        let (Some(key), Some(value)) = (
-                            child.child_by_field_name("key"),
-                            child.child_by_field_name("value"),
-                        ) else {
-                            continue;
-                        };
-                        let (Some(key_ident), Some(value_ident)) = (
-                            literal_element_identifier(&key),
-                            literal_element_identifier(&value),
-                        ) else {
-                            continue;
-                        };
-                        let line = value_ident.start_position().row + 1;
-                        if !lines.contains(&line) {
-                            continue;
-                        }
-                        out.push(GoRegistrationCandidate {
-                            form: GoRegistrationForm::CompositeLiteralField {
-                                struct_type_text: struct_type_text.clone(),
-                                field_name: self.node_text(&key_ident).trim().to_string(),
-                            },
-                            value_name: self.node_text(&value_ident).trim().to_string(),
-                            line,
-                            start_byte: value_ident.start_byte(),
-                            end_byte: value_ident.end_byte(),
-                        });
+        let element_type = ty.and_then(|ty| match ty.kind() {
+            "slice_type" | "array_type" | "implicit_length_array_type" => {
+                literal_type(ty.child_by_field_name("element")?)
+            }
+            "map_type" => literal_type(ty.child_by_field_name("value")?),
+            _ => None,
+        });
+        for element in body.named_children(&mut body.walk()) {
+            let (key, value) = match element.kind() {
+                "keyed_element" => (
+                    element.child_by_field_name("key"),
+                    element.child_by_field_name("value"),
+                ),
+                "literal_element" => (None, Some(element)),
+                _ => continue,
+            };
+            let Some(value_element) = value else { continue };
+            let Some(value) = inner(value_element) else {
+                continue;
+            };
+            if value.kind() == "literal_value" {
+                self.collect_go_literal(value, element_type, None, out);
+                continue;
+            }
+            let form = match key.and_then(inner).filter(|key| key.kind() == "identifier") {
+                Some(name) => {
+                    let written = written.filter(|_| {
+                        key.is_some_and(bare_literal_identifier)
+                            && bare_literal_identifier(value_element)
+                    });
+                    GoRegistrationForm::LiteralKey {
+                        name: self.node_text(&name).to_string(),
+                        owner: self.go_literal_owner(ty),
+                        written_type: written.map(|ty| self.node_text(&ty).trim().to_string()),
                     }
                 }
-            }
-            // Form (b): `x.Run = helper` — assignment to a selector whose
-            // value is a bare identifier. Only the single-target,
-            // single-value shape (`expression_list` of length 1 on both
-            // sides) is recognized; multi-assignment (`a, b = x, y`) is out
-            // of scope.
-            "assignment_statement" => {
-                if let (Some(left), Some(right)) = (
-                    node.child_by_field_name("left"),
-                    node.child_by_field_name("right"),
-                ) {
-                    let mut lcursor = left.walk();
-                    let left_items: Vec<_> = left.named_children(&mut lcursor).collect();
-                    let mut rcursor = right.walk();
-                    let right_items: Vec<_> = right.named_children(&mut rcursor).collect();
-                    if left_items.len() == 1 && right_items.len() == 1 {
-                        let sel = left_items[0];
-                        let value_ident = right_items[0];
-                        if sel.kind() == "selector_expression" && value_ident.kind() == "identifier"
-                        {
-                            if let (Some(operand), Some(field)) = (
-                                sel.child_by_field_name("operand"),
-                                sel.child_by_field_name("field"),
-                            ) {
-                                if operand.kind() == "identifier" {
-                                    let line = value_ident.start_position().row + 1;
-                                    if lines.contains(&line) {
-                                        out.push(GoRegistrationCandidate {
-                                            form: GoRegistrationForm::FieldAssignment {
-                                                operand_name: self
-                                                    .node_text(&operand)
-                                                    .trim()
-                                                    .to_string(),
-                                                field_name: self
-                                                    .node_text(&field)
-                                                    .trim()
-                                                    .to_string(),
-                                                assign_line: node.start_position().row + 1,
-                                                assign_start_byte: node.start_byte(),
-                                            },
-                                            value_name: self
-                                                .node_text(&value_ident)
-                                                .trim()
-                                                .to_string(),
-                                            line,
-                                            start_byte: value_ident.start_byte(),
-                                            end_byte: value_ident.end_byte(),
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Form (c): `Register(helper)` — a bare identifier passed
-            // directly as a call argument (nested expressions, e.g.
-            // `Register(wrap(helper))`'s outer argument, are excluded here;
-            // the recursive walk below still visits `wrap(helper)` as its own
-            // call_expression, so `helper` is still found as an argument of
-            // THAT call).
-            "call_expression" => {
-                if let Some(args) = node.child_by_field_name("arguments") {
-                    let mut cursor = args.walk();
-                    for arg in args.named_children(&mut cursor) {
-                        if arg.kind() != "identifier" {
-                            continue;
-                        }
-                        let line = arg.start_position().row + 1;
-                        if !lines.contains(&line) {
-                            continue;
-                        }
-                        out.push(GoRegistrationCandidate {
-                            form: GoRegistrationForm::CallArgument,
-                            value_name: self.node_text(&arg).trim().to_string(),
-                            line,
-                            start_byte: arg.start_byte(),
-                            end_byte: arg.end_byte(),
-                        });
-                    }
-                }
-            }
-            _ => {}
+                None => GoRegistrationForm::Unnamed,
+            };
+            self.push_go_registration(value, form, out);
         }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.collect_go_registration_candidates(child, lines, out);
+    }
+
+    fn go_literal_owner(&self, ty: Option<Node<'_>>) -> GoLiteralOwner {
+        let Some(ty) = ty else {
+            return GoLiteralOwner::Other;
+        };
+        let named = match ty.kind() {
+            "struct_type" => return GoLiteralOwner::InlineStruct,
+            "generic_type" => ty.child_by_field_name("type"),
+            "type_identifier" | "qualified_type" => Some(ty),
+            _ => None,
+        };
+        named.map_or(GoLiteralOwner::Other, |ty| {
+            GoLiteralOwner::Named(self.node_text(&ty).trim().to_string())
+        })
+    }
+
+    /// `x.Run = helper`, one name on each side.
+    fn collect_go_field_assignment(&self, node: Node<'_>, out: &mut Vec<GoRegistrationCandidate>) {
+        let side = |name| {
+            let side = node.child_by_field_name(name)?;
+            (side.named_child_count() == 1)
+                .then(|| side.named_child(0))
+                .flatten()
+        };
+        let (Some(field), Some(value)) = (side("left"), side("right")) else {
+            return;
+        };
+        if field.kind() != "selector_expression" || value.kind() != "identifier" {
+            return;
         }
+        let (Some(operand), Some(name)) = (
+            field.child_by_field_name("operand"),
+            field.child_by_field_name("field"),
+        ) else {
+            return;
+        };
+        if operand.kind() == "identifier" {
+            let form = GoRegistrationForm::FieldAssignment {
+                operand_name: self.node_text(&operand).to_string(),
+                field_name: self.node_text(&name).to_string(),
+                assign_line: node.start_position().row + 1,
+                assign_start_byte: node.start_byte(),
+            };
+            self.push_go_registration(value, form, out);
+        }
+    }
+
+    /// Records `value` if it is `helper` or `pkg.Helper`.
+    fn push_go_registration(
+        &self,
+        value: Node<'_>,
+        form: GoRegistrationForm,
+        out: &mut Vec<GoRegistrationCandidate>,
+    ) {
+        let Some(value) = inner(value) else { return };
+        let (package, name) = match value.kind() {
+            "identifier" => (None, value),
+            "selector_expression" => {
+                let operand = value.child_by_field_name("operand");
+                match (
+                    operand.filter(|operand| operand.kind() == "identifier"),
+                    value.child_by_field_name("field"),
+                ) {
+                    (Some(operand), Some(name)) => (Some(operand), name),
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        out.push(GoRegistrationCandidate {
+            form,
+            package: package.map(|package| self.node_text(&package).to_string()),
+            value_name: self.node_text(&name).to_string(),
+            line: value.start_position().row + 1,
+            start_byte: value.start_byte(),
+            end_byte: value.end_byte(),
+        });
     }
 }

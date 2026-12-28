@@ -67,6 +67,9 @@ pub enum Reason {
     },
     Resolution {
         kind: String,
+        /// The struct field that a registered function is handed to (`callback_registration`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
     },
     EnclosingFunction {
         function: SymbolRef,

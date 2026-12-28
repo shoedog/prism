@@ -183,6 +183,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v143: the calls in the value of a package-level Go `var`, outside every function literal, have the
 // variable as their caller (CPG v299).
 // v144: elements of named Go collections, and elements that are interfaces (#1257, CPG v300).
+// v145: the functions that the value of a package-level Go `var` hands on, and more forms of handing
+// on in declared functions, are registration edges (CPG v301).
 // v146: receivers that come from the result of a Go call, elements and fields of it (#1257, CPG v302).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 146;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
