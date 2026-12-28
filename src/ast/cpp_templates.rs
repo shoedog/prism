@@ -50,37 +50,13 @@ impl ParsedFile {
                     .any(|child| child.kind() == "template_declaration"))
     }
 
-    pub(crate) fn cpp_template_header_uses(
-        &self,
-        definition: Node<'_>,
-        definition_uses: &mut Vec<PathSpan>,
-    ) -> Vec<PathSpan> {
-        if !self.cpp_template_definition(definition) {
-            return Vec::new();
-        }
-        let extent = self.function_extent(definition);
-        let body_start = definition
-            .child_by_field_name("body")
-            .map_or(definition.end_byte(), |body| body.start_byte());
-        let evaluated = |span: &PathSpan| {
-            let node = extent.descendant_for_byte_range(span.start_byte, span.end_byte);
-            !std::iter::successors(node, Node::parent)
-                .take_while(|node| *node != extent)
-                .any(|node| {
-                    matches!(
-                        node.kind(),
-                        "requires_expression" | "decltype" | "noexcept" | "sizeof_expression"
-                    ) || node.kind() == "call_expression"
-                        && node
-                            .child_by_field_name("function")
-                            .is_some_and(|callee| self.node_text(&callee) == "noexcept")
-                })
-        };
-        definition_uses.retain(|span| span.start_byte >= body_start || evaluated(span));
-
-        // Read only wrapper parameter lists and constraints. The caller already read
-        // the definition, including its trailing constraint, once.
+    /// The uses in the headers around `definition`, evaluated or not. The definition itself, with
+    /// a constraint behind its parameters, is read by the caller.
+    pub(crate) fn cpp_template_header_uses(&self, definition: Node<'_>) -> Vec<PathSpan> {
         let mut uses = Vec::new();
+        if !self.cpp_template_definition(definition) {
+            return uses;
+        }
         let mut child = definition;
         while let Some(wrapper) = child.parent().filter(is_wrapper) {
             for header in wrapper
@@ -94,7 +70,6 @@ impl ParsedFile {
                         .filter(|span| {
                             header.start_byte() <= span.start_byte
                                 && span.end_byte <= header.end_byte()
-                                && evaluated(span)
                         }),
                 );
             }

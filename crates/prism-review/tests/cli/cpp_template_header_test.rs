@@ -135,6 +135,7 @@ fn cpp_template_header_cleanup_does_not_release_body_lock() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Whether the compiler evaluates a call in the header is not told apart.
 #[test]
 fn cpp_template_header_argument_flow() {
     let cases = [
@@ -142,53 +143,55 @@ fn cpp_template_header_argument_flow() {
             "default",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\n\ntemplate<int N = transform(seed)>\nint work() {\n    return N;\n}\nint main() { return work() != 18; }\n",
             6,
-            true,
         ),
         (
             "constraint",
             "constexpr bool accept(int x) {\n    return x == 17;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nrequires (accept(seed))\nint work(T x) {\n    return x;\n}\nint main() { return work(18) != 18; }\n",
             6,
-            true,
         ),
         (
             "requires expression",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nrequires requires { transform(seed); }\nint work() { return 0; }\n",
             6,
-            false,
         ),
         (
             "decltype",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nauto work() -> decltype(transform(seed)) { return 0; }\n",
             6,
-            false,
         ),
         (
             "noexcept",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nint work() noexcept(transform(seed) != 0) { return 0; }\n",
             6,
-            false,
         ),
         (
             "noexcept expression",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nint work(T) requires (noexcept(transform(seed))) { return 0; }\n",
             6,
-            false,
         ),
         (
             "sizeof",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\n\ntemplate<int N = sizeof(transform(seed))>\nint work() { return N; }\n",
             6,
-            false,
+        ),
+        (
+            "exception specification",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nvoid work() noexcept(transform(seed) == 18) {}\n",
+            6,
+        ),
+        (
+            "nested requirement",
+            "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T>\nrequires requires { requires (transform(seed) == 18); }\nint work() { return 0; }\n",
+            6,
         ),
         (
             "body",
             "constexpr int transform(int x) {\n    return x + 1;\n}\nconstexpr int seed = 17;\ntemplate<class T> int work() {\n    int result = transform(seed);\n    return result;\n}\n",
             6,
-            true,
         ),
     ];
     let mut failures = Vec::new();
-    for (case, source, line, expected) in cases {
+    for (case, source, line) in cases {
         let repo = tempfile::tempdir().unwrap();
         std::fs::write(repo.path().join("a.cc"), source).unwrap();
         let nav = |args: &[&str]| {
@@ -227,14 +230,8 @@ fn cpp_template_header_argument_flow() {
         ]);
         let answer: Value = serde_json::from_slice(&flow.stdout).unwrap();
         let reached = answer["reasoning"]["reachability"] == "Reached";
-        let refused = answer["reasoning"]["reachability"] == "NotReached"
-            || answer["error"].get("SymbolNotFound").is_some();
-        let ok = if expected {
-            argument_edges.len() == 1 && argument_edges[0]["confidence"] == "exact" && reached
-        } else {
-            argument_edges.is_empty() && refused
-        };
-        if !ok {
+        let exact = argument_edges.len() == 1 && argument_edges[0]["confidence"] == "exact";
+        if !(exact && reached) {
             failures.push(format!("{case}: edges {argument_edges:?}, reach {answer}"));
         }
     }

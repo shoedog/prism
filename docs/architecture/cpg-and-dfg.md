@@ -2,7 +2,7 @@
 
 > Subsystem specifications referenced from `AGENTS.md` (loaded on demand).
 
-An evaluated C++ template default or constraint supplies call argument uses under the definition's owner, while requires-expressions and operands of `decltype`, `noexcept` and `sizeof` supply no value flow in the header.
+The uses in a C++ template header (defaults and constraints) supply the arguments of its calls under the definition's owner; whether the compiler evaluates them is not told apart.
 
 ## DFG Label Statistics & Go Field/Element Recall
 

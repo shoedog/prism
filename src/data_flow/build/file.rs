@@ -450,7 +450,7 @@ impl Producer {
             // anchors so CPG var-node dedup keeps the real span.
             let mut rvalue_spans =
                 parsed.rvalue_identifier_spans_on_lines(&func_node, &all_lines);
-            let header_uses = parsed.cpp_template_header_uses(func_node, &mut rvalue_spans);
+            let header_uses = parsed.cpp_template_header_uses(func_node);
             rvalue_spans.retain(|span| keep_path(&span.path));
             if synthetic {
                 // PR-B D9: new passes never count non-reference
