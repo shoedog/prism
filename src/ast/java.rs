@@ -192,7 +192,14 @@ impl ParsedFile {
                                     n.kind() != "modifiers" && n.kind() != "variable_declarator"
                                 })
                             });
-                            of_type.map_or("", |n| self.node_text(&n))
+                            // `T...` with its dots, so that it is not `T`.
+                            let dots = (0..p.child_count())
+                                .filter_map(|i| p.child(i))
+                                .find(|n| n.kind() == "...");
+                            of_type.map_or("", |n| {
+                                let end = dots.map_or(n.end_byte(), |dots| dots.end_byte());
+                                &self.source[n.start_byte()..end]
+                            })
                         })
                         .collect(),
                     variadic: parameters

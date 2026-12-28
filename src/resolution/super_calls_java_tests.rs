@@ -109,6 +109,8 @@ fn java_super_call_stops_at_platform_or_unreadable_types() {
         // An abstract redeclaration blocks the concrete implementation above it.
         ("abstract redeclaration", &[(file, "package a;\nclass Root { int run() { return 1; } }\nabstract class Base extends Root { abstract int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &[]),
         ("different abstract overload", &[(file, "package a;\nclass Root { int run(String s) { return 1; } }\nabstract class Base extends Root { abstract int run(int x); }\nabstract class Child extends Base { int call() { return super.run(\"s\"); } }\n")], S, &["src/a/Child.java:2!"]),
+        // `add(E..)` hands on its array: not the abstract method that takes one element.
+        ("variadic beside an abstract overload", &[(file, "package a;\nabstract class Base<E> {\n  abstract void run(E e);\n  void run(E... es) {}\n}\nclass Child<E> extends Base<E> {\n  void run(E e) {}\n  void run(E... es) { super.run(es); }\n}\n")], S, &["src/a/Child.java:4!"]),
         ("native declaration", &[(file, "package a;\nclass Base { native int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &["src/a/Child.java:2!"]),
     ]);
 }
