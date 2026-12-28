@@ -73,6 +73,8 @@ pub(crate) struct ProofIndex {
     pub(crate) arg_follow: super::arg_follow::ArgIndex,
     /// The links of `new C()`, read by navigation only (#892).
     pub(crate) constructors: super::constructors::ConstructorIndex,
+    /// `super.m()`, also in Java (#1331).
+    pub(crate) super_calls: crate::resolution::super_calls::SuperCalls,
     /// Several C++ functions of one name (#1331).
     pub(crate) cpp_overloads: crate::resolution::cpp_overloads::CppOverloads,
 }
@@ -91,6 +93,7 @@ impl ProofIndex {
     pub(crate) fn remove_files(&mut self, files: &BTreeSet<String>) {
         self.arg_follow = Default::default();
         self.constructors = Default::default();
+        self.super_calls = Default::default();
         self.cpp_overloads = Default::default();
         // Dependencies may cross file boundaries; invalidate all authority on any removal.
         if !files.is_empty() {
@@ -109,6 +112,7 @@ impl ProofIndex {
     pub(crate) fn merge(&mut self, other: Self) {
         self.arg_follow = Default::default();
         self.constructors = Default::default();
+        self.super_calls = Default::default();
         self.cpp_overloads = Default::default();
         self.files.extend(other.files);
     }

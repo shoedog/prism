@@ -40,6 +40,7 @@ fn every_resolution_kind_has_its_exact_wire_name() {
         (PythonConstructorCall, "python_constructor_call"),
         (PythonClassMethod, "python_class_method"),
         (PythonSuperCall, "python_super_call"),
+        (SuperCall, "super_call"),
     ];
     for (kind, name) in table {
         assert_eq!(kind.as_str(), name, "{kind:?}");

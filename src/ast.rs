@@ -72,6 +72,7 @@ pub(crate) mod cpp_parameters;
 mod fptr_text;
 pub(crate) mod go;
 mod imports;
+pub(crate) mod java;
 pub mod js_ts;
 mod lvalues;
 mod parameters;

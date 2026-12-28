@@ -197,6 +197,8 @@ mod s1c_label_tests;
 mod s1d_label_tests;
 #[cfg(test)]
 mod statement_calls_tests;
+#[cfg(test)]
+mod super_call_build_tests;
 mod taint_policy;
 #[cfg(test)]
 mod taint_policy_adapter_tests;
