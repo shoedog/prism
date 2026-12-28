@@ -91,13 +91,18 @@ impl<'a> GoTypeNames<'a> {
             GoOwnerResolutionMode::ReceiverExact,
         )?;
         let text = text.trim().trim_start_matches(['&', '*']).trim();
-        let named = text.rsplit_once('.').is_none_or(|(q, _)| {
-            owner.package_clause == q
-                || self.import_facts.files.get(file).is_none_or(|imports| {
-                    let mut names = imports.specs.iter().map(|spec| &spec.name);
-                    names.any(|name| matches!(name, GoStoredName::Alias(alias) if alias == q))
-                })
-        });
+        let Some((q, _)) = text.rsplit_once('.') else {
+            return Some(owner);
+        };
+        let specs = &self.import_facts.files.get(file)?.specs;
+        let alias = specs
+            .iter()
+            .find(|spec| matches!(&spec.name, GoStoredName::Alias(alias) if alias == q));
+        // Another import of the file can have the alias: the map keeps one path for a name.
+        let named = match alias {
+            Some(spec) => spec.path.as_ref() == self.imports.get(file)?.get(q),
+            None => owner.package_clause == q,
+        };
         named.then_some(owner)
     }
 

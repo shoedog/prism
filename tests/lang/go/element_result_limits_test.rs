@@ -596,6 +596,55 @@ fn a_local_result_of_a_replaced_package_is_not_read_by_its_path() {
     );
 }
 
+/// `dep` is the alias of another import than the one whose path ends in `dep`.
+#[test]
+fn an_alias_belongs_to_its_own_import() {
+    let manifest = "module example.test/app\n\ngo 1.23\n\n\
+                    require (\n\texample.test/dep v0.0.0\n\texample.test/first v0.0.0\n)\n\n\
+                    replace (\n\texample.test/dep => ./wrong\n\texample.test/first => ./right\n)\n";
+    let package = |clause: &str| {
+        format!(
+            "package {clause}\n\nconst Keep = 0\n\ntype T struct{{}}\n\nfunc (T) Run() {{}}\n\n\
+             func Load() T {{ return T{{}} }}\n"
+        )
+    };
+    let (right, wrong) = (package("one"), package("other"));
+    let run = |imports: &str| {
+        let root = tempfile::tempdir().unwrap();
+        let caller = format!(
+            "package main\n\nimport (\n{imports})\n\nfunc get() dep.T {{ _ = other.Keep; return dep.T{{}} }}\n\n\
+             func main() {{\n\tget().Run()\n\tv := dep.Load()\n\tv.Run()\n}}\n"
+        );
+        write(
+            root.path(),
+            manifest,
+            &[
+                ("main.go", &caller),
+                ("right/go.mod", "module example.test/right\n\ngo 1.23\n"),
+                ("right/right.go", &right),
+                ("wrong/go.mod", "module example.test/wrong\n\ngo 1.23\n"),
+                ("wrong/wrong.go", &wrong),
+            ],
+        );
+        let graph = load_graph(root.path());
+        ["get().Run()", "v.Run()"].map(|call| answer(&graph, &caller, "main.go", call).0)
+    };
+    let certain = |targets: &[String]| targets.iter().any(|t| t.ends_with(" exact"));
+    for imports in [
+        "\tdep \"example.test/first\"\n\t\"example.test/dep\"\n",
+        "\tdep `example.test/first`\n\t\"example.test/dep\"\n",
+        "\t\"example.test/dep\"\n\tdep `example.test/first`\n",
+    ] {
+        let found = run(imports);
+        assert!(!found.iter().any(|t| certain(t)), "{imports}: {found:?}");
+    }
+    // The alias is neither the name of its package nor the end of its path.
+    let found = run("\t\"example.test/dep\"\n\tdep \"example.test/first\"\n");
+    for targets in found {
+        assert_eq!(targets, ["T right/right.go exact"]);
+    }
+}
+
 fn unread_dot_import_caller(tail: &str) -> Program {
     let caller = format!(
         "package main\nimport . \"example/inner\"\n\
