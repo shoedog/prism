@@ -1,4 +1,4 @@
-//! Values through a Go call on an element of a written collection (#1180).
+//! Values through a Go call on an element of a collection (#1180, #1257).
 
 use super::trace_frames_tests::Case;
 use super::CodePropertyGraph;
@@ -31,9 +31,14 @@ func returned(xs []Sink) {
     }
 }
 type Named []Sink
-func refused(xs Named) {
-    named := "tainted"
-    xs[0].Take(named)
+func named(xs Named) {
+    given := "tainted"
+    xs[0].Take(given)
+}
+type Of[E any] []E
+func refused(xs Of[Sink]) {
+    kept := "tainted"
+    xs[0].Take(kept)
 }
 "#;
 
@@ -54,9 +59,11 @@ fn case() -> Case {
 #[test]
 fn an_argument_reaches_the_implementer_of_the_element() {
     let case = case();
-    let root = case.def(SOURCE, "user :=", 0);
     let used = case.use_(SOURCE, "println(taken)", 8);
-    assert!(case.walk(true, true, &[root]).in_frontier(used));
+    for local in ["user :=", "given :="] {
+        let root = case.def(SOURCE, local, 0);
+        assert!(case.walk(true, true, &[root]).in_frontier(used), "{local}");
+    }
 }
 
 #[test]
@@ -70,9 +77,9 @@ fn a_returned_value_comes_back_from_the_implementer_of_the_element() {
 #[test]
 fn a_refused_collection_gives_no_witness() {
     let case = case();
-    let root = case.def(SOURCE, "named :=", 0);
+    let root = case.def(SOURCE, "kept :=", 0);
     let used = case.use_(SOURCE, "println(taken)", 8);
     let trace = case.walk(true, true, &[root]);
-    assert!(trace.in_frontier(case.use_(SOURCE, "Take(named)", 5)));
+    assert!(trace.in_frontier(case.use_(SOURCE, "Take(kept)", 5)));
     assert!(!trace.in_frontier(used));
 }

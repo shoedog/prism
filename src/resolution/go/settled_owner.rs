@@ -14,6 +14,7 @@ use crate::call_graph::go::receiver_index::{GoReceiverCtx, GoReceiverFacts};
 use crate::call_graph::CallGraph;
 use crate::resolution::{dir_of, resolve_go_owner_identity, GoOwnerIdentity};
 use std::collections::BTreeSet;
+use tree_sitter::Node;
 
 /// A type whose name, as written, means this declaration in every build. Only `settle_owner`
 /// makes one.
@@ -158,9 +159,15 @@ impl CallGraph {
 
 /// The original RHS of a package type alias or a defined interface that names another type.
 fn alias_target<'a>(parsed: &'a ParsedFile, name: &str) -> Option<&'a str> {
+    let ty = package_type(parsed, name)?.child_by_field_name("type")?;
+    Some(parsed.node_text(&ty).trim())
+}
+
+/// The package-level declaration of the type `name`.
+pub(crate) fn package_type<'a>(parsed: &'a ParsedFile, name: &str) -> Option<Node<'a>> {
     let root = parsed.tree.root_node();
     let mut cursor = root.walk();
-    let target = root
+    let spec = root
         .named_children(&mut cursor)
         .filter(|node| node.kind() == "type_declaration")
         .find_map(|declaration| {
@@ -168,9 +175,8 @@ fn alias_target<'a>(parsed: &'a ParsedFile, name: &str) -> Option<&'a str> {
             let spec = declaration.named_children(&mut cursor).find(|spec| {
                 spec.child_by_field_name("name")
                     .is_some_and(|node| parsed.node_text(&node) == name)
-            })?;
-            let ty = spec.child_by_field_name("type")?;
-            Some(parsed.node_text(&ty).trim())
+            });
+            spec
         });
-    target
+    spec
 }

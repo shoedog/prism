@@ -14,7 +14,7 @@ use super::test_support::load_graph;
 use prism::call_graph::CallGraph;
 use std::path::Path;
 
-const Q: &str = "package q\n\n\
+pub(super) const Q: &str = "package q\n\n\
     type T struct {\n\tSub  *Deep\n\tKids []*T\n\tBy   map[string]*Deep\n}\n\nfunc (*T) Run() {}\n\n\
     type Deep struct{ Core }\n\ntype Core struct{}\n\nfunc (*Core) Go() {}\n\n\
     type List []*T\n\nfunc (List) Len() int { return 0 }\n\n\
@@ -22,21 +22,21 @@ const Q: &str = "package q\n\n\
     type Set[K any] struct{ v K }\n\nfunc (*Set[K]) Run() {}\n\n\
     type hid struct{}\n\nfunc (*hid) Run() {}\n\ntype Pub struct{ hs []*hid }\n\n\
     var Pkg []*T\n";
-const OTHER: &str = "package a\n\ntype Other struct{}\n\nfunc (*Other) Run() {}\n\n\
+pub(super) const OTHER: &str = "package a\n\ntype Other struct{}\n\nfunc (*Other) Run() {}\n\n\
     func (*Other) Go() {}\n\nfunc (*Other) Do(int) {}\n\nfunc (*Other) Len(int) int { return 0 }\n";
 const S: &str = "package a\n\nimport \"example/q\"\n\ntype S struct {\n\tts []*q.T\n\t\
     m  map[string]*q.T\n\tn  [][]*q.T\n\tmm map[string][]q.T\n\ta  [4]q.T\n\tos []*Other\n}\n\n\
     type M struct{ ts []*Other }\n\nfunc (m *M) ID() *M { return m }\n\n\
     func (m *M) All() []*Other { return m.ts }\n";
 
-const T_RUN: Is = Is::Direct("T q/q.go");
+pub(super) const T_RUN: Is = Is::Direct("T q/q.go");
 const CORE_GO: Is = Is::Direct("Core q/q.go");
-const OTHER_RUN: Is = Is::Direct("Other a/other.go");
+pub(super) const OTHER_RUN: Is = Is::Direct("Other a/other.go");
 /// The answer by the name alone, which more than one type of the program has.
-const KEPT: Is = Is::Dropped("MultiOwnerCollision");
+pub(super) const KEPT: Is = Is::Dropped("MultiOwnerCollision");
 
 /// A declaration of package `a` in a file of its own, one call there, and its answer.
-type Case<'a> = (&'a str, &'a str, Is<'a>);
+pub(super) type Case<'a> = (&'a str, &'a str, Is<'a>);
 
 fn sources(cases: &[Case]) -> Vec<(String, String)> {
     let file = |(at, (body, ..)): (usize, &Case)| {
@@ -55,7 +55,7 @@ fn sources(cases: &[Case]) -> Vec<(String, String)> {
 
 /// Every case beside `shared`, checked under each of `tags`.
 #[track_caller]
-fn answers(shared: &[(&str, &str)], tags: &[&str], cases: &[Case]) {
+pub(super) fn answers(shared: &[(&str, &str)], tags: &[&str], cases: &[Case]) {
     let written = sources(cases);
     let mut files = shared.to_vec();
     files.extend(written.iter().map(|(p, s)| (p.as_str(), s.as_str())));
@@ -68,7 +68,7 @@ fn answers(shared: &[(&str, &str)], tags: &[&str], cases: &[Case]) {
     all(&built, &asked);
 }
 
-const SHARED: &[(&str, &str)] = &[("q/q.go", Q), ("a/other.go", OTHER), ("a/s.go", S)];
+pub(super) const SHARED: &[(&str, &str)] = &[("q/q.go", Q), ("a/other.go", OTHER), ("a/s.go", S)];
 
 #[test]
 fn an_element_has_the_type_that_the_collection_writes() {
@@ -285,95 +285,13 @@ fn four_declarations_are_read_and_not_five() {
     );
 }
 
-/// An interface is not answered by this reader: a call that `collection_receiver.rs` reads has
-/// its targets, and one that it does not read keeps the answer by the name.
+/// Package variables, calls and paths without an element belong to other rules.
 #[test]
-fn control_interface_elements_keep_their_answers() {
-    let doers = Is::Iface(&["Impl q/q.go"]);
+fn control_other_starts_keep_their_answers() {
     answers(
         SHARED,
         &[""],
         &[
-            ("func A(ds []q.Doer) { ds[0].Do() }", "ds[0].Do()", doers),
-            (
-                "func B(ds []q.Doer) {\n\tfor _, d := range ds {\n\t\td.Do()\n\t}\n}",
-                "d.Do()",
-                doers,
-            ),
-            (
-                "func C(ds [][]q.Doer) { ds[0][0].Do() }",
-                "ds[0][0].Do()",
-                KEPT,
-            ),
-            ("func D(ds ...q.Doer) { ds[0].Do() }", "ds[0].Do()", KEPT),
-            (
-                "func E() {\n\tds := []q.Doer{}\n\tds[0].Do()\n}",
-                "ds[0].Do()",
-                KEPT,
-            ),
-            (
-                "type W struct{ d q.Doer }\n\nfunc F(ws []W) { ws[0].d.Do() }",
-                "ws[0].d.Do()",
-                KEPT,
-            ),
-            (
-                "type AD = q.Doer\n\nfunc G(ds [][]AD) { ds[0][0].Do() }",
-                "ds[0][0].Do()",
-                KEPT,
-            ),
-            // A struct that only has the method by an embedded interface.
-            (
-                "type WE struct{ q.Doer }\n\nfunc H(ws []WE) { ws[0].Do() }",
-                "ws[0].Do()",
-                KEPT,
-            ),
-            (
-                "func I(xs []interface{ Run() }) { xs[0].Run() }",
-                "xs[0].Run()",
-                KEPT,
-            ),
-        ],
-    );
-}
-
-/// Named collections, package variables, calls and paths without an element belong to other rules.
-#[test]
-fn control_other_starts_and_named_collections_keep_their_answers() {
-    answers(
-        SHARED,
-        &[""],
-        &[
-            (
-                "type L2 []*q.T\n\nfunc (l L2) A() {\n\tfor _, t := range l {\n\t\tt.Run()\n\t}\n}",
-                "t.Run()",
-                KEPT,
-            ),
-            ("func B(l q.List) { l[0].Run() }", "l[0].Run()", KEPT),
-            (
-                "type A1 = []*q.T\n\nfunc C(l A1) { l[0].Run() }",
-                "l[0].Run()",
-                KEPT,
-            ),
-            (
-                "func D(ls map[string]q.List) { ls[\"a\"][0].Run() }",
-                "ls[\"a\"][0].Run()",
-                KEPT,
-            ),
-            (
-                "type W2 struct{ q.List }\n\nfunc E(w W2) { w.List[0].Run() }",
-                "w.List[0].Run()",
-                KEPT,
-            ),
-            (
-                "func F() {\n\tl := q.List{}\n\tl[0].Run()\n}",
-                "l[0].Run()",
-                KEPT,
-            ),
-            (
-                "func G() {\n\tl := make(q.List, 1)\n\tl[0].Run()\n}",
-                "l[0].Run()",
-                KEPT,
-            ),
             (
                 "var pk []*q.T\n\nfunc H() { pk[0].Run() }",
                 "pk[0].Run()",
@@ -701,7 +619,7 @@ fn known_limit_a_review_of_a_part_of_the_package_leaves_the_element_possible() {
     assert_eq!(of(&["q/more.go"]), ["drop MultiOwnerCollision"]);
 }
 
-fn write(root: &Path, go_mod: &str, files: &[(&str, &str)]) {
+pub(super) fn write(root: &Path, go_mod: &str, files: &[(&str, &str)]) {
     std::fs::write(root.join("go.mod"), go_mod).unwrap();
     for (path, source) in files {
         let path = root.join(path);

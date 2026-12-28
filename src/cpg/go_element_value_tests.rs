@@ -1,4 +1,4 @@
-//! Values through a Go call on a concrete element of a written collection (#1257).
+//! Values through a Go call on an element of a collection (#1257).
 
 use super::trace_frames_tests::Case;
 use super::CodePropertyGraph;
@@ -42,7 +42,17 @@ func returned(as []A) {
     println(got)
 }
 type Named []*A
-func refused(as Named) {
+func named(as Named) {
+    list := "tainted"
+    as[0].Take(list)
+}
+type Taker interface { Take(string); Give() string }
+func faces(ts ...Taker) {
+    face := "tainted"
+    ts[0].Take(face)
+}
+type Any[E any] []E
+func refused(as Any[*A]) {
     kept := "tainted"
     as[0].Take(kept)
 }
@@ -68,10 +78,23 @@ fn an_argument_reaches_the_method_of_the_element_and_no_other() {
     let case = case();
     let taken = case.use_(SOURCE, "println(taken)", 8);
     let other = case.use_(SOURCE, "println(other)", 8);
-    for written in ["user :=", "each :=", "name :="] {
+    for written in ["user :=", "each :=", "name :=", "list :="] {
         let trace = case.walk(true, true, &[case.def(SOURCE, written, 0)]);
         assert!(trace.in_frontier(taken), "{written}");
         assert!(!trace.in_frontier(other), "{written}");
+    }
+}
+
+/// The element is an interface: every implementer is a target.
+#[test]
+fn an_argument_reaches_every_implementer_of_an_interface_element() {
+    let case = case();
+    let trace = case.walk(true, true, &[case.def(SOURCE, "face :=", 0)]);
+    for parameter in ["println(taken)", "println(other)"] {
+        assert!(
+            trace.in_frontier(case.use_(SOURCE, parameter, 8)),
+            "{parameter}"
+        );
     }
 }
 
