@@ -174,7 +174,7 @@ impl CallGraph {
     /// The identity cut's class of `site`; `None` when the site is not a Go `q.F(..)` with a
     /// bare identifier qualifier (or the facts were not computed for this graph).
     pub(crate) fn go_import_class(&self, site: &CallSite) -> Option<GoImportClass> {
-        let reading = self.go_import_reading(site)?;
+        let reading = self.go_import_reading(site, self.go_import_facts.site_binding(site)?)?;
         Some(match self.go_unproved_premise(&reading) {
             Some(premise) => GoImportClass::of(GoImportOutcome::Unknown(premise)),
             None => reading.class,
@@ -245,9 +245,12 @@ impl CallGraph {
     }
 
     /// Steps 1 to 4 of the rule.
-    pub(super) fn go_import_reading<'a>(&'a self, site: &'a CallSite) -> Option<Reading<'a>> {
+    pub(super) fn go_import_reading<'a>(
+        &'a self,
+        site: &'a CallSite,
+        binding: &GoSiteBinding,
+    ) -> Option<Reading<'a>> {
         let facts = &self.go_import_facts;
-        let binding = facts.site_binding(site)?;
         let q = site.qualifier.as_deref()?;
         let name = site.callee_name.as_str();
         let caller = site.caller.file.as_str();

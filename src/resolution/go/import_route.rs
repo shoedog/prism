@@ -33,7 +33,10 @@ impl CallGraph {
         memo: Option<&GoSatisfierMemo<'a>>,
     ) -> ResolutionOutcome<'a> {
         let ladder = || self.resolve_call_site_ladder(site, memo);
-        let Some(reading) = self.go_import_reading(site) else {
+        let Some(reading) = self
+            .go_resolution_binding(site, memo)
+            .and_then(|binding| self.go_import_reading(site, binding))
+        else {
             return ladder();
         };
         // These rest on a declaration that was read and claim nothing else. A qualifier with

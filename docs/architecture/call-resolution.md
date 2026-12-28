@@ -755,27 +755,55 @@ that runs it, and of two `var _ = ..` on one line only the first is a caller.
 A Go function handed on as a value has a registration record (`src/call_graph/go/registrations.rs`,
 `src/ast/go/registration.rs`). `nav callers` says "registered by var cmd @ line 33, field RunE"
 (`callback_registration`, always NameOnly). The places are a value in a literal (`C{Run: f}`,
-`[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or conversion (`use(f)`), `c.Run =
-f` with a known owner, and the whole value of a package-level `var`. Go's lexical scope decides
-whether a local hides the package function `f` or the import in `pkg.F`. In a file whose line ends
-cannot be read exactly only the forms with bare names in declared functions give a record, and the
-older search for a receiver's type looks for the local. The registrar is the declared function
+`[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or conversion (`use(f)`), an
+assignment (`c.Run = f`, `g = f`, `table[k] = f`, `g := f`), `return f`, and the whole value of a
+package-level `var`. A blank assignment target or a blank name in a local `var` declaration
+does not register its value. Go's lexical scope decides whether a local hides the package
+function `f` or the import in `pkg.F`. A declaration in a compatible file of the same package
+rules out an unnamed import for that name, and if the name could still be an import, a function
+handed on by a selector assignment keeps its row without a field label. When lexical scopes are
+unreadable, bare function names in supported forms can still use the older local-shadow check.
+The registrar is the declared function
 around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326,
 CPG v301). A value that only registers has no function node or call edge.
+
+A method is handed on in the same places (`src/call_graph/go/method_values.rs`, CPG v304):
+`use(c.serve)`, `h.inner.serve`, and the method expressions `(*T).serve` and `T.serve`. The scan
+looks for selectors with a known method name and skips bare operands that may be imports or
+have unreadable bindings. The receiver pass resolves each candidate as `c.serve()` in its
+place and requires a recovered type or a binding to the enclosing method's receiver. Type
+recovery includes the call reader's constructor-name heuristic. For an interface, the pass
+records the targets that the call reader finds under the constraints it can recover. Direct
+assertions and locals initialized by assertions can supply an additional operand constraint.
+The pass skips name-only lookup rungs (`r6_*`) and targets identified as functions held in
+fields or locals. Written types in method expressions, composite literals and conversions
+(`T.serve`, `(*T).serve`, `T{}.serve`, `T(x).serve`, `(*T)(nil).serve`, and their qualified
+forms) require a binding to a type declared in a compatible build. The receiver query is kept
+out of the call records, and method rows have no field key.
 
 A struct literal can name the field in the row. A local type name or a known map or list leaves
 it unnamed. For an external or unread qualified type, the key must be exported and cannot name
 a local or a package-level constant or variable. Only a keyed literal with a written type and
 bare identifiers for the key and value (`C{Run: f}`), or a single assignment `c.Run = f`, can
-carry a field key. This requires a declared function and a proved function field. A literal such
-as `C{Run: (f)}` or an assignment to a known field of type `any` still gives a row. Only a field key
-lets a call through the field name the function. A local `var f = C{Run: f}` can register the package
-function `f` for `c.Run()`, while a locally declared `C` hides the package struct from the literal.
+carry a field key. A parenthesized target such as `(c.Run) = f` can display the field name.
+A field key requires a declared function and a proved function field. A literal such
+as `C{Run: (f)}` or an assignment to a field that is not proved to hold a function (`h.on = f` on
+the method's own receiver) still gives a row. Only a field key lets a call through the field name
+the function. A local `var f = C{Run: f}` can register the package function `f` for `c.Run()`,
+while a locally declared `C` hides the package struct from the literal.
 A row without a field key is omitted if a compatible build can bind the value name to a variable.
 
-Known limits, pinned in `tests/lang/go/registration_test.rs`, include `return f`, `g := f`,
-`g = f`, `c.Run = pkg.F`, method values, `f[int]`, and two versions of a function used in a file
-that both builds compile. These give no record.
+Known limits include instantiated function values (`f[int]`), declarations with multiple build
+variants, and receiver types the call reader cannot recover. Examples include parenthesized
+field chains, local types, type parameters, instantiated generic types, package variables
+without a written type, and qualified package variables and factory results. When one selector
+is a method expression in one build and a bound method value in another, the expression's
+row can be the only one shown.
+
+Comments or spaces inside an assertion selector and a `var` that widens the asserted interface
+can lose the additional operand constraint. Two methods with the same name on one line share
+a method identity (#1331 point 5). Names introduced by a dot import have no registration row.
+A file with unreadable scopes gives no row based on a written type.
 
 ## Go Import Specs & Site-Local Binding
 

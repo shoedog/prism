@@ -147,7 +147,7 @@ pub(crate) fn is_bare_identifier(text: &str) -> bool {
 }
 
 /// The first name of a field chain `b.f1.f2`; `None` for a chain with any other link.
-fn chain_base(operand: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn first_name(operand: Node<'_>) -> Option<Node<'_>> {
     let mut node = operand;
     while node.kind() == "selector_expression" {
         node = node.child_by_field_name("operand")?;
@@ -177,11 +177,78 @@ fn qualifier_byte(
     q: &str,
 ) -> Option<usize> {
     let call = call_at(path, site)?;
-    let base = chain_base(match site.qualifier {
+    let base = first_name(match site.qualifier {
         Some(_) => parsed.call_function_qualifier(&call)?,
         None => parsed.call_function_node(&call)?,
     })?;
     (parsed.node_text(&base) == q).then_some(base.start_byte())
+}
+
+/// The bindings of the names of one file, as they are stored.
+pub(super) struct FileNames<'f> {
+    parsed: &'f ParsedFile,
+    bindings: GoFileBindings<'f>,
+    descent: Descent<'f>,
+    /// For the operands of type switches, which lie before the uses of the name.
+    operands: Descent<'f>,
+}
+
+impl<'f> FileNames<'f> {
+    pub(super) fn new(parsed: &'f ParsedFile) -> Self {
+        Self {
+            parsed,
+            bindings: GoFileBindings::new(parsed),
+            descent: Descent::new(parsed),
+            operands: Descent::new(parsed),
+        }
+    }
+
+    pub(super) fn binding(&mut self, name: Node<'_>, specs: &[GoStoredSpec]) -> GoSiteBinding {
+        let (q, byte) = (self.parsed.node_text(&name), name.start_byte());
+        let nodes = self.descent.path(byte).to_vec();
+        self.binding_on(&nodes, q, byte, specs)
+    }
+
+    /// The same, with the nodes at a byte that no scope of `q` lies behind.
+    fn binding_on(
+        &mut self,
+        nodes: &[Node<'f>],
+        q: &str,
+        byte: usize,
+        specs: &[GoStoredSpec],
+    ) -> GoSiteBinding {
+        let (bindings, operands) = (&mut self.bindings, &mut self.operands);
+        let mut binding = bindings.binding(q, byte, nodes);
+        if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
+            let at = declaring_byte(self.parsed, bindings, operands, nodes, alias.start);
+            binding.decl = at.map(|at| at..at);
+        }
+        stored_binding(binding, specs, q)
+    }
+}
+
+impl GoFileImports {
+    /// Stores the binding of the first name of the qualifier at `key`. `plain`: that name is the
+    /// whole qualifier.
+    pub(super) fn insert_qualifier(
+        &mut self,
+        key: (usize, usize),
+        plain: bool,
+        binding: GoSiteBinding,
+    ) {
+        match binding {
+            _ if plain => {
+                self.sites.insert(key, binding);
+            }
+            GoSiteBinding::Local(..) => {
+                self.bases.insert(key, binding);
+            }
+            GoSiteBinding::Unknown { .. } => {}
+            _ => {
+                self.bases.insert(key, GoSiteBinding::Unresolved);
+            }
+        }
+    }
 }
 
 /// Computes the per-file facts for every Go file of `files` and every source site of
@@ -240,9 +307,7 @@ pub(crate) fn compute_file_imports(
         };
         sites.sort_by_key(|(site, _)| (site.start_byte, site.end_byte));
         let mut descent = Descent::new(parsed);
-        let mut bindings = GoFileBindings::new(parsed);
-        // The operands of type switches lie before the calls that use the name.
-        let mut operands = Descent::new(parsed);
+        let mut names = FileNames::new(parsed);
         for (site, q) in sites {
             let key = (site.start_byte, site.end_byte);
             let seen = file.sites.contains_key(&key) || file.bases.contains_key(&key);
@@ -256,7 +321,7 @@ pub(crate) fn compute_file_imports(
                 .then(|| asserted_operand(parsed, call_at(nodes, site)?))
                 .flatten();
             let (q, byte) = match asserted {
-                Some((operand, _)) => match chain_base(operand) {
+                Some((operand, _)) => match first_name(operand) {
                     Some(base) => (parsed.node_text(&base), base.start_byte()),
                     None => continue,
                 },
@@ -265,58 +330,38 @@ pub(crate) fn compute_file_imports(
                     None => continue,
                 },
             };
-            let mut binding = bindings.binding(q, byte, nodes);
-            if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
-                let (alias, clause) = (alias.start, nodes);
-                let at = declaring_byte(parsed, &mut bindings, &mut operands, clause, alias);
-                binding.decl = at.map(|at| at..at);
-            }
-            let binding = stored_binding(binding, &file.specs, q);
+            let binding = names.binding_on(nodes, q, byte, &file.specs);
             if let Some((_, span)) = asserted {
                 file.operands.insert(span, binding);
                 continue;
             }
-            let local = matches!(binding, GoSiteBinding::Local(..));
             match site.qualifier.as_deref() {
-                None if local => {
+                None if matches!(binding, GoSiteBinding::Local(..)) => {
                     file.local_callees.insert(key);
                 }
                 None => {}
-                Some(name) if name == q => {
-                    file.sites.insert(key, binding);
-                }
-                Some(_) if local => {
-                    file.bases.insert(key, binding);
-                }
-                Some(_) if !matches!(binding, GoSiteBinding::Unknown { .. }) => {
-                    file.bases.insert(key, GoSiteBinding::Unresolved);
-                }
-                Some(_) => {}
+                Some(name) => file.insert_qualifier(key, name == q, binding),
             }
         }
-        for at in super::assertion_locals::local_receiver_declarations(file) {
-            let Some((operand, span)) = parsed
-                .go_assertion_initializer(at)
-                .and_then(assertion_operand)
-            else {
-                continue;
-            };
-            let Some(base) = chain_base(operand) else {
-                continue;
-            };
-            let q = parsed.node_text(&base);
-            let byte = base.start_byte();
-            let nodes = operands.path(byte);
-            let mut binding = bindings.binding(q, byte, nodes);
-            if let (GoBindingKind::TypeSwitch, Some(alias)) = (&binding.kind, &binding.decl) {
-                let at = declaring_byte(parsed, &mut bindings, &mut descent, nodes, alias.start);
-                binding.decl = at.map(|at| at..at);
-            }
-            file.operands
-                .insert(span, stored_binding(binding, &file.specs, q));
-        }
+        let initializers = assertion_initializer_bindings(parsed, &mut names, &file.specs, file);
+        file.operands.extend(initializers);
     }
     out
+}
+
+pub(super) fn assertion_initializer_bindings(
+    parsed: &ParsedFile,
+    names: &mut FileNames<'_>,
+    specs: &[GoStoredSpec],
+    file: &GoFileImports,
+) -> BTreeMap<(usize, usize), GoSiteBinding> {
+    super::assertion_locals::local_receiver_declarations(file)
+        .into_iter()
+        .filter_map(|at| {
+            let (operand, span) = assertion_operand(parsed.go_assertion_initializer(at)?)?;
+            Some((span, names.binding(first_name(operand)?, specs)))
+        })
+        .collect()
 }
 
 fn stored_binding(binding: GoBinding, specs: &[GoStoredSpec], q: &str) -> GoSiteBinding {

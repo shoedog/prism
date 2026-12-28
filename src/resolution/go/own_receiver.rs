@@ -5,6 +5,7 @@
 use super::build_profile::{build_profile_implies, GoBuildImplication};
 use super::promoted_route::GoPromotionAsk;
 use super::promoted_snapshot::{consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult};
+use super::satisfiers::GoSatisfierMemo;
 use crate::call_graph::go::import_index::{base_of, go_reads};
 use crate::call_graph::go::import_sites::GoSiteBinding;
 use crate::call_graph::{CallGraph, CallSite};
@@ -20,8 +21,9 @@ impl CallGraph {
     pub(in crate::resolution) fn go_own_receiver<'a>(
         &'a self,
         site: &CallSite,
+        memo: Option<&GoSatisfierMemo<'a>>,
     ) -> Option<ResolutionOutcome<'a>> {
-        match self.go_import_facts.site_binding(site)? {
+        match self.go_resolution_binding(site, memo)? {
             GoSiteBinding::Local(kind, _) if kind == "receiver" => {}
             _ => return None,
         }
