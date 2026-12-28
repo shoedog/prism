@@ -48,9 +48,8 @@ impl CodePropertyGraph {
     }
 
     /// Select the caller variable occurrence for one call argument. JavaScript,
-    /// TypeScript, and TSX use byte-distinct occurrences; other languages retain
-    /// the legacy first-wins line key. A zero or multi-match is ambiguous and
-    /// fails closed.
+    /// TypeScript, and TSX use byte-distinct occurrences. C++ template headers
+    /// supplement the first-wins line key with byte-distinct Uses.
     #[cfg(test)]
     pub(in crate::cpg) fn argument_var_node_in_span(
         caller_id: &FunctionId,
@@ -144,6 +143,23 @@ impl CodePropertyGraph {
             let candidate = var_index
                 .get(graph, &key(VarAccess::Use))
                 .filter(|&idx| contains_arg_occurrence(idx))
+                .or_else(|| {
+                    if caller_parsed.language != crate::languages::Language::Cpp {
+                        return None;
+                    }
+                    let mut matches =
+                        Self::validated_exact_nodes(exact_var_index, &key(VarAccess::Use), graph)
+                            .into_iter()
+                            .filter(|&idx| contains_arg_occurrence(idx));
+                    let first = matches.next()?;
+                    (matches.next().is_none()
+                        && caller_parsed.cpp_template_header_contains(
+                            &caller_id.name,
+                            caller_id.start_line,
+                            arg_span.start,
+                        ))
+                    .then_some(first)
+                })
                 .or_else(|| {
                     var_index
                         .get(graph, &key(VarAccess::Def))

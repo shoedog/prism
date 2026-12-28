@@ -235,6 +235,91 @@ fn cpp_template_header_argument_flow() {
             failures.push(format!("{case}: edges {argument_edges:?}, reach {answer}"));
         }
     }
+
+    let same_line = [
+        ("template<int N = take(seed)> int work() { return other(seed); }", "other"),
+        ("template<class T = decltype(take(seed))> int work() { return other(seed); }", "other"),
+        ("template<template<int = take(seed)> class K = Tag> int work() { return other(seed); }", "other"),
+        ("template<class T>\nrequires (take(seed) == 18) int work() { return take(seed); }", "take"),
+        ("template<class T> requires C<T, (take(seed))> int work() { return other(seed); }", "other"),
+        ("template<class T> requires requires { take(\nseed); } int work() { return other(seed); }", "other"),
+        // Tree-sitter puts the guarded constraint in an ERROR child of the wrapper.
+        ("template<class T>\n#ifdef X\nrequires (take(seed))\n#endif\nint work() { return other(seed); }", "other"),
+        ("struct Box { template<int N = take(seed)> friend int work(Box) { return other(seed); } };", "other"),
+        ("template<int M> struct Box { template<int N> static int work(); };\ntemplate<int M = take(seed)> template<int N = other(seed)> int Box<M>::work() { return N; }", "other"),
+    ];
+    let prelude = "constexpr int take(int x) { return x + 1; }\nconstexpr int other(int v) { return v; }\nconstexpr int seed = 17;\ntemplate<int N> struct Tag {};\ntemplate<class T, int N> concept C = true;\n";
+    for (case, second_callee) in same_line {
+        let source = format!("{prelude}{case}\n");
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.cc"), &source).unwrap();
+        let graph = crate::prism_bin()
+            .unwrap()
+            .env("PRISM_EDGES_BYTES", "1")
+            .env("PRISM_S1_TRACE", "1")
+            .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+            .arg(repo.path())
+            .output()
+            .unwrap();
+        assert!(graph.status.success(), "{case}: {:?}", graph.stderr);
+        let edges: Vec<Value> = String::from_utf8(graph.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let arguments: Vec<Value> = String::from_utf8(graph.stderr)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.strip_prefix("PRISM_S1 "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &Value| row["event"] == "ordinary_argument")
+            .collect();
+        for (callee, start) in [
+            (
+                "take",
+                source
+                    .find("take(seed)")
+                    .or_else(|| source.find("take(\nseed)"))
+                    .unwrap(),
+            ),
+            (
+                second_callee,
+                source.rfind(&format!("{second_callee}(seed)")).unwrap(),
+            ),
+        ] {
+            let end = start + source[start..].find(')').unwrap() + 1;
+            let arg = start + source[start..end].find("seed").unwrap();
+            let param = if callee == "take" { "x" } else { "v" };
+            let call = json!([start, end]);
+            let operand = json!([arg, arg + 4]);
+            let bound = arguments
+                .iter()
+                .filter(|row| {
+                    row["call_bytes"] == call
+                        && row["argument_bytes"] == operand
+                        && row["callee_def"]["Variable"]["function"] == callee
+                        && row["callee_def"]["Variable"]["path"]["base"] == param
+                })
+                .count();
+            let emitted = edges
+                .iter()
+                .filter(|edge| {
+                    edge["from"]["start_byte"] == arg
+                        && edge["from"]["end_byte"] == arg + 4
+                        && edge["from"]["path"]["base"] == "seed"
+                        && edge["from"]["access"] == "use"
+                        && edge["to"]["start_byte"]
+                            == source.find(&format!("int {param}")).unwrap() + 4
+                        && edge["to"]["path"]["base"] == param
+                        && edge["to"]["access"] == "def"
+                        && edge["confidence"] == "exact"
+                })
+                .count();
+            if (bound, emitted) != (1, 1) {
+                failures.push(format!("{case}: {callee} call {call}, argument {operand}, bound {bound}, emitted {emitted}"));
+            }
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

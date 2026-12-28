@@ -3,7 +3,10 @@
 
 use super::{ParsedFile, PathSpan};
 use crate::languages::Language;
+use std::{collections::BTreeMap, ops::Range};
 use tree_sitter::Node;
+
+pub(super) type HeaderRanges = BTreeMap<usize, BTreeMap<String, Vec<Range<usize>>>>;
 
 fn is_wrapper(node: &Node<'_>) -> bool {
     matches!(node.kind(), "template_declaration" | "friend_declaration")
@@ -50,32 +53,73 @@ impl ParsedFile {
                     .any(|child| child.kind() == "template_declaration"))
     }
 
-    /// The uses in the headers around `definition`, evaluated or not. The definition itself, with
-    /// a constraint behind its parameters, is read by the caller.
-    pub(crate) fn cpp_template_header_uses(&self, definition: Node<'_>) -> Vec<PathSpan> {
-        let mut uses = Vec::new();
+    fn cpp_template_headers<'a>(&self, definition: Node<'a>) -> Vec<Node<'a>> {
+        let mut headers = Vec::new();
         if !self.cpp_template_definition(definition) {
-            return uses;
+            return headers;
         }
         let mut child = definition;
         while let Some(wrapper) = child.parent().filter(is_wrapper) {
-            for header in wrapper
-                .named_children(&mut wrapper.walk())
-                .filter(|node| matches!(node.kind(), "template_parameter_list" | "requires_clause"))
-            {
-                let (start, end) = self.node_line_range(&header);
-                uses.extend(
-                    self.rvalue_identifier_spans_on_lines(&header, &(start..=end).collect())
-                        .into_iter()
-                        .filter(|span| {
-                            header.start_byte() <= span.start_byte
-                                && span.end_byte <= header.end_byte()
-                        }),
-                );
-            }
+            headers.extend(
+                wrapper
+                    .named_children(&mut wrapper.walk())
+                    .filter(|node| *node != child),
+            );
             child = wrapper;
         }
-        uses
+        headers
+    }
+
+    /// The uses in the headers around `definition`, evaluated or not. The definition itself, with
+    /// a constraint behind its parameters, is read by the caller.
+    pub(crate) fn cpp_template_header_uses(&self, definition: Node<'_>) -> Vec<PathSpan> {
+        self.cpp_template_headers(definition)
+            .into_iter()
+            .flat_map(|header| {
+                let (start, end) = self.node_line_range(&header);
+                self.rvalue_identifier_spans_on_lines(&header, &(start..=end).collect())
+                    .into_iter()
+                    .filter(move |span| {
+                        header.start_byte() <= span.start_byte && span.end_byte <= header.end_byte()
+                    })
+            })
+            .collect()
+    }
+
+    pub(crate) fn cpp_template_header_contains(
+        &self,
+        name: &str,
+        line: usize,
+        byte: usize,
+    ) -> bool {
+        if self.language != Language::Cpp {
+            return false;
+        }
+        let ranges = self.cpp_template_header_ranges.get_or_init(|| {
+            let mut ranges = HeaderRanges::new();
+            if !self.source.contains("template") {
+                return ranges;
+            }
+            for definition in self.all_functions() {
+                let headers = self.cpp_template_headers(definition);
+                if headers.is_empty() {
+                    continue;
+                }
+                if let Some(name) = self.dfg_owner_name(&definition) {
+                    ranges
+                        .entry(definition.start_position().row + 1)
+                        .or_default()
+                        .entry(name)
+                        .or_default()
+                        .extend(headers.into_iter().map(|header| header.byte_range()));
+                }
+            }
+            ranges
+        });
+        ranges
+            .get(&line)
+            .and_then(|owners| owners.get(name))
+            .is_some_and(|headers| headers.iter().any(|range| range.contains(&byte)))
     }
 
     pub(crate) fn cpp_function_header_start(&self, start: usize, end: usize) -> Option<usize> {

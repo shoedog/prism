@@ -1000,8 +1000,23 @@ impl CodePropertyGraph {
         location_index: &mut BTreeMap<(String, usize), Vec<NodeIndex>>,
     ) -> NodeIndex {
         let legacy_key = Self::legacy_var_key(loc, access);
+        let (file, function, start_line, ..) = &legacy_key;
         let nonzero = loc.start_byte < loc.end_byte;
-        let materialize_exact = nonzero && Self::exact_occurrence_language(files, &loc.file);
+        let mut materialize_exact = nonzero && Self::exact_occurrence_language(files, file);
+        if !materialize_exact {
+            if let Some(existing) = var_index.get(graph, &legacy_key) {
+                materialize_exact = nonzero
+                    && access == VarAccess::Use
+                    && !matches!(&graph[existing], CpgNode::Variable { start_byte, end_byte, .. }
+                        if (*start_byte, *end_byte) == (loc.start_byte, loc.end_byte))
+                    && files.get(file).is_some_and(|parsed| {
+                        parsed.cpp_template_header_contains(function, *start_line, loc.start_byte)
+                    });
+                if !materialize_exact {
+                    return existing;
+                }
+            }
+        }
 
         if materialize_exact {
             if let Some(existing) = exact_var_index
@@ -1013,8 +1028,6 @@ impl CodePropertyGraph {
                 var_index.insert_first_wins(graph, existing);
                 return existing;
             }
-        } else if let Some(existing) = var_index.get(graph, &legacy_key) {
-            return existing;
         }
 
         let idx = graph.add_node(CpgNode::Variable {

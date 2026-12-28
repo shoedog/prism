@@ -310,3 +310,151 @@ fn cpp_template_header_extent_and_calls_match_cold() {
         observe(&stored, templated);
     }
 }
+
+#[test]
+fn cpp_template_same_line_arguments_match_after_another_file_changes() {
+    let caller = "constexpr int take(int x) { return x + 1; }\nint other(int v);\nconstexpr int seed = 17;\ntemplate<class T> requires (take(seed) == 18) int work() { return other(seed); }\n";
+    let original = sources(&[
+        ("a.cc", caller),
+        ("b.cc", "int other(int v) { return v; }\n"),
+    ]);
+    let cache = tempfile::tempdir().unwrap();
+    let first = CodePropertyGraph::build(&parse(&original));
+    save_cache(&first, &compute_file_hashes(&original), false, cache.path()).unwrap();
+    let mut edited = original.clone();
+    edited.insert(
+        "b.cc".into(),
+        "\nint other(int v) { return v + 1; }\n".into(),
+    );
+    let hashes = compute_file_hashes(&edited);
+    let parsed = parse(&edited);
+    let CacheResult::PartialHit {
+        cached_call_graph,
+        cached_dfg,
+        changed_files,
+    } = load_cache(&hashes, false, cache.path())
+    else {
+        panic!("expected a partial hit");
+    };
+    assert_eq!(changed_files, BTreeSet::from(["b.cc".to_owned()]));
+    let partial = super::fallback_lifetime_tests::assert_no_cpg_fallback(|| {
+        CodePropertyGraph::build_incremental(
+            cached_call_graph,
+            cached_dfg,
+            &changed_files,
+            &parsed,
+            None,
+        )
+    });
+    let cold = CodePropertyGraph::build(&parsed);
+    let observe = |cpg: &CodePropertyGraph| {
+        cpg.graph
+            .edge_indices()
+            .filter_map(|edge| {
+                let (from, to) = cpg.graph.edge_endpoints(edge).unwrap();
+                let CpgNode::Variable {
+                    function,
+                    path,
+                    start_byte,
+                    end_byte,
+                    ..
+                } = cpg.node(from)
+                else {
+                    return None;
+                };
+                let CpgNode::Variable {
+                    file,
+                    function: callee,
+                    line,
+                    path: parameter,
+                    ..
+                } = cpg.node(to)
+                else {
+                    return None;
+                };
+                (function == "work"
+                    && path.base == "seed"
+                    && cpg.graph[edge] == CpgEdge::DataFlow(FlowConfidence::Exact))
+                .then(|| {
+                    (
+                        (*start_byte, *end_byte),
+                        file.clone(),
+                        callee.clone(),
+                        *line,
+                        parameter.base.clone(),
+                    )
+                })
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    let header = caller.find("take(seed)").unwrap() + "take(".len();
+    let body = caller.find("other(seed)").unwrap() + "other(".len();
+    let expected = BTreeSet::from([
+        (
+            (header, header + 4),
+            "a.cc".into(),
+            "take".into(),
+            1,
+            "x".into(),
+        ),
+        (
+            (body, body + 4),
+            "b.cc".into(),
+            "other".into(),
+            2,
+            "v".into(),
+        ),
+    ]);
+    assert_eq!(observe(&partial), observe(&cold));
+    assert_eq!(observe(&partial), expected);
+    for cpg in [&cold, &partial] {
+        for start in [header, body] {
+            let node = CodePropertyGraph::argument_var_node_in_span(
+                &cpg.call_graph.functions["work"][0],
+                &parsed["a.cc"],
+                &crate::access_path::AccessPath::simple("seed"),
+                &(start..start + 4),
+                &cpg.var_index,
+                &cpg.graph,
+            )
+            .unwrap();
+            assert!(
+                matches!(cpg.node(node), CpgNode::Variable { start_byte, end_byte, .. }
+                if (*start_byte, *end_byte) == (start, start + 4))
+            );
+        }
+    }
+}
+
+#[test]
+fn cpp_callable_inside_template_header_keeps_its_definition_slot() {
+    let src = "constexpr int take(int x) { return x + 1; }\ntemplate<int N = [] { struct Box { constexpr int f(int x) { return x + take(x); } }; return Box{}.f(2); }()>\nint work() { return N; }\n";
+    let files = parse(&sources(&[("a.cc", src)]));
+    let cpg = CodePropertyGraph::build(&files);
+    let uses: Vec<_> = cpg
+        .graph
+        .node_weights()
+        .filter_map(|node| match node {
+            CpgNode::Variable {
+                function,
+                path,
+                access: super::VarAccess::Use,
+                start_byte,
+                ..
+            } if function == "f" && path.base == "x" => Some(*start_byte),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(uses, [src.find("x + take").unwrap()]);
+    let function = &cpg.call_graph.functions["f"][0];
+    let argument = src.find("take(x)").unwrap() + "take(".len();
+    assert!(CodePropertyGraph::argument_var_node_in_span(
+        function,
+        &files["a.cc"],
+        &crate::access_path::AccessPath::simple("x"),
+        &(argument..argument + 1),
+        &cpg.var_index,
+        &cpg.graph
+    )
+    .is_none());
+}
