@@ -8,7 +8,7 @@ use super::go_package_literal_cache_test::{
 
 const USE: &str = "package p\n\nimport \"example/q\"\n\nvar t *T\n\n\
     var sum, rest = serve() + t.Go(), q.Do()\n";
-const VALUE: &str = "<var sum, rest>";
+const VALUE: &str = "var sum, rest";
 
 fn steps() -> Vec<Step> {
     let step = |name, path, text: String, said| Step {
@@ -20,7 +20,7 @@ fn steps() -> Vec<Step> {
         assert!(USE.contains(from), "{from}");
         USE.replace(from, to)
     };
-    let mut two = said("<var more>", &[SERVE]);
+    let mut two = said("var more", &[SERVE]);
     two.extend(said(VALUE, &[DO, GO, SERVE]));
     vec![
         step(
@@ -51,7 +51,7 @@ fn steps() -> Vec<Step> {
             "the variable has another name",
             "use.go",
             use_go("sum, rest", "total, rest"),
-            said("<var total, rest>", &[DO, GO, SERVE]),
+            said("var total, rest", &[DO, GO, SERVE]),
         ),
         step(
             "the variable moves",

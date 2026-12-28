@@ -721,11 +721,13 @@ function has.
 A call belongs to the declared function around it. In the value of a package-level `var` there is none, so two parts of such a value are
 callers themselves (`src/ast/go/package_values.rs`, `src/anon_owner.rs`). The outermost function literal (`var cmd = &C{Run: func() { .. }}`,
 CPG v296) is named `<anon@line:column>` as an anonymous JS/TS callable is, and the calls of the literals inside it are its own. A call
-outside every literal (`var client = dial(addr)`, `var _ = Describe(..)`, CPG v298) belongs to the value, which is named after its variables:
-`<var client>`, `<var a, err>`, `<var _>`; each line of a group is a caller of its own. A value without such a call is no caller, and a constant or a type
+outside every literal (`var client = dial(addr)`, `var _ = Describe(..)`, CPG v299) belongs to the value, which is named after its variables:
+`var client`, `var a, err`, `var _`; each line of a group is a caller of its own. A value without such a call is no caller, and a constant or a type
 (`[len("a")]int`) runs nothing. Both kinds are resolved by the rules of a declared Go function and need no JS/TS binding certificate
 (`needs_binding_certificate`). They are callers only: they are not in the function table (`nav functions`, the parent function of a
-diff line), a symbol seed cannot name them, and they have no data flow and no control flow. A value can check nothing, so `membrane` and `echo` make no finding that blames it for a call
+diff line), a symbol seed cannot name them, and they have no data flow and no control flow. Package values are also excluded from callable lookups by line,
+including lookups that can return anonymous function literals. The public navigation JSON represents a package value with the existing `SymbolRef::Function`
+variant and its `var …` name for wire compatibility. Text and MCP display labels use the owner name alone. A value can check nothing, so `membrane` and `echo` make no finding that blames it for a call
 without a check. Known limits, pinned in `tests/lang/go/package_literal_test.rs`
 and `package_value_test.rs`: a local that holds a function (`run := serve; run()`)
 is not followed inside a literal, a function that a value or a literal in it hands on (`D{Run: a}`, `pick(a)`) is no target of the call

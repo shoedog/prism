@@ -1,5 +1,5 @@
 //! A call that stands directly in the value of a package-level `var` has a record. Its caller is
-//! the variable, `<var NAME>`, and its target follows the rules of a declared function.
+//! the variable, `var NAME`, and its target follows the rules of a declared function.
 
 use super::call_answers::{vetted, Files, Program, LINUX, OTHER};
 use std::collections::BTreeSet;
@@ -58,7 +58,7 @@ fn the_variable_is_the_caller_in_every_place_of_a_value() {
         ] {
             let p = used(&source);
             assert_eq!(p.records("use.go", "", "serve()"), SERVE, "{source}");
-            assert_eq!(callers(&p, "serve"), ["<var a>"], "{source}");
+            assert_eq!(callers(&p, "serve"), ["var a"], "{source}");
         }
     }
 }
@@ -69,17 +69,17 @@ fn the_caller_is_named_after_its_variables() {
     let source = "package p\n\nvar a, err = two()\n\nvar b, c = serve(), 1\n\nvar (\n\
         \td = serve()\n\t_ = serve()\n\n\t_ = serve()\n\te = 1\n)\n";
     let p = used(source);
-    assert_eq!(callers(&p, "two"), ["<var a, err>"]);
-    let names = ["<var _>", "<var _>", "<var b, c>", "<var d>"];
+    assert_eq!(callers(&p, "two"), ["var a, err"]);
+    let names = ["var _", "var _", "var b, c", "var d"];
     assert_eq!(callers(&p, "serve"), names);
     let lines = |name: &str| -> Vec<_> {
         let ids = p.graph.functions[name].iter();
         ids.map(|id| (id.file.as_str(), id.start_line, id.end_line))
             .collect()
     };
-    assert_eq!(lines("<var _>"), [("use.go", 9, 9), ("use.go", 11, 11)]);
-    assert_eq!(lines("<var a, err>"), [("use.go", 3, 3)]);
-    assert!(!p.graph.functions.contains_key("<var e>"));
+    assert_eq!(lines("var _"), [("use.go", 9, 9), ("use.go", 11, 11)]);
+    assert_eq!(lines("var a, err"), [("use.go", 3, 3)]);
+    assert!(!p.graph.functions.contains_key("var e"));
 }
 
 /// The call that takes a literal belongs to the variable, the calls in the literal to the literal.
@@ -88,8 +88,8 @@ fn a_literal_keeps_its_own_calls() {
     let source = "package p\n\nvar a = pick(func() int {\n\treturn newT().Go()\n}, serve())\n\n\
         var b = func() int { return two2() }()\n\nfunc two2() int { return pick(nil, 2) }\n";
     let p = used(source);
-    assert_eq!(callers(&p, "pick"), ["<var a>", "two2"]);
-    assert_eq!(callers(&p, "serve"), ["<var a>"]);
+    assert_eq!(callers(&p, "pick"), ["two2", "var a"]);
+    assert_eq!(callers(&p, "serve"), ["var a"]);
     assert_eq!(callers(&p, "newT"), ["<anon@3:14>"]);
     assert_eq!(callers(&p, "Go"), ["<anon@3:14>"]);
     assert_eq!(callers(&p, "two2"), ["<anon@7:9>"]);
@@ -132,6 +132,46 @@ fn a_name_of_a_literal_hides_nothing_outside_it() {
 
 const Q: &str = "package q\n\ntype T struct{}\n\nfunc (*T) Go() int { return 1 }\n\n\
     func New() *T { return nil }\n\nfunc Do() int { return 1 }\n\nvar Pkg T\n";
+
+#[test]
+fn package_value_calls_resolve_to_the_expected_declarations() {
+    let source = "package p\n\nimport \"example/q\"\n\nvar pkg T\n\nvar a = serve()\n\n\
+        var b = q.Do()\n\nvar c = pkg.Go()\n\nvar d, err = two()\n\nvar (\n\tgrouped = newT()\n)\n";
+    let p = vetted(&[("lib.go", LIB), ("q/q.go", Q), ("use.go", source)], &[""]);
+    for (name, target_file, target_line) in [
+        ("var a", "lib.go", 9),
+        ("var b", "q/q.go", 9),
+        ("var c", "lib.go", 5),
+        ("var d, err", "lib.go", 13),
+        ("var grouped", "lib.go", 11),
+    ] {
+        let [owner] = p
+            .graph
+            .functions
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            panic!("expected one owner named {name}");
+        };
+        let sites = &p.graph.calls[owner];
+        assert_eq!(sites.len(), 1, "{name}");
+        let targets = p.graph.resolve_call_site(sites.first().unwrap());
+        let [target] = targets.as_slice() else {
+            panic!("expected one target for {name}: {targets:?}");
+        };
+        assert_eq!(
+            (target.target.file.as_str(), target.target.start_line),
+            (target_file, target_line),
+            "{name}"
+        );
+        assert_eq!(
+            target.confidence,
+            prism::resolution::ResolutionConfidence::Exact,
+            "{name}"
+        );
+    }
+}
 
 /// Every record of `use.go`: its text, then its targets or the reason why it has none.
 fn all(source: &str) -> Vec<String> {
@@ -273,12 +313,12 @@ fn control_the_function_table_has_declared_functions_only() {
 fn known_limit_two_blank_variables_on_one_line() {
     for second in ["newT()", "[]*T{\n\tnewT(),\n}"] {
         let p = used(&format!("package p\n\nvar _ = serve(); var _ = {second}\n"));
-        assert_eq!(callers(&p, "serve"), ["<var _>"]);
+        assert_eq!(callers(&p, "serve"), ["var _"]);
         assert_eq!(callers(&p, "newT"), [""; 0]);
     }
     let p = used("package p\n\nvar a = serve(); var b = newT()\n");
-    assert_eq!(callers(&p, "serve"), ["<var a>"]);
-    assert_eq!(callers(&p, "newT"), ["<var b>"]);
+    assert_eq!(callers(&p, "serve"), ["var a"]);
+    assert_eq!(callers(&p, "newT"), ["var b"]);
 }
 
 /// Known limit: a function that a value hands on, as an argument or in a field, is no target of

@@ -492,7 +492,7 @@ mod stream;
 ///   with its own function node; call edges are added. Same layout.
 /// - v297: a Go parameter list declares its names, it does not read them (#1310): a write in the
 ///   body makes no Use and no edge on a signature line; data-flow edges change. Same layout.
-/// - v299: the value of a package-level Go `var` is a caller (`<var NAME>`) if a call stands in it
+/// - v299: the value of a package-level Go `var` is a caller (`var NAME`) if a call stands in it
 ///   outside every function literal (#1326): function nodes and call edges are added. Same layout.
 const CACHE_VERSION: u32 = 299;
 

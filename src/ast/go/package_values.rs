@@ -6,7 +6,7 @@
 //!
 //! - The outermost function literal (`<anon@L:C>`). Every call inside it is its own, those of
 //!   further literals included, as in a declared function.
-//! - The value itself (`<var client>`), if a call stands in it outside every literal.
+//! - The value itself (`var client`), if a call stands in it outside every literal.
 //!
 //! These are callers only: they are not in the function table of the file, and have no data flow
 //! and no control flow of their own.

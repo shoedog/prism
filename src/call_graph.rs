@@ -5024,14 +5024,11 @@ impl CallGraph {
 
     /// Find the function containing a specific line in a file.
     pub fn function_at(&self, file: &str, line: usize) -> Option<&FunctionId> {
-        for func_ids in self.functions.values() {
-            for fid in func_ids {
-                if fid.file == file && line >= fid.start_line && line <= fid.end_line {
-                    return Some(fid);
-                }
-            }
-        }
-        None
+        self.functions.values().flatten().find(|fid| {
+            fid.file == file
+                && (fid.start_line..=fid.end_line).contains(&line)
+                && !crate::anon_owner::is_package_value_owner_name(&fid.name)
+        })
     }
 
     /// Detect cycles in the call graph reachable from a set of functions.

@@ -4,7 +4,7 @@
 use super::js_constructor_support::session;
 use prism::anon_owner::{is_anonymous_owner_name, is_package_value_owner_name};
 use prism::navigation::types::{QueryError, Reason, SymbolRef};
-use prism::navigation::{module_graph, queries, NavigationSession};
+use prism::navigation::{module_graph, queries, render, NavigationSession};
 
 const APP: &str =
     "package p\n\nimport \"example/q\"\n\nvar cfg = 1\n\nvar Default = build(cfg)\n\n\
@@ -47,19 +47,20 @@ fn callers(s: &NavigationSession, symbol: &str) -> Vec<String> {
 #[test]
 fn callers_name_the_variable() {
     let s = repo();
+    let evidence = queries::callers(&s, Some("build"), None, None, 1).unwrap();
+    assert!(render::render(&evidence, "text").contains("app.go:7-7  var Default  "));
+    let json: serde_json::Value = serde_json::from_str(&render::render(&evidence, "json")).unwrap();
     assert_eq!(
-        callers(&s, "build"),
-        ["app.go:7-7 <var Default> calls at 7"]
+        json["items"][0]["symbol"]["Function"]["name"],
+        "var Default"
     );
-    let dial = ["app.go:9-11 <var client, err> calls at 9"];
+    assert_eq!(callers(&s, "build"), ["app.go:7-7 var Default calls at 7"]);
+    let dial = ["app.go:9-11 var client, err calls at 9"];
     assert_eq!(callers(&s, "Dial"), dial);
-    assert_eq!(
-        callers(&s, "register"),
-        ["app.go:13-13 <var _> calls at 13"]
-    );
+    assert_eq!(callers(&s, "register"), ["app.go:13-13 var _ calls at 13"]);
     let serve = [
         "app.go:13-13 <anon@13:18> calls at 13",
-        "app.go:9-11 <var client, err> calls at 10",
+        "app.go:9-11 var client, err calls at 10",
     ];
     let mut said = callers(&s, "serve");
     said.sort();
@@ -71,7 +72,7 @@ fn callers_name_the_variable() {
 fn a_value_is_part_of_the_graphs_of_calls_and_files() {
     let s = repo();
     let ego = queries::ego_graph(&s, Some("build"), None, None, 1, &["Call", "Return"]).unwrap();
-    assert!(format!("{:?}", ego.graph).contains("<var Default>"));
+    assert!(render::render(&ego, "text").contains("app.go:7 (var Default)"));
     let map = module_graph::repo_map(&s).graph.unwrap();
     let file = |at: usize| map.nodes[at].location.file.as_str();
     let edges: Vec<_> = map
@@ -80,6 +81,38 @@ fn a_value_is_part_of_the_graphs_of_calls_and_files() {
         .map(|e| (file(e.from), file(e.to)))
         .collect();
     assert_eq!(edges, [("app.go", "lib.go"), ("app.go", "q/q.go")]);
+}
+
+#[test]
+fn call_graph_function_at_ignores_package_values() {
+    let s = repo();
+    let graph = s.index.call_graph();
+    for line in [7, 9, 10, 11] {
+        assert_eq!(graph.function_at("app.go", line), None, "line {line}");
+    }
+    assert_eq!(
+        graph.function_at("app.go", 13).unwrap().name,
+        "<anon@13:18>"
+    );
+    assert_eq!(graph.function_at("lib.go", 3).unwrap().name, "build");
+}
+
+#[test]
+fn cpg_function_at_ignores_package_values_in_both_modes() {
+    let s = repo();
+    let cpg = s.index.cpg();
+    for line in [7, 9, 10, 11] {
+        assert_eq!(cpg.function_at("app.go", line), None, "line {line}");
+        assert_eq!(
+            cpg.function_at_including_anonymous("app.go", line),
+            None,
+            "line {line}"
+        );
+    }
+    assert!(cpg.function_at("app.go", 13).is_none());
+    let (_, literal) = cpg.function_at_including_anonymous("app.go", 13).unwrap();
+    assert_eq!(literal.name, "<anon@13:18>");
+    assert_eq!(cpg.function_at("lib.go", 3).unwrap().1.name, "build");
 }
 
 /// A line of a value is in no callable, as before, and a symbol cannot name one.
@@ -101,12 +134,12 @@ fn a_value_is_no_seed() {
     let found = queries::callees(&s, None, None, Some("app.go:13"), 1);
     let unnamed = matches!(found, Err(QueryError::NoNamedEnclosingCallable { .. }));
     assert!(unnamed, "{found:?}");
-    for symbol in ["<var Default>", "Default"] {
+    for symbol in ["var Default", "Default"] {
         let found = queries::callees(&s, Some(symbol), None, None, 1);
         let unknown = matches!(found, Err(QueryError::SymbolNotFound { .. }));
         assert!(unknown, "{symbol}: {found:?}");
     }
-    let found = queries::callees(&s, Some("<var Default>"), None, None, 1);
+    let found = queries::callees(&s, Some("var Default"), None, None, 1);
     let said = format!("{found:?}");
     assert!(
         said.contains("the value of a package-level variable"),
@@ -117,14 +150,14 @@ fn a_value_is_no_seed() {
 #[test]
 fn the_name_is_no_name_of_a_function() {
     for (name, value) in [
-        ("<var Default>", true),
-        ("<var a, b>", true),
+        ("var Default", true),
+        ("var a, b", true),
         ("<anon@3:4>", false),
     ] {
         assert!(is_anonymous_owner_name(name), "{name}");
         assert_eq!(is_package_value_owner_name(name), value, "{name}");
     }
-    for name in ["Default", "var", "<module>", "var x", "\"<var x>\""] {
+    for name in ["Default", "var", "<module>", "<var x>", "\"var x\""] {
         assert!(!is_anonymous_owner_name(name), "{name}");
     }
 }

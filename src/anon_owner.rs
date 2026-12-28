@@ -1,6 +1,6 @@
 //! Shared owner-name helper for anonymous JS/TS/TSX callables (lane A2, S1), and for the callers in
 //! package-level Go `var` values (`ast/go/package_values.rs`): a function literal has the name of an
-//! anonymous callable, and the value itself is `<var NAME>`. Both are callers only.
+//! anonymous callable, and the value itself is `var NAME`. Both are callers only.
 //!
 //! One module owns the name format and the predicate that recognises it, so
 //! every guard (position lookups, symbol seeds, navigation visibility, MCP
@@ -12,13 +12,13 @@
 //! `<` cannot start an ECMAScript identifier, and every name `function_name`
 //! can return for JS/TS is an identifier, a property name, a string literal
 //! (with its quotes) or a computed key (with its bracket), so no real owner can
-//! spell this prefix. A Go function name is an identifier.
+//! spell this prefix. The space in `var ` distinguishes a package value from an identifier.
 
 /// Prefix of an anonymous callable's owner name (lane A2 key format).
 pub const ANON_OWNER_PREFIX: &str = "<anon@";
 
 /// Prefix of the owner name of a package-level Go `var` value ([`package_value_owner_name`]).
-const PACKAGE_VALUE_PREFIX: &str = "<var ";
+const PACKAGE_VALUE_PREFIX: &str = "var ";
 
 /// Prefix [`anonymous_owner_name`] emits.
 const MINT_OWNER_PREFIX: &str = ANON_OWNER_PREFIX;
@@ -322,7 +322,7 @@ pub fn is_package_value_owner_name(name: &str) -> bool {
 
 /// Owner name of the value of the package-level Go `var` that declares `names`.
 pub(crate) fn package_value_owner_name(names: &str) -> String {
-    format!("{PACKAGE_VALUE_PREFIX}{names}>")
+    format!("{PACKAGE_VALUE_PREFIX}{names}")
 }
 
 /// Owner name of the anonymous callable whose first byte is at 1-based `line`

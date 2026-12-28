@@ -69,7 +69,7 @@ fn a_nested_literal_belongs_to_the_outermost_one() {
         \tdescribe(\"c\", func() {\n\t\tgo func() { t.Go() }()\n\t\tdefer serve()\n\t})\n})\n";
     let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
     let owner = "<anon@3:23>".to_string();
-    let describe = [owner.as_str(), &owner, "<var _>"];
+    let describe = [owner.as_str(), &owner, "var _"];
     assert_eq!(callers(&p, "use.go", "describe"), describe);
     for callee in ["newT", "Go", "serve"] {
         assert_eq!(callers(&p, "use.go", callee), [owner.as_str()], "{callee}");
@@ -273,8 +273,8 @@ fn a_call_outside_a_literal_belongs_to_the_variable() {
     let source = "package p\n\nvar a = serve()\n\nvar _ = describe(\"a\", func() { newT() })\n\n\
         var t = func() *T { return newT() }()\n";
     let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
-    assert_eq!(callers(&p, "use.go", "serve"), ["<var a>"]);
-    assert_eq!(callers(&p, "use.go", "describe"), ["<var _>"]);
+    assert_eq!(callers(&p, "use.go", "serve"), ["var a"]);
+    assert_eq!(callers(&p, "use.go", "describe"), ["var _"]);
     let literals = ["<anon@5:23>", "<anon@7:9>"];
     assert_eq!(callers(&p, "use.go", "newT"), literals);
 }

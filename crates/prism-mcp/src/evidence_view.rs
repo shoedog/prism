@@ -6,6 +6,7 @@ use super::output::{
     build_agent_carrier_with_count, shape_agent_carrier, terminal_over_cap_result, McpToolResult,
     StructuredContentMode, Verbosity, CONTENT_TEXT_FORMAT_META_KEY,
 };
+use prism::anon_owner::is_package_value_owner_name;
 use prism::navigation::code_context::{classify_file, CodeRole};
 use prism::navigation::render::clean_variable_path;
 use prism::navigation::types::{
@@ -1135,7 +1136,12 @@ fn symbol_label(symbol: &SymbolRef) -> String {
             start_line,
             ..
         } => {
-            format!("function {name} @ {file}:{start_line}")
+            let kind = if is_package_value_owner_name(name) {
+                ""
+            } else {
+                "function "
+            };
+            format!("{kind}{name} @ {file}:{start_line}")
         }
         SymbolRef::Statement {
             file, line, kind, ..
