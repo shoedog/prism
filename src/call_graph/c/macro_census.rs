@@ -135,6 +135,7 @@ pub(crate) struct RawDef {
     /// None for an undef-only entry. Only actual definitions vote.
     pure: Option<bool>,
     arity: Option<MacroReplacement>,
+    forwarding: BTreeSet<Option<forwarding::Definition>>,
     params: BTreeSet<String>,
     free: BTreeSet<String>,
     control: bool,
@@ -1096,6 +1097,7 @@ fn arity_entry(p: &Parsed<'_>, pos: usize) -> Entry {
         name: p.name.clone(),
         def: RawDef {
             arity: Some(replacement),
+            forwarding: BTreeSet::from([forwarding::definition(p, &body, &tokens)]),
             free: if replacement == MacroReplacement::Literal {
                 body.idents
             } else {
@@ -1134,7 +1136,18 @@ fn defs_in(
         let Some(rest) = t.strip_prefix('#').or_else(|| t.strip_prefix("%:")) else {
             continue;
         };
-        let Some(after) = skip_blanks(rest).strip_prefix("define") else {
+        let rest = skip_blanks(rest);
+        if arity_only && kept.is_none() {
+            if let Some(name) = rest.strip_prefix("undef").filter(|s| s.starts_with(WS)) {
+                if let Some(p) = parse_define(name) {
+                    let mut undef = arity_entry(&p, start);
+                    undef.def.arity = None;
+                    undef.def.forwarding = BTreeSet::from([None]);
+                    found.push(undef);
+                }
+            }
+        }
+        let Some(after) = rest.strip_prefix("define") else {
             continue;
         };
         let ab = after.as_bytes();
@@ -1444,6 +1457,7 @@ fn merge(out: &mut BTreeMap<String, RawDef>, name: String, def: RawDef) {
         });
     }
     e.params.extend(def.params);
+    e.forwarding.extend(def.forwarding);
     e.free.extend(def.free);
     e.control |= def.control;
     e.poisoned |= def.poisoned;
@@ -1781,6 +1795,7 @@ pub(crate) enum MacroReplacement {
 #[derive(Default)]
 pub(crate) struct ArityMacros {
     replacements: BTreeMap<String, MacroReplacement>,
+    forwarding: BTreeMap<String, BTreeSet<Option<forwarding::Definition>>>,
     incomplete: bool,
 }
 
@@ -1824,6 +1839,7 @@ impl ArityMacros {
 }
 
 mod arity_scopes;
+mod forwarding;
 pub(crate) use arity_scopes::ArityMacroScopes;
 
 impl CMacroCensus {

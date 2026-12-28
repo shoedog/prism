@@ -2,9 +2,9 @@
 
 use super::{call_at, Definition, Files, Fit, Span};
 use crate::ast::cpp_classes::CppMembers;
-use crate::ast::cpp_parameters::arity;
+use crate::ast::cpp_parameters::{arity, last_name};
 use crate::ast::ParsedFile;
-use crate::call_graph::c::macro_census::ArityMacroScopes;
+use crate::call_graph::c::macro_census::{ArityMacroScopes, ArityMacros};
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee};
@@ -75,7 +75,7 @@ pub(crate) fn compute<'a>(
             let Some(&arguments) = proved.get(&span) else {
                 continue;
             };
-            let Some(function) = bare_call(parsed, span, name) else {
+            let Some((call, function)) = bare_call(parsed, span, name) else {
                 continue;
             };
             if around.as_ref().is_none_or(|(node, _)| *node != function) {
@@ -83,6 +83,12 @@ pub(crate) fn compute<'a>(
             }
             if let Some((_, Some(around))) = &around {
                 if let Some(target) = reader.found(parsed, around, name, arguments) {
+                    let macros = reader.macros.for_member(&parsed.path);
+                    if macros.has_member_macro(name)
+                        || !wrappers_forward(parsed, &macros, call, function)
+                    {
+                        continue;
+                    }
                     out.sites
                         .entry(parsed.path.clone())
                         .or_default()
@@ -95,13 +101,51 @@ pub(crate) fn compute<'a>(
 }
 
 /// The innermost function definition around a written `name(..)` call.
-fn bare_call<'a>(parsed: &'a ParsedFile, span: Span, name: &str) -> Option<Node<'a>> {
+fn bare_call<'a>(parsed: &'a ParsedFile, span: Span, name: &str) -> Option<(Node<'a>, Node<'a>)> {
     let call = call_at(&parsed.tree, span)?;
     let callee = call.child_by_field_name("function")?;
     if callee.kind() != "identifier" || parsed.node_text(&callee) != name {
         return None;
     }
-    std::iter::successors(call.parent(), Node::parent).find(|n| n.kind() == "function_definition")
+    let mut child = call;
+    for parent in std::iter::successors(call.parent(), Node::parent) {
+        let in_body = parent.child_by_field_name("body") == Some(child);
+        match parent.kind() {
+            "function_definition" => {
+                return (in_body || child.kind() == "try_statement").then_some((call, parent));
+            }
+            "class_specifier" | "struct_specifier" | "union_specifier" => return None,
+            "lambda_expression" | "catch_clause" | "try_statement"
+                if !in_body && child.kind() != "catch_clause" =>
+            {
+                return None
+            }
+            _ => {}
+        }
+        child = parent;
+    }
+    None
+}
+
+fn wrappers_forward(
+    parsed: &ParsedFile,
+    macros: &ArityMacros,
+    call: Node<'_>,
+    function: Node<'_>,
+) -> bool {
+    std::iter::successors(call.parent(), Node::parent)
+        .take_while(|n| *n != function)
+        .filter_map(|list| {
+            let wrapper = list.parent().filter(|n| {
+                n.kind() == "call_expression" && n.child_by_field_name("arguments") == Some(list)
+            })?;
+            let (callee, _) = last_name(wrapper.child_by_field_name("function")?)?;
+            Some((parsed.node_text(&callee), list.start_byte()))
+        })
+        .all(|(name, start)| {
+            !macros.has_member_macro(name)
+                || macros.forwards_at(name, &parsed.source[start..call.start_byte()])
+        })
 }
 
 /// The two names in `TEST_F(F, N) {`. A function of this name has a type.

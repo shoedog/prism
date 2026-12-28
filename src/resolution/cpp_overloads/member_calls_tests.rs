@@ -72,7 +72,7 @@ fn fixture_direct_method() {
         ("a method of the fixture", PLAIN, "m(1)", &["a.cc:3!"]),
         (
             "a default argument, in a namespace and a nameless one",
-            "#include <gtest/gtest.h>\nnamespace n {\nnamespace {\nclass F : public testing::Test {\n public:\n  int m(int a, int b = 0) { return a; }\n};\n}\nTEST_F(F, One) { m(1); }\n}\n",
+            "#include <gtest/gtest.h>\nnamespace n {\nnamespace {\nclass F : public testing::Test {\n public:\n  int m(int a, int b = 0) { return a; }\n};\nTEST_F(F, One) { m(1); }\n}\n}\n",
             "m(1)",
             &["a.cc:6!"],
         ),
@@ -780,3 +780,6 @@ fn overloads_keep_the_old_exact_target() {
         ),
     ]);
 }
+
+#[path = "member_calls_fold_two_tests.rs"]
+mod fold_two;

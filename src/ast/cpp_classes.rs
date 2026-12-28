@@ -133,14 +133,17 @@ impl ParsedFile {
                 .is_some_and(|n| n.kind() == "preproc_def" && name(n) == name(node))
     }
 
-    /// The namespaces around `node`, without the nameless ones; `None` inside of anything else.
+    /// The namespaces around `node`, with an empty component for each unnamed namespace.
     pub(crate) fn cpp_namespaces<'a>(&'a self, node: Node<'_>) -> Option<Vec<&'a str>> {
         let mut out = Vec::new();
         for around in std::iter::successors(node.parent(), Node::parent) {
             match around.kind() {
                 "namespace_definition" => {
-                    let mut names: Vec<_> =
-                        around.child_by_field_name("name").into_iter().collect();
+                    let Some(name) = around.child_by_field_name("name") else {
+                        out.push("");
+                        continue;
+                    };
+                    let mut names = vec![name];
                     while let Some(name) = names.pop() {
                         match name.kind() {
                             "namespace_identifier" => out.push(self.node_text(&name)),
@@ -176,10 +179,18 @@ impl ParsedFile {
                 "alias_declaration" | "enumerator" | "namespace_alias_definition" => {
                     node.child_by_field_name("name")
                 }
-                "using_declaration" => children(node)
-                    .into_iter()
-                    .find(|n| n.kind() == "qualified_identifier")
-                    .and_then(|name| last_name(name).map(|(name, _)| name)),
+                "using_declaration" => {
+                    // The grammar recovers earlier comma-separated names inside qualified names.
+                    let mut declarators = children(node);
+                    while let Some(part) = declarators.pop() {
+                        if matches!(part.kind(), "qualified_identifier" | "ERROR") {
+                            declarators.extend(children(part));
+                        } else if let Some((name, _)) = last_name(part) {
+                            out.entry(self.node_text(&name)).or_default().push(None);
+                        }
+                    }
+                    None
+                }
                 "type_definition" => {
                     let mut inner = node.walk();
                     for name in node
@@ -264,6 +275,12 @@ impl ParsedFile {
             return None;
         }
         let definition = self.cpp_definition(node)?;
+        if children(definition.parameters).into_iter().any(|p| {
+            p.child_by_field_name("type")
+                .is_some_and(|ty| ty.kind() == "placeholder_type_specifier")
+        }) {
+            return None;
+        }
         if !matches!(definition.name.kind(), "identifier" | "field_identifier") {
             return None;
         }

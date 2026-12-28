@@ -916,25 +916,38 @@ count and confidence of calls from it can change when the target is a C++ templa
 
 ## Bare C++ calls of a method in the same file (#529)
 
-`m(..)` in a class body, or in the body of `TEST_F(F, N) {`, goes to the method that stands with its
+`m(..)` in a method body, or in the body of `TEST_F(F, N) {`, goes to the method that stands with its
 body directly in that class, or in the fixture `F`. `src/resolution/cpp_overloads/member_calls.rs`
 decides (syntax in `src/ast/cpp_classes.rs`), stores the answers in `CppMemberCalls`, and
 `admit_cpp_member_call` puts them in place of the answer of the ladder, before the overloads are
 weighed. The target is certain (`implicit_this`) when all of this is proved; without one of them the
 answer of the ladder stays:
 
+- The call lies in the nearest function's body. Return types, parameters, defaults, `noexcept`,
+  `requires`, array bounds and member initializers keep the earlier answer. The search stops at a
+  class, so a local class's fields cannot use the enclosing function's proof, and its methods are
+  checked against the local class.
 - The class is the only one of its name in the file, and no macro has its name. The class and the
   selected method must be unconditional. The class guard exception applies to `.h`, `.hh`,
   `.hpp` and `.hxx` headers. A templated class, a class nested in a template, or a method template
-  of the same name can defer the binding to specialization.
+  of the same name can defer the binding to specialization. A placeholder parameter type (`auto`
+  or `Concept auto`) counts as a template. Deduced return types and lambdas in defaults are allowed.
 - The fixture directly names `testing::Test` or `::testing::Test` as a base. It precedes the test
-  in the same namespace, with no second declaration of its name in the file and no macro named
-  after a namespace component. The test file directly includes `gtest.h` or `gmock.h` at top level
+  in the same namespace, including any unnamed namespace component, with no second declaration of
+  its name in the file and no macro named after a namespace component. The test file directly
+  includes `gtest.h` or `gmock.h` at top level
   before the test. A reachable definition or detected undefinition of `TEST_F` outside
   `gtest/gtest.h` defeats that evidence. A computed include can make every file count.
 - Nothing nearer has the name. The fixture name, `TestBody` and `F_N_Test` are reserved in the
   generated test. A potential declaration of the name or an include in the function or class
-  body prevents promotion.
+  body prevents promotion. Every name in a `using` declaration counts.
+- The called name is not a reachable macro. Each enclosing call whose callee is a reachable macro
+  must forward the argument in every definition. The corresponding parameter must occur at least
+  once in the replacement, always between `(` or `,` and `,` or `)`, with no `#` on the parameter
+  and no `##` in the replacement. Any reachable macro around a forwarded occurrence must prove the
+  same argument rule. Four macro definitions may be traversed on a path, and a cycle refuses.
+  Object-like definitions, undefinitions, variadics and unreadable definitions refuse. The census
+  checks reachable files and expands to every repository census input when an include is computed.
 - The number of arguments is proved, the method takes it, and no other method of the name does. A
   method without a body can get defaults elsewhere, so too few arguments do not rule it out.
 
@@ -942,9 +955,13 @@ Inherited methods, classes of other files, bodies outside the class, constructor
 and `TEST_P` use the existing resolution steps.
 As with `this->m()`, a virtual method can be `Exact` for static binding even when dispatch can
 reach an override.
-The proof uses the written source and repository macro census, with limits for declarations
-whose names are absent from the text, enclosing macros that qualify or discard calls,
-build-supplied macro arguments, and external headers that redefine `TEST_F`.
+Macros whose names are absent from the repository census, such as an externally supplied
+`ASSERT_EQ`, leave the proof unchanged.
+A macro replacement that declares a name is outside the declaration scan.
+`#import` and spliced lines are outside the body and declaration checks.
+A GoogleTest copy with changed helper macros can produce a different test body.
+A fixture in a header can be hidden if its guard is defined elsewhere.
+A macro-spelled test name can expand to a different generated class name.
 
 ## Overloads of C++ and the number of arguments in C (#1331)
 
