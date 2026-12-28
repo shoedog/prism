@@ -91,6 +91,8 @@ impl<'a> Reader<'a> {
                 {
                     Ok((class, exports_readable)) => {
                         certain &= exports_readable;
+                        // The name here of `export default class {}`.
+                        class_names.insert(Cow::Borrowed(local));
                         class
                     }
                     Err(found) => return found,
@@ -194,6 +196,7 @@ impl<'a> Reader<'a> {
     ) -> Result<(Class<'a>, bool), Found> {
         let mut pending = vec![(from, spec, name, Vec::new())];
         let mut seen = BTreeSet::new();
+        let mut again: Vec<(&str, Vec<&str>)> = Vec::new();
         let mut found: Option<Class<'a>> = None;
         let mut unread = false;
         let mut claims_readable = true;
@@ -210,6 +213,7 @@ impl<'a> Reader<'a> {
                 continue;
             };
             if !seen.insert((file, name)) {
+                again.push((file.as_str(), route));
                 continue;
             }
             route.push(file.as_str());
@@ -271,6 +275,10 @@ impl<'a> Reader<'a> {
         }
         if unread {
             return Err(Found::Unknown);
+        }
+        // Another way to a module that passes the class on.
+        while let Some(at) = again.iter().position(|(file, _)| files.contains(file)) {
+            files.extend(again.swap_remove(at).1);
         }
         found
             .map(|class| (class, claims_readable))

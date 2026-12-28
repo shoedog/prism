@@ -44,7 +44,62 @@ fn java_super_call_follows_single_and_on_demand_imports() {
     let single = app.1.replace("import internal.*;", "import internal.Date;");
     let public = date.replace("class Date", "public class Date");
     let wildcard_control = app.1.replace("import java.util.*;\n", "");
+    let nested = app
+        .1
+        .replace("import internal.*;", "import internal.Holder.*;");
+    let nested_control = nested.replace("import java.util.*;\n", "");
+    let holder = |outer: &str, date: &str| {
+        format!("package internal;\n{outer} Holder {{\n  {date} class Date {{ public long getTime() {{ return -1L; }} }}\n}}")
+    };
+    let hidden =
+        ["static", "private static", "protected static"].map(|date| holder("public class", date));
+    let hidden_outer = holder("class", "public static");
+    let public_nested = holder("public class", "public static");
+    let of_interface = holder("public interface", "static");
+    let inside = |holder| [(app.0, nested.as_str()), ("internal/Holder.java", holder)];
+    let seen = |holder| {
+        [
+            (app.0, nested_control.as_str()),
+            ("internal/Holder.java", holder),
+        ]
+    };
     check(&[
+        (
+            "package-private nested type",
+            &inside(&hidden[0]),
+            "super.getTime(",
+            &["internal/Holder.java:3"],
+        ),
+        (
+            "private nested type",
+            &inside(&hidden[1]),
+            "super.getTime(",
+            &["internal/Holder.java:3"],
+        ),
+        (
+            "protected nested type",
+            &inside(&hidden[2]),
+            "super.getTime(",
+            &["internal/Holder.java:3"],
+        ),
+        (
+            "nested type of a hidden class",
+            &inside(&hidden_outer),
+            "super.getTime(",
+            &["internal/Holder.java:3"],
+        ),
+        (
+            "public nested type",
+            &seen(&public_nested),
+            "super.getTime(",
+            &["internal/Holder.java:3!"],
+        ),
+        (
+            "nested type of an interface",
+            &seen(&of_interface),
+            "super.getTime(",
+            &["internal/Holder.java:3!"],
+        ),
         (
             "wildcard hides package-private Date for singleton proof",
             &[app, ("internal/Date.java", date), marker],

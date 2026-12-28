@@ -34,6 +34,16 @@ pub(super) const LANG: [&str; 28] = [
     "Void",
 ];
 
+/// Whether every package can name the type: it and the types around it are public.
+fn is_public(node: Node<'_>) -> bool {
+    std::iter::successors(Some(node), |n| n.parent())
+        .filter(|n| is_type(*n))
+        .all(|n| {
+            let owner = n.parent().map_or("", |body| body.kind());
+            matches!(owner, "interface_body" | "annotation_type_body") || has_modifier(n, "public")
+        })
+}
+
 /// The owner whose member types are in scope in this body.
 pub(super) fn member_scope(body: Node<'_>) -> Option<Node<'_>> {
     let owner = body.parent()?;
@@ -101,11 +111,8 @@ impl<'a> Reader<'a> {
         }
         let imports = at.parsed.java_imports();
         let package = at.parsed.java_package();
-        let visible = |found: Type<'a>| {
-            has_modifier(found.node, "public")
-                || found.parsed.java_package() == package
-                || found.node.parent().is_some_and(|n| n.kind() != "program")
-        };
+        let visible =
+            |found: Type<'a>| found.parsed.java_package() == package || is_public(found.node);
         for import in &imports {
             if import.all || import.names.last() != Some(&name) {
                 continue;

@@ -528,6 +528,48 @@ fn js_super_call_fold_barrel_writes() {
             &["base.mjs:1!"],
         ),
         (
+            "a second way to the class writes the prototype",
+            &[
+                child,
+                base,
+                ("a.js", "export { Base } from './base.mjs';"),
+                ("b.js", &change("export { Base };")),
+                ("barrel.mjs", "export * from './b.js';\nexport * from './a.js';"),
+            ],
+            S,
+            &["base.mjs:1"],
+        ),
+        (
+            "two quiet ways",
+            &[
+                child,
+                base,
+                ("a.js", "export { Base } from './base.mjs';"),
+                ("b.js", named),
+                ("barrel.mjs", "export * from './b.js';\nexport * from './a.js';"),
+            ],
+            S,
+            &["base.mjs:1!"],
+        ),
+        (
+            "a write to a class without a name",
+            &[
+                ("a.mjs", "import Base from './base.mjs';\nObject.assign(Base, more);\nclass Child extends Base { static go() { return super.run(); } }"),
+                ("base.mjs", "export default class { static run() { return 'base'; } }"),
+            ],
+            S,
+            &["base.mjs:1"],
+        ),
+        (
+            "a class without a name",
+            &[
+                ("a.mjs", "import Base from './base.mjs';\nObject.assign(other, more);\nclass Child extends Base { static go() { return super.run(); } }"),
+                ("base.mjs", "export default class { static run() { return 'base'; } }"),
+            ],
+            S,
+            &["base.mjs:1!"],
+        ),
+        (
             "static write in a barrel",
             &[static_child, static_base, ("barrel.mjs", barrel)],
             S,
