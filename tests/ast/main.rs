@@ -41,6 +41,7 @@ mod py_unrecorded_writes_test;
 mod python_type_provider_test;
 mod recall_frozen;
 mod rust_type_provider_test;
+mod signature_reads;
 mod subscript_matrix_routes;
 mod subscript_matrix_test;
 mod ts_type_provider_test;

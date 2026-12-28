@@ -76,12 +76,16 @@ fn go_branches_receipts() {
     assert_eq!(actual.len(), head.len());
     let mut failures = Vec::new();
     for ((a, b), h) in actual.iter().zip(base).zip(head) {
-        let b = super::recall_frozen::without_literal_write_targets(
-            super::go_blank_test::expected_without_blank_twins(b),
-        );
-        let h = super::recall_frozen::without_literal_write_targets(
-            super::go_blank_test::expected_without_blank_twins(h),
-        );
+        // The base receipt is read for its endpoints and the expected one for its labels and
+        // counters; the other column of each is stale.
+        let adjust = |receipt: Value, stale: &str| {
+            let mut receipt = super::recall_frozen::without_literal_write_targets(
+                super::go_blank_test::expected_without_blank_twins(receipt),
+            );
+            receipt.as_object_mut().unwrap().remove(stale);
+            super::signature_reads::without_signature_reads(receipt)
+        };
+        let (b, h) = (adjust(b, "labels"), adjust(h, "edges"));
         assert_eq!(a["file"], b["file"]);
         assert_eq!(
             a["edges"], b["edges"],

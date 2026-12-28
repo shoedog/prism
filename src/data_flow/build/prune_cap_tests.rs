@@ -1,4 +1,5 @@
 //! U/D decisions and telemetry across R's counting, replay and capped exits.
+use super::go_signature_names::with_rule_disabled;
 use super::{FileRefs, Producer};
 use crate::ast::ParsedFile;
 use crate::cpg::RdFileStats;
@@ -45,10 +46,15 @@ fn prune_cap_count_and_replay_preserve_uses_and_count_prunes_once() {
             before.edges.len() - count,
             expected_prunes.iter().sum::<usize>()
         );
+        // #1310: the cap counts the pairs of the owner without that rule.
+        let counted = with_rule_disabled(|| Producer::file_refs_with_cap(&file, &parsed, None))
+            .edges
+            .len();
+        assert!(counted > count);
         println!("prune-cap: raw={} surviving={count} pruned={expected_prunes:?}", before.edges.len());
         // Pruned candidates must not push an owner over the cap. Exactly at
         // the surviving raw count and above it, replay is byte-identical.
-        for cap in [count, count + 1] {
+        for cap in [counted, counted + 1] {
             let replay = Producer::file_refs_with_cap(&file, &parsed, Some(cap));
             assert_eq!(replay.defs, single.defs);
             assert_eq!(replay.uses, single.uses);
@@ -63,19 +69,19 @@ fn prune_cap_count_and_replay_preserve_uses_and_count_prunes_once() {
         }
         // Capped owners retain the counting pass's U/D telemetry once; the cap
         // counter contains only surviving candidates, including duplicates.
-        let capped = Producer::file_refs_with_cap(&file, &parsed, Some(count - 1));
+        let capped = Producer::file_refs_with_cap(&file, &parsed, Some(counted - 1));
         assert!(capped.edges.is_empty());
         assert!(capped.labels.is_empty() && capped.exact_labels.is_empty());
         assert_eq!(capped.defs, single.defs);
         assert_eq!(capped.uses, single.uses);
         assert_eq!(prune_counts(&capped.rd_function_stats), expected_prunes);
         assert_eq!(capped.rd_function_stats.fallback_functions_capped, 1);
-        assert_eq!(capped.rd_function_stats.fallback_edges_capped, count);
+        assert_eq!(capped.rd_function_stats.fallback_edges_capped, counted);
         let decoded: crate::data_flow::compact::CompactDfg =
             bincode::deserialize(&bytes(capped)).unwrap();
         let stats = &decoded.rd_function_stats()[&file];
         assert_eq!(prune_counts(stats), expected_prunes);
-        assert_eq!(stats.fallback_edges_capped, count);
+        assert_eq!(stats.fallback_edges_capped, counted);
         let json = serde_json::to_value(stats).unwrap();
         let restored: RdFileStats = serde_json::from_value(json).unwrap();
         assert_eq!(&restored, stats);
@@ -156,6 +162,10 @@ fn prune_cap_frozen_and_current_same_cap_transition_matrix() {
         let current = Producer::file_refs_with_cap(&parsed.path, &parsed, None);
         let raw = frozen.edges.len();
         let survivors = current.edges.len();
+        let counted =
+            with_rule_disabled(|| Producer::file_refs_with_cap(&parsed.path, &parsed, None))
+                .edges
+                .len();
         assert_eq!(frozen.rd_function_stats.functions_over_cap, 1);
         assert_eq!(current.rd_function_stats.functions_over_cap, 1);
         assert!(raw > survivors);
@@ -179,13 +189,13 @@ fn prune_cap_frozen_and_current_same_cap_transition_matrix() {
         let caps = if survivors == 0 {
             vec![raw, 1]
         } else {
-            vec![raw, survivors, survivors - 1]
+            vec![raw, counted, counted - 1]
         };
         for cap in caps {
             let old = Producer::file_refs_frozen_with_cap(&parsed.path, &parsed, Some(cap));
             let new = Producer::file_refs_with_cap(&parsed.path, &parsed, Some(cap));
             let old_capped = raw > cap;
-            let new_capped = survivors > cap;
+            let new_capped = counted > cap;
             println!("transition {name}: raw={raw} survivors={survivors} cap={cap} frozen_capped={old_capped} current_capped={new_capped}");
             assert_eq!(
                 old.rd_function_stats.fallback_functions_capped,
@@ -201,7 +211,7 @@ fn prune_cap_frozen_and_current_same_cap_transition_matrix() {
             );
             assert_eq!(
                 new.rd_function_stats.fallback_edges_capped,
-                if new_capped { survivors } else { 0 }
+                if new_capped { counted } else { 0 }
             );
             assert_eq!(
                 prune_counts(&new.rd_function_stats),

@@ -1,0 +1,3182 @@
+[
+ {
+  "name": "parameter",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "grouped parameters",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(decl string, items, more []string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(\"x\", v, nil)\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "variadic parameter",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(decl string, items ...string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(\"x\", v)\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "NotReached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "one parameter per line",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(\n\titems []string, decl string,\n\tmore int,\n) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\", 1)\n}\n",
+  "seed_line": 12,
+  "sink_line": 8,
+  "before": "NotReached",
+  "after": "NotReached",
+  "removed": [
+   [
+    7,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    8,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    7,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "i",
+    "def",
+    12,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "def",
+    13,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    13,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "named result",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) (out string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n\treturn out\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 10,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "out",
+    "def",
+    6,
+    "out",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "name also in a function type",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string, f func(items int) int) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\", nil)\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "type of the same name",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items *items, decl string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "comment before the first statement",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\t// items\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 10,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    6,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "body on the last line of the signature",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string,\n\tmore int) {\n\tuse(more)\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\", 1)\n}\n",
+  "seed_line": 11,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    6,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    7,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "more",
+    "def",
+    5,
+    "more",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "write in a branch",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\tif len(items) > 1 {\n\t\titems = items[1:]\n\t}\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 11,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    7,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "two writes",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\titems = items[1:]\n\titems = items[1:]\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 10,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    6,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "alias of a parameter",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items *T, decl string) {\n\tp := items\n\t*p = next()\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 10,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    6,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "p",
+    "def",
+    5,
+    "p",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "receiver written",
+  "file": "a.go",
+  "source": "package a\n\ntype T struct{ a string }\n\nfunc (r *T) self(items T, decl string) {\n\t*r = items\n\tprintln(decl)\n}\n\nfunc run(i T, t *T) {\n\tv := i.a\n\tt.self(v, \"x\")\n}\n",
+  "seed_line": 11,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    6,
+    "r",
+    "def",
+    5,
+    "r",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    5,
+    "decl",
+    "def",
+    7,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    5,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "method",
+  "file": "a.go",
+  "source": "package a\n\ntype T struct{ a string }\n\nfunc (r T) self(items []string, decl string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T, t T) {\n\tv := i.a\n\tt.self(v, \"x\")\n}\n",
+  "seed_line": 11,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "NotReached",
+  "removed": [
+   [
+    6,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    5,
+    "decl",
+    "def",
+    7,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    5,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "true flow: result assigned from the parameter",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items string, decl string) (out string) {\n\tout = items\n\titems = \"z\"\n\tprintln(decl, items)\n\treturn out\n}\n\nfunc run(i T) {\n\tv := i.a\n\tr := self(v, \"x\")\n\tprintln(r)\n}\n",
+  "seed_line": 11,
+  "sink_line": 13,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    6,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "out",
+    "def",
+    7,
+    "out",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "r",
+    "def",
+    13,
+    "r",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "true flow: bare return",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items string, decl string) (out string) {\n\tout = items\n\titems = \"z\"\n\treturn\n}\n\nfunc run(i T) {\n\tv := i.a\n\tr := self(v, \"x\")\n\tprintln(r)\n}\n",
+  "seed_line": 10,
+  "sink_line": 12,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "r",
+    "def",
+    12,
+    "r",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "true flow: the parameter itself",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 9,
+  "sink_line": 4,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "true flow: one variable for two parameters",
+  "file": "a.go",
+  "source": "package a\n\nfunc to(source, destination T, dir string) {\n\tdir = clean(dir)\n\tuse(source)\n\tmk(destination)\n}\n\nfunc from(fs T, conf C) {\n\tto(fs, fs, conf.Dir)\n}\n",
+  "seed_line": 10,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "dir",
+    "def",
+    3,
+    "dir",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "destination",
+    "def",
+    6,
+    "destination",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "dir",
+    "def",
+    4,
+    "dir",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "source",
+    "def",
+    5,
+    "source",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "conf",
+    "def",
+    10,
+    "conf.Dir",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "fs",
+    "def",
+    10,
+    "fs",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "fs",
+    "def",
+    10,
+    "fs",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    10,
+    "conf",
+    "use",
+    3,
+    "dir",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "conf.Dir",
+    "use",
+    3,
+    "dir",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "fs",
+    "use",
+    3,
+    "destination",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "fs",
+    "use",
+    3,
+    "source",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: one variable for two parameters, without the assignment",
+  "file": "a.go",
+  "source": "package a\n\nfunc to(source, destination T, dir string) {\n\t_ = clean(dir)\n\tuse(source)\n\tmk(destination)\n}\n\nfunc from(fs T, conf C) {\n\tto(fs, fs, conf.Dir)\n}\n",
+  "seed_line": 10,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "destination",
+    "def",
+    6,
+    "destination",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "dir",
+    "def",
+    4,
+    "dir",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "source",
+    "def",
+    5,
+    "source",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "conf",
+    "def",
+    10,
+    "conf.Dir",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "fs",
+    "def",
+    10,
+    "fs",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "fs",
+    "def",
+    10,
+    "fs",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    10,
+    "conf",
+    "use",
+    3,
+    "dir",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "conf.Dir",
+    "use",
+    3,
+    "dir",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "fs",
+    "use",
+    3,
+    "destination",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "fs",
+    "use",
+    3,
+    "source",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: a converted value from the call line",
+  "file": "a.go",
+  "source": "package a\n\nfunc to(off int, v uint64, more ...int) {\n\toff = off - 1\n\tuse(off)\n\tmk(v)\n\tmk2(more)\n}\n\nfunc from() {\n\ti := a()\n\tj := b()\n\tk := c()\n\tto(i, uint64(j), k...)\n}\n",
+  "seed_line": 14,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "off",
+    "def",
+    3,
+    "off",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "more",
+    "def",
+    7,
+    "more",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "off",
+    "def",
+    4,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "v",
+    "def",
+    6,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "off",
+    "def",
+    5,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "i",
+    "def",
+    14,
+    "i",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "j",
+    "def",
+    14,
+    "j",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    13,
+    "k",
+    "def",
+    14,
+    "k",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "i",
+    "use",
+    3,
+    "off",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "j",
+    "use",
+    3,
+    "v",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "k",
+    "use",
+    3,
+    "more",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: a spread value from the call line",
+  "file": "a.go",
+  "source": "package a\n\nfunc to(off int, v uint64, more ...int) {\n\toff = off - 1\n\tuse(off)\n\tmk(v)\n\tmk2(more)\n}\n\nfunc from() {\n\ti := a()\n\tj := b()\n\tk := c()\n\tto(i, uint64(j), k...)\n}\n",
+  "seed_line": 14,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "off",
+    "def",
+    3,
+    "off",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "more",
+    "def",
+    7,
+    "more",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "off",
+    "def",
+    4,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "v",
+    "def",
+    6,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "off",
+    "def",
+    5,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "i",
+    "def",
+    14,
+    "i",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "j",
+    "def",
+    14,
+    "j",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    13,
+    "k",
+    "def",
+    14,
+    "k",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "i",
+    "use",
+    3,
+    "off",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "j",
+    "use",
+    3,
+    "v",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "k",
+    "use",
+    3,
+    "more",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: the same value from its own definition",
+  "file": "a.go",
+  "source": "package a\n\nfunc to(off int, v uint64, more ...int) {\n\toff = off - 1\n\tuse(off)\n\tmk(v)\n\tmk2(more)\n}\n\nfunc from() {\n\ti := a()\n\tj := b()\n\tk := c()\n\tto(i, uint64(j), k...)\n}\n",
+  "seed_line": 12,
+  "sink_line": 6,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "off",
+    "def",
+    3,
+    "off",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "more",
+    "def",
+    7,
+    "more",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "off",
+    "def",
+    4,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "v",
+    "def",
+    6,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "off",
+    "def",
+    5,
+    "off",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "i",
+    "def",
+    14,
+    "i",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "j",
+    "def",
+    14,
+    "j",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    13,
+    "k",
+    "def",
+    14,
+    "k",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "i",
+    "use",
+    3,
+    "off",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "j",
+    "use",
+    3,
+    "v",
+    "def",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "k",
+    "use",
+    3,
+    "more",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: no write",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\t_ = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "NotReached",
+  "after": "NotReached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: body statement on the signature line",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) { use(items)\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 9,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "sameline"
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    8,
+    "i",
+    "def",
+    9,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    9,
+    "v",
+    "def",
+    10,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: function on one line",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items int, decl int) int { items = items + 1; println(decl); return items }\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, 1)\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "nameonly",
+    "sameline"
+   ],
+   [
+    3,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "sameline"
+   ],
+   [
+    5,
+    "i",
+    "def",
+    6,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: written only in a function literal",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\tf := func() {\n\t\titems = items[1:]\n\t}\n\tf()\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 12,
+  "sink_line": 8,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    8,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    4,
+    "f",
+    "def",
+    7,
+    "f",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    11,
+    "i",
+    "def",
+    12,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "def",
+    13,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    13,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "written in the body, in a literal and in the body",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\titems = items[1:]\n\tf := func() {\n\t\titems = items[1:]\n\t}\n\tf()\n\titems = items[1:]\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 14,
+  "sink_line": 10,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ]
+  ],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    10,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    3,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    4,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    4,
+    "items",
+    "def",
+    9,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "f",
+    "def",
+    8,
+    "f",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "items",
+    "def",
+    9,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    13,
+    "i",
+    "def",
+    14,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    14,
+    "v",
+    "def",
+    15,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    15,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: an array length of the same name",
+  "file": "a.go",
+  "source": "package a\n\nconst items = 2\n\nfunc self(items []string, decl [items]string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, nil)\n}\n",
+  "seed_line": 11,
+  "sink_line": 7,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    5,
+    "decl",
+    "def",
+    7,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    5,
+    "items",
+    "def",
+    6,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "items",
+    "def",
+    5,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    10,
+    "i",
+    "def",
+    11,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "def",
+    12,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    12,
+    "v",
+    "use",
+    5,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "control: a parse error in the function",
+  "file": "a.go",
+  "source": "package a\n\nfunc self(items []string, decl string) {\n\titems = append(items, \"a\")\n\tprintln(decl)\n\t= =\n}\n\nfunc run(i T) {\n\tv := i.a\n\tself(v, \"x\")\n}\n",
+  "seed_line": 10,
+  "sink_line": 5,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "decl",
+    "def",
+    5,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    3,
+    "items",
+    "def",
+    4,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    4,
+    "items",
+    "def",
+    3,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    9,
+    "i",
+    "def",
+    10,
+    "i.a",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    10,
+    "v",
+    "def",
+    11,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    11,
+    "v",
+    "use",
+    3,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: JavaScript",
+  "file": "a.js",
+  "source": "function self(items, decl) {\n  items = items.concat(\"a\");\n  console.log(decl);\n}\nfunction run(e) {\n  const v = e.target.value;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "e",
+    "def",
+    6,
+    "e.target.value",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: JavaScript, default value",
+  "file": "a.js",
+  "source": "function self(items, decl = items) {\n  items = items.concat(\"a\");\n  console.log(decl);\n}\nfunction run(e) {\n  const v = e.target.value;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "nameonly",
+    "sameline"
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "nameonly",
+    "sameline"
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "e",
+    "def",
+    6,
+    "e.target.value",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: TypeScript",
+  "file": "a.ts",
+  "source": "function self(items: any, decl: string) {\n  items = items.concat(\"a\");\n  console.log(decl);\n}\nfunction run(e) {\n  const v = e.target.value;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "e",
+    "def",
+    6,
+    "e.target.value",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: TSX",
+  "file": "a.tsx",
+  "source": "function self(items: any, decl: string) {\n  items = items.concat(\"a\");\n  console.log(decl);\n}\nfunction run(e) {\n  const v = e.target.value;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    5,
+    "e",
+    "def",
+    6,
+    "e.target.value",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: C",
+  "file": "a.c",
+  "source": "void self(char *items, char *decl) {\n  items = items + 1;\n  puts(decl);\n}\nvoid run(struct t *i) {\n  char *v = i->a;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: C++",
+  "file": "a.cpp",
+  "source": "void self(char *items, char *decl) {\n  items = items + 1;\n  puts(decl);\n}\nvoid run(struct t *i) {\n  char *v = i->a;\n  self(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: Rust",
+  "file": "a.rs",
+  "source": "fn self_(mut items: String, decl: String) {\n    items = items + \"a\";\n    show(decl);\n}\nfn run(i: T) {\n    let v = i.a;\n    self_(v, \"x\");\n}\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "later slice: Lua",
+  "file": "a.lua",
+  "source": "function self_(items, decl)\n  items = items .. \"a\"\n  print(decl)\nend\nfunction run(i)\n  local v = i.a\n  self_(v, \"x\")\nend\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "Reached",
+  "after": "Reached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    2,
+    "items",
+    "def",
+    1,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "other: Python",
+  "file": "a.py",
+  "source": "def self_(items, decl):\n    items = items + [\"a\"]\n    print(decl)\n\ndef run(i):\n    v = i.a\n    self_(v, \"x\")\n",
+  "seed_line": 6,
+  "sink_line": 3,
+  "before": "NotReached",
+  "after": "NotReached",
+  "removed": [],
+  "edges_after": [
+   [
+    1,
+    "decl",
+    "def",
+    3,
+    "decl",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    1,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    6,
+    "v",
+    "def",
+    7,
+    "v",
+    "use",
+    "exact",
+    ""
+   ],
+   [
+    7,
+    "v",
+    "use",
+    1,
+    "items",
+    "def",
+    "exact",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "other: Java",
+  "file": "a.java",
+  "source": "class A {\n  void self(String items, String decl) {\n    items = items + \"a\";\n    show(decl);\n  }\n  void run(T i) {\n    String v = i.a;\n    self(v, \"x\");\n  }\n}\n",
+  "seed_line": 7,
+  "sink_line": 4,
+  "before": "NotReached",
+  "after": "NotReached",
+  "removed": [],
+  "edges_after": [
+   [
+    3,
+    "items",
+    "def",
+    2,
+    "items",
+    "use",
+    "nameonly",
+    "cfg_incomplete"
+   ],
+   [
+    7,
+    "v",
+    "def",
+    8,
+    "v",
+    "use",
+    "exact",
+    ""
+   ]
+  ]
+ }
+]

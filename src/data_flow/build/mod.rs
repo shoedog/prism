@@ -113,6 +113,11 @@ mod go_literal_fold3_tests;
 mod go_literal_gate_tests;
 #[cfg(test)]
 mod go_nodef_defs_tests;
+mod go_signature_names;
+#[cfg(test)]
+mod go_signature_names_cache_tests;
+#[cfg(test)]
+mod go_signature_names_tests;
 mod js_order;
 mod later_read;
 pub(crate) use js_prune::owner_has_dynamic_scope as js_owner_has_dynamic_scope;

@@ -568,6 +568,7 @@ impl Producer {
             }
             let lexical = super::lexical_prune::LexicalFacts::new(parsed, func_node, &lvalue_spans, &rvalue_spans, census, c_census, &c_file_parens);
             let roles = super::js_roles::JsRoles::new(parsed, func_node, synthetic, &js_role_file);
+            let signature = super::go_signature_names::GoSignatureNames::new(parsed, func_node);
             let (mut withheld, mut cap_pairs) = (None, Vec::new());
             let census_only = census_cap && legacy.is_none() && !pattern_increment.census_overflow(parsed, &func_node, legacy_defs.as_deref().unwrap_or(&[]), true);
             if !pattern_increment.is_empty() && (census_only || augmented.is_some_and(|reason| reason.is_def_cap())
@@ -613,7 +614,7 @@ impl Producer {
                     let mut candidates = Vec::new();
                     let mut emission = super::fallback_cap::Emission::new(&mut edges, counting);
                     let mut get_use =
-                        |path: &AccessPath, ref_line: usize, allow: bool, admitted: (usize, usize)| {
+                        |path: &AccessPath, ref_line: usize, allow: bool, admitted: (usize, usize), withhold: bool| {
                             if !keep_path(path) {
                                 return None;
                             }
@@ -639,10 +640,10 @@ impl Producer {
                                         .or_default()
                                         .push(use_loc.clone());
                                 }
-                                return Some(use_loc);
+                                return Some((use_loc, true));
                             }
                             if let Some(existing) = preferred {
-                                return Some(existing.clone());
+                                return Some((existing.clone(), !withhold || existing.start_byte < existing.end_byte));
                             }
                             if !allow {
                                 return None;
@@ -659,13 +660,15 @@ impl Producer {
                                 kind: VarAccessKind::Use,
                             };
                             debug_assert_eq!(use_loc.start_byte, use_loc.end_byte);
+                            // #1310: only a Go declaration is here. The pair is still counted, never published.
+                            if withhold { return Some((use_loc, false)); }
                             if register_uses {
                                 uses.entry((file_path.clone(), func_name.clone(), start, path.clone()))
                                     .or_default()
                                     .push(use_loc.clone());
                             }
                             preferred_use_locs.insert((path.clone(), ref_line), use_loc.clone());
-                            Some(use_loc)
+                            Some((use_loc, true))
                         };
 
                     // Create edges from param def to all uses in the function body.
@@ -673,7 +676,7 @@ impl Producer {
                         for (ref_line, admitted) in refs {
                             let in_signature_line = *ref_line >= start && *ref_line <= *param_decl_line;
                             if lexical.drop_write_only(path, *ref_line, &mut prune_stats) { continue; }
-                            if let Some(use_loc) = get_use(path, *ref_line, !in_signature_line, *admitted) {
+                            if let Some((use_loc, _)) = get_use(path, *ref_line, !in_signature_line, *admitted, false) {
                                 if !scope.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
                                 if !order.keep_pair(path, loc.start_byte, loc.end_byte, loc.line, *ref_line, &mut prune_stats) { continue; }
                                 if !lexical.keep_def_at(path, loc.start_byte, loc.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
@@ -717,7 +720,8 @@ impl Producer {
                                 continue; // Skip self-reference
                             }
                             if lexical.drop_write_only(path, *ref_line, &mut prune_stats) { continue; }
-                            let Some(use_loc) = get_use(path, *ref_line, true, *admitted) else {
+                            let withhold = signature.only_declares(path, span.start_byte, *ref_line);
+                            let Some((use_loc, publish)) = get_use(path, *ref_line, true, *admitted, withhold) else {
                                 continue;
                             };
                             if scope.raw_signature_outside_scope(path, span.start_byte, *ref_line, &mut prune_stats) { continue; }
@@ -727,7 +731,8 @@ impl Producer {
                             if !scope.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
                             if !order.keep_pair(path, def_start, def_end, def_line, *ref_line, &mut prune_stats) { continue; }
                             if !lexical.keep_def_at(path, span.start_byte, span.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
-                            emission.admit(roles.keep(path, *ref_line), || {
+                            prune_stats.dfg_pruned_write_only += usize::from(!publish);
+                            emission.admit(roles.keep(path, *ref_line) && publish, || {
                                 let def_loc = def_locs_by_occurrence
                                     .get(&(path.clone(), def_line, occurrence_byte(span.start_byte)))
                                     .cloned()
@@ -781,14 +786,16 @@ impl Producer {
                                         continue;
                                     }
                                     if lexical.drop_write_only(&resolved, *ref_line, &mut prune_stats) { continue; }
-                                    let Some(use_loc) = get_use(&resolved, *ref_line, true, *admitted) else {
+                                    let withhold = signature.only_declares(&resolved, span.start_byte, *ref_line);
+                                    let Some((use_loc, publish)) = get_use(&resolved, *ref_line, true, *admitted, withhold) else {
                                         continue;
                                     };
                                     // Keep RHS reads and their legacy anchors, but a Go
                                     // blank write cannot define its alias target.
                                     if !keep_path(path) { continue; }
                                     if !lexical.keep_def_at(&resolved, span.start_byte, span.end_byte, *ref_line, &mut prune_stats, Some(&header)) { continue; }
-                                    emission.admit(roles.keep(&resolved, *ref_line), || {
+                                    prune_stats.dfg_pruned_write_only += usize::from(!publish);
+                                    emission.admit(roles.keep(&resolved, *ref_line) && publish, || {
                                         let def_loc = resolved_def_locs_by_occurrence
                                             .get(&(resolved.clone(), def_line, occurrence_byte(span.start_byte)))
                                             .cloned()

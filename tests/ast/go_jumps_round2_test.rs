@@ -184,7 +184,12 @@ fn go_round2_edge_receipt() {
     }
     let base: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/go_jumps_round2/head4797.json")).unwrap();
-    assert_eq!(actual["edges"], base["edges"], "round-1 endpoint multiset");
+    use super::signature_reads::without_signature_reads_of as adjust;
+    assert_eq!(
+        actual["edges"],
+        adjust("round2.go", base.clone())["edges"],
+        "round-1 endpoint multiset"
+    );
     let changes: Vec<serde_json::Value> = serde_json::from_str(include_str!(
         "../fixtures/go_jumps_round2/label_changes.json"
     ))
@@ -225,6 +230,7 @@ fn go_round2_edge_receipt() {
     wanted["stats"]["dfg_label_loop_carried"] = serde_json::json!(11);
     wanted["stats"]["dfg_label_nameonly_cfg_incomplete"] = serde_json::json!(18);
     wanted["stats"]["dfg_label_nameonly_killed"] = serde_json::json!(2);
+    let wanted = adjust("round2.go", wanted);
     assert!(
         actual == wanted,
         "unexpected label, counter or availability change in round2.go"

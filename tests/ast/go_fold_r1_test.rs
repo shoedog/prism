@@ -121,7 +121,11 @@ fn go_fold_r1_terminal_initializer_availability() {
                 .map(|e| [e.from_line, e.to_line])
                 .collect();
             let graph = CodePropertyGraph::build(&BTreeMap::from([(file.clone(), parsed)]));
-            let before = base.iter().find(|r| r["file"] == file).unwrap();
+            // #1310: the pair into the signature line of `x int` is gone, and with it the
+            // only label of each program.
+            let before = super::signature_reads::without_signature_reads(
+                base.iter().find(|r| r["file"] == file).unwrap().clone(),
+            );
             if before["edges"]
                 != json!(graph
                     .dfg
@@ -145,10 +149,7 @@ fn go_fold_r1_terminal_initializer_availability() {
             );
             if cfg != [[3, 4]]
                 || graph.dfg_label_stats.dfg_rd_functions_without_cfg != 0
-                || graph.dfg.labels().count() != 1
-                || !graph.dfg.labels().all(|(_, l)| {
-                    l == prism::cpg::FlowConfidence::NameOnly(prism::cpg::FlowDoubt::CfgIncomplete)
-                })
+                || graph.dfg.labels().count() != 0
             {
                 failures.push(format!(
                     "{file}: cfg={cfg:?}, availability={:?}, edges={}",
@@ -191,8 +192,12 @@ fn go_fold_r1_complete_receipts() {
     assert_eq!(expected.len(), base.len());
     let mut failures = Vec::new();
     for (before, expected) in base.iter().zip(expected) {
-        let before = super::go_blank_test::expected_without_blank_twins(before.clone());
-        let expected = super::go_blank_test::expected_without_blank_twins(expected);
+        let adjust = |receipt| {
+            super::signature_reads::without_signature_reads(
+                super::go_blank_test::expected_without_blank_twins(receipt),
+            )
+        };
+        let (before, expected) = (adjust(before.clone()), adjust(expected));
         let file = before["file"].as_str().unwrap();
         let actual = super::go_branches_test::snapshot(&root().join(file));
         for key in ["edges", "statements", "availability"] {

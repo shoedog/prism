@@ -1,5 +1,6 @@
 //! Same-line own-span judging (#630 slice 5, fold 2): shared by Go and Python, it adds edges,
 //! and because the fallback cap counts survivors an owner at the cap can cross it (#634/#630).
+use super::go_signature_names::with_rule_disabled;
 use super::{FileRefs, Producer};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -52,20 +53,27 @@ fn same_line_survivor_can_cross_the_fallback_cap_in_both_languages() {
             n_with > n_base,
             "{language:?}: the same-line survivor adds an edge"
         );
+        // The cap also counts the pairs that #1310 withholds (Go).
+        let counted = |source: &str| {
+            with_rule_disabled(|| run(name, source, language, None))
+                .edges
+                .len()
+        };
+        let (c_base, c_with) = (counted(&plain), counted(&joined));
         // The cap counts survivors: at the survivor count of the plain owner the plain owner
         // emits its edges, the owner with the added survivor is over the cap and emits none
         // (its independent `a` flow is gone too). Owner-accepted under #634/#630.
-        let at_cap = run(name, &plain, language, Some(n_base));
+        let at_cap = run(name, &plain, language, Some(c_base));
         assert_eq!(at_cap.edges.len(), n_base, "{language:?}");
         assert_eq!(at_cap.rd_function_stats.fallback_functions_capped, 0);
-        let over = run(name, &joined, language, Some(n_base));
+        let over = run(name, &joined, language, Some(c_base));
         assert!(over.edges.is_empty(), "{language:?}");
         assert_eq!(over.rd_function_stats.fallback_functions_capped, 1);
         assert_eq!(
-            over.rd_function_stats.fallback_edges_capped, n_with,
+            over.rd_function_stats.fallback_edges_capped, c_with,
             "{language:?}: the cap counts every survivor"
         );
-        let fits = run(name, &joined, language, Some(n_with));
+        let fits = run(name, &joined, language, Some(c_with));
         assert_eq!(fits.edges.len(), n_with, "{language:?}");
         assert_eq!(fits.rd_function_stats.fallback_functions_capped, 0);
     }
