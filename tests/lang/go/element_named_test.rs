@@ -535,7 +535,7 @@ fn a_review_requires_the_callers_package_to_prove_builtin_make() {
 }
 
 #[test]
-fn a_review_requires_every_holder_package_on_the_way_to_an_element() {
+fn a_review_requires_the_package_of_the_struct_that_holds_the_collection() {
     let use_go = "package a\n\nimport (\"example/h\"; \"example/w\")\n\n\
                   func A(h h.H) { h.Many[0].Run(); h.Written[0].Run() }\n\n\
                   func B(w w.Embed) { w.Many[0].Run() }\n\n\
@@ -568,10 +568,8 @@ fn a_review_requires_every_holder_package_on_the_way_to_an_element() {
         ("h.Many[0].Run()", "h/more.go"),
         ("h.Written[0].Run()", "h/more.go"),
         ("w.Many[0].Run()", "h/more.go"),
-        ("w.Many[0].Run()", "w/more.go"),
         ("w.H.Many[0].Run()", "h/more.go"),
-        ("w.H.Many[0].Run()", "w/more.go"),
-        ("w.H.Written[0].Run()", "w/more.go"),
+        ("w.H.Written[0].Run()", "h/more.go"),
     ] {
         assert_eq!(of(&optional, call), ["T q/q.go exact"], "{call}");
         let more: Vec<_> = optional
@@ -584,4 +582,9 @@ fn a_review_requires_every_holder_package_on_the_way_to_an_element() {
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+    // The structs before it only name the holder: `c.iter.Elems[n]` stays certain although a file
+    // of the package of `c` is not read, or cannot be parsed.
+    for call in ["w.H.Many[0].Run()", "w.H.Written[0].Run()"] {
+        assert_eq!(of(&["h/more.go"], call), ["T q/q.go exact"], "{call}");
+    }
 }

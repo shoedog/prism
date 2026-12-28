@@ -634,32 +634,31 @@ fields. A name two or more levels down, a base from a call or a copy, or a struc
 embed name keeps the earlier answer. An embed with a known name and an unreadable type can stand
 beside the embed that supplies the field.
 
-A receiver whose value comes out of a slice, array or map has the type of the
-element (#1257, `src/call_graph/go/element_value.rs`): `s.ts[i].M()`, `t.M()` in
-`for _, t := range s.ts`, after `t := m[k]` or after `t, ok := m[k]`, `s.ts[i].sub.M()`. This reader
-is the last one: it runs only where all the others left the call without an `Exact` target. The
-receiver is a name with any number of written fields and elements after it, and a local is followed
-to the value that its `:=`, untyped `var` or range clause gives it, with at most 4 declarations in
-all. At least one element must be on the way. The first name is the method's receiver, a parameter
-(`...T` is `[]T`), a named result, a `var` with a type, or a local from a literal or from the
-built-in `make`. The reader checks the binding of `make`, requires the caller's package to be
-read in full, and checks for declarations of `make` in every build of that package. A dot import
-can supply only exported names. A bare type argument must also be free of local bindings.
-The reader passes `&` and `*` on the way. A slice expression has the elements of its operand.
-Nested collections such as `[][]T` and `map[K][]T` are read step by step. A field is one that its
-struct writes, or that exactly one of its embeds writes. Every field hop requires the holder's
-package to be read completely, including the outer struct and the supplying embed for a promoted
-field. An element's type is read inside the type that writes the collection, in the file that
-writes it. It is a plain or qualified name with or without `*`. Every type name on the way means
-the same declaration in every build, and the packages of the collection and of its element are
-read completely. A collection may have a name of its own (`type L []*T`, `type A = L`): its elements are
-those of the type that its declaration writes, over at most 4 names, and the package of every name
-on the way is read completely. Such a type can also be the method's receiver, and `(*l)[i]` and
-`range *l` read through a pointer. The last type passes the same admission as a field local,
-published as `FieldTyped`: a concrete type gives its one method, an interface its certain
-implementers, however many there are. Not read are the elements of a generic collection type, of a
-package variable, of a written pointer to a collection (`p *[3]T`) and of a collection that a call
-or a conversion gives; and anonymous, function, channel and generic elements have no name to read.
+A receiver whose value comes out of a slice, array or map has the type of the element (#1257,
+`src/call_graph/go/element_value.rs`): `s.ts[i].M()`, `t.M()` in `for _, t := range s.ts`, after `t
+:= m[k]` or after `t, ok := m[k]`, `s.ts[i].sub.M()`. This reader is the last one: it runs only
+where all the others left the call without an `Exact` target. The receiver is a name with any number
+of written fields and elements after it, and a local is followed to the value that its `:=`, untyped
+`var` or range clause gives it, with at most 4 declarations in all. At least one element must be on
+the way. The first name is the method's receiver, a parameter (`...T` is `[]T`), a named result, a
+`var` with a type, or a local from a literal or from the built-in `make`. The reader checks the
+binding of `make`, requires the caller's package to be read in full, and checks for declarations of
+`make` in every build of that package. A dot import can supply only exported names. A bare type
+argument must also be free of local bindings. The reader passes `&` and `*` on the way. A slice
+expression has the elements of its operand. Nested collections such as `[][]T` and `map[K][]T` are
+read step by step. A field is one that its struct writes, or that exactly one of its embeds writes.
+The package of the struct that writes a collection field is read completely. An element's type is
+read inside the type that writes the collection, in the file that writes it. It is a plain or
+qualified name with or without `*`. Every type name on the way means the same declaration in every
+build, and the packages of the collection and of its element are read completely. A collection may
+have a name of its own (`type L []*T`, `type A = L`): its elements are those of the type that its
+declaration writes, over at most 4 names, and the package of every name on the way is read
+completely. Such a type can also be the method's receiver, and `(*l)[i]` and `range *l` read through
+a pointer. The last type passes the same admission as a field local, published as `FieldTyped`: a
+concrete type gives its one method, an interface its certain implementers, however many there are.
+Not read are the elements of a generic collection type, of a package variable, of a written pointer
+to a collection (`p *[3]T`) and of a collection that a call or a conversion gives; and anonymous,
+function, channel and generic elements have no name to read.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove

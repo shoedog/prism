@@ -109,19 +109,22 @@ impl<'r> Reader<'r, '_> {
             };
             at = unparenthesized(below)?;
         }
-        let start = self.name(at)?;
-        steps
-            .into_iter()
-            .rev()
-            .try_fold(start, |value, step| match (step, value) {
-                (Step::Field(name), Value::Owner(owner)) => self.field(owner, name),
-                (Step::Element, Value::Collection(written)) => self.element(written),
+        let mut value = self.name(at)?;
+        while let Some(step) = steps.pop() {
+            value = match (step, value) {
+                (Step::Field(name), Value::Owner(owner)) => {
+                    let collection = matches!(steps.last(), Some(Step::Element));
+                    self.field(owner, name, collection)?
+                }
+                (Step::Element, Value::Collection(written)) => self.element(written)?,
                 (Step::Element, Value::Owner(owner)) => {
                     let written = self.named_collection(owner)?;
-                    self.element(written)
+                    self.element(written)?
                 }
-                _ => None,
-            })
+                _ => return None,
+            };
+        }
+        Some(value)
     }
 
     /// The value of the name `base`, bound where it stands.
@@ -309,30 +312,34 @@ impl<'r> Reader<'r, '_> {
         None
     }
 
-    /// The field `name`: the one the struct writes, or the one of its only embed that has it.
-    fn field(&self, owner: GoSettledOwner, name: Node<'_>) -> Option<Value> {
+    /// The field `name`: the one the struct writes, or the one of its only embed that has it. The
+    /// package of the struct that writes a `collection` is read completely.
+    fn field(&self, owner: GoSettledOwner, name: Node<'_>, collection: bool) -> Option<Value> {
         let (graph, ctx, facts) = (self.graph, self.ctx, self.facts);
         let name = ctx.parsed.node_text(&name);
-        let file = self.complete_holder_file(&owner)?;
-        let holder = match graph.settled_field(ctx, facts, &owner, name) {
-            Ok(field) => return Some(Value::Owner(field)),
-            Err("receiver_base_field") => graph.go_embed_with_field(ctx, facts, &owner, name)?,
-            Err(_) => return self.collection_field(&owner, name, file),
+        let read = |holder: &GoSettledOwner| {
+            let kind = facts.declaration_kinds.get(holder.owner())?;
+            let file = kind.declaring_file.as_deref()?;
+            (!collection || complete_package(facts, file)).then_some(())
         };
-        let file = self.complete_holder_file(&holder)?;
-        self.collection_field(&holder, name, file).or_else(|| {
+        let holder = match graph.settled_field(ctx, facts, &owner, name) {
+            Ok(field) => {
+                read(&owner)?;
+                return Some(Value::Owner(field));
+            }
+            Err("receiver_base_field") => graph.go_embed_with_field(ctx, facts, &owner, name)?,
+            Err(_) => return self.collection_field(&owner, name),
+        };
+        read(&holder)?;
+        self.collection_field(&holder, name).or_else(|| {
             let field = graph.settled_field(ctx, facts, &holder, name).ok()?;
             Some(Value::Owner(field))
         })
     }
 
-    fn complete_holder_file(&self, holder: &GoSettledOwner) -> Option<&str> {
+    fn collection_field(&self, holder: &GoSettledOwner, name: &str) -> Option<Value> {
         let kind = self.facts.declaration_kinds.get(holder.owner())?;
         let file = kind.declaring_file.as_deref()?;
-        complete_package(self.facts, file).then_some(file)
-    }
-
-    fn collection_field(&self, holder: &GoSettledOwner, name: &str, file: &str) -> Option<Value> {
         let declarations = self.facts.field_types.get(holder.owner())?;
         let raw = declarations
             .iter()
