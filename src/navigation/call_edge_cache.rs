@@ -190,6 +190,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // assigned, are registration edges (CPG v304).
 // v149: `super.m()` in Java, JavaScript and TypeScript (#1331, CPG v305).
 // v150: C and C++ calls against the number of parameters (#1331, CPG v306).
+// v151: receivers that are or go through a Go package variable or constant (#1257, CPG v307).
 // v152: a C++ template function is one function (#529, CPG v308).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 152;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

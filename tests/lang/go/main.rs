@@ -44,6 +44,8 @@ mod owner_partition_telemetry_test;
 mod owner_partition_test;
 mod package_literal_test;
 mod package_value_test;
+mod package_variable_limits_test;
+mod package_variable_test;
 mod platform_method_test;
 mod promoted_field_controls_test;
 mod promoted_field_test;

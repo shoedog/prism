@@ -90,12 +90,12 @@ fn results_table(fixture: &str, status: &str, expected_count: usize) {
 
 #[test]
 fn receiver_results_red() {
-    results_table("go_receiver_results", "RED", 22);
+    results_table("go_receiver_results", "RED", 23);
 }
 
 #[test]
 fn receiver_results_stay() {
-    results_table("go_receiver_results", "STAY", 15);
+    results_table("go_receiver_results", "STAY", 14);
 }
 
 #[test]
@@ -123,8 +123,8 @@ fn receiver_results_known_limit_cgo_only_library() {
 
 #[test]
 fn method_receiver_results_table() {
-    results_table("go_method_results", "RED", 43);
-    results_table("go_method_results", "STAY", 11);
+    results_table("go_method_results", "RED", 44);
+    results_table("go_method_results", "STAY", 10);
     results_table("go_method_results", "LIMIT", 1);
 }
 

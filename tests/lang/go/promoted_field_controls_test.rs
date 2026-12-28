@@ -92,7 +92,8 @@ fn a_value_that_is_no_literal() {
             ("c.store.Get()", &[DROP_COLLISION]),
             ("d.store.Get()", &[DROP_COLLISION]),
             ("e.store.Get()", &[DROP_COLLISION]),
-            ("pkg.store.Get()", &[DROP_COLLISION]),
+            // A package variable has the type of its value.
+            ("pkg.store.Get()", &["Store p/types.go exact"]),
             // The value comes out of an element (`element_receiver_test.rs`).
             ("r.store.Get()", &["Store p/types.go exact"]),
             ("h.store.Get()", &["Store p/types.go exact"]),

@@ -354,16 +354,17 @@ fn only_a_declared_function_gives_its_result() {
             "func() []*q.T { return nil }()[0].Run()",
             KEPT,
         ),
-        // Known limits: a conversion, and a package variable.
+        // Known limit: a conversion.
         (
             "func G(ts []*q.T) { q.List(ts)[0].Run() }",
             "q.List(ts)[0].Run()",
             KEPT,
         ),
+        // A package variable has the type of its value.
         (
             "var hv = p.Of(1)\n\nfunc H1() { hv.All()[0].Run() }",
             "hv.All()[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         // The result is a channel, a function or a struct without a name.
         (

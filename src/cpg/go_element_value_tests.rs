@@ -1,4 +1,5 @@
-//! Values through a Go call on an element of a collection or on the result of a function (#1257).
+//! Values through a Go call on an element of a collection, on the result of a function or on a
+//! package variable (#1257).
 
 use super::trace_frames_tests::Case;
 use super::CodePropertyGraph;
@@ -64,6 +65,15 @@ func given() {
     back := one().Give()
     println(back)
 }
+var client = one()
+func held() {
+    kind := "tainted"
+    client.Take(kind)
+}
+func keeps() {
+    again := client.Give()
+    println(again)
+}
 type Any[E any] []E
 func refused(as Any[*A]) {
     kept := "tainted"
@@ -91,7 +101,9 @@ fn an_argument_reaches_the_method_of_the_element_and_no_other() {
     let case = case();
     let taken = case.use_(SOURCE, "println(taken)", 8);
     let other = case.use_(SOURCE, "println(other)", 8);
-    for written in ["user :=", "each :=", "name :=", "list :=", "mine :="] {
+    for written in [
+        "user :=", "each :=", "name :=", "list :=", "mine :=", "kind :=",
+    ] {
         let trace = case.walk(true, true, &[case.def(SOURCE, written, 0)]);
         assert!(trace.in_frontier(taken), "{written}");
         assert!(!trace.in_frontier(other), "{written}");
@@ -116,7 +128,7 @@ fn a_returned_value_comes_back_from_the_method_of_the_element_or_result() {
     let case = case();
     let root = case.def(SOURCE, "secret :=", 0);
     let trace = case.walk(true, true, &[root]);
-    for printed in ["println(got)", "println(back)"] {
+    for printed in ["println(got)", "println(back)", "println(again)"] {
         let used = case.use_(SOURCE, printed, 8);
         assert!(trace.in_frontier(used), "{printed}");
     }

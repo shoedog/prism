@@ -3,8 +3,9 @@
 //! `rows[0].M()` after `rows, err := load()`, `h.Conf().f.M()`.
 //!
 //! The value is a path: a first name or a call, then written fields, elements and method calls. A
-//! local is followed to the path that gives it its value. At least one element or result must be
-//! on the way; a path of names and fields alone belongs to the older readers. An element's type is
+//! local is followed to the path that gives it its value, a variable of a package to its
+//! declaration (`package_variable.rs`). At least one element, result or package variable must be
+//! on the way; a path of locals and fields alone belongs to the older readers. An element's type is
 //! read inside the type that writes the collection, in the file that writes it, a result's in the
 //! file of the one declaration of the function, and every type name on the way means the same
 //! declaration in every build (`settle_owner`). A collection with a name of its own
@@ -12,7 +13,9 @@
 //! What comes out, a concrete type or an interface, still has to pass `admit_new_receiver`.
 
 use super::asserted_operand::unparenthesized;
-use super::collection_receiver::{element_range, is_plain_name, range_value_collection};
+use super::collection_receiver::{
+    element_range, is_plain_name, list_items, range_value_collection,
+};
 use super::field_local::{declared_values, has_written_type, is_named_literal};
 use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::{complete_package, files_cover_caller};
@@ -31,18 +34,18 @@ use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery};
 use tree_sitter::Node;
 
-enum Step<'t> {
+pub(super) enum Step<'t> {
     Field(Node<'t>),
     Element,
 }
 
-enum Value {
+pub(super) enum Value {
     Owner(GoSettledOwner),
     Collection(Written),
 }
 
 /// A collection type as it is written.
-struct Written {
+pub(super) struct Written {
     raw: String,
     file: String,
     /// The byte of the type in the caller's file, when a function writes it there.
@@ -56,18 +59,20 @@ const MAX_NAMES: usize = 4;
 const MAX_ORIGINS: usize = 8;
 
 /// The reading of one receiver. A path has one way back, so the counts are for all of it.
-struct Reader<'r, 'f> {
-    graph: &'r CallGraph,
-    ctx: &'r GoReceiverCtx<'r>,
-    facts: &'r GoReceiverFacts<'f>,
-    var_local: bool,
+pub(super) struct Reader<'r, 'f> {
+    pub(super) graph: &'r CallGraph,
+    pub(super) ctx: &'r GoReceiverCtx<'r>,
+    pub(super) facts: &'r GoReceiverFacts<'f>,
+    pub(super) var_local: bool,
     /// The declarations and results that may still be read, the last one included.
-    left: usize,
-    /// Whether an element or the result of a call is on the way.
-    beyond_fields: bool,
+    pub(super) left: usize,
+    /// Whether an element, the result of a call or a package variable is on the way.
+    pub(super) beyond_fields: bool,
+    /// Whether a package variable is on the way.
+    pub(super) package_variable: bool,
     /// Whether the package that writes the type of the value is read completely, as an element
     /// asks: the one of the struct when the value is a field.
-    whole: bool,
+    pub(super) whole: bool,
 }
 
 impl CallGraph {
@@ -85,12 +90,17 @@ impl CallGraph {
             var_local,
             left: MAX_ORIGINS,
             beyond_fields: false,
+            package_variable: false,
             whole: true,
         };
         let value = reader.path(ctx.receiver_expr, None)?;
         reader.beyond_fields.then_some(())?;
         match value {
-            Value::Owner(owner) => Some(owner),
+            Value::Owner(owner) => {
+                let index = &facts.names.import_facts.index;
+                (!reader.package_variable || index.module_is_closed(dir_of(ctx.caller_file)))
+                    .then_some(owner)
+            }
             Value::Collection(_) => None,
         }
     }
@@ -98,7 +108,7 @@ impl CallGraph {
 
 impl<'r, 'f> Reader<'r, 'f> {
     /// The value of the path `node`, then of the step `last`.
-    fn path(&mut self, node: Node<'r>, last: Option<Step<'r>>) -> Option<Value> {
+    pub(super) fn path(&mut self, node: Node<'r>, last: Option<Step<'r>>) -> Option<Value> {
         let mut steps: Vec<_> = last.into_iter().collect();
         let mut at = unparenthesized(node)?;
         while !matches!(at.kind(), "identifier" | "call_expression") {
@@ -125,7 +135,19 @@ impl<'r, 'f> Reader<'r, 'f> {
             at = unparenthesized(below)?;
         }
         let mut value = match at.kind() {
-            "identifier" => self.name(at)?,
+            "identifier" => {
+                let imported = match steps.last() {
+                    Some(Step::Field(name)) => self.imported(at, *name),
+                    _ => None,
+                };
+                match imported {
+                    Some(owner) => {
+                        steps.pop();
+                        self.package_value(&owner, GoOwnerReferenceMode::Qualified)?
+                    }
+                    None => self.name(at)?,
+                }
+            }
             _ => self.result(at, (0, 1))?,
         };
         while let Some(step) = steps.pop() {
@@ -145,6 +167,9 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// The value of the name `base`, bound where it stands.
     fn name(&mut self, base: Node<'r>) -> Option<Value> {
         let binding = self.ctx.binding_of(base);
+        if !binding.is_local() {
+            return self.own_package_value(self.ctx.parsed.node_text(&base), binding);
+        }
         let at = binding.decl?.start;
         self.left = self.left.checked_sub(1)?;
         match binding.kind {
@@ -198,7 +223,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The value that the `:=` or untyped `var` gives the name at byte `at`.
-    fn initializer(&mut self, at: usize) -> Option<Value> {
+    pub(super) fn initializer(&mut self, at: usize) -> Option<Value> {
         let parsed = self.ctx.parsed;
         let (position, arity, values) = declared_values(parsed, at, self.var_local)?;
         if let ([value], 2..) = (&values[..], arity) {
@@ -212,6 +237,9 @@ impl<'r, 'f> Reader<'r, 'f> {
         }
         (values.len() == arity).then_some(())?;
         let value = values[position];
+        if self.at_package_level() {
+            return self.package_expression(value);
+        }
         if is_named_literal(value) {
             return self.declared_owner(at);
         }
@@ -229,7 +257,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// The value of the result at `position` of the `arity` results of `call`: of a function of a
     /// package, or of a method of the value of a path. The type is read in the file that declares
     /// the function, and one declaration of it is seen in every build of the caller.
-    fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
+    pub(super) fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
         self.left = self.left.checked_sub(1)?;
         let (facts, caller) = (self.facts, self.ctx.caller_file);
         let (file, decl) = match self.function(call) {
@@ -309,24 +337,26 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The collection that the built-in `make` gives.
-    fn builtin_make(&self, call: Node<'_>) -> Option<Value> {
+    pub(super) fn builtin_make(&self, call: Node<'_>) -> Option<Value> {
         let parsed = self.ctx.parsed;
         let function = call.child_by_field_name("function")?;
         (parsed.node_text(&function) == "make").then_some(())?;
-        let ty = call.child_by_field_name("arguments")?.named_child(0)?;
+        let ty = *list_items(call.child_by_field_name("arguments")?).first()?;
         let raw = parsed.node_text(&ty);
         // `[]T` can only be a type, and no other function takes one. A name can be a value.
         let known = element_range(self.facts, raw).is_some()
-            || self.make_is_builtin(function)
+            || self.is_builtin(function)
                 && (raw.contains('.') || !self.ctx.binding_of(ty).is_local());
         known.then_some(())?;
-        self.written(raw, self.ctx.caller_file, Some(ty.start_byte()))
+        let at = (!self.at_package_level()).then_some(ty.start_byte());
+        self.written(raw, self.ctx.caller_file, at)
     }
 
-    /// Whether `function`, spelled `make`, is the built-in one: no name of the caller's function,
+    /// Whether `function`, spelled as a built-in one, is that: no name of the caller's function,
     /// and no declaration in any build of its package, which is read completely. A dot import
     /// gives only exported names.
-    fn make_is_builtin(&self, function: Node<'_>) -> bool {
+    pub(super) fn is_builtin(&self, function: Node<'_>) -> bool {
+        let name = self.ctx.parsed.node_text(&function);
         let (names, file) = (self.facts.names, self.ctx.caller_file);
         let index = &names.import_facts.index;
         let in_package = |id: &FunctionId| {
@@ -340,12 +370,10 @@ impl<'r, 'f> Reader<'r, 'f> {
             self.ctx.binding_of(function).kind,
             GoBindingKind::Unresolved | GoBindingKind::ImportDefault(_)
         ) && complete_package(self.facts, file)
-            && !index
-                .package_files(file)
-                .any(|entry| entry.declares("make"))
+            && !index.package_files(file).any(|entry| entry.declares(name))
             && !names
                 .functions
-                .get("make")
+                .get(name)
                 .into_iter()
                 .flatten()
                 .any(in_package)
@@ -382,7 +410,12 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The same as `written`, and the package that declares a named type is read completely.
-    fn written_in_whole_package(&self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
+    pub(super) fn written_in_whole_package(
+        &self,
+        raw: &str,
+        file: &str,
+        at: Option<usize>,
+    ) -> Option<Value> {
         let value = self.written(raw, file, at)?;
         if let Value::Owner(owner) = &value {
             let declaring = self.facts.declaration_kinds.get(owner.owner())?;

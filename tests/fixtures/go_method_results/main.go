@@ -179,7 +179,7 @@ func unknown(a Base, g Generic[int], f func() Result) {
 	g.One().Mark()                  // STAY generic-owner
 	a.Unnamed().Mark()              // STAY unnamed-result
 	typedPackageVar.One().Mark()    // RED typed-package-var
-	inferredPackageVar.One().Mark() // STAY inferred-package-var
+	inferredPackageVar.One().Mark() // RED: the variable has the type of its value.
 }
 
 func chainDepth(a Base) {

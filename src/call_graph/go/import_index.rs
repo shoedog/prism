@@ -163,6 +163,8 @@ pub(crate) struct GoDirFacts {
     pub(crate) import_path: Option<String>,
     /// T(d), the path below the unknown module root, set only when `import_path` is `None`.
     pub(crate) tail: Option<String>,
+    /// Whether some file of the module imports a package of another module of the repository.
+    pub(crate) module_leads_out: bool,
     /// Loaded Go files directly in the directory, by base name.
     pub(crate) files: Vec<GoInventoryFile>,
 }
@@ -332,8 +334,8 @@ impl GoImportIndex {
         for (path, parsed) in all_files {
             index.add_file(path, parsed, !files.contains_key(path));
         }
-        for (path, parsed) in texts {
-            index.add_file(&path, &parsed, true);
+        for (path, parsed) in &texts {
+            index.add_file(path, parsed, true);
         }
         let dirs: Vec<String> = index.dirs.keys().cloned().collect();
         for dir in dirs {
@@ -355,7 +357,49 @@ impl GoImportIndex {
             facts.import_path = import_path;
             facts.tail = tail;
         }
+        let loaded = all_files.iter();
+        let replaced = GoModules::replaced_by_directories(snapshot);
+        let files = loaded.chain(texts.iter().map(|(path, parsed)| (path, parsed)));
+        index.mark_modules_that_lead_out(files, &modules, &replaced);
         index
+    }
+
+    /// Sets `module_leads_out`, by the directories that the imports of `files` name. An import
+    /// that names none can lead into a directory of `replaced`, whose own path is another; one
+    /// whose path is not read can lead anywhere.
+    fn mark_modules_that_lead_out<'a>(
+        &mut self,
+        files: impl Iterator<Item = (&'a String, &'a ParsedFile)>,
+        modules: &GoModules,
+        replaced: &BTreeSet<String>,
+    ) {
+        if modules.modules.is_empty() {
+            return;
+        }
+        let mut imports: BTreeSet<(&str, Option<String>)> = BTreeSet::new();
+        for (path, parsed) in files.filter(|(_, parsed)| parsed.language == Language::Go) {
+            let specs = parsed.go_import_specs().into_iter();
+            let root = modules.root_of(dir_of(path));
+            imports.extend(specs.map(|spec| (root, spec.path)));
+        }
+        let out: BTreeSet<&str> = imports
+            .iter()
+            .filter(|(root, path)| {
+                let Some(path) = path else { return true };
+                let named = self.lookup(path).dirs;
+                let in_place = || {
+                    replaced
+                        .iter()
+                        .any(|old| modules::below(path, old).is_some())
+                };
+                named.iter().any(|dir| modules.root_of(dir) != *root)
+                    || named.is_empty() && in_place()
+            })
+            .map(|(root, _)| *root)
+            .collect();
+        for (dir, facts) in &mut self.dirs {
+            facts.module_leads_out = out.contains(modules.root_of(dir));
+        }
     }
 
     fn add_file(&mut self, path: &str, parsed: &ParsedFile, outside: bool) {
@@ -403,6 +447,15 @@ impl GoImportIndex {
         let own = self.dirs.get(dir_of(caller));
         let path = own.and_then(|d| d.import_path.as_ref().or(d.tail.as_ref()));
         self.incomplete_for(path.map_or("", String::as_str), caller)
+    }
+
+    /// Whether no import leads from the module of `dir` into another module of the repository,
+    /// so that all that a file there can name in the repository is of its own module. Of another
+    /// one Go may take a copy that is not here (`replace`, `vendor`, `go.work`).
+    pub(crate) fn module_is_closed(&self, dir: &str) -> bool {
+        self.dirs
+            .get(dir)
+            .is_some_and(|facts| !facts.module_leads_out)
     }
 
     /// Whether every Go file of `dir` is in its inventory, but for the losses.

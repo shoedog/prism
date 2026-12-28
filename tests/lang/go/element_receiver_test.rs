@@ -286,20 +286,13 @@ fn eight_declarations_are_read_and_not_nine() {
     );
 }
 
-/// Package variables, built-in functions, conversions and paths without an element belong to other
-/// rules.
+/// Built-in functions, conversions and paths without an element belong to other rules.
 #[test]
 fn control_other_starts_keep_their_answers() {
     answers(
         SHARED,
         &[""],
         &[
-            (
-                "var pk []*q.T\n\nfunc H() { pk[0].Run() }",
-                "pk[0].Run()",
-                KEPT,
-            ),
-            ("func I() { q.Pkg[0].Run() }", "q.Pkg[0].Run()", KEPT),
             (
                 "func L(xs []*q.T) {\n\tfor _, t := range append(xs, nil) {\n\t\tt.Run()\n\t}\n}",
                 "t.Run()",

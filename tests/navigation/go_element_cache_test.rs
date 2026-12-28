@@ -1,5 +1,6 @@
-//! A call on an element of a collection, or on the result of a function (#1257), has the same answer
-//! without a cache, with a new one, from the CPG cache, from the call-edge sidecar and after a partial rebuild.
+//! A call on an element of a collection, on the result of a function or on a package variable
+//! (#1257), has the same answer without a cache, with a new one, from the CPG cache, from the
+//! call-edge sidecar and after a partial rebuild.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use super::go_field_local_cache_test::{certain, published, session, Published};
@@ -13,26 +14,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CALLS: [&str; 4] = ["Run", "Go", "End", "Top"];
+const CALLS: [&str; 5] = ["Run", "Go", "End", "Top", "Var"];
 /// The line of each of them in `methods`.
-const LINES: [usize; 4] = [5, 9, 13, 17];
+const LINES: [usize; 5] = [5, 9, 13, 17, 21];
 
 /// Line 6 is the tainted value.
 const USE: &str =
     "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n}\n";
 /// The same text at the same places: only the package that `q` names is another one.
 const USE_R: &str =
     "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n}\n";
 const S: &str = "package p\n\nimport q \"example/q\"\n\ntype S struct{ ts []*q.T }\n";
 const ROWS: &str =
     "package p\n\nimport q \"example/q\"\n\nfunc rows() ([]*q.T, error) { return nil, nil }\n";
+/// `client` is a variable of a variable of the result of a function, each in a file without a call
+/// on it.
+const VARS: &str = "package p\n\nimport q \"example/q\"\n\nvar client = q.Default\n";
+const DEFAULT: &str = "package q\n\nvar Default = New()\n";
+const NEW: &str = "package q\n\nfunc New() *T { return nil }\n";
 const S_R: &str = "package p\n\nimport q \"example/r\"\n\ntype S struct{ ts []*q.T }\n";
 
-/// The four methods of `*name`, each printing its value in the next line.
+/// The methods of `*name`, each printing its value in the next line.
 fn methods(package: &str, name: &str) -> String {
     let method = |call: &str| format!("\nfunc (*{name}) {call}(v string) {{\n\tprintln(v)\n}}\n");
     let all: String = CALLS.iter().map(|call| method(call)).collect();
@@ -45,12 +51,19 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("use.go", USE.to_string()),
         ("s.go", S.to_string()),
         ("rows.go", ROWS.to_string()),
+        ("vars.go", VARS.to_string()),
         ("o.go", methods("p", "Other")),
         ("special.go", "package p\n".to_string()),
         ("ordinary.go", "package p\n".to_string()),
         ("q/q.go", methods("q", "T")),
         ("q/l.go", "package q\n".to_string()),
+        ("q/default.go", DEFAULT.to_string()),
+        ("q/new.go", NEW.to_string()),
         ("r/r.go", methods("r", "T")),
+        (
+            "r/default.go",
+            "package r\n\nvar Default = &T{}\n".to_string(),
+        ),
     ])
 }
 
@@ -58,7 +71,7 @@ fn sources() -> BTreeMap<&'static str, String> {
 struct Step {
     name: &'static str,
     edits: Vec<(&'static str, String)>,
-    targets: [&'static [&'static str]; 4],
+    targets: [&'static [&'static str]; 5],
 }
 
 const O: &[&str] = &["o.go"];
@@ -69,7 +82,7 @@ fn base() -> Step {
     Step {
         name: "as written",
         edits: Vec::new(),
-        targets: [Q, Q, Q, Q],
+        targets: [Q; 5],
     }
 }
 
@@ -80,9 +93,10 @@ fn steps() -> Vec<Step> {
         targets,
     };
     let step = |name, edits: &[_], [run, go, end]: [&'static [&'static str]; 3]| {
-        changed(name, edits, [run, go, end, Q])
+        changed(name, edits, [run, go, end, Q, Q])
     };
-    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top]);
+    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top, Q]);
+    let var = |name, edits: &[_], var| changed(name, edits, [Q, Q, Q, Q, var]);
     let without_run = methods("q", "T").replace(") Run(", ") Ran(");
     vec![
         step(
@@ -193,6 +207,48 @@ fn steps() -> Vec<Step> {
             ],
             &[],
         ),
+        var(
+            "the variable has another written type",
+            &[("vars.go", "package p\n\nvar client *Other\n")],
+            O,
+        ),
+        var(
+            "the variable has another value",
+            &[("vars.go", "package p\n\nvar client = &Other{}\n")],
+            O,
+        ),
+        var(
+            "the file of the variable imports another package",
+            &[("vars.go", &VARS.replace("example/q", "example/r"))],
+            R,
+        ),
+        var(
+            "the variable of the other package has another type",
+            &[("q/default.go", "package q\n\nimport \"example/r\"\n\nvar Default *r.T\n")],
+            R,
+        ),
+        var(
+            "the function that gives its value has another result",
+            &[("q/new.go", "package q\n\nimport \"example/r\"\n\nfunc New() *r.T { return nil }\n")],
+            R,
+        ),
+        var(
+            "the variable holds an interface",
+            &[(
+                "vars.go",
+                "package p\n\nimport \"example/q\"\n\nvar client interface{ Var(string) } = q.Default\n",
+            )],
+            &[],
+        ),
+        var(
+            "the variable is another one under a tag",
+            &[
+                ("vars.go", "package p\n"),
+                ("special.go", &format!("//go:build special\n\n{VARS}")),
+                ("ordinary.go", "//go:build !special\n\npackage p\n\nvar client = &Other{}\n"),
+            ],
+            &[],
+        ),
     ]
 }
 
@@ -215,7 +271,7 @@ fn sequence() -> Vec<Step> {
     out
 }
 
-/// The four calls of `use.go`, each read from `calls` and from `callers`.
+/// The calls of `use.go`, each read from `calls` and from `callers`.
 fn element_calls(graph: &CallGraph) -> BTreeMap<String, Published> {
     let wanted = |site: &&CallSite| {
         site.caller.file == "use.go" && CALLS.contains(&site.callee_name.as_str())
