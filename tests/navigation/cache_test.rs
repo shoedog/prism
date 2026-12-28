@@ -1,3 +1,6 @@
+// One lock for the one environment variable: with a lock of its own this file would remove the
+// variable under the cached tests of the other files.
+use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use prism::navigation::{
     cache::nav_cache_subdir,
     module_graph::{module_deps, repo_map},
@@ -6,36 +9,15 @@ use prism::navigation::{
     NavigationIndex, NavigationSession,
 };
 use prism::repo_loader::load_repo;
-use std::sync::{Arc, Mutex, OnceLock};
-
-const DIRTY_LOAD_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
-
-static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+use std::sync::{Arc, Mutex};
 
 fn write(dir: &std::path::Path, name: &str, src: &str) {
     std::fs::write(dir.join(name), src).unwrap();
 }
 
-struct EnvRestore {
-    key: &'static str,
-    old: Option<std::ffi::OsString>,
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        match self.old.take() {
-            Some(value) => std::env::set_var(self.key, value),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
-
 fn with_dirty_sidecar_load_override<T>(f: impl FnOnce() -> T) -> T {
     let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
-    let _restore = EnvRestore {
-        key: DIRTY_LOAD_OVERRIDE,
-        old: std::env::var_os(DIRTY_LOAD_OVERRIDE),
-    };
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
     std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
     f()
 }
