@@ -130,8 +130,8 @@ fn method_receiver_results_table() {
 
 #[test]
 fn method_receiver_results_review_fold() {
-    results_table("go_method_results_r1", "RED", 15);
-    results_table("go_method_results_r1", "STAY", 19);
+    results_table("go_method_results_r1", "RED", 16);
+    results_table("go_method_results_r1", "STAY", 18);
 }
 
 #[test]

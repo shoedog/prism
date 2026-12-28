@@ -19,6 +19,8 @@ mod concrete_receiver_route_test;
 mod concrete_receiver_unproven_test;
 mod element_named_test;
 mod element_receiver_test;
+mod element_result_limits_test;
+mod element_result_test;
 mod embedded_implementer_review_test;
 mod embedded_implementer_test;
 mod empty_struct_signature_test;

@@ -1,5 +1,5 @@
-//! A call on an element of a collection (#1257) has the same answer without a cache, with
-//! a new one, from the CPG cache, from the call-edge sidecar and after a partial rebuild.
+//! A call on an element of a collection, or on the result of a function (#1257), has the same answer
+//! without a cache, with a new one, from the CPG cache, from the call-edge sidecar and after a partial rebuild.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
 use super::go_field_local_cache_test::{certain, published, session, Published};
@@ -13,21 +13,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CALLS: [&str; 3] = ["Run", "Go", "End"];
+const CALLS: [&str; 4] = ["Run", "Go", "End", "Top"];
+/// The line of each of them in `methods`.
+const LINES: [usize; 4] = [5, 9, 13, 17];
 
 /// Line 6 is the tainted value.
 const USE: &str =
     "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
-    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n}\n";
+    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
+    rs, _ := rows()\n\trs[0].Top(x)\n}\n";
 /// The same text at the same places: only the package that `q` names is another one.
 const USE_R: &str =
     "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
-    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n}\n";
+    s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
+    rs, _ := rows()\n\trs[0].Top(x)\n}\n";
 const S: &str = "package p\n\nimport q \"example/q\"\n\ntype S struct{ ts []*q.T }\n";
+const ROWS: &str =
+    "package p\n\nimport q \"example/q\"\n\nfunc rows() ([]*q.T, error) { return nil, nil }\n";
 const S_R: &str = "package p\n\nimport q \"example/r\"\n\ntype S struct{ ts []*q.T }\n";
 
-/// The three methods of `*name`: `Run` at line 5, `Go` at 9 and `End` at 13, each printing its
-/// value in the next line.
+/// The four methods of `*name`, each printing its value in the next line.
 fn methods(package: &str, name: &str) -> String {
     let method = |call: &str| format!("\nfunc (*{name}) {call}(v string) {{\n\tprintln(v)\n}}\n");
     let all: String = CALLS.iter().map(|call| method(call)).collect();
@@ -39,6 +44,7 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("go.mod", "module example\n\ngo 1.22\n".to_string()),
         ("use.go", USE.to_string()),
         ("s.go", S.to_string()),
+        ("rows.go", ROWS.to_string()),
         ("o.go", methods("p", "Other")),
         ("special.go", "package p\n".to_string()),
         ("ordinary.go", "package p\n".to_string()),
@@ -48,11 +54,11 @@ fn sources() -> BTreeMap<&'static str, String> {
     ])
 }
 
-/// One change, and the files of the certain targets of `Run`, `Go` and `End` after it.
+/// One change, and the files of the certain targets of each call after it.
 struct Step {
     name: &'static str,
     edits: Vec<(&'static str, String)>,
-    targets: [&'static [&'static str]; 3],
+    targets: [&'static [&'static str]; 4],
 }
 
 const O: &[&str] = &["o.go"];
@@ -63,16 +69,20 @@ fn base() -> Step {
     Step {
         name: "as written",
         edits: Vec::new(),
-        targets: [Q, Q, Q],
+        targets: [Q, Q, Q, Q],
     }
 }
 
 fn steps() -> Vec<Step> {
-    let step = |name, edits: &[(&'static str, &str)], targets| Step {
+    let changed = |name, edits: &[(&'static str, &str)], targets| Step {
         name,
         edits: edits.iter().map(|(p, s)| (*p, s.to_string())).collect(),
         targets,
     };
+    let step = |name, edits: &[_], [run, go, end]: [&'static [&'static str]; 3]| {
+        changed(name, edits, [run, go, end, Q])
+    };
+    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top]);
     let without_run = methods("q", "T").replace(") Run(", ") Ran(");
     vec![
         step(
@@ -157,6 +167,32 @@ fn steps() -> Vec<Step> {
             &[("use.go", USE_R)],
             [Q, Q, R],
         ),
+        rows(
+            "the function gives another type",
+            &[("rows.go", "package p\n\nfunc rows() ([]*Other, error) { return nil, nil }\n")],
+            O,
+        ),
+        rows(
+            "the file of the function imports another package",
+            &[("rows.go", &ROWS.replace("example/q", "example/r"))],
+            R,
+        ),
+        rows(
+            "the function is another one under a tag",
+            &[
+                ("rows.go", "package p\n"),
+                (
+                    "special.go",
+                    "//go:build special\n\npackage p\n\nimport \"example/q\"\n\n\
+                     func rows() ([]*q.T, error) { return nil, nil }\n",
+                ),
+                (
+                    "ordinary.go",
+                    "//go:build !special\n\npackage p\n\nfunc rows() ([]*Other, error) { return nil, nil }\n",
+                ),
+            ],
+            &[],
+        ),
     ]
 }
 
@@ -179,9 +215,11 @@ fn sequence() -> Vec<Step> {
     out
 }
 
-/// The three calls of `use.go`, each read from `calls` and from `callers`.
+/// The four calls of `use.go`, each read from `calls` and from `callers`.
 fn element_calls(graph: &CallGraph) -> BTreeMap<String, Published> {
-    let wanted = |site: &&CallSite| site.caller.file == "use.go";
+    let wanted = |site: &&CallSite| {
+        site.caller.file == "use.go" && CALLS.contains(&site.callee_name.as_str())
+    };
     let row = |site: &CallSite| (site.callee_name.clone(), published(graph, site));
     let by_caller: BTreeMap<_, _> = graph
         .calls
@@ -197,13 +235,13 @@ fn element_calls(graph: &CallGraph) -> BTreeMap<String, Published> {
         .map(row)
         .collect();
     assert_eq!(by_caller, by_callee, "the two copies of a site differ");
-    assert_eq!(by_caller.len(), 3);
+    assert_eq!(by_caller.len(), CALLS.len());
     by_caller
 }
 
 fn check(graph: &CallGraph, step: &Step) {
     let calls = element_calls(graph);
-    for ((call, files), line) in CALLS.iter().zip(step.targets).zip([5, 9, 13]) {
+    for ((call, files), line) in CALLS.iter().zip(step.targets).zip(LINES) {
         let expected: Vec<_> = files.iter().map(|f| format!("{f}:{line} exact")).collect();
         assert_eq!(certain(&calls[*call]), expected, "{}: {calls:?}", step.name);
     }
@@ -221,7 +259,7 @@ fn witnesses(cpg: &CodePropertyGraph) -> BTreeSet<(String, usize)> {
 
 /// The parameter and the `println` of every certain target of `step`.
 fn printed(step: &Step) -> BTreeSet<(String, usize)> {
-    let rows = step.targets.iter().zip([5, 9, 13]);
+    let rows = step.targets.iter().zip(LINES);
     rows.flat_map(|(files, line)| files.iter().map(move |f| (f, line)))
         .flat_map(|(f, line)| [line, line + 1].map(|line| (f.to_string(), line)))
         .collect()
