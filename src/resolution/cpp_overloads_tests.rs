@@ -775,6 +775,62 @@ fn cpp_include_closure_reads_forwarded_and_text_only_macros() {
 }
 
 #[test]
+fn c_macro_definitions_that_disagree_prove_no_count() {
+    let mut failures = Vec::new();
+    for (what, first, second, call, want) in [
+        ("one literal", "#define ONE 1\n", "", "run(ONE)", "b.c:1"),
+        (
+            "twice the same",
+            "#define ONE 1\n",
+            "#define ONE 2\n",
+            "run(ONE)",
+            "b.c:1",
+        ),
+        (
+            "two readings",
+            "#define ONE 1\n",
+            "#define ONE 1, 2\n",
+            "run(ONE)",
+            "b.c:1!",
+        ),
+        ("a word", "#define YES true\n", "", "run(YES)", "b.c:1"),
+        (
+            "a word that is a macro",
+            "#define YES true\n",
+            "#define true 1, 2\n",
+            "run(YES)",
+            "b.c:1!",
+        ),
+        (
+            "outside",
+            "#include \"../../out.h\"\n",
+            "",
+            "run(1)",
+            "b.c:1",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let source = format!(
+            "#include \"first.h\"\n#include \"second.h\"\nint go(void) {{ return {call}; }}\n"
+        );
+        for (path, text) in [
+            ("first.h", first),
+            ("second.h", second),
+            ("a.c", source.as_str()),
+            ("b.c", "int run(int a, int b) { return b; }\n"),
+        ] {
+            std::fs::write(root.path().join(path), text).unwrap();
+        }
+        let repo = crate::repo_loader::load_repo(root.path()).unwrap();
+        let found = graph_targets(&CallGraph::build(&repo.files), "a.c", &source, call);
+        if found != [want] {
+            failures.push(format!("{what}: {found:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn cpp_synthetic_sites_do_not_request_parameter_counts() {
     let source = "int run(int a) { return a; }\nint go() { return run(1); }\n";
     let parsed = ParsedFile::parse("a.cpp", source, Language::Cpp).unwrap();
