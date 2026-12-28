@@ -16,8 +16,6 @@ type Span = (usize, usize);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Definition {
-    // The two graph records for a template share a declarator byte.
-    at: usize,
     arity: Option<Arity>,
     destructor: bool,
 }
@@ -252,17 +250,9 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             else {
                 continue;
             };
-            let definition = definition_for_arity(parsed, &trees, node, &id.name);
-            let at = definition
-                .as_ref()
-                .map_or_else(|| node.start_byte(), |def| def.at);
-            let place = places
-                .entry((id.name.clone(), id.start_line))
-                .or_insert(Some(at));
-            if *place != Some(at) {
-                *place = None;
-            }
-            let Some(definition) = definition else {
+            // Two definitions of a name on one line are not told apart.
+            *places.entry((id.name.clone(), id.start_line)).or_insert(0) += 1;
+            let Some(definition) = definition_for_arity(parsed, &trees, node, &id.name) else {
                 continue;
             };
             let macros = scope.get_or_insert_with(|| {
@@ -284,7 +274,6 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             definitions.insert(
                 id,
                 Definition {
-                    at: definition.at,
                     arity,
                     destructor: definition.destructor && !name_changes,
                 },
@@ -293,7 +282,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
         out.definitions.extend(
             definitions
                 .into_iter()
-                .filter(|(id, _)| places[&(id.name.clone(), id.start_line)].is_some()),
+                .filter(|(id, _)| places[&(id.name.clone(), id.start_line)] == 1),
         );
     }
     out
@@ -318,9 +307,6 @@ impl CallGraph {
             .get(&site.caller.file)
             .and_then(|spans| spans.get(&(site.start_byte, site.end_byte)))
             .copied();
-        let place =
-            |id: &'a FunctionId| index.definitions.get(id).map(|d| (id.file.as_str(), d.at));
-        let mut seen = BTreeSet::new();
         let (mut unique, mut takes) = (0, 0);
         let (mut unknown, mut misfit) = (false, false);
         let mut winner = None;
@@ -330,10 +316,6 @@ impl CallGraph {
             .filter(|c| c.confidence == ResolutionConfidence::Exact)
         {
             let target = callee.target;
-            let key = place(target);
-            if key.is_some_and(|key| !seen.insert(key)) {
-                continue;
-            }
             unique += 1;
             match index
                 .definitions
@@ -343,7 +325,7 @@ impl CallGraph {
             {
                 Fit::Takes => {
                     takes += 1;
-                    winner = key;
+                    winner = Some(target);
                 }
                 Fit::DoesNotTake => misfit = true,
                 Fit::Unknown => unknown = true,
@@ -357,7 +339,7 @@ impl CallGraph {
         };
         if keep && cpp && misfit {
             outcome.resolved.retain(|c| {
-                c.confidence != ResolutionConfidence::Exact || place(c.target) == winner
+                c.confidence != ResolutionConfidence::Exact || Some(c.target) == winner
             });
         } else if !keep {
             for callee in &mut outcome.resolved {

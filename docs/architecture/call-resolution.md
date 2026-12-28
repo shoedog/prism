@@ -862,6 +862,14 @@ The certificate compares names as spelled, so line splices within names, `\u` es
 `##`, header macros and linker names are outside its model, and it names both definitions
 of a function under `#if` as it would for a direct call.
 
+## C++ template functions (#529)
+
+A template function is one function: the `function_definition` inside its `template <..>`. Its name,
+range, variables and calls are those of the definition. A line of a header before it still belongs to
+it: `enclosing_function` and the line index of navigation read `src/ast/cpp_templates.rs`. A class,
+variable or alias template is no function. A parameter of the template (`template <int N>`) is no
+parameter of the function.
+
 ## Overloads of C++ and the number of arguments in C (#1331)
 
 A name binds a call to a function, and a C++ name can have several. `src/resolution/cpp_overloads.rs`
@@ -871,8 +879,7 @@ checks certain targets of source calls against their number of arguments.
 
 - A single certain C++ definition stays certain unless it is proved to reject the count. With
   several, one must be proved to take the count and every other must be proved to reject it.
-  Otherwise all remain possible. Graph records for one template count as one definition, even
-  when the count is unknown.
+  Otherwise all remain possible.
 - C policy applies to every `.h` caller (#529). A proved mismatch makes all certain targets
   possible. Several certain targets can stay certain when they all fit.
 

@@ -228,7 +228,14 @@ impl NavigationIndex {
                     .push(idx);
             }
         }
-        for v in line_range_index.values_mut() {
+        for (file, v) in line_range_index.iter_mut() {
+            // A template header line belongs to its function.
+            if let Some(parsed) = ctx.files.get(file) {
+                let headers = parsed.template_header_lines();
+                for (start, _, _) in v.iter_mut() {
+                    *start = headers.get(start).copied().unwrap_or(*start);
+                }
+            }
             v.sort_by_key(|&(s, _, _)| s);
         }
         NavigationIndex {

@@ -35,7 +35,7 @@ fn check(group: &str) {
         let p = ParsedFile::parse(path.to_str().unwrap(), &source, Language::Cpp).unwrap();
         let census = CMacroCensus::of_file(&p);
         let owners: Vec<_> = std::iter::once(p.tree.root_node())
-            .chain(p.all_functions())
+            .chain(frozen_owners(&p))
             .collect();
         let names: Vec<_> = owners
             .iter()

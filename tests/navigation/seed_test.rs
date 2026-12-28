@@ -55,3 +55,27 @@ fn ambiguous_symbol_errors_with_candidates() {
         other => panic!("expected AmbiguousSymbol, got {other:?}"),
     }
 }
+
+/// A template function is one function (#529): its name is not ambiguous, and a line of its header
+/// leads to it.
+#[test]
+fn a_cpp_template_has_one_seed() {
+    let s = session(&[(
+        "a.cc",
+        "template <typename A>\ntemplate <typename B>\nint K<A>::run(B b) {\n  return b;\n}\nint plain() { return 1; }\n",
+    )]);
+    let start = |symbol: Option<&str>, location: Option<&str>| {
+        let found = seed::resolve_fn(&s, symbol, None, location).unwrap();
+        match found.symbol {
+            SymbolRef::Function { start_line, .. } => start_line,
+            other => panic!("no function: {other:?}"),
+        }
+    };
+    assert_eq!(start(Some("run"), None), 3);
+    for line in 1..=5 {
+        assert_eq!(start(None, Some(&format!("a.cc:{line}"))), 3, "line {line}");
+    }
+    // Control: the next function.
+    assert_eq!(start(Some("plain"), None), 6);
+    assert_eq!(start(None, Some("a.cc:6")), 6);
+}

@@ -1,7 +1,7 @@
 //! C++ additions to rules U and D (#630 slice 6c), consumed by `c_prune.rs`.
 //! Design of record: `docs/superpowers/plans/2026-11-11-630-s6-cpp-ud/DESIGN.md` §5.1.
 //!
-//! C++ owners (`function_definition`, and a `template_declaration` holding one) run the C rules
+//! C++ owners (`function_definition`) run the C rules
 //! plus (a `.h` file is parsed as C, #529, and stays off: the C grammar parses C++ shapes such
 //! as `T& r = (x);` without an error, so the escapes below cannot see them):
 //! - the scalar gate (E2): the declared type is a keyword `primitive_type` or

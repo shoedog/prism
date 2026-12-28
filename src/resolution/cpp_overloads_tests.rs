@@ -92,7 +92,7 @@ fn one_cpp_call_has_at_most_one_certain_target() {
             "run(1)",
             &["a.cc:2", "a.cc:4"],
         ),
-        // Controls: possible on main, one function, and one template that the graph lists twice.
+        // Controls: possible on main, one function, and one template.
         (
             "qualified",
             &[("a.cc", "struct A {\n  static int run(int a) { return 1; }\n  static int run(int a, int b) { return 2; }\n};\nint go() { return A::run(1); }\n")],
@@ -109,7 +109,7 @@ fn one_cpp_call_has_at_most_one_certain_target() {
             "one template",
             &[("a.cc", "template <typename T>\nT run(T a) { return a; }\nint go() { return run(1); }\n")],
             "run(1)",
-            &["a.cc:1!", "a.cc:2!"],
+            &["a.cc:2!"],
         ),
     ]);
 }
@@ -214,7 +214,7 @@ fn a_count_that_is_not_plain_changes_nothing() {
             "pack of parameters",
             &[("a.cc", "template <typename... T>\nvoid put(int a, T... t) { }\nvoid go() { put(1, 2, 3); }\n")],
             "put(1, 2, 3)",
-            &["a.cc:1!", "a.cc:2!"],
+            &["a.cc:2!"],
         ),
         (
             "pack of arguments",
@@ -699,7 +699,7 @@ fn cpp_unknown_count_keeps_one_template() {
         source,
         "run(1)",
     );
-    assert_eq!(control, ["a.cpp:1!", "a.cpp:2!"]);
+    assert_eq!(control, ["a.cpp:2!"]);
     parsed.mark_c_family_skipped_in_repo();
     let lost = graph_targets(
         &CallGraph::build(&BTreeMap::from([("a.cpp".into(), parsed)])),
@@ -711,30 +711,20 @@ fn cpp_unknown_count_keeps_one_template() {
         &[("a.cpp", &format!("#define run run\n{source}"))],
         "run(1)",
     );
-    assert_eq!(
-        (lost, macro_named),
-        (control, vec!["a.cpp:2!".into(), "a.cpp:3!".into()])
-    );
+    assert_eq!((lost, macro_named), (control, vec!["a.cpp:3!".into()]));
 }
 
 #[test]
-fn cpp_nested_template_records_share_a_definition() {
-    fn places(source: &str, signature: &str) -> Vec<Option<usize>> {
-        let parsed = ParsedFile::parse("a.cpp", source, Language::Cpp).unwrap();
-        parsed
-            .all_functions()
-            .into_iter()
-            .filter(|n| parsed.node_text(n).contains(signature))
-            .map(|n| parsed.cpp_definition(n).map(|d| d.at))
-            .collect()
-    }
-    for (source, signature, count) in [
-        ("template<class T>\nT run(T t) { return t; }", "T run(T t)", 2),
-        ("template<class T> struct S { template<class U> void run(U); };\ntemplate<class T>\ntemplate<class U>\nvoid S<T>::run(U u) {}", "void S<T>::run(U u)", 3),
+fn cpp_nested_template_is_one_definition() {
+    for (source, signature) in [
+        ("template<class T>\nT run(T t) { return t; }", "T run(T t)"),
+        ("template<class T> struct S { template<class U> void run(U); };\ntemplate<class T>\ntemplate<class U>\nvoid S<T>::run(U u) {}", "void S<T>::run(U u)"),
     ] {
-        let found = places(source, signature);
-        assert_eq!(found.len(), count, "{found:?}");
-        assert!(found[0].is_some() && found.iter().all(|at| *at == found[0]), "{found:?}");
+        let parsed = ParsedFile::parse("a.cpp", source, Language::Cpp).unwrap();
+        let found = parsed.all_functions();
+        assert_eq!(found.len(), 1, "{signature}");
+        assert!(parsed.node_text(&found[0]).starts_with(signature));
+        assert!(parsed.cpp_definition(found[0]).is_some(), "{signature}");
     }
 }
 

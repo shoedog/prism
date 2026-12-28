@@ -1,6 +1,8 @@
 //! Decision 37. Keep this overlay usable against the admitted S6 product.
 use super::*;
 
+include!("../../../tests/common/frozen_owners.rs");
+
 #[test]
 fn xread_s6w_header_shapes() {
     let src = "void f(){ [&] {}; [&]() {}; [x, &y, this] {}; [y = x] {}; [&]<class x>() {}; }";
@@ -265,7 +267,7 @@ fn xread_s6w_owners_use_live_collectors() {
         let p = ParsedFile::parse(path.to_str().unwrap(), &src, Cpp).unwrap();
         let census = CMacroCensus::of_file(&p);
         let mut owners = Vec::new();
-        for owner in std::iter::once(p.tree.root_node()).chain(p.all_functions()) {
+        for owner in std::iter::once(p.tree.root_node()).chain(frozen_owners(&p)) {
             owners.push(format!("{}..{}", owner.start_byte(), owner.end_byte()));
             let (lo, hi) = p.node_line_range(&owner);
             for route in [AssignmentSpanRoute::Query, AssignmentSpanRoute::Manual] {

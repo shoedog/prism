@@ -233,8 +233,6 @@ pub(super) struct COwner {
     pub(super) hidden_decls: usize,
     /// 6c: the C++ rules (scalar gate, C++ escapes) apply: a C++ owner.
     pub(super) cpp: bool,
-    /// 6c ledger: the owner is a `template_declaration`.
-    pub(super) template: bool,
     /// 6c ledger: declarations of the owner that fail the scalar gate.
     pub(super) scalar_fail: usize,
     /// 6c ledger: escaped names by C++ escape kind (trace only).
@@ -370,19 +368,7 @@ pub(super) fn scan(
         Language::C if is_dot_c(parsed) => false,
         _ => return Err(Off::G1File),
     };
-    // F6: a `template_declaration` owner holds its own inner `function_definition`, which is
-    // not a nested boundary for it.
-    let own_inner = if owner.kind() == "template_declaration" && parsed.language == Language::Cpp {
-        let mut cursor = owner.walk();
-        let inner = owner
-            .named_children(&mut cursor)
-            .find(|c| c.kind() == "function_definition")
-            .map(|c| c.id());
-        inner
-    } else {
-        None
-    };
-    if owner.kind() != "function_definition" && own_inner.is_none() {
+    if owner.kind() != "function_definition" {
         return Err(Off::G1Kind);
     }
     if owner.has_error() {
@@ -405,7 +391,6 @@ pub(super) fn scan(
         macro_names: BTreeSet::new(),
         hidden_decls: 0,
         cpp,
-        template: own_inner.is_some(),
         scalar_fail: 0,
         escape_kinds: BTreeMap::new(),
         deferred: Vec::new(),
@@ -435,7 +420,7 @@ pub(super) fn scan(
     out.escaped.extend(args);
     walk(
         parsed,
-        (owner, own_inner),
+        owner,
         owner,
         census,
         &mut out,
@@ -531,7 +516,7 @@ fn note_name(name: &str, census: &CMacroCensus, out: &mut COwner, off: &mut Opti
 #[allow(clippy::too_many_arguments)]
 fn walk(
     parsed: &ParsedFile,
-    (owner, own_inner): (Node<'_>, Option<usize>),
+    owner: Node<'_>,
     node: Node<'_>,
     census: &CMacroCensus,
     out: &mut COwner,
@@ -545,7 +530,7 @@ fn walk(
             *off = Some(o);
         }
     };
-    if node.id() != owner.id() && kind == "function_definition" && Some(node.id()) != own_inner {
+    if node.id() != owner.id() && kind == "function_definition" {
         // A GNU nested function can write a captured local at a call site.
         set_off(Off::G1Nested);
     }
@@ -636,16 +621,7 @@ fn walk(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(
-            parsed,
-            (owner, own_inner),
-            child,
-            census,
-            out,
-            labels,
-            gotos,
-            off,
-        );
+        walk(parsed, owner, child, census, out, labels, gotos, off);
     }
 }
 
@@ -691,7 +667,6 @@ impl COwner {
         let saved = self.cpp;
         let mut as_c = COwner {
             cpp: false,
-            template: false,
             scalar_fail: 0,
             escape_kinds: BTreeMap::new(),
             deferred: Vec::new(),
@@ -741,9 +716,8 @@ pub(super) fn trace(parsed: &ParsedFile, owner: Node<'_>, scanned: &Result<COwne
     }
     let status = match scanned {
         Ok(o) => format!(
-            "{}\ttemplate={}\tcpp={}\tscalar_fail={}\tesc_kinds={}\tescaped={}\tmacro_names={}\tmember_roots={}\thidden_decls={}",
+            "{}\tcpp={}\tscalar_fail={}\tesc_kinds={}\tescaped={}\tmacro_names={}\tmember_roots={}\thidden_decls={}",
             if o.d_ok { "on" } else { "on-no-d:g6" },
-            o.template,
             o.cpp,
             o.scalar_fail,
             o.escape_kinds

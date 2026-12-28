@@ -37,6 +37,9 @@ impl ParsedFile {
 
         if types.contains(&node.kind()) {
             Some(node)
+        } else if node.kind() == "template_declaration" {
+            // `template <..>` on a line of its own.
+            super::cpp_templates::template_function(node)
         } else {
             None
         }

@@ -132,8 +132,8 @@ impl Language {
             ],
             Self::Go => vec!["function_declaration", "method_declaration"],
             Self::Java => vec!["method_declaration", "constructor_declaration"],
-            Self::C => vec!["function_definition"],
-            Self::Cpp => vec!["function_definition", "template_declaration"],
+            // A template function is the definition inside its `template <..>` (#529).
+            Self::C | Self::Cpp => vec!["function_definition"],
             Self::Rust => vec!["function_item"],
             Self::Lua => vec!["function_declaration"],
             // Terraform: blocks (resource, variable, module, etc.) are the structural unit
@@ -1106,17 +1106,6 @@ impl Language {
             return None;
         }
 
-        // Handle C/C++ template declarations
-        if node.kind() == "template_declaration" {
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                if child.kind() == "function_definition" {
-                    return find_identifier_in_c_function_def(&child);
-                }
-            }
-            return None;
-        }
-
         // C/C++ function definitions have the name nested in a declarator chain
         if matches!(self, Self::C | Self::Cpp) && node.kind() == "function_definition" {
             return find_identifier_in_c_function_def(node);
@@ -1264,18 +1253,8 @@ impl Language {
                 None
             }
             Language::Cpp => {
-                let func = if func_node.kind() == "template_declaration" {
-                    let mut cursor = func_node.walk();
-                    let inner = func_node
-                        .children(&mut cursor)
-                        .find(|child| child.kind() == "function_definition")?;
-                    inner
-                } else {
-                    *func_node
-                };
-
                 // In-class definition: ancestor field_declaration_list -> class_specifier.
-                let mut anc = func.parent();
+                let mut anc = func_node.parent();
                 while let Some(n) = anc {
                     match n.kind() {
                         "field_declaration_list" => {
@@ -1292,7 +1271,7 @@ impl Language {
                 }
 
                 // Out-of-line definition: declarator chain contains Foo::bar.
-                let mut d = func.child_by_field_name("declarator")?;
+                let mut d = func_node.child_by_field_name("declarator")?;
                 loop {
                     if d.kind() == "qualified_identifier" {
                         return d.child_by_field_name("scope");

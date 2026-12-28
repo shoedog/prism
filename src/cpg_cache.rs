@@ -507,7 +507,9 @@ mod stream;
 ///   edges and their flows change.
 /// - v306: the number of arguments of a C or C++ call is held against its certain targets (#1331):
 ///   the graph stores the overloads (`CppOverloads`), call edges and their flows change.
-const CACHE_VERSION: u32 = 306;
+/// - v308: a C++ template function is one function, the definition inside its `template <..>`
+///   (#529): function nodes, their variables, flows and calls of the header entry are gone.
+const CACHE_VERSION: u32 = 308;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1057,7 +1059,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 306);
+        assert_eq!(super::CACHE_VERSION, 308);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

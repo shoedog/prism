@@ -13,7 +13,6 @@ pub(crate) struct Arity {
 }
 
 pub(crate) struct CppDefinition<'a> {
-    pub at: usize,
     pub destructor: bool,
     pub name: Node<'a>,
     pub parameters: Node<'a>,
@@ -21,17 +20,7 @@ pub(crate) struct CppDefinition<'a> {
 
 impl ParsedFile {
     /// `node` is a function node of a C or C++ file.
-    pub(crate) fn cpp_definition<'tree>(
-        &self,
-        mut node: Node<'tree>,
-    ) -> Option<CppDefinition<'tree>> {
-        while node.kind() == "template_declaration" {
-            let mut cursor = node.walk();
-            let inner = node
-                .named_children(&mut cursor)
-                .find(|c| matches!(c.kind(), "template_declaration" | "function_definition"))?;
-            node = inner;
-        }
+    pub(crate) fn cpp_definition<'tree>(&self, node: Node<'tree>) -> Option<CppDefinition<'tree>> {
         // The declarator next to the name is the last one: `int (*f(int a))(double)`.
         let mut next = node.child_by_field_name("declarator");
         let mut found = None;
@@ -53,7 +42,6 @@ impl ParsedFile {
         // Parsed as C, the `~` stands before the declarator.
         let before = self.source.get(..found.start_byte())?.trim_end();
         Some(CppDefinition {
-            at: found.start_byte(),
             destructor: last_name(name).is_some_and(|(_, destructor)| destructor)
                 || (self.language == crate::languages::Language::C && before.ends_with('~')),
             name,

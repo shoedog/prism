@@ -387,11 +387,10 @@ fn survivors(source: &str, name: &str) -> std::collections::BTreeMap<usize, Vec<
     by_owner
 }
 
-/// T08 (F6): the two passes of a templated function (the `template_declaration` and its inner
-/// `function_definition`) give identical survivors, whether the template header shares a line
-/// with the function or not.
+/// T08: a templated function has one pass (#529), with the same survivors whether the template
+/// header shares a line with the function or not.
 #[test]
-fn t08_template_two_passes_agree() {
+fn t08_template_has_one_pass() {
     let body =
         "    int x = src();\n    x = 1;\n    int y = src();\n    take(y);\n    return x + 1 + y;\n";
     let two =
@@ -399,10 +398,13 @@ fn t08_template_two_passes_agree() {
     let one =
         format!("int src();\nvoid take(int&);\ntemplate <typename T> int f(T t) {{\n{body}}}\n");
     let s2 = survivors(&two, "t.cc");
-    // Owners start at the template line (3) and at the function line (4).
-    assert_eq!(s2.get(&3), s2.get(&4), "two-line form: {s2:?}");
-    assert!(s2[&3].contains(&(6, 9)), "y's pair is kept: {s2:?}");
-    assert!(!s2[&3].contains(&(5, 9)), "x's pair is dropped: {s2:?}");
+    assert_eq!(
+        s2.keys().collect::<Vec<_>>(),
+        [&4],
+        "the function line: {s2:?}"
+    );
+    assert!(s2[&4].contains(&(6, 9)), "y's pair is kept: {s2:?}");
+    assert!(!s2[&4].contains(&(5, 9)), "x's pair is dropped: {s2:?}");
     let s1 = survivors(&one, "t.cc");
     assert_eq!(s1.len(), 1, "one-line form has one owner start: {s1:?}");
     assert!(s1[&3].contains(&(5, 8)), "y's pair is kept: {s1:?}");
@@ -415,7 +417,7 @@ fn t08_template_two_passes_agree() {
                 .map(|(a, b)| (a - off, b - off))
                 .collect::<Vec<_>>()
         };
-    assert_eq!(norm(&s2, 3, 3), norm(&s1, 3, 2));
+    assert_eq!(norm(&s2, 4, 3), norm(&s1, 3, 2));
 }
 
 /// Z05 (C++ cap row): an owner over the 2,048-definition RD limit stays capped under C++ and

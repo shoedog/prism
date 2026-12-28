@@ -87,6 +87,17 @@ fn check(files: &[(&str, &str)], path: &str, text: &str, before: &[&str], after:
     assert_eq!(targets(&stored), after, "{path}: stored");
 }
 
+/// A template of another file is one target, so it is certain (#529).
+#[test]
+fn a_cpp_template_in_another_file_matches_cold() {
+    const CALL: (&str, &str) = ("a.cc", "int go() { return run(1); }\n");
+    const PLAIN: &str = "int run(int a) { return a; }\n";
+    const TEMPLATE: &str = "template <typename T>\nT run(T a) { return a; }\n";
+    let (plain, template): (&[&str], &[&str]) = (&["b.cc:1!"], &["b.cc:2!"]);
+    check(&[CALL, ("b.cc", PLAIN)], "b.cc", TEMPLATE, plain, template);
+    check(&[CALL, ("b.cc", TEMPLATE)], "b.cc", PLAIN, template, plain);
+}
+
 #[test]
 fn cpp_overload_edits_in_other_files_match_cold() {
     const CALL: (&str, &str) = ("a.cc", "int go() { return run(1); }\n");

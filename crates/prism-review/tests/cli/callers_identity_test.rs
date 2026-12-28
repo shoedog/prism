@@ -428,7 +428,7 @@ fn fold_cpp_virtual_call_uses_site_line() {
 }
 
 #[test]
-fn fold_cpp_template_wrapper_and_body_share_wider_range() {
+fn fold_cpp_template_header_and_body_are_one_entry() {
     let out = callers(
         &[("a.cpp", "template<class T>\nint run(T) { return 8; }\nint caller() { return run(1); }\nint main() { return caller() == 8 ? 0 : 1; }\n")],
         &[("a.cpp", &[1, 2])],
@@ -436,7 +436,7 @@ fn fold_cpp_template_wrapper_and_body_share_wider_range() {
     );
     let entries = out["callers"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "{out}");
-    assert_eq!(entries[0]["line_range"], json!([1, 2]));
+    assert_eq!(entries[0]["line_range"], json!([2, 2]));
     assert_eq!(
         entries[0]["callers"],
         json!([
@@ -470,8 +470,8 @@ fn fold_cpp_overloads_specializations_and_same_named_methods_stay_separate() {
     assert_eq!(
         ranges,
         [
-            &json!([1, 2]),
-            &json!([3, 4]),
+            &json!([2, 2]),
+            &json!([4, 4]),
             &json!([5, 5]),
             &json!([7, 7]),
             &json!([10, 10])
@@ -613,18 +613,18 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
         (
             "/* doc */ template<class T>\nint run(T x) {\n  return x;\n}\nint caller() { return run(1); }\n",
             &[1, 3][..],
-            vec![json!([1, 4])],
+            vec![json!([2, 4])],
         ),
         (
             "namespace N { template<class T>\nint run(T x) {\n  return x;\n} }\nint caller() { return N::run(1); }\n",
             &[1, 3][..],
-            vec![json!([1, 4])],
+            vec![json!([2, 4])],
         ),
         // Two headers, and a friend.
         (
             "template<class T> struct Box { template<class U> int run(U); };\ntemplate<class T>\ntemplate<class U>\nint Box<T>::run(U x) {\n  return x;\n}\nint caller() { return Box<int>{}.run(7); }\n",
             &[2, 3, 4, 5][..],
-            vec![json!([3, 6])],
+            vec![json!([4, 6])],
         ),
         (
             "struct Box {\n  template<class U>\n  friend int run(Box, U x) {\n    return x;\n  }\n};\nint caller() { return run(Box{}, 1); }\n",
@@ -635,7 +635,7 @@ fn fold_cpp_template_is_one_entry_wherever_it_begins() {
         (
             "template<class T>\nint run(T x) { struct Local {\n  int run() {\n    return 1; } }; return Local().run(); }\nint caller() { return run(1); }\n",
             &[1, 2, 4][..],
-            vec![json!([1, 4]), json!([3, 4])],
+            vec![json!([2, 4]), json!([3, 4])],
         ),
     ] {
         let out = callers(&[("a.cpp", source)], &[("a.cpp", lines)], 1);
