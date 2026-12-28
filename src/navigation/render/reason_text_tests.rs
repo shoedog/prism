@@ -36,8 +36,8 @@ fn tainted(path_proven: bool, sanitizers: &[&str]) -> Reason {
     })
 }
 
-/// The lines below the item line, for an item whose only reason is `reason`.
-fn lines(reason: Reason) -> String {
+/// The lines below the item line, for an item with these reasons.
+fn lines(why: Vec<Reason>) -> String {
     let evidence = Evidence {
         query: "q".into(),
         items: vec![EvidenceItem {
@@ -52,7 +52,7 @@ fn lines(reason: Reason) -> String {
             score: 1.0,
             source: Source::PrismCpg,
             fallback: false,
-            why: vec![reason],
+            why,
             snippet: None,
             resolution_confidence: None,
         }],
@@ -140,8 +140,55 @@ fn every_reason_has_its_line() {
         ),
     ];
     for (reason, line) in rows {
-        assert_eq!(lines(reason), line);
+        assert_eq!(lines(vec![reason]), line);
     }
+}
+
+/// A row whose kind is a registration claims no call. Each call line is read with the kind that
+/// follows it, so a real call beside a registration keeps its verb.
+#[test]
+fn a_registration_is_not_shown_as_a_call() {
+    let resolution = |kind: &str| Reason::Resolution { kind: kind.into() };
+    let called_by = |caller: &str| Reason::CalledBy {
+        caller: caller.into(),
+        call_site_line: 4,
+    };
+    let calls = || Reason::Calls {
+        callee: "serve".into(),
+        call_site_line: 4,
+        qualifier: None,
+    };
+    for kind in ["callback_registration", "framework_entry"] {
+        assert_eq!(
+            lines(vec![called_by("build"), resolution(kind)]),
+            format!("    registered by build @ line 4\n    resolution: {kind}\n")
+        );
+        assert_eq!(
+            lines(vec![calls(), resolution(kind)]),
+            format!("    registers serve @ line 4\n    resolution: {kind}\n")
+        );
+    }
+    for kind in ["func_value_field", "SameFile"] {
+        assert_eq!(
+            lines(vec![called_by("build"), resolution(kind)]),
+            format!("    called by build @ line 4\n    resolution: {kind}\n")
+        );
+        assert_eq!(
+            lines(vec![calls(), resolution(kind)]),
+            format!("    calls serve @ call-site line 4\n    resolution: {kind}\n")
+        );
+    }
+    let both = vec![
+        called_by("run"),
+        resolution("SameFile"),
+        called_by("build"),
+        resolution("callback_registration"),
+    ];
+    assert_eq!(
+        lines(both),
+        "    called by run @ line 4\n    resolution: SameFile\n    \
+         registered by build @ line 4\n    resolution: callback_registration\n"
+    );
 }
 
 /// A path in evidence is the debug form of an `AccessPath`; it is shown as `AccessPath` shows it.

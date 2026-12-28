@@ -245,6 +245,13 @@ fn render_reasoning_text(s: &mut String, reasoning: &ReasoningSummary) {
     }
 }
 
+/// Whether the reason after a call line says that the function is only registered there: a handler
+/// or callback that the line hands on, and does not call.
+fn is_registration(kind: Option<&Reason>) -> bool {
+    matches!(kind, Some(Reason::Resolution { kind })
+        if matches!(kind.as_str(), "callback_registration" | "framework_entry"))
+}
+
 pub fn render(ev: &Evidence, format: &str) -> String {
     match format {
         "json" => serde_json::to_string_pretty(ev).unwrap_or_else(|_| "{}".into()),
@@ -274,7 +281,8 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                         it.source
                     )),
                 }
-                for reason in &it.why {
+                for (index, reason) in it.why.iter().enumerate() {
+                    let registration = is_registration(it.why.get(index + 1));
                     match reason {
                         Reason::Calls {
                             callee,
@@ -289,19 +297,23 @@ pub fn render(ev: &Evidence, format: &str) -> String {
                             // `it.location.file` (target-side for module_deps) — that would
                             // name the wrong file (holistic-review MAJOR). The target file is
                             // already shown in the item header line above.
-                            s.push_str(&format!(
-                                "    calls {} @ call-site line {}\n",
-                                callee, call_site_line
-                            ));
+                            let (verb, site) = if registration {
+                                ("registers", "line")
+                            } else {
+                                ("calls", "call-site line")
+                            };
+                            s.push_str(&format!("    {verb} {callee} @ {site} {call_site_line}\n"));
                         }
                         Reason::CalledBy {
                             caller,
                             call_site_line,
                         } => {
-                            s.push_str(&format!(
-                                "    called by {} @ line {}\n",
-                                caller, call_site_line
-                            ));
+                            let verb = if registration {
+                                "registered by"
+                            } else {
+                                "called by"
+                            };
+                            s.push_str(&format!("    {verb} {caller} @ line {call_site_line}\n"));
                         }
                         Reason::EnclosingFunction { function } => {
                             s.push_str(&format!("    in {}\n", format_symbol_site(function)));
