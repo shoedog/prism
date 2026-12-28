@@ -703,6 +703,13 @@ impl CodePropertyGraph {
         site_view: Option<&dyn SameLineOrderView>,
     ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         let trace = self.taint_trace_lines(sources, ReturnFlowMode::On, policy, site_view);
+        self.return_flow_paths(&trace)
+    }
+
+    pub(super) fn return_flow_paths(
+        &self,
+        trace: &Trace,
+    ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         let mut paths = Vec::new();
         let mut evidence = EvidenceKeeper::default();
         let mut go_returns = BTreeMap::<_, Vec<_>>::new();
@@ -737,7 +744,7 @@ impl CodePropertyGraph {
             }
             let mut steps = TraceSteps::default();
             let keep = |(to, node): &(_, _)| {
-                evidence.keep_trace(self, &trace, (*root, *node), (&source, to), &mut steps)
+                evidence.keep_trace(self, trace, (*root, *node), (&source, to), &mut steps)
             };
             paths.push(crate::data_flow::FlowPath {
                 edges: targets.iter().map(keep).collect(),
@@ -755,7 +762,7 @@ impl CodePropertyGraph {
                 .filter_map(|(to, node)| {
                     let new = !evidence.contains(&source, &to);
                     new.then(|| {
-                        evidence.keep_trace(self, &trace, (root, node), (&source, &to), &mut steps)
+                        evidence.keep_trace(self, trace, (root, node), (&source, &to), &mut steps)
                     })
                 })
                 .collect();

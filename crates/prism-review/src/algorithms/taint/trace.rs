@@ -52,13 +52,25 @@ pub fn slice_with_trace(
     traced(ctx, diff, config, RunScope::default())
 }
 
-/// [`slice_with_trace`] as the first of the two runs of `--taint-context imports`.
+pub(crate) fn slice_for_boundaries(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    config: &TaintConfig,
+) -> anyhow::Result<(SliceResult, TaintTrace)> {
+    let (result, mut trace) = slice_with_trace(ctx, diff, config)?;
+    trace.keep_constructor_marks();
+    Ok((result, trace))
+}
+
+/// The first of the two runs of `--taint-context imports`.
 pub(crate) fn slice_to_unite(
     ctx: &CpgContext,
     diff: &DiffInput,
     config: &TaintConfig,
 ) -> anyhow::Result<(SliceResult, TaintTrace)> {
-    traced(ctx, diff, config, RunScope::first_of_two())
+    let (result, mut trace) = traced(ctx, diff, config, RunScope::first_of_two())?;
+    trace.keep_constructor_marks();
+    Ok((result, trace))
 }
 
 fn traced(
@@ -221,6 +233,16 @@ pub(super) fn capture(
 }
 
 impl TaintTrace {
+    pub(super) fn keep_constructor_marks(&mut self) {
+        for reached in self.roots.iter_mut().flat_map(|root| &mut root.reached) {
+            reached.evidence = if reached.evidence.constructor() {
+                FlowWitness::unlabeled_constructor()
+            } else {
+                FlowWitness::unlabeled()
+            };
+        }
+    }
+
     fn record(
         &mut self,
         seed: &TaintSeed,

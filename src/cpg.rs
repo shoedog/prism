@@ -310,6 +310,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use build::{CodePropertyGraph, DfgLabelStats, ReturnFlowStats};
 pub use context::{CpgContext, CpgScope};
 pub use flow_confidence::{FlowConfidence, FlowDoubt};
+/// Shared walk evidence for the review crate.
+#[doc(hidden)]
 pub use flow_evidence::{FlowEvidence, FlowWitness};
 #[cfg(test)]
 pub(crate) use reaching::element_recall::without_publication as without_element_recall;

@@ -89,8 +89,10 @@ from the start produces no unbound-argument note.
   A walk of the review does not write its witnesses out (#1335): `FlowEvidence` (`src/cpg/flow_evidence.rs`) keeps each
   location once and one step per reached place with a link to the step before it, and a `FlowWitness` answers the
   questions of the review (added, constructor, Go return, labeled, exact) from a few flags. Call `FlowWitness::path`,
-  which writes the `EvidencePath` out, only for a finding that is reported, never for each (source, target) pair:
+  which writes the `EvidencePath` out, for reported findings and source licenses used by context mode:
   a file of 3,000 changed lines has 760,000 of them. The edges of a `FlowPath` share their locations (`Arc`).
+  Boundary and context round traces retain the reached locations and constructor marks. The public
+  `slice_with_trace` also retains the witnesses.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds
   and analyses each round. `source_scope/` restricts seeds to original files. `result_union/`
   combines baseline findings with additional sinks supported by context and their sources.

@@ -131,6 +131,17 @@ pub(super) fn keep_best_evidence<K: Ord, E: Ranked>(map: &mut BTreeMap<K, E>, ke
 }
 
 #[cfg(test)]
+thread_local! {
+    pub(super) static WRITTEN_WITNESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn write_witness(witness: &FlowWitness) -> EvidencePath {
+    #[cfg(test)]
+    WRITTEN_WITNESSES.with(|count| count.set(count.get() + 1));
+    witness.path()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use prism::access_path::AccessPath;

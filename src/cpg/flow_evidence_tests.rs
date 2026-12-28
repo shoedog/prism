@@ -3,13 +3,36 @@
 use super::*;
 use crate::access_path::AccessPath;
 use crate::ast::ParsedFile;
-use crate::cpg::{CpgContext, ExitWalk, FlowDoubt, ReturnFlowMode, TaintCrossingPolicy};
-use crate::data_flow::{FlowPath, VarAccessKind};
+use crate::cpg::cfg_queries::ContinuationScan;
+use crate::cpg::{
+    CpgContext, CpgNode, ExitWalk, FlowDoubt, ReturnFlowMode, TaintCrossingPolicy, VarAccess,
+};
+use crate::data_flow::{ExactVarLocation, FlowPath, VarAccessKind};
 use crate::languages::Language;
 use crate::reasoning::order::AstOrderView;
 use std::path::{Path, PathBuf};
 
 type Written = BTreeMap<(VarLocation, VarLocation), EvidencePath>;
+type EdgePaths = Vec<Vec<(ExactVarLocation, ExactVarLocation)>>;
+
+fn edge(from: &VarLocation, to: &VarLocation) -> (ExactVarLocation, ExactVarLocation) {
+    (
+        ExactVarLocation::from_legacy(from),
+        ExactVarLocation::from_legacy(to),
+    )
+}
+
+fn edge_paths(paths: &[FlowPath]) -> EdgePaths {
+    paths
+        .iter()
+        .map(|path| {
+            path.edges
+                .iter()
+                .map(|hop| edge(&hop.from, &hop.to))
+                .collect()
+        })
+        .collect()
+}
 
 impl CodePropertyGraph {
     /// The forward walk as it was before: a whole witness for every reached node.
@@ -45,7 +68,13 @@ impl CodePropertyGraph {
             path.constructor = walk.constructed.contains(&target);
             evidence.insert(target, path);
         }
-        (self.walk_targets(&walk), walk.labels, evidence)
+        let targets = walk
+            .reached
+            .iter()
+            .filter(|&&node| !self.is_later_argument_read(node))
+            .filter_map(|&node| self.to_var_location(node))
+            .collect();
+        (targets, walk.labels, evidence)
     }
 
     pub(crate) fn dfg_forward_reachable_with_evidence(
@@ -141,20 +170,91 @@ fn every_line(files: &BTreeMap<String, ParsedFile>) -> Vec<(String, usize)> {
     files.iter().flat_map(lines).collect()
 }
 
-/// What the flat walk of before gave for the edges of `paths`.
-fn written_out(cpg: &CodePropertyGraph, paths: &[&FlowPath]) -> Written {
+/// The old flat projection, starting with source nodes and raw walk targets.
+fn written_out(
+    cpg: &CodePropertyGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    sources: &[(String, usize)],
+) -> ([EdgePaths; 3], Written) {
     let mut written = Written::new();
-    for path in paths {
-        let from = &*path.edges[0].from;
-        let (_, _, evidence) = cpg.dfg_forward_reachable_with_evidence(from);
-        for edge in &path.edges {
-            let node = cpg.var_node_for_location(&edge.to);
-            let witness = node.and_then(|node| evidence.get(&node).cloned());
-            let witness = witness.unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
-            written.insert((from.clone(), (*edge.to).clone()), witness);
+    let mut paths: [EdgePaths; 3] = Default::default();
+    let with_cfg = cpg.has_cfg_edges();
+    for (file, line) in sources {
+        let parsed = &files[file];
+        let cfg = cpg.cfg_reachable_lines(file, *line);
+        for from in cpg
+            .nodes_at(file, *line)
+            .into_iter()
+            .filter_map(|node| cpg.to_var_location(node))
+        {
+            let (reachable, _, evidence) = cpg.dfg_forward_reachable_with_evidence(&from);
+            let entry = cpg.entry_def_scope(parsed, &from, None);
+            let ordinary_cfg = entry.as_ref().unwrap_or(&cfg);
+            let admitted = |to: &VarLocation, lines: &BTreeSet<(String, usize)>| {
+                to.file != from.file
+                    || to.function != from.function
+                    || to.function_start_line != from.function_start_line
+                    || to.line == from.line
+                    || cpg.cfg_reachable_including_continuation(
+                        &to.file,
+                        to.line,
+                        lines,
+                        ContinuationScan::Production,
+                    )
+            };
+            let witness = |to: &VarLocation| {
+                cpg.var_node_for_location(to)
+                    .and_then(|node| evidence.get(&node))
+            };
+            let exit_cfg = ExitWalk::EACH.map(|walk| {
+                (with_cfg && parsed.adds_exit_steps(walk, *line)).then(|| {
+                    cpg.entry_def_scope(parsed, &from, Some(walk))
+                        .unwrap_or_else(|| cpg.review_reachable_lines(parsed, walk, *line))
+                })
+            });
+            let mut ordinary = BTreeSet::new();
+            let mut exits: [BTreeSet<_>; 2] = Default::default();
+            for to in reachable {
+                if !with_cfg || admitted(&to, ordinary_cfg) {
+                    ordinary.insert(to.clone());
+                }
+                for (targets, lines) in exits.iter_mut().zip(&exit_cfg) {
+                    let Some(lines) = lines else { continue };
+                    if lines == ordinary_cfg || !admitted(&to, lines) {
+                        continue;
+                    }
+                    if witness(&to).is_some_and(|path| path.constructor) {
+                        ordinary.insert(to.clone());
+                    } else {
+                        targets.insert(to.clone());
+                    }
+                }
+            }
+            let [by_try, by_all] = exits;
+            let mut record = |at: usize, targets: BTreeSet<VarLocation>| {
+                paths[at].push(targets.iter().map(|to| edge(&from, to)).collect());
+                for to in targets {
+                    let way = witness(&to)
+                        .cloned()
+                        .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
+                    written.insert((from.clone(), to), way);
+                }
+            };
+            if by_all
+                .iter()
+                .any(|to| !ordinary.contains(to) && !by_try.contains(to))
+            {
+                record(2, by_all);
+            }
+            if !by_try.is_subset(&ordinary) {
+                record(1, by_try);
+            }
+            if !ordinary.is_empty() {
+                record(0, ordinary);
+            }
         }
     }
-    written
+    (paths, written)
 }
 
 /// What the return walk of before gave: [`EvidencePath::from_trace`] of each reached node.
@@ -228,8 +328,13 @@ fn kept_evidence_equals_the_written_out_evidence() {
         let at = dir.display().to_string();
         let mut more = ExitWalk::EACH.map(|_| Vec::new());
         let (paths, flat) = ctx.taint_forward_cfg_labeled_adding(&sources, None, &mut more);
-        let all: Vec<_> = paths.iter().chain(more.iter().flatten()).collect();
-        let flat_before = written_out(&ctx.cpg, &all);
+        let (expected, flat_before) = written_out(&ctx.cpg, &files, &sources);
+        let [by_try, by_all] = &more;
+        assert_eq!(
+            [edge_paths(&paths), edge_paths(by_try), edge_paths(by_all)],
+            expected,
+            "{at}"
+        );
         assert_same(&at, flat, &flat_before);
         let view = AstOrderView::new(&ctx.cpg, &files);
         let (_, returns) = ctx
@@ -385,4 +490,119 @@ fn an_unusual_way_of_a_trace_is_kept_as_it_is_written_out() {
     assert_eq!(written.values().map(notes).sum::<usize>(), 2);
     assert!(written.values().all(|path| path.crossed_unlabeled));
     assert_same("by hand", keeper.finish(), &written);
+}
+
+#[test]
+fn return_walk_keeps_ordinary_witness_at_a_contested_pair() {
+    let files = BTreeMap::new();
+    let mut ctx = CpgContext::build(&files, None);
+    let cpg = &mut ctx.cpg;
+    let mut variable = |line, start_byte, access| {
+        cpg.graph.add_node(CpgNode::Variable {
+            file: "a.go".into(),
+            function: "f".into(),
+            function_start_line: 1,
+            line,
+            path: AccessPath::simple("x"),
+            start_byte,
+            end_byte: start_byte + 1,
+            access,
+        })
+    };
+    let root = variable(2, 10, VarAccess::Def);
+    let wrapped = variable(3, 20, VarAccess::Use);
+    let deferred = variable(3, 21, VarAccess::Use);
+    let ordinary = variable(3, 22, VarAccess::Use);
+    let free = variable(4, 30, VarAccess::Use);
+    let at = |node| cpg.to_var_location(node).unwrap();
+
+    let mut trace = Trace::default();
+    trace
+        .frontier_by_root
+        .insert(root, BTreeSet::from([wrapped, deferred, ordinary, free]));
+    trace
+        .parents_by_root
+        .insert((root, ordinary), (root, Relation::DataFlow));
+    trace.data_flow_hops.insert(
+        (root, ordinary),
+        EvidenceHop::DataFlow {
+            from: at(root),
+            to: at(ordinary),
+            confidence: FlowConfidence::Exact,
+        },
+    );
+    let mut prefixes = BTreeMap::new();
+    trace.added.keep_route(
+        (root, wrapped),
+        &[(root, wrapped, Relation::AssignmentPropagation)],
+        &mut prefixes,
+    );
+    for node in [deferred, free] {
+        trace.added.keep_path(
+            (root, node),
+            &[(root, node, Relation::ReturnFlow)],
+            (root, node),
+            &mut prefixes,
+        );
+        trace
+            .go_return_hops
+            .insert((root, node), "interface return".into());
+    }
+
+    // The trace visits three distinct byte occurrences with one pair identity.
+    let frontier = &trace.frontier_by_root[&root];
+    let competing: Vec<_> = frontier
+        .iter()
+        .copied()
+        .filter(|&node| at(node) == at(ordinary))
+        .collect();
+    assert_eq!(competing, [wrapped, deferred, ordinary]);
+    assert_eq!(
+        competing
+            .iter()
+            .map(|&node| at(node).start_byte)
+            .collect::<Vec<_>>(),
+        [20, 21, 22]
+    );
+    let expected = EvidencePath::from_trace(&trace, root, ordinary);
+    assert!(!expected.added && expected.hops.len() == 1);
+    assert!(EvidencePath::from_trace(&trace, root, wrapped).added);
+    assert!(!EvidencePath::from_trace(&trace, root, deferred)
+        .go_return_notes
+        .is_empty());
+
+    let (paths, evidence) = cpg.return_flow_paths(&trace);
+    assert_eq!(
+        edge_paths(&paths),
+        [
+            vec![edge(&at(root), &at(ordinary))],
+            vec![edge(&at(root), &at(free))]
+        ]
+    );
+    let winner = evidence.get(&at(root), &at(ordinary)).unwrap();
+    assert_eq!(format!("{:?}", winner.path()), format!("{expected:?}"));
+    assert!(evidence.get(&at(root), &at(free)).unwrap().has_go_return());
+}
+
+#[test]
+fn the_store_drops_with_the_last_run_result() {
+    let files = chain(6);
+    let ctx = CpgContext::build(&files, None);
+    let (paths, evidence) = ctx.taint_forward_cfg_labeled(&every_line(&files), None);
+    let pair = &paths[0].edges[0];
+    let witness = evidence.get(&pair.from, &pair.to).unwrap();
+    let store = Arc::downgrade(witness.steps.as_ref().unwrap());
+    assert!(Arc::ptr_eq(
+        witness.steps.as_ref().unwrap(),
+        &evidence.steps
+    ));
+
+    drop(evidence);
+    assert!(store.upgrade().is_some());
+    drop(witness);
+    assert!(
+        store.upgrade().is_none(),
+        "paths or the context retained the witness store"
+    );
+    assert!(!paths[0].edges.is_empty());
 }

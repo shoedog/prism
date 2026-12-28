@@ -7,6 +7,7 @@
 //!
 //! The sidecar is crate-private and is returned only by the scoped run. Public results, the
 //! legacy entry points and `TaintTrace` are unchanged.
+use super::report::write_witness;
 use prism::cpg::FlowWitness;
 use prism::finding_confidence::EvidencePath;
 
@@ -106,7 +107,7 @@ impl<'a> Recorder<'a> {
         self.licensed.push(LicensedSource {
             file: source.0.to_string(),
             line: source.1,
-            evidence: evidence.path(),
+            evidence: write_witness(evidence),
             route,
         });
         note_store();

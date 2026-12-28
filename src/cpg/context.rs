@@ -59,6 +59,8 @@ pub struct CpgContext<'a> {
 }
 
 impl<'a> CpgContext<'a> {
+    /// The flat witness store used by the review crate.
+    #[doc(hidden)]
     pub fn taint_forward_cfg_labeled(
         &self,
         sources: &[(String, usize)],
@@ -77,6 +79,8 @@ impl<'a> CpgContext<'a> {
 
     /// The same, and to `added` the paths that only the steps of each [`ExitWalk`] complete
     /// (#1131, #1137): the result is that of [`Self::taint_forward_cfg_labeled`] whatever they are.
+    /// Used by the review crate.
+    #[doc(hidden)]
     pub fn taint_forward_cfg_labeled_adding(
         &self,
         sources: &[(String, usize)],
@@ -91,6 +95,7 @@ impl<'a> CpgContext<'a> {
     }
 
     /// Review's line-seeded return walk uses the parsed files for ledger diagnostics only.
+    #[doc(hidden)]
     pub fn taint_forward_cfg_with_return_flow_labeled(
         &self,
         sources: &[(String, usize)],

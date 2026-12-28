@@ -24,6 +24,8 @@ use crate::finding_confidence::{EvidenceHop, EvidencePath};
 /// Pairs are found by the identity of their locations, which leaves the bytes out. Of two pairs
 /// with one identity the first gives the bytes ([`FlowEvidence::occurrence`]) and the last the
 /// witness, as inserting twice into a map does.
+/// This store is for the review crate.
+#[doc(hidden)]
 #[derive(Default)]
 pub struct FlowEvidence {
     /// The first place of each identity.
@@ -105,6 +107,8 @@ pub(super) struct FlowWalk {
 
 /// The evidence of one pair: cheap to keep and to copy, and the same [`EvidencePath`] as ever when
 /// it is written out ([`Self::path`]).
+/// This handle is for the review crate.
+#[doc(hidden)]
 #[derive(Clone)]
 pub struct FlowWitness {
     steps: Option<Arc<Steps>>,
@@ -202,6 +206,8 @@ impl std::fmt::Debug for FlowWitness {
     }
 }
 
+/// Builds a fixture witness for tests in either crate.
+#[doc(hidden)]
 impl From<EvidencePath> for FlowWitness {
     fn from(path: EvidencePath) -> Self {
         let marks = Marks {
@@ -270,7 +276,8 @@ impl FlowEvidence {
             .map(|pair| (place(pair.from), place(pair.to)))
     }
 
-    /// Every witness written out.
+    /// Writes out every witness for the map-returning core adapters and tests.
+    #[doc(hidden)]
     pub fn into_paths(self) -> BTreeMap<(VarLocation, VarLocation), EvidencePath> {
         let place = |at: u32| VarLocation::clone(&self.steps.places[at as usize]);
         self.pairs
@@ -283,7 +290,8 @@ impl FlowEvidence {
     }
 }
 
-/// The evidence of witnesses that are written out already.
+/// Builds a fixture store for tests in either crate.
+#[doc(hidden)]
 impl FromIterator<((VarLocation, VarLocation), EvidencePath)> for FlowEvidence {
     fn from_iter<I>(pairs: I) -> Self
     where

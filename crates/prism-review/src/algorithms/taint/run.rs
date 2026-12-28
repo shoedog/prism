@@ -13,7 +13,7 @@ use crate::algorithms::taint::js_ts::source_access::{
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
 use crate::algorithms::taint::report::{
-    build_taint_chain_diagram, keep_best_evidence, source_line_text,
+    build_taint_chain_diagram, keep_best_evidence, source_line_text, write_witness,
 };
 use crate::algorithms::taint::seeds::{
     detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
@@ -838,7 +838,7 @@ pub(super) fn slice_attributed_impl(
         let at = (file.as_str(), *line);
         rec.sink(result.findings.len(), category, at, source_location);
         result.findings.push(finding);
-        result.evidence.push(Some(finding_evidence.path()));
+        result.evidence.push(Some(write_witness(&finding_evidence)));
     }
 
     // Bash-specific: detect unquoted variable expansions on tainted lines.
@@ -910,7 +910,7 @@ pub(super) fn slice_attributed_impl(
                 diagrams: vec![],
                 rules: Vec::new(),
             });
-            result.evidence.push(Some(finding_evidence.path()));
+            result.evidence.push(Some(write_witness(&finding_evidence)));
         }
     }
 
@@ -947,7 +947,7 @@ pub(super) fn slice_attributed_impl(
                     let mut later = evidence_for_later_sources.iter();
                     later.find_map(|evidence| evidence.get(&(file.clone(), *line)))
                 })
-                .map_or_else(|| EvidencePath::unlabeled_for("taint"), FlowWitness::path),
+                .map_or_else(|| EvidencePath::unlabeled_for("taint"), write_witness),
         ));
     }
 

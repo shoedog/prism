@@ -10,7 +10,7 @@
 use super::*;
 use crate::algorithms::taint::run::{slice_attributed_impl, slice_scoped_impl};
 use crate::algorithms::taint::source_scope::admission::{
-    slice_in_context, slice_scoped, RunScope, ScopedTaintOutcome,
+    slice_context_round, slice_in_context, slice_scoped, RunScope, ScopedTaintOutcome,
 };
 use crate::algorithms::taint::{slice, slice_with_trace, TaintConfig, TaintTrace};
 use petgraph::graph::NodeIndex;
@@ -511,4 +511,165 @@ fn the_counter_sees_every_recorded_entry() {
         assert!(recorded > 0, "the sidecar run recorded nothing");
         assert_eq!(stored() - before, recorded);
     });
+}
+
+#[test]
+fn a_sink_reports_the_first_equal_rank_witness() {
+    use crate::algorithms::taint::report::Ranked;
+
+    for order in [["a", "b"], ["b", "a"]] {
+        let source = format!(
+            "import os\ndef f():\n    {} = 'one'; {} = 'two'\n    os.system(a + b)\n",
+            order[0], order[1]
+        );
+        let files = parse(&[("app.py", &source)]);
+        let ctx = CpgContext::build(&files, None);
+        let config = TaintConfig {
+            sources: vec![("app.py".into(), 3)],
+            ..framework_only()
+        };
+        let (paths, evidence) = ctx.taint_forward_cfg_labeled(&config.sources, None);
+        let candidates: Vec<_> = paths
+            .iter()
+            .flat_map(|path| &path.edges)
+            .filter(|edge| edge.to.line == 4 && ["a", "b"].contains(&edge.to.path.base.as_str()))
+            .map(|edge| {
+                let witness = evidence.get(&edge.from, &edge.to).unwrap();
+                (edge.from.path.base.as_str(), witness)
+            })
+            .collect();
+        assert_eq!(
+            candidates.iter().map(|(base, _)| *base).collect::<Vec<_>>(),
+            order
+        );
+        let [(_, first), (_, second)] = candidates.as_slice() else {
+            unreachable!()
+        };
+        let (first, second) = (first.path(), second.path());
+        assert_ne!(first.rank(), 0);
+        assert_eq!(first.rank(), second.rank());
+        assert_ne!(format!("{:?}", first.hops), format!("{:?}", second.hops));
+
+        let result = slice(&ctx, &diff("app.py", &[3]), &config).unwrap();
+        let sink = finding_at(&result, "taint_sink", "app.py", 4);
+        assert_eq!(
+            format!("{:?}", evidence_at(&result, sink)),
+            format!("{first:?}")
+        );
+    }
+}
+
+#[test]
+fn a_review_writes_only_findings_and_context_licenses() {
+    use crate::algorithms::taint::report::WRITTEN_WITNESSES;
+
+    let mut chain = String::from("import os\ndef f():\n    v0 = input()\n");
+    for n in 1..40 {
+        chain.push_str(&format!("    v{n} = v{}\n", n - 1));
+    }
+    for (sink, expected) in [("    os.system(v39)\n", 1), ("", 0)] {
+        let source = format!("{chain}{sink}");
+        let files = parse(&[("app.py", &source)]);
+        let ctx = CpgContext::build(&files, None);
+        let config = TaintConfig {
+            sources: vec![("app.py".into(), 3)],
+            ..framework_only()
+        };
+        let (_, pairs) = ctx.taint_forward_cfg_labeled(&config.sources, None);
+        assert!(pairs.len() >= 40);
+        let input = diff("app.py", &[3]);
+        let originals = BTreeSet::from(["app.py".into()]);
+        let context = BTreeSet::new();
+        let policy = TaintCrossingPolicy::new(&context, CrossingCeiling::NameOnly);
+
+        let before = WRITTEN_WITNESSES.get();
+        let (result, trace) = slice_with_trace(&ctx, &input, &config).unwrap();
+        assert_eq!(result.evidence.iter().flatten().count(), 2 * expected);
+        assert!(trace.roots.iter().any(|root| !root.reached.is_empty()));
+        let written = WRITTEN_WITNESSES.get() - before;
+        assert_eq!(written, 2 * expected, "ordinary run");
+
+        let before = WRITTEN_WITNESSES.get();
+        let run = slice_in_context(&ctx, &input, &config, &originals, &policy).unwrap();
+        let written = WRITTEN_WITNESSES.get() - before;
+        assert_eq!(run.emission.sinks.len(), expected);
+        assert_eq!(run.emission.sources.len(), expected);
+        let licenses: usize = run
+            .emission
+            .sinks
+            .iter()
+            .map(|sink| sink.licensed.len())
+            .sum();
+        assert_eq!(licenses, expected);
+        assert_eq!(run.result.evidence.iter().flatten().count(), 2 * expected);
+        assert_eq!(written, 2 * expected + licenses, "context run");
+    }
+}
+
+#[test]
+fn boundary_and_context_traces_keep_locations_and_constructor_marks() {
+    let files = parse(&[
+        (
+            "app.py",
+            "from model import C\ndef run(t):\n    value = t\n    C(value)\n",
+        ),
+        (
+            "model.py",
+            "class C:\n    def __init__(self, p):\n        self.saved = p\n",
+        ),
+    ]);
+    let ctx = CpgContext::build(&files, None);
+    let config = TaintConfig {
+        sources: vec![("app.py".into(), 3)],
+        ..framework_only()
+    };
+    let input = diff("app.py", &[3]);
+    let (result, full) = slice_with_trace(&ctx, &input, &config).unwrap();
+    let reaches = |trace: &TaintTrace| {
+        trace
+            .roots
+            .iter()
+            .flat_map(|root| {
+                root.reached.iter().map(|reach| {
+                    (
+                        format!("{:?} {:?} {:?}", root.seed, root.location, reach.location),
+                        reach.evidence.constructor(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = reaches(&full);
+    assert!(expected.iter().any(|(_, constructor)| *constructor));
+    assert!(expected.iter().any(|(_, constructor)| !*constructor));
+    assert!(full
+        .roots
+        .iter()
+        .flat_map(|root| &root.reached)
+        .any(|reach| !reach.evidence.path().hops.is_empty()));
+
+    let originals = files.keys().cloned().collect();
+    let context = BTreeSet::new();
+    let policy = TaintCrossingPolicy::new(&context, CrossingCeiling::NameOnly);
+    let scoped = slice_in_context(&ctx, &input, &config, &originals, &policy).unwrap();
+    let round = slice_context_round(&ctx, &input, &config, &originals, &policy).unwrap();
+    assert_eq!(reaches(&round.loading), reaches(&scoped.loading));
+    let without_hops = |trace: &TaintTrace| {
+        trace
+            .roots
+            .iter()
+            .flat_map(|root| &root.reached)
+            .all(|reach| reach.evidence.path().hops.is_empty())
+    };
+    assert!(!without_hops(&scoped.loading));
+    assert!(without_hops(&round.loading));
+    for (short_result, trace) in [
+        crate::algorithms::taint::slice_for_boundaries(&ctx, &input, &config).unwrap(),
+        crate::algorithms::taint::slice_to_unite(&ctx, &input, &config).unwrap(),
+        (round.result, round.trace),
+    ] {
+        assert_same(&result, &short_result, "private trace");
+        assert_eq!(reaches(&trace), expected);
+        assert!(without_hops(&trace));
+    }
 }

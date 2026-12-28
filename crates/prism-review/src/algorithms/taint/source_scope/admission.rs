@@ -159,6 +159,19 @@ pub(crate) fn slice_in_context(
     run_scoped(ctx, diff, config, original_files, scope)
 }
 
+pub(crate) fn slice_context_round(
+    ctx: &CpgContext,
+    diff: &DiffInput,
+    config: &TaintConfig,
+    original_files: &BTreeSet<String>,
+    crossing: &TaintCrossingPolicy<'_>,
+) -> Result<ScopedTaintOutcome> {
+    let mut outcome = slice_in_context(ctx, diff, config, original_files, crossing)?;
+    outcome.trace.keep_constructor_marks();
+    outcome.loading.keep_constructor_marks();
+    Ok(outcome)
+}
+
 fn run_scoped(
     ctx: &CpgContext,
     diff: &DiffInput,
