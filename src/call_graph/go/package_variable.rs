@@ -125,6 +125,7 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.whole = reader.whole;
         self.beyond_fields = true;
         self.package_variable = true;
+        self.generic |= reader.generic;
         value
     }
 
@@ -153,7 +154,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The type `ty` that stands at the top of the file.
-    fn type_in_file(&self, ty: Node<'_>) -> Option<Value> {
+    fn type_in_file(&mut self, ty: Node<'_>) -> Option<Value> {
         let text = self.ctx.parsed.node_text(&ty).replacen("[...]", "[]", 1);
         self.written_in_whole_package(text.trim(), self.ctx.caller_file, None)
     }

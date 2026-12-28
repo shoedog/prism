@@ -1,5 +1,5 @@
-//! A call on an element of a collection, on the result of a function or on a package variable
-//! (#1257), has the same answer without a cache, with a new one, from the CPG cache, from the
+//! A call on an element of a collection, on the result of a function, on a package variable or on
+//! an instance of a generic type (#1257), has the same answer without a cache, with a new one, from the CPG cache, from the
 //! call-edge sidecar and after a partial rebuild.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
@@ -14,20 +14,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CALLS: [&str; 5] = ["Run", "Go", "End", "Top", "Var"];
+const CALLS: [&str; 6] = ["Run", "Go", "End", "Top", "Var", "Gen"];
 /// The line of each of them in `methods`.
-const LINES: [usize; 5] = [5, 9, 13, 17, 21];
+const LINES: [usize; 6] = [5, 9, 13, 17, 21, 25];
 
 /// Line 6 is the tainted value.
 const USE: &str =
-    "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
+    "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T, h H) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n}\n";
 /// The same text at the same places: only the package that `q` names is another one.
 const USE_R: &str =
-    "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T) {\n\tx := \"tainted\"\n\t\
+    "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T, h H) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n}\n";
 const S: &str = "package p\n\nimport q \"example/q\"\n\ntype S struct{ ts []*q.T }\n";
 const ROWS: &str =
     "package p\n\nimport q \"example/q\"\n\nfunc rows() ([]*q.T, error) { return nil, nil }\n";
@@ -37,6 +37,16 @@ const VARS: &str = "package p\n\nimport q \"example/q\"\n\nvar client = q.Defaul
 const DEFAULT: &str = "package q\n\nvar Default = New()\n";
 const NEW: &str = "package q\n\nfunc New() *T { return nil }\n";
 const S_R: &str = "package p\n\nimport q \"example/r\"\n\ntype S struct{ ts []*q.T }\n";
+
+/// The field, the generic type and its method, each in a file of its own. The method stands in
+/// line 25, as in `methods`.
+const HELD: &str = "package p\n\nimport q \"example/q\"\n\ntype H struct{ Box *q.Box[int] }\n";
+const BOX: &str = "package q\n\ntype Box[E any] struct{ Next *Box[E] }\n";
+
+fn box_method(package: &str, name: &str) -> String {
+    let lines = "\n".repeat(24);
+    format!("package {package}{lines}func (*Box[K]) {name}(v string) {{\n\tprintln(v)\n}}\n")
+}
 
 /// The methods of `*name`, each printing its value in the next line.
 fn methods(package: &str, name: &str) -> String {
@@ -60,6 +70,11 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("q/default.go", DEFAULT.to_string()),
         ("q/new.go", NEW.to_string()),
         ("r/r.go", methods("r", "T")),
+        ("held.go", HELD.to_string()),
+        ("q/box.go", BOX.to_string()),
+        ("q/gen.go", box_method("q", "Gen")),
+        ("r/box.go", BOX.replace("package q", "package r")),
+        ("r/gen.go", box_method("r", "Gen")),
         (
             "r/default.go",
             "package r\n\nvar Default = &T{}\n".to_string(),
@@ -71,18 +86,19 @@ fn sources() -> BTreeMap<&'static str, String> {
 struct Step {
     name: &'static str,
     edits: Vec<(&'static str, String)>,
-    targets: [&'static [&'static str]; 5],
+    targets: [&'static [&'static str]; 6],
 }
 
 const O: &[&str] = &["o.go"];
 const Q: &[&str] = &["q/q.go"];
 const R: &[&str] = &["r/r.go"];
+const G: &[&str] = &["q/gen.go"];
 
 fn base() -> Step {
     Step {
         name: "as written",
         edits: Vec::new(),
-        targets: [Q; 5],
+        targets: [Q, Q, Q, Q, Q, G],
     }
 }
 
@@ -93,10 +109,11 @@ fn steps() -> Vec<Step> {
         targets,
     };
     let step = |name, edits: &[_], [run, go, end]: [&'static [&'static str]; 3]| {
-        changed(name, edits, [run, go, end, Q, Q])
+        changed(name, edits, [run, go, end, Q, Q, G])
     };
-    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top, Q]);
-    let var = |name, edits: &[_], var| changed(name, edits, [Q, Q, Q, Q, var]);
+    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top, Q, G]);
+    let var = |name, edits: &[_], var| changed(name, edits, [Q, Q, Q, Q, var, G]);
+    let gen = |name, edits: &[_], gen| changed(name, edits, [Q, Q, Q, Q, Q, gen]);
     let without_run = methods("q", "T").replace(") Run(", ") Ran(");
     vec![
         step(
@@ -246,6 +263,34 @@ fn steps() -> Vec<Step> {
                 ("vars.go", "package p\n"),
                 ("special.go", &format!("//go:build special\n\n{VARS}")),
                 ("ordinary.go", "//go:build !special\n\npackage p\n\nvar client = &Other{}\n"),
+            ],
+            &[],
+        ),
+        gen(
+            "the field is an instance of another package",
+            &[("held.go", &HELD.replace("example/q", "example/r"))],
+            &["r/gen.go"],
+        ),
+        gen(
+            "the field of the generic type has a plain type",
+            &[("q/box.go", "package q\n\ntype Box[E any] struct{ Next *T }\n")],
+            &[],
+        ),
+        gen(
+            "the field of the generic type is what the type argument says",
+            &[("q/box.go", "package q\n\ntype T2 struct{}\n\ntype Box[T any] struct{ Next *T }\n")],
+            &[],
+        ),
+        gen(
+            "the method of the generic type has another name",
+            &[("q/gen.go", &box_method("q", "Gone"))],
+            &[],
+        ),
+        gen(
+            "the method of the generic type is another one under a tag",
+            &[
+                ("q/gen.go", &format!("//go:build special\n\n{}", box_method("q", "Gen"))),
+                ("q/l.go", &format!("//go:build !special\n\n{}", box_method("q", "Gen"))),
             ],
             &[],
         ),
