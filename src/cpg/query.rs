@@ -4,17 +4,17 @@
 use crate::access_path::AccessPath;
 use crate::call_graph::FunctionId;
 use crate::data_flow::{VarAccessKind, VarLocation};
-use crate::finding_confidence::{EvidenceHop, EvidencePath};
 
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::flow_evidence::{EvidenceKeeper, FlowWalk, WalkSteps};
 use super::trace_cuts::{CrossingLedger, LegacyCrossingLedger};
 use super::var_index::VarKeyRef;
 use super::{
-    CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, ReturnFlowMode, TaintCrossingPolicy,
-    VarAccess,
+    CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowEvidence, ReturnFlowMode,
+    TaintCrossingPolicy, VarAccess,
 };
 
 /// Confidence filter for node-seeded traversal.
@@ -715,20 +715,28 @@ impl CodePropertyGraph {
         &self,
         from: &VarLocation,
     ) -> (BTreeSet<VarLocation>, BTreeMap<NodeIndex, FlowConfidence>) {
-        let (reachable, labels, _) = self.dfg_forward_reachable_with_evidence(from);
-        (reachable, labels)
+        let walk = self.flow_walk(from, None, None);
+        (self.walk_targets(&walk), walk.labels)
     }
 
-    pub(super) fn dfg_forward_reachable_with_ledger(
+    /// The locations that `walk` reached.
+    pub(super) fn walk_targets(&self, walk: &FlowWalk) -> BTreeSet<VarLocation> {
+        walk.reached
+            .iter()
+            .copied()
+            .filter(|&idx| !self.is_later_argument_read(idx))
+            .filter_map(|idx| self.to_var_location(idx))
+            .collect()
+    }
+
+    /// One forward walk from `from`, without its witnesses: [`EvidenceKeeper`] keeps the way to the
+    /// targets that count.
+    pub(super) fn flow_walk(
         &self,
         from: &VarLocation,
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
-    ) -> (
-        BTreeSet<VarLocation>,
-        BTreeMap<NodeIndex, FlowConfidence>,
-        BTreeMap<NodeIndex, EvidencePath>,
-    ) {
+    ) -> FlowWalk {
         let from_access = match from.kind {
             VarAccessKind::Def => VarAccess::Def,
             VarAccessKind::Use => VarAccess::Use,
@@ -742,7 +750,7 @@ impl CodePropertyGraph {
             from_access,
         ) {
             Some(idx) => idx,
-            None => return (BTreeSet::new(), BTreeMap::new(), BTreeMap::new()),
+            None => return FlowWalk::default(),
         };
 
         // BFS following DataFlow edges + same-line assignment propagation
@@ -865,47 +873,13 @@ impl CodePropertyGraph {
 
         visited.remove(&start);
         labels.remove(&start);
-        let mut evidence = BTreeMap::new();
-        for &target in &visited {
-            let mut path = EvidencePath::default();
-            let mut current = target;
-            let mut seen = BTreeSet::new();
-            while current != start {
-                if !seen.insert(current) {
-                    path.crossed_unlabeled = true;
-                    break;
-                }
-                let Some(&(parent, edge_confidence)) = parents.get(&current) else {
-                    path.crossed_unlabeled = true;
-                    break;
-                };
-                match edge_confidence {
-                    Some(confidence) => {
-                        match (self.to_var_location(parent), self.to_var_location(current)) {
-                            (Some(from), Some(to)) => path.hops.push(EvidenceHop::DataFlow {
-                                from,
-                                to,
-                                confidence,
-                            }),
-                            _ => path.crossed_unlabeled = true,
-                        }
-                    }
-                    None => path.crossed_unlabeled = true,
-                }
-                current = parent;
-            }
-            path.hops.reverse();
-            path.added = added.contains(&target);
-            path.constructor = constructed.contains(&target);
-            evidence.insert(target, path);
+        FlowWalk {
+            reached: visited,
+            labels,
+            parents,
+            added,
+            constructed,
         }
-        let reachable = visited
-            .iter()
-            .copied()
-            .filter(|&idx| !self.is_later_argument_read(idx))
-            .filter_map(|idx| self.to_var_location(idx))
-            .collect();
-        (reachable, labels, evidence)
     }
 
     /// Backward reachability from a VarLocation, following DataFlow edges.
@@ -1077,7 +1051,8 @@ impl CodePropertyGraph {
         &self,
         taint_sources: &[(String, usize)],
     ) -> Vec<crate::data_flow::FlowPath> {
-        self.taint_forward_labeled(taint_sources).0
+        self.taint_forward_labeled_with_ledger(taint_sources, None, None)
+            .0
     }
 
     pub(super) fn taint_forward_labeled_with_ledger(
@@ -1085,12 +1060,9 @@ impl CodePropertyGraph {
         taint_sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         ledger: Option<CrossingLedger<'_>>,
-    ) -> (
-        Vec<crate::data_flow::FlowPath>,
-        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         let mut paths = Vec::new();
-        let mut evidence = BTreeMap::new();
+        let mut evidence = EvidenceKeeper::default();
 
         for (file, line) in taint_sources {
             let source_nodes = self.nodes_at(file, *line);
@@ -1102,24 +1074,13 @@ impl CodePropertyGraph {
                     Some(loc) => loc,
                     None => continue,
                 };
-                let (reachable, _, evidence_by_node) =
-                    self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
+                let walk = self.flow_walk(&src_loc, policy, ledger);
+                let reachable = self.walk_targets(&walk);
                 if !reachable.is_empty() {
-                    for target in &reachable {
-                        let path = self
-                            .var_node_for_location(target)
-                            .and_then(|node| evidence_by_node.get(&node).cloned())
-                            .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
-                        evidence.insert((src_loc.clone(), target.clone()), path);
-                    }
+                    let mut steps = WalkSteps::default();
+                    let edges = evidence.keep_walk(self, &walk, &src_loc, &reachable, &mut steps);
                     let path = crate::data_flow::FlowPath {
-                        edges: reachable
-                            .iter()
-                            .map(|target| crate::data_flow::FlowEdge {
-                                from: src_loc.clone(),
-                                to: target.clone(),
-                            })
-                            .collect(),
+                        edges,
                         cleansed_for: std::collections::BTreeSet::new(),
                     };
                     paths.push(path);
@@ -1127,7 +1088,7 @@ impl CodePropertyGraph {
             }
         }
 
-        (paths, evidence)
+        (paths, evidence.finish())
     }
 
     /// Find all statements on any data flow path between source and sink.

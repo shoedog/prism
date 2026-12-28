@@ -418,7 +418,8 @@ fn a_destination_with_no_matching_read_is_unknown_and_merge_labels_unmatched_row
     let census = census_of(&run, std::slice::from_ref(&child));
     assert_eq!(census.count("multi_rd.children"), 1);
     // The destination names a variable no identifier of its line spells.
-    run.observation.rounds[0][0].edges[0].to.path = AccessPath::simple("zz");
+    std::sync::Arc::make_mut(&mut run.observation.rounds[0][0].edges[0].to).path =
+        AccessPath::simple("zz");
     let census = census_of(&run, &[child]);
     assert_eq!(census.count("multi_rd.children"), 0);
     assert_eq!(census.count("multi_rd.unknown"), 1);

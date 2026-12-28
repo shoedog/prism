@@ -64,6 +64,7 @@ pub(crate) mod fallback_lifetime_tests;
 pub(crate) mod react_state;
 pub(crate) use direct_results::DirectResults;
 mod flow_confidence;
+mod flow_evidence;
 mod free_single_cha;
 #[cfg(test)]
 mod free_single_label_tests;
@@ -309,6 +310,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use build::{CodePropertyGraph, DfgLabelStats, ReturnFlowStats};
 pub use context::{CpgContext, CpgScope};
 pub use flow_confidence::{FlowConfidence, FlowDoubt};
+pub use flow_evidence::{FlowEvidence, FlowWitness};
 #[cfg(test)]
 pub(crate) use reaching::element_recall::without_publication as without_element_recall;
 pub use reaching::element_recall::ElementLedger;

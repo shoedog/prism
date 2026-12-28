@@ -135,8 +135,8 @@ fn injected_cross_file_reach_keeps_destination_exact_when_source_proof_fails() {
         root.location.file = source.into();
         root.location.kind = VarAccessKind::Def;
         root.reached = vec![TaintReached {
-            location: actual.location.clone(),
-            evidence: EvidencePath::default(),
+            location: actual.location.clone().into(),
+            evidence: EvidencePath::default().into(),
         }];
         counts.push(
             checked(&f, &ctx, &TaintTrace { roots: vec![root] })
@@ -290,4 +290,26 @@ fn display_preserves_actual_positive_result_evidence_and_complete_collection() {
     let projected = super::super::super::display::project(&complete);
     assert_eq!(before, snapshot());
     assert!(!projected.located.is_empty());
+}
+
+/// Every line of a chain is a source and reaches all later ones; a call is asked about each place
+/// once, not once for every source that reaches it.
+#[test]
+fn a_call_is_asked_about_each_place_once() {
+    let mut body = String::from("let v0 = req;\n");
+    for n in 1..40 {
+        body.push_str(&format!("let v{n} = v{};\n", n - 1));
+    }
+    body.push_str("send('fixed');");
+    let f = js(&body);
+    let ctx = f.context();
+    let (_, trace) = f.trace(&ctx, &TaintConfig::default());
+    let reached: usize = trace.roots.iter().map(|root| root.reached.len()).sum();
+    assert!(reached > 40 * 40 / 2, "{reached} reached");
+    let questions = || crate::algorithms::taint::boundary::recovery::QUESTIONS.get();
+    let before = questions();
+    let out = checked(&f, &ctx, &trace);
+    assert!(out.records.is_empty(), "no place is an argument");
+    let asked = questions() - before;
+    assert!((40..=160).contains(&asked), "{asked} questions");
 }

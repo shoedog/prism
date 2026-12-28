@@ -25,7 +25,7 @@ pub(crate) use compact::assembly::{AssemblyId, AssemblyView};
 pub use compact::views::{IdIter, Locations};
 pub use storage::DataFlowGraph;
 pub(crate) use types::{ExactFlowEdge, ExactVarLocation};
-pub use types::{FlowEdge, FlowPath, VarAccessKind, VarLocation};
+pub use types::{FlowEdge, FlowPath, PathEdge, VarAccessKind, VarLocation};
 pub use views::{BindingKey, Edges, FlowEdgeRef};
 #[cfg(test)]
 pub mod test_support;

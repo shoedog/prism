@@ -1,6 +1,7 @@
 //! Finding evidence ranking and the taint-chain diagram.
 
 use crate::output::mermaid::safe_node_id;
+use prism::cpg::FlowWitness;
 use prism::finding_confidence::{EvidenceHop, EvidencePath};
 use prism::slice::{EdgeStyle, GraphEdge, GraphNode, GraphShape, NodeKind, SliceGraph};
 use std::collections::BTreeMap;
@@ -92,25 +93,80 @@ pub(super) fn source_line_text(source: &str, line: usize) -> String {
         .to_string()
 }
 
-fn evidence_rank(evidence: &EvidencePath) -> u8 {
-    if evidence.crossed_unlabeled || evidence.hops.is_empty() {
-        0
-    } else if evidence.hops.iter().all(EvidenceHop::is_exact) {
-        2
-    } else {
-        1
+/// Evidence that [`keep_best_evidence`] can compare.
+pub(super) trait Ranked {
+    /// 2 with exact hops only, 1 with a weaker one, 0 without a labeled way.
+    fn rank(&self) -> u8;
+}
+
+impl Ranked for EvidencePath {
+    fn rank(&self) -> u8 {
+        if self.crossed_unlabeled || self.hops.is_empty() {
+            0
+        } else if self.hops.iter().all(EvidenceHop::is_exact) {
+            2
+        } else {
+            1
+        }
     }
 }
 
-pub(super) fn keep_best_evidence<K: Ord>(
-    map: &mut BTreeMap<K, EvidencePath>,
-    key: K,
-    evidence: EvidencePath,
-) {
+impl Ranked for FlowWitness {
+    fn rank(&self) -> u8 {
+        match (self.is_labeled(), self.is_exact()) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        }
+    }
+}
+
+pub(super) fn keep_best_evidence<K: Ord, E: Ranked>(map: &mut BTreeMap<K, E>, key: K, evidence: E) {
     match map.get(&key) {
-        Some(current) if evidence_rank(current) >= evidence_rank(&evidence) => {}
+        Some(current) if current.rank() >= evidence.rank() => {}
         _ => {
             map.insert(key, evidence);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prism::access_path::AccessPath;
+    use prism::cpg::{FlowConfidence, FlowDoubt};
+    use prism::data_flow::{VarAccessKind, VarLocation};
+
+    #[test]
+    fn a_witness_ranks_as_its_written_path_does() {
+        let at = VarLocation {
+            file: "a.py".into(),
+            function: "f".into(),
+            function_start_line: 1,
+            line: 2,
+            path: AccessPath::simple("x"),
+            start_byte: 0,
+            end_byte: 1,
+            kind: VarAccessKind::Use,
+        };
+        let hop = |confidence| EvidenceHop::DataFlow {
+            from: at.clone(),
+            to: at.clone(),
+            confidence,
+        };
+        let exact = || hop(FlowConfidence::Exact);
+        let weak = || hop(FlowConfidence::NameOnly(FlowDoubt::SameLine));
+        let mut crossed = EvidencePath::from_hops(vec![exact()]);
+        crossed.crossed_unlabeled = true;
+        for (path, rank) in [
+            (EvidencePath::default(), 0),
+            (crossed, 0),
+            (EvidencePath::from_hops(vec![exact(), weak()]), 1),
+            (EvidencePath::from_hops(vec![weak(), exact()]), 1),
+            (EvidencePath::from_hops(vec![exact(), exact()]), 2),
+        ] {
+            assert_eq!(path.rank(), rank, "{path:?}");
+            assert_eq!(FlowWitness::from(path).rank(), rank);
         }
     }
 }

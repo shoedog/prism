@@ -8,7 +8,7 @@ use crate::algorithms::taint::cleansing::{
 use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
 use prism::cpg::CodePropertyGraph;
-use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind, VarLocation};
+use prism::data_flow::{FlowPath, PathEdge, VarAccessKind, VarLocation};
 use prism::frameworks::{SanitizerCategory, SinkPattern};
 use prism::languages::Language;
 use prism::rule_registry::{CONFIGURED_SINK, FORMAT_WRAPPER, JS_EVAL, TAINT_WRITE_DATA};
@@ -145,9 +145,9 @@ fn path_to(parsed: &ParsedFile, definition: Node<'_>, reached: Node<'_>) -> Flow
         kind,
     };
     FlowPath {
-        edges: vec![FlowEdge {
-            from: location(definition, VarAccessKind::Def),
-            to: location(reached, VarAccessKind::Use),
+        edges: vec![PathEdge {
+            from: location(definition, VarAccessKind::Def).into(),
+            to: location(reached, VarAccessKind::Use).into(),
         }],
         cleansed_for: BTreeSet::new(),
     }
@@ -381,7 +381,7 @@ fn configured_and_wrapper_origins_remain_independent_and_ordered() {
     assert!(rows.is_empty());
 
     let mut wrong_file = path.clone();
-    wrong_file.edges[0].to.file = "other.py".into();
+    std::sync::Arc::make_mut(&mut wrong_file.edges[0].to).file = "other.py".into();
     let rows = collect_rules(
         &parsed,
         3,
@@ -535,7 +535,7 @@ fn receipt_checks_parse_key_range_owner_and_operand_membership() {
     )
     .is_empty());
     let mut shifted_path = path.clone();
-    shifted_path.edges[0].to.line = 2;
+    std::sync::Arc::make_mut(&mut shifted_path.edges[0].to).line = 2;
     let shifted = receipt(
         &parsed,
         2,

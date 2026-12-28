@@ -25,12 +25,13 @@ use crate::algorithms::taint::{JsTsAliasDefs, TargetSeedSynthesisContext};
 use prism::access_path::AccessPath;
 use prism::ast::tree_helpers::{is_js_ts_language, unwrap_parenthesized};
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, VarAccessKind, VarLocation};
+use prism::data_flow::{PathEdge, VarAccessKind, VarLocation};
 use prism::frameworks::js_ts::call_classify::{
     collect_js_ts_assignment_like_nodes, js_ts_assignment_target_and_value,
     js_ts_framework_receiver_names,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use tree_sitter::Node;
 
 pub(in crate::algorithms::taint) fn js_ts_variable_reference_ranges_scoped(
@@ -70,7 +71,7 @@ fn collect_js_ts_identifier_reference_ranges(
 
 pub(in crate::algorithms::taint) fn synthesize_js_ts_assignment_alias_edges(
     ctx: &TargetSeedSynthesisContext<'_>,
-    edges: &mut Vec<FlowEdge>,
+    edges: &mut Vec<PathEdge>,
 ) {
     if !is_js_ts_language(ctx.parsed.language) {
         return;
@@ -291,7 +292,7 @@ pub(in crate::algorithms::taint) fn synthesize_js_ts_assignment_alias_edges(
 
 fn add_js_ts_tainted_assignment_aliases(
     ctx: &TargetSeedSynthesisContext<'_>,
-    edges: &mut Vec<FlowEdge>,
+    edges: &mut Vec<PathEdge>,
     lhs: &Node<'_>,
     binding_node: &Node<'_>,
     assignment_line: usize,
@@ -321,9 +322,9 @@ fn add_js_ts_tainted_assignment_aliases(
                 && edge.to.line == assignment_line
                 && edge.to.var_name() == alias
         }) {
-            edges.push(FlowEdge {
+            edges.push(PathEdge {
                 from: ctx.from.clone(),
-                to: VarLocation {
+                to: Arc::new(VarLocation {
                     file: ctx.seed.file.clone(),
                     function: ctx.func_name.to_string(),
                     function_start_line: ctx.func.start_position().row + 1,
@@ -332,7 +333,7 @@ fn add_js_ts_tainted_assignment_aliases(
                     start_byte: 0,
                     end_byte: 0,
                     kind: VarAccessKind::Def,
-                },
+                }),
             });
         }
         let refs = ctx
@@ -363,9 +364,9 @@ fn add_js_ts_tainted_assignment_aliases(
             }) {
                 continue;
             }
-            edges.push(FlowEdge {
+            edges.push(PathEdge {
                 from: ctx.from.clone(),
-                to: VarLocation {
+                to: Arc::new(VarLocation {
                     file: ctx.seed.file.clone(),
                     function: ctx.func_name.to_string(),
                     function_start_line: ctx.func.start_position().row + 1,
@@ -374,7 +375,7 @@ fn add_js_ts_tainted_assignment_aliases(
                     start_byte: 0,
                     end_byte: 0,
                     kind: VarAccessKind::Use,
-                },
+                }),
             });
         }
     }
@@ -383,7 +384,7 @@ fn add_js_ts_tainted_assignment_aliases(
 
 fn add_js_ts_request_alias_reference_edges(
     ctx: &TargetSeedSynthesisContext<'_>,
-    edges: &mut Vec<FlowEdge>,
+    edges: &mut Vec<PathEdge>,
     alias: &str,
     assignment_line: usize,
     alias_scope: Option<(usize, usize)>,
@@ -435,9 +436,9 @@ fn add_js_ts_request_alias_reference_edges(
         }) {
             continue;
         }
-        edges.push(FlowEdge {
+        edges.push(PathEdge {
             from: ctx.from.clone(),
-            to: VarLocation {
+            to: Arc::new(VarLocation {
                 file: ctx.seed.file.clone(),
                 function: ctx.func_name.to_string(),
                 function_start_line: ctx.func.start_position().row + 1,
@@ -446,7 +447,7 @@ fn add_js_ts_request_alias_reference_edges(
                 start_byte: 0,
                 end_byte: 0,
                 kind: VarAccessKind::Use,
-            },
+            }),
         });
     }
 }

@@ -462,3 +462,62 @@ class Hdf(Base):
     assert!(has_taint_sink_on(&whole_file, 6));
     assert!(!has_taint_sink_on(&whole_file, 13));
 }
+
+/// A call that has no name of its own (`make()(v)`, `handlers[0](v)`) beside a template call on one
+/// line, before and after it: the answer is that of the template call alone.
+#[test]
+fn test_python_render_template_string_beside_a_call_without_a_name() {
+    for (template, fires) in [
+        (r#"render_template_string(name)"#, true),
+        (r#"render_template_string("{{ n | safe }}", n=name)"#, true),
+        (r#"render_template_string("{{ n }}", n=name)"#, false),
+    ] {
+        for other in ["make()(name)", "handlers[0](name)"] {
+            for line in [
+                template.to_string(),
+                format!("{other}; {template}"),
+                format!("{template}; {other}"),
+            ] {
+                let source = format!(
+                    r#"from flask import Flask, request, render_template_string
+
+app = Flask(__name__)
+
+@app.route("/profile")
+def profile():
+    name = request.args.get("name")
+    {line}
+"#
+                );
+                let result = run_taint_python_single(&source, "app.py", BTreeSet::from([1]));
+                assert_eq!(has_taint_sink_on(&result, 8), fires, "{line}");
+            }
+        }
+    }
+}
+
+/// A client name bound a second time stays a client from its first binding on; a call before that
+/// is none.
+#[test]
+fn test_python_client_bound_twice_counts_from_its_first_binding() {
+    for (second, bodies) in [
+        ("client = aiohttp.ClientSession()", ""),
+        ("client = make_client()", ""),
+        ("async with aiohttp.ClientSession() as client:", "    "),
+    ] {
+        let source = format!(
+            r#"import aiohttp
+
+async def fetch(url, client):
+    await client.get(url)
+    client = aiohttp.ClientSession()
+    await client.get(url)
+    {second}
+    {bodies}await client.get(url)
+"#
+        );
+        let result = run_taint_python_single(&source, "app.py", BTreeSet::from([3]));
+        let lines = [4, 6, 8].map(|line| has_taint_sink_on(&result, line));
+        assert_eq!(lines, [false, true, true], "{second}");
+    }
+}

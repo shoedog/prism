@@ -11,7 +11,7 @@
 //!
 //! Only the two forward walkers read the edge, each in a second stage that starts when its first,
 //! which does not know the edge, has ended: `trace_feeds.rs` for the taint walk (and the boundary
-//! classification of what it adds), `dfg_forward_reachable_with_ledger` for the flat one. Nothing
+//! classification of what it adds), `CodePropertyGraph::flow_walk` for the flat one. Nothing
 //! the line rule reaches changes. The hop is reported as `Relation::AssignmentPropagation`, as the
 //! line rule's is. Labels, statistics, chop, the backward walks and every other reader select edges
 //! by kind and do not see it; a raw `edge_count` of the graph counts it.

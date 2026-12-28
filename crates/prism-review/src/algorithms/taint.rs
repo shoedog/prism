@@ -50,6 +50,7 @@ use prism::ast::ParsedFile;
 use prism::data_flow::VarLocation;
 use prism::diff::DeletionAnchors;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use tree_sitter::Node;
 
 /// Check whether an identifier text matches a sink pattern.
@@ -255,7 +256,7 @@ struct TargetSeedSynthesisContext<'a> {
     func_name: &'a str,
     target: &'a AccessPath,
     reachable: Option<&'a BTreeSet<(String, usize)>>,
-    from: &'a VarLocation,
+    from: &'a Arc<VarLocation>,
 }
 
 struct PathSanitizerBinding {
@@ -287,7 +288,7 @@ mod tests {
     use crate::algorithms::taint::report::build_taint_chain_diagram;
     use prism::access_path::AccessPath;
     use prism::data_flow::FlowPath;
-    use prism::data_flow::{FlowEdge, VarAccessKind, VarLocation};
+    use prism::data_flow::{PathEdge, VarAccessKind, VarLocation};
     use prism::frameworks::SanitizerCategory;
     use prism::languages::Language;
     use prism::slice::NodeKind;
@@ -314,7 +315,10 @@ mod tests {
             kind: VarAccessKind::Use,
         };
         FlowPath {
-            edges: vec![FlowEdge { from, to }],
+            edges: vec![PathEdge {
+                from: Arc::new(from),
+                to: Arc::new(to),
+            }],
             cleansed_for: BTreeSet::new(),
         }
     }

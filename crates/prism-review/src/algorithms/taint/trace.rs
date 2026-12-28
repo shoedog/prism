@@ -2,12 +2,12 @@
 
 use super::source_scope::admission::RunScope;
 use super::{TaintConfig, TaintSeed};
-use prism::cpg::CpgContext;
-use prism::data_flow::{FlowEdge, FlowPath, VarLocation};
+use prism::cpg::{CpgContext, FlowEvidence, FlowWitness};
+use prism::data_flow::{FlowPath, PathEdge, VarLocation};
 use prism::diff::DiffInput;
-use prism::finding_confidence::EvidencePath;
 use prism::slice::SliceResult;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -21,8 +21,9 @@ pub enum TaintRootOrigin {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct TaintReached {
-    pub location: VarLocation,
-    pub evidence: EvidencePath,
+    pub location: Arc<VarLocation>,
+    /// The way there; [`FlowWitness::path`] writes it out.
+    pub evidence: FlowWitness,
 }
 
 #[derive(Debug, Clone)]
@@ -71,9 +72,8 @@ fn traced(
     Ok((result, trace))
 }
 
-type FlowEvidence = BTreeMap<(VarLocation, VarLocation), EvidencePath>;
-type Frontiers = BTreeMap<(VarLocation, usize, usize), Vec<TaintReached>>;
-type AmbiguousPairs = BTreeSet<(VarLocation, VarLocation)>;
+type Frontiers = BTreeMap<(Arc<VarLocation>, usize, usize), Vec<TaintReached>>;
+type AmbiguousPairs = BTreeSet<(Arc<VarLocation>, Arc<VarLocation>)>;
 
 /// Source inputs of `capture`. `ipc` and `framework` arrive already admitted by the
 /// run's scope; `scope` re-admits the explicit and diff roots that `capture` rebuilds.
@@ -143,7 +143,7 @@ pub(super) fn capture(
     // Every frontier, including a single synthetic seed's subset, sees the
     // complete collision population. A subset cannot revive an overwritten label.
     // A hop only an additive stage gives a seed unlabels no other hop.
-    let seed_stage = |edge: &FlowEdge| {
+    let seed_stage = |edge: &PathEdge| {
         let key = (edge.from.clone(), edge.to.clone());
         (
             added_hops.wrapped.contains(&key),
@@ -156,11 +156,11 @@ pub(super) fn capture(
     let ordinary = |path: &&FlowPath| {
         path.edges.first().is_none_or(|edge| {
             evidence
-                .get(&(edge.from.clone(), edge.to.clone()))
-                .is_none_or(|path| path.go_return_notes.is_empty())
+                .get(&edge.from, &edge.to)
+                .is_none_or(|witness| !witness.has_go_return())
         })
     };
-    let has_constructors = evidence.values().any(|path| path.constructor);
+    let has_constructors = evidence.has_constructors();
     let population = walked
         .iter()
         .filter(ordinary)
@@ -168,8 +168,8 @@ pub(super) fn capture(
         .filter(|edge| {
             !has_constructors
                 || !evidence
-                    .get(&(edge.from.clone(), edge.to.clone()))
-                    .is_some_and(|path| path.constructor)
+                    .get(&edge.from, &edge.to)
+                    .is_some_and(|witness| witness.constructor())
         });
     let ambiguous = ambiguous_pairs(
         population.chain(synthetic_edges.filter(|e| seed_stage(e) == (false, false))),
@@ -188,7 +188,7 @@ pub(super) fn capture(
             .cpg
             .nodes_at(&seed.file, seed.line)
             .into_iter()
-            .filter_map(|node| ctx.cpg.to_var_location(node))
+            .filter_map(|node| ctx.cpg.to_var_location(node).map(Arc::new))
             .collect();
         trace.record(&seed, origin, locations, &frontiers);
     }
@@ -204,11 +204,11 @@ pub(super) fn capture(
             TaintRootOrigin::Framework,
             locations,
             // A seed takes the walk's evidence for a hop of the same stage only.
-            &index_frontiers(added.iter(), evidence, &ambiguous, |edge, path| {
+            &index_frontiers(added.iter(), evidence, &ambiguous, |edge, witness| {
                 let (wrapped, constructor) = seed_stage(edge);
-                path.go_return_notes.is_empty()
-                    && path.constructor == constructor
-                    && path.added == (wrapped || constructor)
+                !witness.has_go_return()
+                    && witness.constructor() == constructor
+                    && witness.added() == (wrapped || constructor)
             }),
         );
     }
@@ -225,10 +225,10 @@ impl TaintTrace {
         &mut self,
         seed: &TaintSeed,
         origin: TaintRootOrigin,
-        mut locations: Vec<VarLocation>,
+        mut locations: Vec<Arc<VarLocation>>,
         frontiers: &Frontiers,
     ) {
-        locations.sort_by(occurrence_cmp);
+        locations.sort_by(|a, b| occurrence_cmp(a, b));
         locations.dedup_by(|a, b| occurrence_cmp(a, b).is_eq());
         for location in locations {
             let reached = frontiers
@@ -238,14 +238,14 @@ impl TaintTrace {
             self.roots.push(TaintRoot {
                 seed: seed.clone(),
                 origin,
-                location,
+                location: VarLocation::clone(&location),
                 reached,
             });
         }
     }
 }
 
-fn ambiguous_pairs<'a>(edges: impl Iterator<Item = &'a FlowEdge>) -> AmbiguousPairs {
+fn ambiguous_pairs<'a>(edges: impl Iterator<Item = &'a PathEdge>) -> AmbiguousPairs {
     let mut first = BTreeMap::new();
     let mut ambiguous = AmbiguousPairs::new();
     for edge in edges {
@@ -269,7 +269,7 @@ fn index_frontiers<'a>(
     paths: impl IntoIterator<Item = &'a FlowPath>,
     evidence: &FlowEvidence,
     ambiguous: &AmbiguousPairs,
-    shown: impl Fn(&FlowEdge, &EvidencePath) -> bool,
+    shown: impl Fn(&PathEdge, &FlowWitness) -> bool,
 ) -> Frontiers {
     let mut frontiers = Frontiers::new();
     for edge in paths.into_iter().flat_map(|path| &path.edges) {
@@ -282,18 +282,18 @@ fn index_frontiers<'a>(
                 // Keep the labeled traversal's evidence. Hints and synthetic
                 // source ranges cannot strengthen it.
                 evidence: evidence
-                    .get_key_value(&pair)
-                    // insert() retains the first legacy-equal key but replaces
-                    // its value. Even a matching key cannot prove which pair's
-                    // witness survived when different byte pairs coalesced.
+                    .occurrence(&edge.from, &edge.to)
+                    // The first pair of one identity gives the bytes and the
+                    // last the witness. Even matching bytes cannot prove which
+                    // pair's witness stands when different byte pairs coalesced.
                     .filter(|_| !ambiguous.contains(&pair))
-                    .filter(|((from, to), _)| {
+                    .filter(|(from, to)| {
                         occurrence_cmp(from, &edge.from).is_eq()
                             && occurrence_cmp(to, &edge.to).is_eq()
                     })
-                    .filter(|(_, path)| shown(edge, path))
-                    .map(|(_, path)| path.clone())
-                    .unwrap_or_else(|| EvidencePath::unlabeled_for("taint")),
+                    .and_then(|_| evidence.get(&edge.from, &edge.to))
+                    .filter(|witness| shown(edge, witness))
+                    .unwrap_or_else(FlowWitness::unlabeled),
             });
     }
     for reached in frontiers.values_mut() {
@@ -303,7 +303,7 @@ fn index_frontiers<'a>(
     frontiers
 }
 
-fn occurrence_key(location: &VarLocation) -> (VarLocation, usize, usize) {
+fn occurrence_key(location: &Arc<VarLocation>) -> (Arc<VarLocation>, usize, usize) {
     (location.clone(), location.start_byte, location.end_byte)
 }
 
@@ -319,7 +319,7 @@ mod tests {
     use prism::access_path::AccessPath;
     use prism::cpg::{FlowConfidence, FlowDoubt};
     use prism::data_flow::VarAccessKind;
-    use prism::finding_confidence::EvidenceHop;
+    use prism::finding_confidence::{EvidenceHop, EvidencePath};
 
     fn ambiguous(paths: &[FlowPath]) -> AmbiguousPairs {
         ambiguous_pairs(paths.iter().flat_map(|path| &path.edges))
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn trace_preserves_occurrence_and_seed_scope_collisions() {
-        let first = VarLocation {
+        let first = Arc::new(VarLocation {
             file: "app.js".into(),
             function: "h".into(),
             function_start_line: 1,
@@ -344,27 +344,27 @@ mod tests {
             start_byte: 10,
             end_byte: 11,
             kind: VarAccessKind::Use,
-        };
-        let second = VarLocation {
+        });
+        let second = Arc::new(VarLocation {
             start_byte: 20,
             end_byte: 21,
-            ..first.clone()
-        };
+            ..VarLocation::clone(&first)
+        });
         assert_eq!(first, second, "legacy location equality ignores bytes");
         let paths = vec![FlowPath {
             edges: vec![
-                FlowEdge {
+                PathEdge {
                     from: first.clone(),
                     to: first.clone(),
                 },
-                FlowEdge {
+                PathEdge {
                     from: second.clone(),
                     to: second.clone(),
                 },
             ],
             cleansed_for: BTreeSet::new(),
         }];
-        let frontiers = indexed_frontiers(&paths, &FlowEvidence::new(), &ambiguous(&paths));
+        let frontiers = indexed_frontiers(&paths, &FlowEvidence::default(), &ambiguous(&paths));
         let mut trace = TaintTrace::default();
         for span in [(10, 15), (20, 25)] {
             let seed = TaintSeed::target_scoped(
@@ -393,12 +393,12 @@ mod tests {
                 root.location.start_byte,
                 root.reached[0].location.start_byte
             );
-            assert!(root.reached[0].evidence.crossed_unlabeled);
+            assert!(!root.reached[0].evidence.is_labeled());
         }
         // Legacy evidence-map equality must not lend a different byte
         // occurrence's label to this occurrence.
-        let evidence =
-            FlowEvidence::from([((first.clone(), first.clone()), EvidencePath::default())]);
+        let pair = (VarLocation::clone(&first), VarLocation::clone(&first));
+        let evidence = FlowEvidence::from_iter([(pair, EvidencePath::default())]);
         let first_only = vec![FlowPath {
             edges: vec![paths[0].edges[0].clone()],
             cleansed_for: BTreeSet::new(),
@@ -407,6 +407,7 @@ mod tests {
         assert!(
             !labeled[&occurrence_key(&first)][0]
                 .evidence
+                .path()
                 .crossed_unlabeled
         );
         let second_only = vec![FlowPath {
@@ -417,6 +418,7 @@ mod tests {
             indexed_frontiers(&second_only, &evidence, &ambiguous(&second_only))
                 [&occurrence_key(&second)][0]
                 .evidence
+                .path()
                 .crossed_unlabeled
         );
     }
@@ -452,9 +454,9 @@ mod tests {
             (second, FlowConfidence::Exact),
         ] {
             paths.push(FlowPath {
-                edges: vec![FlowEdge {
-                    from: from.clone(),
-                    to: target.clone(),
+                edges: vec![PathEdge {
+                    from: Arc::new(from.clone()),
+                    to: Arc::new(target.clone()),
                 }],
                 cleansed_for: BTreeSet::new(),
             });
@@ -467,15 +469,23 @@ mod tests {
         (paths, witnesses)
     }
 
+    /// The pair of a path's one edge, with `witness`.
+    fn own_pair(
+        path: &FlowPath,
+        witness: &EvidencePath,
+    ) -> ((VarLocation, VarLocation), EvidencePath) {
+        let edge = &path.edges[0];
+        let pair = (VarLocation::clone(&edge.from), VarLocation::clone(&edge.to));
+        (pair, witness.clone())
+    }
+
     fn assert_overwritten_pair_is_unlabeled(order: [usize; 2]) {
         let (paths, witnesses) = collision_fixture();
-        let mut evidence = FlowEvidence::new();
-        for i in order {
-            let edge = &paths[i].edges[0];
-            evidence.insert((edge.from.clone(), edge.to.clone()), witnesses[i].clone());
-        }
+        let evidence = FlowEvidence::from_iter(order.map(|i| own_pair(&paths[i], &witnesses[i])));
         assert_eq!(evidence.len(), 1);
-        let ((retained, _), overwritten) = evidence.first_key_value().unwrap();
+        let edge = &paths[order[0]].edges[0];
+        let (retained, _) = evidence.occurrence(&edge.from, &edge.to).unwrap();
+        let overwritten = evidence.get(&edge.from, &edge.to).unwrap();
         assert_eq!(
             retained.start_byte,
             paths[order[0]].edges[0].from.start_byte
@@ -489,17 +499,18 @@ mod tests {
         for path in &paths {
             let reached = &indexed[&occurrence_key(&path.edges[0].from)][0];
             assert!(
-                reached.evidence.crossed_unlabeled,
+                reached.evidence.path().crossed_unlabeled,
                 "overwritten witness borrowed: {:?}",
                 reached.evidence
             );
-            assert!(reached.evidence.hops.is_empty());
+            assert!(reached.evidence.path().hops.is_empty());
         }
         let subset = std::slice::from_ref(&paths[order[0]]);
         let indexed = indexed_frontiers(subset, &evidence, &ambiguous);
         assert!(
-            indexed[&occurrence_key(retained)][0]
+            indexed[&occurrence_key(&Arc::new(retained.clone()))][0]
                 .evidence
+                .path()
                 .crossed_unlabeled
         );
     }
@@ -519,8 +530,7 @@ mod tests {
         let (paths, witnesses) = collision_fixture();
         for i in 0..2 {
             let edge = &paths[i].edges[0];
-            let evidence =
-                FlowEvidence::from([((edge.from.clone(), edge.to.clone()), witnesses[i].clone())]);
+            let evidence = FlowEvidence::from_iter([own_pair(&paths[i], &witnesses[i])]);
             // Repeated identical occurrences are not ambiguity.
             let repeated = vec![paths[i].clone(), paths[i].clone()];
             let indexed = indexed_frontiers(&repeated, &evidence, &ambiguous(&repeated));

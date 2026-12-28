@@ -191,8 +191,8 @@ fn synthetic_identity_controls_keep_destination_exact_and_original_root_values()
     foreign.seed.file = "source.js".into();
     foreign.location.file = "source.js".into();
     foreign.reached = vec![TaintReached {
-        location: root.location.clone(),
-        evidence: EvidencePath::default(),
+        location: root.location.clone().into(),
+        evidence: EvidencePath::default().into(),
     }];
     let prepared = recovery.prepare(&foreign);
     assert!(

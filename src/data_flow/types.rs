@@ -1,6 +1,7 @@
 use crate::access_path::AccessPath;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// A definition or use of a variable at a specific location.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -169,10 +170,18 @@ impl ExactFlowEdge {
     }
 }
 
-/// A path through the data flow graph.
+/// One reached place of a [`FlowPath`]. The paths of one run share each location (#1335): a source
+/// has an edge to every place it reaches, and most sources of a file reach the same places.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PathEdge {
+    pub from: Arc<VarLocation>,
+    pub to: Arc<VarLocation>,
+}
+
+/// The places that one source reaches: an edge from the source to each, not the steps between.
 #[derive(Debug, Clone)]
 pub struct FlowPath {
-    pub edges: Vec<FlowEdge>,
+    pub edges: Vec<PathEdge>,
     /// Sanitizer categories this flow has been cleansed for. A sink whose
     /// category is in this set causes the finding to be suppressed at
     /// evaluation time. Per spec §3.5 — path-sensitive: different flows

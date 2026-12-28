@@ -26,7 +26,7 @@ use super::evidence::{
 use super::FindingKey;
 use prism::access_path::AccessPath;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind};
+use prism::data_flow::{FlowPath, PathEdge, VarAccessKind};
 use std::iter::successors;
 use tree_sitter::Node;
 
@@ -60,7 +60,7 @@ fn hash_of(text: &str) -> u64 {
 }
 
 impl Fingerprint {
-    fn of(parsed: &ParsedFile, owner: Node<'_>, edge: &FlowEdge) -> Self {
+    fn of(parsed: &ParsedFile, owner: Node<'_>, edge: &PathEdge) -> Self {
         Self {
             tree: owner.into_raw().tree as usize,
             owner: (owner.start_byte(), owner.end_byte()),
@@ -75,7 +75,7 @@ impl StableWitness {
     fn mint(
         parsed: &ParsedFile,
         owner: Node<'_>,
-        edge: &FlowEdge,
+        edge: &PathEdge,
         declaration: Node<'_>,
         reached: Node<'_>,
         destination: Node<'_>,
@@ -95,7 +95,7 @@ impl StableWitness {
     pub(super) fn for_test(
         parsed: &ParsedFile,
         owner: Node<'_>,
-        edge: &FlowEdge,
+        edge: &PathEdge,
         declaration: (usize, usize),
         reached: (usize, usize),
         destination: (usize, usize),
@@ -109,7 +109,7 @@ impl StableWitness {
     }
 
     /// Whether the witness was minted from this parse, owner text and edge.
-    pub(super) fn binds(&self, parsed: &ParsedFile, owner: Node<'_>, edge: &FlowEdge) -> bool {
+    pub(super) fn binds(&self, parsed: &ParsedFile, owner: Node<'_>, edge: &PathEdge) -> bool {
         self.parse == Fingerprint::of(parsed, owner, edge)
     }
 

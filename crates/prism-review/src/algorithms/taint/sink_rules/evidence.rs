@@ -3,7 +3,7 @@ use super::js_proof::{self, StableWitness};
 use super::FindingKey;
 use crate::algorithms::taint::cleansing::node_contains_line;
 use prism::ast::ParsedFile;
-use prism::data_flow::{FlowEdge, FlowPath, VarAccessKind};
+use prism::data_flow::{FlowPath, PathEdge, VarAccessKind};
 use prism::languages::Language;
 use std::iter::successors;
 use tree_sitter::Node;
@@ -194,7 +194,7 @@ impl<'a, 'p> Occurrence<'a, 'p> {
     fn stable_witness_holds(
         &self,
         key: FindingKey<'_>,
-        edge: &FlowEdge,
+        edge: &PathEdge,
         witness: &StableWitness,
     ) -> bool {
         let parsed = self.parsed;

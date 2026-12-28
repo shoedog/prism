@@ -7,6 +7,7 @@
 //!
 //! The sidecar is crate-private and is returned only by the scoped run. Public results, the
 //! legacy entry points and `TaintTrace` are unchanged.
+use prism::cpg::FlowWitness;
 use prism::finding_confidence::EvidencePath;
 
 /// What the run emitted: one entry per sink-style finding and per `taint_source` finding.
@@ -96,7 +97,7 @@ impl<'a> Recorder<'a> {
     pub(super) fn license(
         &mut self,
         source: (&str, usize),
-        evidence: &EvidencePath,
+        evidence: &FlowWitness,
         route: LicenseRoute,
     ) {
         if self.sidecar.is_none() {
@@ -105,7 +106,7 @@ impl<'a> Recorder<'a> {
         self.licensed.push(LicensedSource {
             file: source.0.to_string(),
             line: source.1,
-            evidence: evidence.clone(),
+            evidence: evidence.path(),
             route,
         });
         note_store();

@@ -83,3 +83,34 @@ fn constructor_import_resolution_and_argument_boundary_are_independent() {
         );
     }
 }
+
+/// `p` of the initializer is reached from the constructor call and, if its own line is changed, from
+/// there without it. One such root is enough, also when the constructor's root comes last.
+#[test]
+fn a_boundary_is_constructor_only_when_no_root_reaches_it_without_one() {
+    let files = [
+        (
+            "z.py",
+            "from model import C as Alias\ndef run(t):\n    Alias(t)\n",
+        ),
+        (
+            "model.py",
+            "from transport import send\nclass C:\n    def __init__(receiver, p):\n        send(p)\n",
+        ),
+        ("transport.py", "def send(x):\n    pass\n"),
+    ];
+    for (seeds, constructor_only) in [
+        (vec![("z.py", 3)], true),
+        (vec![("z.py", 3), ("model.py", 3)], false),
+    ] {
+        let fixture = Fixture::new(&files, &["z.py", "model.py"], &seeds);
+        let ctx = fixture.context();
+        let (_, trace) = fixture.trace(&ctx, &TaintConfig::default());
+        let last = trace.roots.last().unwrap();
+        assert_eq!(last.location.file, "z.py");
+        let records = checked(&fixture, &ctx, &trace).records;
+        let send = records.iter().find(|record| record.callee == "send");
+        let send = send.unwrap_or_else(|| panic!("{seeds:?}: {records:?}"));
+        assert_eq!(send.constructor_only, constructor_only, "{seeds:?}");
+    }
+}

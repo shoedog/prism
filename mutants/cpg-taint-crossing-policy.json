@@ -88,8 +88,8 @@
   ],
   "CX11-public-dfg-sibling-ignores-policy": [
    "src/cpg/taint_policy.rs",
-   "self.dfg_forward_reachable_with_evidence_policy(from, Some(policy))",
-   "self.dfg_forward_reachable_with_evidence_policy(from, Some(policy).filter(|_| false))",
+   "self.walk_targets(&self.flow_walk(from, Some(policy), None))",
+   "self.walk_targets(&self.flow_walk(from, Some(policy).filter(|_| false), None))",
    [
     "cpg::taint_policy_tests::ordinary_policy_public_dfg_entry_uses_same_gate"
    ]

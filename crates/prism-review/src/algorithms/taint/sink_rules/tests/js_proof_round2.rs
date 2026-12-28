@@ -149,10 +149,10 @@ fn the_edge_source_must_be_a_definition_in_the_keyed_file() {
     let path = path_to(&parsed, xs[0], xs[1]);
     assert_eq!(count(&path), 1);
     let mut file = path.clone();
-    file.edges[0].from.file = "other.js".into();
+    std::sync::Arc::make_mut(&mut file.edges[0].from).file = "other.js".into();
     assert_eq!(count(&file), 0);
     let mut kind = path.clone();
-    kind.edges[0].from.kind = prism::data_flow::VarAccessKind::Use;
+    std::sync::Arc::make_mut(&mut kind.edges[0].from).kind = prism::data_flow::VarAccessKind::Use;
     assert_eq!(count(&kind), 0);
 }
 
@@ -166,9 +166,9 @@ fn the_destination_bytes_must_sit_on_the_nominated_line() {
     for point in [false, true] {
         // The bytes name the line-2 read; the metadata (and the key) say line 3.
         let mut path = path_to(&parsed, xs[0], xs[1]);
-        path.edges[0].to.line = 3;
+        std::sync::Arc::make_mut(&mut path.edges[0].to).line = 3;
         if point {
-            path.edges[0].to.end_byte = path.edges[0].to.start_byte;
+            std::sync::Arc::make_mut(&mut path.edges[0].to).end_byte = path.edges[0].to.start_byte;
         }
         assert_eq!(
             prove_read(&parsed, 3, xs[2], &path).err(),

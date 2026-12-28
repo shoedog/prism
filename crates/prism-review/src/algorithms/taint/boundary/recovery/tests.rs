@@ -158,8 +158,10 @@ fn real_aliases_preserve_scope_and_count_all_competitors() {
         let ctx = RecoveryContext::new(&parsed);
         assert_eq!(matches(&ctx, &root, &call), expected, "{body}");
         let mut anchored = root.clone();
-        anchored.reached[0].location.start_byte = parsed.line_start_byte(call.line);
-        anchored.reached[0].location.end_byte = anchored.reached[0].location.start_byte;
+        std::sync::Arc::make_mut(&mut anchored.reached[0].location).start_byte =
+            parsed.line_start_byte(call.line);
+        std::sync::Arc::make_mut(&mut anchored.reached[0].location).end_byte =
+            anchored.reached[0].location.start_byte;
         assert_eq!(
             matches(&ctx, &anchored, &call),
             expected,
@@ -185,15 +187,18 @@ fn synthetic_bad_source_and_reached_metadata_refuse() {
         |r| r.seed.scope = Some((1, usize::MAX)),
         |r| r.seed.byte_scope = Some((9, 2)),
         |r| r.seed.byte_scope = Some((0, usize::MAX)),
-        |r| r.reached[0].location.path = AccessPath::from_expr("command.field"),
-        |r| r.reached[0].location.file = "else.js".into(),
-        |r| r.reached[0].location.function = "else".into(),
-        |r| r.reached[0].location.start_byte = 1,
         |r| {
-            r.reached[0].location.start_byte = usize::MAX;
-            r.reached[0].location.end_byte = usize::MAX;
+            std::sync::Arc::make_mut(&mut r.reached[0].location).path =
+                AccessPath::from_expr("command.field")
         },
-        |r| r.reached[0].location.kind = VarAccessKind::Def,
+        |r| std::sync::Arc::make_mut(&mut r.reached[0].location).file = "else.js".into(),
+        |r| std::sync::Arc::make_mut(&mut r.reached[0].location).function = "else".into(),
+        |r| std::sync::Arc::make_mut(&mut r.reached[0].location).start_byte = 1,
+        |r| {
+            std::sync::Arc::make_mut(&mut r.reached[0].location).start_byte = usize::MAX;
+            std::sync::Arc::make_mut(&mut r.reached[0].location).end_byte = usize::MAX;
+        },
+        |r| std::sync::Arc::make_mut(&mut r.reached[0].location).kind = VarAccessKind::Def,
     ];
     for (i, change) in changes.iter().enumerate() {
         let mut altered = root.clone();
@@ -259,8 +264,8 @@ fn synthetic(
         origin: TaintRootOrigin::Framework,
         location,
         reached: vec![TaintReached {
-            location: value,
-            evidence: EvidencePath::default(),
+            location: value.into(),
+            evidence: EvidencePath::default().into(),
         }],
     }
 }
@@ -366,12 +371,12 @@ fn failed_empty_proof_preserves_exact_cross_file_values_and_isolated_root_uses()
         end_byte: start + 7,
         path: AccessPath::from_expr("x.field"),
         kind: VarAccessKind::Use,
-        ..root.reached[0].location.clone()
+        ..VarLocation::clone(&root.reached[0].location)
     };
     root.seed.file = "different.js".into();
     root.location.file = "different.js".into();
     root.location.function = "different".into();
-    root.reached[0].location = value.clone();
+    root.reached[0].location = value.clone().into();
     let ctx = RecoveryContext::new(&parsed);
     assert!(
         matches(&ctx, &root, &call),
@@ -471,7 +476,7 @@ fn synthetic_unique_labels_and_callees_never_become_values() {
         let ctx = RecoveryContext::new(&parsed);
         let recovered = ctx.prepare(&root).value(0).is_some();
         let start = text.rfind("req").unwrap();
-        let mut exact = root.reached[0].location.clone();
+        let mut exact = VarLocation::clone(&root.reached[0].location);
         exact.start_byte = start;
         exact.end_byte = start + 3;
         outcomes.push((recovered, ctx.matches_argument(&send(&parsed), &exact)));

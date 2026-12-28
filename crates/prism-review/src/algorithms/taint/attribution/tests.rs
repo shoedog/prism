@@ -472,7 +472,7 @@ fn none_records_nothing() {
     let before = stored();
     let mut recorder = Recorder::new(None);
     let evidence = EvidencePath::unlabeled_for("taint");
-    recorder.license(("a.py", 1), &evidence, LicenseRoute::Path);
+    recorder.license(("a.py", 1), &evidence.clone().into(), LicenseRoute::Path);
     recorder.sink(0, "taint_sink", ("a.py", 2), Some(("a.py", 1)));
     recorder.source(1, ("a.py", 1));
     assert_eq!(recorder.licensed.capacity(), 0, "a license was buffered");

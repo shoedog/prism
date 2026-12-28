@@ -144,17 +144,17 @@ fn queries_cover_cycles_spans_absence_and_same_line_propagation() {
     );
     let expected = FlowPath {
         edges: vec![
-            FlowEdge {
-                from: x.clone(),
-                to: xu.clone(),
+            PathEdge {
+                from: x.clone().into(),
+                to: xu.clone().into(),
             },
-            FlowEdge {
-                from: x.clone(),
-                to: y.clone(),
+            PathEdge {
+                from: x.clone().into(),
+                to: y.clone().into(),
             },
-            FlowEdge {
-                from: x.clone(),
-                to: yu.clone(),
+            PathEdge {
+                from: x.clone().into(),
+                to: yu.clone().into(),
             },
         ],
         cleansed_for: BTreeSet::new(),

@@ -115,9 +115,9 @@ fn observations_include_every_call_field_and_sanitizer_category() {
     let mut seen = BTreeSet::new();
     for category in categories {
         let p = FlowPath {
-            edges: vec![FlowEdge {
-                from: loc(10, VarAccessKind::Def),
-                to: loc(20, VarAccessKind::Use),
+            edges: vec![PathEdge {
+                from: loc(10, VarAccessKind::Def).into(),
+                to: loc(20, VarAccessKind::Use).into(),
             }],
             cleansed_for: BTreeSet::from([category]),
         };

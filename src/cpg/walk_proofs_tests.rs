@@ -141,7 +141,8 @@ fn walk_case() {
         let review =
             context.taint_forward_cfg_with_return_flow_labeled(&[("a.js".into(), 3)], None);
         let formal_loc = cpg.to_var_location(formal).unwrap();
-        assert!(review.1.keys().any(|(_, target)| target == &formal_loc));
+        let reached = review.1.into_paths();
+        assert!(reached.keys().any(|(_, target)| target == &formal_loc));
         let trace = cpg.taint_trace_nodes_with_mode(&[actual], Some(&order), ReturnFlowMode::On);
         assert!(trace.frontier_by_root[&actual].contains(&formal));
         let rewalk = cpg.taint_trace_nodes_excluding_with_mode(

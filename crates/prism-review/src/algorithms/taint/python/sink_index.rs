@@ -23,15 +23,16 @@ use prism::frameworks::{SanitizerCategory, SinkPattern};
 use std::cell::OnceCell;
 use tree_sitter::Node;
 
+/// The tables are constants, which have no one address. This has: patterns are compared by it.
+static PATTERN_TABLES: [&[SinkPattern]; 4] = [
+    PY_CWE79_SINKS,
+    PY_CWE89_SINKS,
+    PY_CWE918_SINKS,
+    PY_CWE502_SINKS,
+];
+
 fn patterns() -> impl Iterator<Item = &'static SinkPattern> {
-    [
-        PY_CWE79_SINKS,
-        PY_CWE89_SINKS,
-        PY_CWE918_SINKS,
-        PY_CWE502_SINKS,
-    ]
-    .into_iter()
-    .flatten()
+    PATTERN_TABLES.into_iter().flatten()
 }
 
 #[derive(Default)]
@@ -59,9 +60,7 @@ pub(in crate::algorithms::taint) struct PythonSinkIndex<'a> {
 
 impl<'a> PythonSinkIndex<'a> {
     pub(in crate::algorithms::taint) fn new(parsed: &'a ParsedFile) -> Self {
-        let render = PY_CWE79_SINKS
-            .iter()
-            .find(|p| p.call_path == "render_template_string");
+        let render = patterns().find(|p| p.call_path == "render_template_string");
         let mut clients = ClientBindings::new(parsed);
         let mut nodes = Vec::new();
         collect_calls(parsed, parsed.tree.root_node(), &mut nodes);

@@ -97,7 +97,9 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
                 .map(|context| context.prepare(root))
         })
         .collect();
-    let mut values: BTreeMap<&str, Vec<(&VarLocation, bool)>> = BTreeMap::new();
+    // Most roots of a file reach the same places. Each place counts once, by its bytes too, with
+    // whether a root reaches it without constructor continuation.
+    let mut values: BTreeMap<&str, BTreeMap<(usize, usize, &VarLocation), bool>> = BTreeMap::new();
     for (root, prepared) in trace.roots.iter().zip(&prepared) {
         let reached = root
             .reached
@@ -109,17 +111,18 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
                     .map_or_else(
                         || {
                             (reached.location.start_byte < reached.location.end_byte)
-                                .then_some(&reached.location)
+                                .then_some(&*reached.location)
                         },
                         |prepared| prepared.value(index),
                     )
-                    .map(|location| (location, reached.evidence.constructor))
+                    .map(|location| (location, reached.evidence.constructor()))
             });
         for (value, constructor) in std::iter::once((&root.location, false)).chain(reached) {
-            values
+            *values
                 .entry(value.file.as_str())
                 .or_default()
-                .push((value, constructor));
+                .entry((value.start_byte, value.end_byte, value))
+                .or_default() |= !constructor;
         }
     }
     let mut groups: BTreeMap<PhysicalSite, Vec<&CallSite>> = BTreeMap::new();
@@ -145,7 +148,7 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
             context.matches_argument(call, value)
                 && !ctx.cpg.python_constructor_argument_bound(call, value)
         };
-        let qualifies = |call: &CallSite| values.iter().any(|(value, _)| matches(call, value));
+        let qualifies = |call: &CallSite| values.keys().any(|&(_, _, value)| matches(call, value));
         if !group.iter().any(|call| qualifies(call))
             || group.iter().any(|call| loaded_callable(ctx, call))
         {
@@ -193,7 +196,7 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
             kind,
             constructor_only: !values
                 .iter()
-                .any(|(value, constructor)| !constructor && matches(representative, value)),
+                .any(|(&(_, _, value), &ordinary)| ordinary && matches(representative, value)),
         });
     }
     BoundaryCollection {

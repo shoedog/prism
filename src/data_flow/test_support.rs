@@ -45,7 +45,10 @@ pub(crate) fn path_bytes(paths: &[FlowPath]) -> Vec<u8> {
             .iter()
             .map(|p| {
                 (
-                    &p.edges,
+                    p.edges
+                        .iter()
+                        .map(|e| (&*e.from, &*e.to))
+                        .collect::<Vec<_>>(),
                     p.cleansed_for.iter().map(category_obs).collect::<Vec<_>>(),
                 )
             })

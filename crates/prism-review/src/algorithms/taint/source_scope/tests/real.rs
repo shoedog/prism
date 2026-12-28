@@ -33,7 +33,7 @@ fn gin(framework_first: bool, from_diff: bool) -> (SliceResult, TaintTrace) {
 fn reaches_x(root: &TaintRoot) -> bool {
     let weak = |e: &EvidencePath| !e.hops.is_empty() && e.hops.iter().all(|h| !h.is_exact());
     (root.reached.iter())
-        .any(|r| r.location.line == 6 && r.location.path.base == "q" && weak(&r.evidence))
+        .any(|r| r.location.line == 6 && r.location.path.base == "q" && weak(&r.evidence.path()))
 }
 
 fn assert_gin_preconditions(result: &SliceResult, trace: &TaintTrace, f_line: usize) {

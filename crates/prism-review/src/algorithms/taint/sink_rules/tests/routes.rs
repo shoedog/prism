@@ -19,9 +19,9 @@ fn receipt_accepts_go_originating_path_at_opening_line() {
     let def = node(&parsed, parsed.tree.root_node(), "x");
     let path = path_to(&parsed, def, remove.operand());
     let mut wrong_origin = path.clone();
-    wrong_origin.edges[0].from.line = 1;
+    std::sync::Arc::make_mut(&mut wrong_origin.edges[0].from).line = 1;
     let mut wrong_read_line = path.clone();
-    wrong_read_line.edges[0].to.line = 2;
+    std::sync::Arc::make_mut(&mut wrong_read_line.edges[0].to).line = 2;
     let origin = |path| Provenance::Path {
         path,
         edge_index: 0,

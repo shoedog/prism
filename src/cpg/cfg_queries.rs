@@ -8,8 +8,9 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::flow_evidence::{EvidenceKeeper, WalkSteps};
 use super::trace_cuts::CrossingLedger;
-use super::{CodePropertyGraph, CpgEdge, CpgNode, ExitWalk, TaintCrossingPolicy};
+use super::{CodePropertyGraph, CpgEdge, CpgNode, ExitWalk, FlowEvidence, TaintCrossingPolicy};
 
 /// Policy for [`CodePropertyGraph::cfg_reachable_including_continuation`]'s look-back over the
 /// continuation lines of a multi-line statement. Named (not a bare `usize`) so a new caller can't
@@ -201,7 +202,8 @@ impl CodePropertyGraph {
         &self,
         taint_sources: &[(String, usize)],
     ) -> Vec<crate::data_flow::FlowPath> {
-        self.taint_forward_cfg_labeled(taint_sources).0
+        self.taint_forward_cfg_labeled_with_ledger(taint_sources, None, None, None, None)
+            .0
     }
 
     pub fn taint_forward_cfg_labeled(
@@ -222,7 +224,9 @@ impl CodePropertyGraph {
         Vec<crate::data_flow::FlowPath>,
         BTreeMap<(VarLocation, VarLocation), EvidencePath>,
     ) {
-        self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None, None)
+        let (paths, evidence) =
+            self.taint_forward_cfg_labeled_with_ledger(taint_sources, policy, None, None, None);
+        (paths, evidence.into_paths())
     }
 
     /// `files` lets a parameter start at its function's body ([`Self::entry_def_scope`]);
@@ -239,10 +243,7 @@ impl CodePropertyGraph {
         ledger: Option<CrossingLedger<'_>>,
         files: Option<&BTreeMap<String, ParsedFile>>,
         mut added: Option<&mut [Vec<crate::data_flow::FlowPath>]>,
-    ) -> (
-        Vec<crate::data_flow::FlowPath>,
-        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<crate::data_flow::FlowPath>, FlowEvidence) {
         if !self.has_cfg_edges() {
             return self.taint_forward_labeled_with_ledger(taint_sources, policy, ledger);
         }
@@ -258,7 +259,7 @@ impl CodePropertyGraph {
         }
 
         let mut paths = Vec::new();
-        let mut evidence = BTreeMap::new();
+        let mut evidence = EvidenceKeeper::default();
 
         for (file, line) in taint_sources {
             let parsed = files.and_then(|files| files.get(file));
@@ -286,8 +287,9 @@ impl CodePropertyGraph {
                 let entry_scope =
                     parsed.and_then(|parsed| self.entry_def_scope(parsed, &src_loc, None));
                 let cfg_set = entry_scope.as_ref().unwrap_or(&cfg_set);
-                let (reachable, _, evidence_by_node) =
-                    self.dfg_forward_reachable_with_ledger(&src_loc, policy, ledger);
+                let walk = self.flow_walk(&src_loc, policy, ledger);
+                let reachable = self.walk_targets(&walk);
+                let mut steps = WalkSteps::default();
 
                 // Filter: keep only DFG-reachable targets that are also CFG-reachable.
                 // Interprocedural targets (different file or function) bypass the CFG
@@ -326,21 +328,9 @@ impl CodePropertyGraph {
                 let mut filtered = reachable;
                 filtered.retain(|target| admitted(target, cfg_set));
                 let mut record = |filtered: BTreeSet<VarLocation>, paths: &mut Vec<_>| {
-                    for target in &filtered {
-                        let path = self
-                            .var_node_for_location(target)
-                            .and_then(|node| evidence_by_node.get(&node).cloned())
-                            .unwrap_or_else(|| EvidencePath::unlabeled_for("taint"));
-                        evidence.insert((src_loc.clone(), target.clone()), path);
-                    }
+                    let edges = evidence.keep_walk(self, &walk, &src_loc, &filtered, &mut steps);
                     let path = crate::data_flow::FlowPath {
-                        edges: filtered
-                            .iter()
-                            .map(|target| crate::data_flow::FlowEdge {
-                                from: src_loc.clone(),
-                                to: target.clone(),
-                            })
-                            .collect(),
+                        edges,
                         cleansed_for: std::collections::BTreeSet::new(),
                     };
                     paths.push(path);
@@ -351,8 +341,7 @@ impl CodePropertyGraph {
                         targets.retain(|target| {
                             let constructor = self
                                 .var_node_for_location(target)
-                                .and_then(|node| evidence_by_node.get(&node))
-                                .is_some_and(|path| path.constructor);
+                                .is_some_and(|node| walk.constructed.contains(&node));
                             if constructor {
                                 filtered.insert(target.clone());
                             }
@@ -375,7 +364,7 @@ impl CodePropertyGraph {
             }
         }
 
-        (paths, evidence)
+        (paths, evidence.finish())
     }
 
     /// CFG-constrained chop: find statements on data flow paths between source

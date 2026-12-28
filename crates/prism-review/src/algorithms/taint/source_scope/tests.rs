@@ -123,8 +123,8 @@ fn reached(line: usize, k: usize) -> TaintReached {
         _ => EvidencePath::unlabeled_for("taint"), // a collision-refused witness
     };
     TaintReached {
-        location: to,
-        evidence,
+        location: to.into(),
+        evidence: evidence.into(),
     }
 }
 
@@ -193,8 +193,12 @@ fn loading_projection_is_complete_and_evidence_preserving() {
     );
     let wide = &projected.roots[5];
     assert_eq!(wide.reached.len(), 13);
-    let kinds =
-        |f: fn(&EvidencePath) -> bool| wide.reached.iter().filter(|r| f(&r.evidence)).count();
+    let kinds = |f: fn(&EvidencePath) -> bool| {
+        wide.reached
+            .iter()
+            .filter(|r| f(&r.evidence.path()))
+            .count()
+    };
     assert_eq!(
         kinds(|e| e.crossed_unlabeled && e.hops.is_empty()),
         4,
@@ -288,8 +292,8 @@ fn loading_projection_keeps_legacy_equal_occurrences_and_scopes() {
         for location in [&first, &second] {
             let evidence = EvidencePath::unlabeled_for("taint");
             let reached = vec![TaintReached {
-                location: location.clone(),
-                evidence,
+                location: location.clone().into(),
+                evidence: evidence.into(),
             }];
             roots.push(TaintRoot {
                 seed: seed.clone(),

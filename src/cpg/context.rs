@@ -3,9 +3,8 @@
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, FunctionId, ScopeGraphBuildInputs};
-use crate::data_flow::{FlowPath, VarLocation};
+use crate::data_flow::FlowPath;
 use crate::diff::DiffInput;
-use crate::finding_confidence::EvidencePath;
 use crate::reasoning::order::AstOrderView;
 use crate::type_db::TypeDatabase;
 use crate::type_provider::TypeRegistry;
@@ -19,7 +18,7 @@ use crate::type_providers::typescript::TypeScriptTypeProvider;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::trace_cuts::CrossingLedger;
-use super::{CodePropertyGraph, TaintCrossingPolicy};
+use super::{CodePropertyGraph, FlowEvidence, TaintCrossingPolicy};
 
 /// Metadata about a diff-scoped CPG.
 ///
@@ -64,10 +63,7 @@ impl<'a> CpgContext<'a> {
         &self,
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
-    ) -> (
-        Vec<FlowPath>,
-        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<FlowPath>, FlowEvidence) {
         let site_view = AstOrderView::new(&self.cpg, self.files);
         let ledger = CrossingLedger::start("primary", Some(&site_view), false);
         self.cpg.taint_forward_cfg_labeled_with_ledger(
@@ -86,10 +82,7 @@ impl<'a> CpgContext<'a> {
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
         added: &mut [Vec<FlowPath>],
-    ) -> (
-        Vec<FlowPath>,
-        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<FlowPath>, FlowEvidence) {
         let site_view = AstOrderView::new(&self.cpg, self.files);
         let ledger = CrossingLedger::start("primary", Some(&site_view), false);
         let files = Some(self.files);
@@ -102,10 +95,7 @@ impl<'a> CpgContext<'a> {
         &self,
         sources: &[(String, usize)],
         policy: Option<&TaintCrossingPolicy<'_>>,
-    ) -> (
-        Vec<FlowPath>,
-        BTreeMap<(VarLocation, VarLocation), EvidencePath>,
-    ) {
+    ) -> (Vec<FlowPath>, FlowEvidence) {
         let site_view = AstOrderView::new(&self.cpg, self.files);
         self.cpg
             .taint_forward_cfg_with_return_flow_labeled_with_view(sources, policy, Some(&site_view))

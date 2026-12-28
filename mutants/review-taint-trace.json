@@ -30,8 +30,8 @@
     ],
     "RT03-isolated-roots-lost": [
       "crates/prism-review/src/algorithms/taint/trace.rs",
-      ".filter_map(|node| ctx.cpg.to_var_location(node))",
-      ".filter_map(|node| ctx.cpg.to_var_location(node)).filter(|_| false)",
+      ".filter_map(|node| ctx.cpg.to_var_location(node).map(Arc::new))",
+      ".filter_map(|node| ctx.cpg.to_var_location(node).map(Arc::new)).filter(|_| false)",
       "taint_trace_test::taint_trace_keeps_explicit_and_diff_origins_and_isolated_use_roots"
     ],
     "RT04-frontier-key-ignores-bytes": [
@@ -48,7 +48,7 @@
     ],
     "RT06-evidence-borrows-other-occurrence": [
       "crates/prism-review/src/algorithms/taint/trace.rs",
-      ".filter(|((from, to), _)| {\n                        occurrence_cmp(from, &edge.from).is_eq()\n                            && occurrence_cmp(to, &edge.to).is_eq()\n                    })",
+      ".filter(|(from, to)| {\n                        occurrence_cmp(from, &edge.from).is_eq()\n                            && occurrence_cmp(to, &edge.to).is_eq()\n                    })",
       ".filter(|_| true)",
       "algorithms::taint::trace::tests::trace_preserves_occurrence_and_seed_scope_collisions"
     ],
