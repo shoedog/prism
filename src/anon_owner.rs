@@ -1,5 +1,6 @@
-//! Shared owner-name helper for anonymous JS/TS/TSX callables (lane A2, S1), and for the function
-//! literals in package-level Go `var` values (`ast/go/package_literals.rs`), which are callers only.
+//! Shared owner-name helper for anonymous JS/TS/TSX callables (lane A2, S1), and for the callers in
+//! package-level Go `var` values (`ast/go/package_values.rs`): a function literal has the name of an
+//! anonymous callable, and the value itself is `var NAME`. Both are callers only.
 //!
 //! One module owns the name format and the predicate that recognises it, so
 //! every guard (position lookups, symbol seeds, navigation visibility, MCP
@@ -11,10 +12,13 @@
 //! `<` cannot start an ECMAScript identifier, and every name `function_name`
 //! can return for JS/TS is an identifier, a property name, a string literal
 //! (with its quotes) or a computed key (with its bracket), so no real owner can
-//! spell this prefix. A Go function name is an identifier.
+//! spell this prefix. The space in `var ` distinguishes a package value from an identifier.
 
 /// Prefix of an anonymous callable's owner name (lane A2 key format).
 pub const ANON_OWNER_PREFIX: &str = "<anon@";
+
+/// Prefix of the owner name of a package-level Go `var` value ([`package_value_owner_name`]).
+const PACKAGE_VALUE_PREFIX: &str = "var ";
 
 /// Prefix [`anonymous_owner_name`] emits.
 const MINT_OWNER_PREFIX: &str = ANON_OWNER_PREFIX;
@@ -56,6 +60,8 @@ pub(crate) fn identity(parsed: &ParsedFile, node: &Node<'_>, file: &str) -> Opti
     {
         let p = node.start_position();
         anonymous_owner_name(p.row + 1, p.column + 1)
+    } else if let Some(name) = parsed.go_package_value_name(node) {
+        name.to_string()
     } else {
         return None;
     };
@@ -77,8 +83,8 @@ pub(crate) fn emitted_identity(
         .filter(|id| EMIT_ANONYMOUS_OWNERS || !is_anonymous_owner_name(&id.name))
 }
 
-/// Existing eager inventory plus unnamed generators, and the function literals of package-level Go
-/// `var` values, when emission is enabled.
+/// Existing eager inventory plus unnamed generators, and the callers in package-level Go `var`
+/// values, when emission is enabled.
 /// Keep the extra AST walk out of the disabled production path.
 pub(crate) fn owner_nodes(parsed: &ParsedFile) -> Vec<Node<'_>> {
     candidate_nodes(parsed, EMIT_ANONYMOUS_OWNERS)
@@ -92,7 +98,7 @@ pub(crate) fn candidate_nodes(parsed: &ParsedFile, include_generators: bool) -> 
         nodes.push(parsed.tree.root_node());
     }
     if include_generators {
-        nodes.extend(parsed.go_package_literals());
+        nodes.extend(parsed.go_package_caller_nodes());
     }
     if include_generators
         && matches!(
@@ -170,9 +176,13 @@ pub(crate) fn may_mint_call(
     if parsed.language.function_name(owner).is_some() {
         return true;
     }
+    let inside = owner.start_byte() <= start && end <= owner.end_byte();
     // The call that takes a Go literal as its argument starts before the literal.
     if parsed.is_go_package_literal(owner) {
-        return owner.start_byte() <= start && end <= owner.end_byte();
+        return inside;
+    }
+    if parsed.go_package_value_name(owner).is_some() {
+        return inside && parsed.is_go_package_value_call(start, end);
     }
     !claims.contains(&(start, end))
         && parsed.js_ts_span_in_own_scope(owner, start, end)
@@ -215,8 +225,8 @@ pub(crate) fn shadows(
         .is_some_and(|locals| locals.contains(name))
 }
 
-/// An anonymous JS/TS caller needs a proof of its lexical binding for a certain target. A Go
-/// function literal in a package-level `var` is resolved by the rules of a declared Go function.
+/// An anonymous JS/TS caller needs a proof of its lexical binding for a certain target. The callers
+/// in a package-level Go `var` value are resolved by the rules of a declared Go function.
 pub(crate) fn needs_binding_certificate(caller: &FunctionId) -> bool {
     is_anonymous_owner_name(&caller.name) && !caller.file.ends_with(".go")
 }
@@ -299,9 +309,20 @@ pub(crate) fn d12_source_spans(parsed: &ParsedFile, function: &Node<'_>) -> Vec<
 #[path = "anon_owner/owner_tests.rs"]
 mod node_tests;
 
-/// Whether an owner name denotes an anonymous callable identity.
+/// Whether an owner name denotes a caller without a function name: an anonymous callable, or the
+/// value of a package-level Go `var`.
 pub fn is_anonymous_owner_name(name: &str) -> bool {
-    name.starts_with(ANON_OWNER_PREFIX)
+    name.starts_with(ANON_OWNER_PREFIX) || is_package_value_owner_name(name)
+}
+
+/// Whether an owner name denotes the value of a package-level Go `var`, which is no callable.
+pub fn is_package_value_owner_name(name: &str) -> bool {
+    name.starts_with(PACKAGE_VALUE_PREFIX)
+}
+
+/// Owner name of the value of the package-level Go `var` that declares `names`.
+pub(crate) fn package_value_owner_name(names: &str) -> String {
+    format!("{PACKAGE_VALUE_PREFIX}{names}")
 }
 
 /// Owner name of the anonymous callable whose first byte is at 1-based `line`

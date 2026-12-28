@@ -11,6 +11,7 @@
 //! parameter mismatches.
 
 use anyhow::Result;
+use prism::anon_owner::is_package_value_owner_name;
 use prism::call_graph::FunctionId;
 use prism::cpg::query::ConfidenceFilter;
 use prism::cpg::{CpgContext, CpgNode};
@@ -232,7 +233,9 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                                 || lt.contains("error(") // error raising
                         });
 
-                        if !has_error_handling {
+                        // The value of a package-level Go `var` can check nothing: it is shown,
+                        // and not blamed.
+                        if !has_error_handling && !is_package_value_owner_name(&caller_id.name) {
                             // Mark the call site as potentially unprotected
                             // (it's already included but highlight it).
                             for edge in &caller_edges {

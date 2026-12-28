@@ -1,4 +1,5 @@
 use crate::access_path::ARRAY_FIELD;
+use crate::anon_owner::is_package_value_owner_name;
 use crate::navigation::types::{
     Evidence, Location, QueryError, Reason, ReasoningReason, ReasoningSummary, SymbolRef,
     SymbolSpans,
@@ -53,6 +54,7 @@ fn symbol_file(sym: &SymbolRef) -> &str {
 
 fn format_symbol_label(sym: &SymbolRef) -> String {
     match sym {
+        SymbolRef::Function { name, .. } if is_package_value_owner_name(name) => name.clone(),
         SymbolRef::Function { name, .. } => format!("fn {name}"),
         SymbolRef::Statement { kind, .. } => format!("stmt {kind}"),
         SymbolRef::Variable {
@@ -68,15 +70,15 @@ fn format_symbol_site(sym: &SymbolRef) -> String {
     match sym {
         SymbolRef::Function {
             file,
-            name,
             start_line,
             end_line,
             ..
         } => {
+            let label = format_symbol_label(sym);
             if start_line == end_line {
-                format!("{file}:{start_line} (fn {name})")
+                format!("{file}:{start_line} ({label})")
             } else {
-                format!("{file}:{start_line}-{end_line} (fn {name})")
+                format!("{file}:{start_line}-{end_line} ({label})")
             }
         }
         SymbolRef::Statement {

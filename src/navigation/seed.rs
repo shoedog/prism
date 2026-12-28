@@ -34,6 +34,11 @@ pub(crate) fn fn_symbol(s: &NavigationSession, idx: NodeIndex) -> Option<SymbolR
 /// A symbol seed spelling an anonymous owner name is refused up front. A location seed
 /// can select the enclosing named callable when one exists.
 pub(crate) fn reject_anonymous_symbol(name: &str) -> Result<(), QueryError> {
+    if crate::anon_owner::is_package_value_owner_name(name) {
+        return Err(QueryError::SymbolNotFound {
+            seed: format!("symbol:{name} is the value of a package-level variable, not a callable"),
+        });
+    }
     if crate::anon_owner::is_anonymous_owner_name(name) {
         return Err(QueryError::SymbolNotFound {
             seed: format!(
