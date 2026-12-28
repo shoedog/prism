@@ -62,7 +62,9 @@ impl Reader<'_> {
                 .find_map(|child| self.definition(child));
             return found;
         }
-        (self.definitions.contains(&node.kind()) || is_class(&node)).then_some(node)
+        (self.definitions.contains(&node.kind()) || is_class(&node))
+            .then_some(node)
+            .or_else(|| self.parsed.cpp_wrapped_function(node))
     }
 
     fn block(&self, block: Node<'_>, words: &mut BTreeSet<String>) {
@@ -81,8 +83,8 @@ impl Reader<'_> {
     }
 
     fn header(&self, definition: Node<'_>, words: &mut BTreeSet<String>) {
-        let (whole, before) = attached(&definition);
-        let (first, last) = extent(&definition);
+        let (whole, before) = attached(self.parsed, &definition);
+        let (first, last) = extent(self.parsed, &definition);
         let body = definition.child_by_field_name("body");
         let header_end = body
             .and_then(|body| body.prev_sibling())

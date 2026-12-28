@@ -2,52 +2,66 @@
 //! its headers. A header line belongs to it, and a class template is no function.
 
 use super::ParsedFile;
+use crate::languages::Language;
 use tree_sitter::Node;
 
-/// The function that `node`, a `template <..>` with what follows, defines: through further headers
-/// and `friend`. `None` for a class, a variable or a declaration without a body.
-pub(super) fn template_function(node: Node<'_>) -> Option<Node<'_>> {
-    let mut node = node;
-    loop {
-        let mut cursor = node.walk();
-        let inner = node.named_children(&mut cursor).find(|child| {
-            matches!(
-                child.kind(),
-                "function_definition" | "template_declaration" | "friend_declaration"
-            )
-        })?;
-        if inner.kind() == "function_definition" {
-            return Some(inner);
-        }
-        node = inner;
-    }
+fn is_wrapper(node: &Node<'_>) -> bool {
+    matches!(node.kind(), "template_declaration" | "friend_declaration")
 }
 
 impl ParsedFile {
-    /// The first line (1-indexed) of a function together with the template headers before it, by the
-    /// line on which the function starts. Empty for a language without templates.
-    pub(crate) fn template_header_lines(&self) -> std::collections::BTreeMap<usize, usize> {
-        let mut out = std::collections::BTreeMap::new();
-        if self.language != crate::languages::Language::Cpp {
-            return out;
+    /// The definition directly inside a C++ template or friend wrapper.
+    pub fn cpp_wrapped_function<'a>(&self, mut node: Node<'a>) -> Option<Node<'a>> {
+        if self.language != Language::Cpp || !is_wrapper(&node) {
+            return None;
         }
-        for function in self.all_functions() {
-            let mut whole = function;
-            while let Some(parent) = whole
-                .parent()
-                .filter(|p| matches!(p.kind(), "template_declaration" | "friend_declaration"))
-            {
-                whole = parent;
-            }
-            let (first, line) = (
-                whole.start_position().row + 1,
-                function.start_position().row + 1,
-            );
-            if first < line {
-                out.insert(line, first);
+        loop {
+            let mut cursor = node.walk();
+            node = node
+                .named_children(&mut cursor)
+                .find(|child| child.kind() == "function_definition" || is_wrapper(child))?;
+            if node.kind() == "function_definition" {
+                return Some(node);
             }
         }
-        out
+    }
+
+    /// The function together with its own C++ headers.
+    pub fn function_extent<'a>(&self, mut node: Node<'a>) -> Node<'a> {
+        if self.language == Language::Cpp && node.kind() == "function_definition" {
+            while let Some(parent) = node.parent().filter(is_wrapper) {
+                node = parent;
+            }
+        }
+        node
+    }
+
+    /// The inclusive source lines owned by the function.
+    pub fn function_extent_lines(&self, node: &Node<'_>) -> (usize, usize) {
+        self.node_line_range(&self.function_extent(*node))
+    }
+
+    pub(crate) fn cpp_template_definition(&self, node: Node<'_>) -> bool {
+        let outer = self.function_extent(node);
+        outer.kind() == "template_declaration"
+            || (outer.kind() == "friend_declaration"
+                && outer
+                    .named_children(&mut outer.walk())
+                    .any(|child| child.kind() == "template_declaration"))
+    }
+
+    pub(crate) fn cpp_function_header_start(&self, start: usize, end: usize) -> Option<usize> {
+        if self.language != Language::Cpp || start >= end {
+            return None;
+        }
+        let root = self.tree.root_node();
+        let node = root.descendant_for_byte_range(start, end)?;
+        let definition = std::iter::successors(Some(node), Node::parent)
+            .take_while(|node| node.byte_range() == (start..end))
+            .find(|node| node.kind() == "function_definition")?;
+        let line = definition.start_position().row + 1;
+        let first = self.function_extent_lines(&definition).0;
+        (first < line).then_some(first)
     }
 }
 
@@ -71,7 +85,14 @@ mod tests {
         (
             functions,
             lines.map(of_line).collect(),
-            file.template_header_lines(),
+            file.all_functions()
+                .into_iter()
+                .filter_map(|node| {
+                    let line = node.start_position().row + 1;
+                    file.cpp_function_header_start(node.start_byte(), node.end_byte())
+                        .map(|first| (line, first))
+                })
+                .collect(),
         )
     }
 

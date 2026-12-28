@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct PeerInfo {
     name: String,
     start_line: usize,
+    extent_start: usize,
     end_line: usize,
     first_param: String,
     dereferences: bool,
@@ -66,7 +67,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
         // Which peer param names are touched by the diff?
         let touched_params: BTreeSet<String> = all_peers
             .iter()
-            .filter(|p| diff_lines_overlap(&diff_info.diff_lines, p.start_line, p.end_line))
+            .filter(|p| diff_lines_overlap(&diff_info.diff_lines, p.extent_start, p.end_line))
             .map(|p| p.first_param.clone())
             .filter(|n| !n.is_empty())
             .collect();
@@ -128,7 +129,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
             // the diff if any, else the first cluster member).
             let primary = cluster
                 .iter()
-                .find(|p| diff_lines_overlap(&diff_info.diff_lines, p.start_line, p.end_line))
+                .find(|p| diff_lines_overlap(&diff_info.diff_lines, p.extent_start, p.end_line))
                 .copied()
                 .unwrap_or(cluster[0]);
 
@@ -157,6 +158,12 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
             let mut block =
                 DiffBlock::new(block_id, diff_info.file_path.clone(), ModifyType::Modified);
             for peer in &cluster {
+                for &line in diff_info
+                    .diff_lines
+                    .range(peer.extent_start..peer.start_line)
+                {
+                    block.add_line(&diff_info.file_path, line, true);
+                }
                 let preview_end = peer.end_line.min(peer.start_line + 8);
                 for line in peer.start_line..=preview_end {
                     let is_diff = diff_info.diff_lines.contains(&line);
@@ -207,6 +214,7 @@ fn collect_peers_in_file(parsed: &ParsedFile) -> Vec<PeerInfo> {
         peers.push(PeerInfo {
             name,
             start_line: start,
+            extent_start: parsed.function_extent_lines(&func).0,
             end_line: end,
             first_param,
             dereferences,

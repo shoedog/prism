@@ -66,7 +66,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
     let mut block_id = 0;
 
     // Collect diff-touched function names (C/C++ only).
-    let mut diff_functions: BTreeMap<String, (String, usize, usize)> = BTreeMap::new();
+    let mut diff_functions = BTreeMap::new();
     for diff_info in &diff.files {
         let parsed = match files.get(&diff_info.file_path) {
             Some(f) => f,
@@ -83,9 +83,13 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
                         continue;
                     }
                     let (start, end) = parsed.node_line_range(&func);
-                    diff_functions
-                        .entry(name)
-                        .or_insert((diff_info.file_path.clone(), start, end));
+                    let first = parsed.function_extent_lines(&func).0;
+                    diff_functions.entry(name).or_insert((
+                        diff_info.file_path.clone(),
+                        first,
+                        start,
+                        end,
+                    ));
                 }
             }
         }
@@ -94,7 +98,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
         return Ok(result);
     }
 
-    for (func_name, (def_file, def_start, def_end)) in &diff_functions {
+    for (func_name, (def_file, extent_start, def_start, def_end)) in &diff_functions {
         let registrations = find_registrations(files, func_name);
         if registrations.is_empty() {
             continue;
@@ -161,6 +165,11 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
             });
             // Add a block showing the def + registration lines.
             let mut block = DiffBlock::new(block_id, def_file.clone(), ModifyType::Modified);
+            for changed in diff.files.iter().filter(|d| d.file_path == *def_file) {
+                for &line in changed.diff_lines.range(*extent_start..*def_start) {
+                    block.add_line(def_file, line, true);
+                }
+            }
             for line in *def_start..=(*def_end).min(*def_start + 4) {
                 block.add_line(def_file, line, false);
             }
@@ -287,6 +296,11 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
             // registration site, and each invocation site (first 8 lines
             // around each).
             let mut block = DiffBlock::new(block_id, def_file.clone(), ModifyType::Modified);
+            for changed in diff.files.iter().filter(|d| d.file_path == *def_file) {
+                for &line in changed.diff_lines.range(*extent_start..*def_start) {
+                    block.add_line(def_file, line, true);
+                }
+            }
             for line in *def_start..=(*def_end).min(*def_start + 8) {
                 block.add_line(def_file, line, false);
             }

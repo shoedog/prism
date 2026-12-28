@@ -79,3 +79,17 @@ fn a_cpp_template_has_one_seed() {
     assert_eq!(start(Some("plain"), None), 6);
     assert_eq!(start(None, Some("a.cc:6")), 6);
 }
+
+#[test]
+fn cpp_template_header_belongs_to_the_definition_on_a_shared_line() {
+    let s = session(&[("a.cc", "template<class T>\nint f(T) { struct S { int g() { return 1; } };\n  return 0;\n}\nint plain() { return 1; }\n")]);
+    let name = |line| {
+        let found = seed::resolve_fn(&s, None, None, Some(&format!("a.cc:{line}"))).unwrap();
+        match found.symbol {
+            SymbolRef::Function { name, .. } => name,
+            other => panic!("no function: {other:?}"),
+        }
+    };
+    assert_eq!(name(5), "plain");
+    assert_eq!(name(1), "f");
+}

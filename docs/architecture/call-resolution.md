@@ -864,11 +864,15 @@ of a function under `#if` as it would for a direct call.
 
 ## C++ template functions (#529)
 
-A template function is one function: the `function_definition` inside its `template <..>`. Its name,
-range, variables and calls are those of the definition. A line of a header before it still belongs to
-it: `enclosing_function` and the line index of navigation read `src/ast/cpp_templates.rs`. A class,
-variable or alias template is no function. A parameter of the template (`template <int N>`) is no
-parameter of the function.
+A template function is one function: the `function_definition` inside its own headers.
+The definition supplies its identity, displayed span, CFG entry and data flow. Review and
+navigation assign header lines to that function, and the call inventory includes header
+calls once. Class, variable and alias templates have no function entry. A template
+parameter (`template <int N>`) is outside the function's parameter list.
+
+A C or C++ call to a template definition in another file keeps that target as possible.
+A `.h` file still uses the C grammar and its local function inventory. The candidate
+count and confidence of calls from it can change when the target is a C++ template.
 
 ## Overloads of C++ and the number of arguments in C (#1331)
 

@@ -852,3 +852,16 @@ fn cpp_synthetic_sites_do_not_request_parameter_counts() {
     let index = super::compute(&graph, &files);
     assert!(index.definitions.is_empty(), "{:?}", index.definitions);
 }
+
+#[test]
+fn cpp_cross_file_template_targets_are_possible() {
+    const TEMPLATE: &str = "template<class T> int run(T x) { return x; }";
+    check(&[
+        ("C++ free", &[("a.cc", "int go() { auto run = [](int v) { return v; }; return run(1); }"), ("b.cc", TEMPLATE)], "run(1)", &["b.cc:1"]),
+        ("C free", &[("a.c", "int actual(int x) { return x; } int go(void) { int (*run)(int) = actual; return run(1); }"), ("b.cc", TEMPLATE)], "run(1)", &["b.cc:1"]),
+        ("C++ owner", &[("a.cc", "namespace other { struct Box { static inline auto run = [](int x) { return x; }; }; } int go() { return other::Box::run(1); }"), ("b.cc", "struct Box { template<class T> static int run(T x) { return x; } };")], "other::Box::run(1)", &["b.cc:1"]),
+        ("C++ file stem", &[("a.cc", "namespace helpers { inline auto run = [](int x) { return x; }; } int go() { return helpers::run(1); }"), ("helpers.cc", "namespace other { template<class T> int run(T x) { return x; } }")], "helpers::run(1)", &["helpers.cc:1"]),
+        ("ordinary control", &[("a.cc", "int run(int); int go() { return run(1); }"), ("b.cc", "int run(int x) { return x; }")], "run(1)", &["b.cc:1!"]),
+        ("local control", &[("a.cc", "template<class T> int run(T x) { return x; } int go() { return run(1); }")], "run(1)", &["a.cc:1!"]),
+    ]);
+}

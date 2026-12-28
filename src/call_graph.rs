@@ -1160,7 +1160,7 @@ impl CallGraph {
                 else {
                     continue;
                 };
-                let (start, end) = (caller_id.start_line, caller_id.end_line);
+                let (start, end) = parsed.function_extent_lines(&func_node);
                 if ambiguous_owner_ids.contains(&(
                     caller_id.name.clone(),
                     caller_id.start_line,
@@ -1549,7 +1549,7 @@ impl CallGraph {
                     else {
                         continue;
                     };
-                    let (start, end) = (caller_id.start_line, caller_id.end_line);
+                    let (start, end) = parsed.function_extent_lines(&func_node);
                     if ambiguous_owner_ids.contains(&(
                         caller_id.name.clone(),
                         caller_id.start_line,
@@ -3879,7 +3879,7 @@ impl CallGraph {
                 else {
                     continue;
                 };
-                let (start, end) = (caller_id.start_line, caller_id.end_line);
+                let (start, end) = parsed.function_extent_lines(&func_node);
                 if ambiguous_owner_ids.contains(&(
                     caller_id.name.clone(),
                     caller_id.start_line,

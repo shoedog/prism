@@ -63,13 +63,12 @@ pub fn slice(
             let mut slice_lines: BTreeMap<String, BTreeMap<usize, bool>> = BTreeMap::new();
 
             // Include the diff lines in the original function
-            for &line in &diff_info.diff_lines {
-                if line >= func_id.start_line && line <= func_id.end_line {
-                    slice_lines
-                        .entry(diff_info.file_path.clone())
-                        .or_default()
-                        .insert(line, true);
-                }
+            let extent = ctx.cpg.function_extent(*func_idx).unwrap();
+            for &line in diff_info.diff_lines.range(extent) {
+                slice_lines
+                    .entry(diff_info.file_path.clone())
+                    .or_default()
+                    .insert(line, true);
             }
             // Include function signature
             slice_lines

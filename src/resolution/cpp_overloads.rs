@@ -54,6 +54,7 @@ impl Definition {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppOverloads {
     definitions: BTreeMap<FunctionId, Definition>,
+    templates: BTreeSet<FunctionId>,
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
 }
 
@@ -237,19 +238,28 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             }
         }
     }
-    for (file, ids) in wanted {
-        let Some(parsed) = files.get(file).filter(|p| is_c_family(p.language)) else {
+    for (file, parsed) in files {
+        let ids = wanted.get(file.as_str());
+        if !is_c_family(parsed.language) || (ids.is_none() && parsed.language != Language::Cpp) {
             continue;
-        };
+        }
         let mut definitions = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut scope = None;
         for node in parsed.all_functions() {
-            let Some(id) =
-                crate::anon_owner::identity(parsed, &node, file).filter(|id| ids.contains(id))
-            else {
+            let is_template = parsed.cpp_template_definition(node);
+            if !is_template && ids.is_none() {
+                continue;
+            }
+            let Some(id) = crate::anon_owner::identity(parsed, &node, file) else {
                 continue;
             };
+            if is_template {
+                out.templates.insert(id.clone());
+            }
+            if !ids.is_some_and(|ids| ids.contains(&id)) {
+                continue;
+            }
             // Two definitions of a name on one line are not told apart.
             *places.entry((id.name.clone(), id.start_line)).or_insert(0) += 1;
             let Some(definition) = definition_for_arity(parsed, &trees, node, &id.name) else {
@@ -289,6 +299,26 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
 }
 
 impl CallGraph {
+    pub(crate) fn demote_cross_file_cpp_templates(
+        &self,
+        site: &CallSite,
+        outcome: &mut ResolutionOutcome<'_>,
+    ) {
+        let templates = &self.js_anonymous.cpp_overloads.templates;
+        if templates.is_empty() || !Language::from_path(&site.caller.file).is_some_and(is_c_family)
+        {
+            return;
+        }
+        for callee in &mut outcome.resolved {
+            if callee.confidence == ResolutionConfidence::Exact
+                && callee.target.file != site.caller.file
+                && templates.contains(callee.target)
+            {
+                callee.confidence = ResolutionConfidence::NameOnly;
+            }
+        }
+    }
+
     pub(crate) fn weigh_cpp_overloads<'a>(
         &'a self,
         site: &CallSite,

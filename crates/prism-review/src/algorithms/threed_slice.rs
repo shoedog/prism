@@ -52,6 +52,17 @@ pub struct RiskScore {
     pub risk: f64,
 }
 
+impl RiskScore {
+    fn function_id(&self) -> prism::call_graph::FunctionId {
+        prism::call_graph::FunctionId {
+            file: self.file.clone(),
+            name: self.function_name.clone(),
+            start_line: self.start_line,
+            end_line: self.end_line,
+        }
+    }
+}
+
 pub fn slice(ctx: &CpgContext, diff: &DiffInput, config: &ThreeDConfig) -> Result<SliceResult> {
     let mut result = SliceResult::new(SlicingAlgorithm::ThreeDSlice);
 
@@ -84,11 +95,8 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput, config: &ThreeDConfig) -> Resul
                 let temporal_activity = git_churn.get(&diff_info.file_path).copied().unwrap_or(0);
 
                 // Change complexity
-                let change_complexity = diff_info
-                    .diff_lines
-                    .iter()
-                    .filter(|&&l| l >= func_id.start_line && l <= func_id.end_line)
-                    .count();
+                let extent = ctx.cpg.function_extent(idx).unwrap();
+                let change_complexity = diff_info.diff_lines.range(extent).count();
 
                 // Risk score
                 let risk = (structural_coupling.max(1) as f64)
@@ -110,15 +118,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput, config: &ThreeDConfig) -> Resul
     }
 
     // Also score connected functions (callers/callees)
-    let diff_funcs: Vec<_> = scores
-        .iter()
-        .map(|s| prism::call_graph::FunctionId {
-            file: s.file.clone(),
-            name: s.function_name.clone(),
-            start_line: s.start_line,
-            end_line: s.end_line,
-        })
-        .collect();
+    let diff_funcs: Vec<_> = scores.iter().map(RiskScore::function_id).collect();
     for func_id in &diff_funcs {
         let Some(func_idx) = ctx.cpg.function_node_for_id(func_id) else {
             continue;
@@ -179,12 +179,15 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput, config: &ThreeDConfig) -> Resul
         block.add_line(&score.file, score.end_line, false);
 
         // Include diff lines within this function
+        let extent = ctx
+            .cpg
+            .function_node_for_id(&score.function_id())
+            .and_then(|idx| ctx.cpg.function_extent(idx))
+            .unwrap_or(score.start_line..=score.end_line);
         for diff_info in &diff.files {
             if diff_info.file_path == score.file {
-                for &line in &diff_info.diff_lines {
-                    if line >= score.start_line && line <= score.end_line {
-                        block.add_line(&score.file, line, true);
-                    }
+                for &line in diff_info.diff_lines.range(extent.clone()) {
+                    block.add_line(&score.file, line, true);
                 }
             }
         }

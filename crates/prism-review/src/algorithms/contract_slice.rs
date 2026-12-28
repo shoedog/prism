@@ -163,12 +163,12 @@ fn slice_impl(
                 Some(f) => f,
                 None => continue,
             };
-            let range = parsed.node_line_range(&func_node);
-            if !seen_functions.insert(range) {
+            let (first, last) = parsed.function_extent_lines(&func_node);
+            if !seen_functions.insert((first, last)) {
                 continue;
             }
 
-            let (func_start, func_end) = range;
+            let (func_start, func_end) = parsed.node_line_range(&func_node);
             let func_name = parsed
                 .language
                 .function_name(&func_node)
@@ -352,7 +352,7 @@ fn slice_impl(
                     block.add_line(&diff_info.file_path, pre.guard_line, false);
                 }
                 for &dl in &diff_info.diff_lines {
-                    if dl >= func_start && dl <= func_end {
+                    if (first..=last).contains(&dl) {
                         block.add_line(&diff_info.file_path, dl, true);
                     }
                 }

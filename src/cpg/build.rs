@@ -383,6 +383,9 @@ pub struct CodePropertyGraph {
     /// Index: (file, function_name, start_line) → function node index
     pub(crate) func_index: BTreeMap<(String, String, usize), NodeIndex>,
 
+    /// First header line by function node index.
+    pub(crate) function_header_starts: BTreeMap<usize, usize>,
+
     /// Index: (file, function_name) → function node indexes sorted by start_line.
     pub(crate) name_index: BTreeMap<(String, String), Vec<NodeIndex>>,
 
@@ -563,6 +566,7 @@ impl CodePropertyGraph {
             value_feeds: super::value_feed::has_value_feeds(&graph),
             graph,
             func_index,
+            function_header_starts: BTreeMap::new(),
             name_index,
             var_index,
             location_index,
@@ -587,6 +591,7 @@ impl CodePropertyGraph {
         CodePropertyGraph {
             graph: DiGraph::new(),
             func_index: BTreeMap::new(),
+            function_header_starts: BTreeMap::new(),
             name_index: BTreeMap::new(),
             var_index: VarIndex::new(),
             location_index: BTreeMap::new(),
@@ -1143,6 +1148,7 @@ impl CodePropertyGraph {
         profile.next("cpg.step1");
         // --- Step 1: Function nodes ---
         let mut source_indexes = crate::anon_owner::source_index::Step1Sources::new(files);
+        let mut function_header_starts = BTreeMap::new();
         for func_ids in cg.functions.values() {
             for fid in func_ids {
                 let (start_byte, end_byte) = source_indexes.source_bytes(fid).unwrap_or((0, 0));
@@ -1154,6 +1160,12 @@ impl CodePropertyGraph {
                     start_byte,
                     end_byte,
                 });
+                if let Some(first) = files
+                    .get(&fid.file)
+                    .and_then(|parsed| parsed.cpp_function_header_start(start_byte, end_byte))
+                {
+                    function_header_starts.insert(idx.index(), first);
+                }
                 func_index.insert(
                     crate::anon_owner::owner_key(&fid.file, &fid.name, fid.start_line),
                     idx,
@@ -1495,6 +1507,7 @@ impl CodePropertyGraph {
         let cpg = CodePropertyGraph {
             graph,
             func_index,
+            function_header_starts,
             name_index,
             var_index,
             location_index,

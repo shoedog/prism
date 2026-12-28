@@ -283,10 +283,9 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                     // Include the changed function signature
                     block.add_line(&func_id.file, func_id.start_line, false);
                     // Include changed lines
-                    for &l in &diff_info.diff_lines {
-                        if l >= func_id.start_line && l <= func_id.end_line {
-                            block.add_line(&func_id.file, l, true);
-                        }
+                    let extent = ctx.cpg.function_extent(func_idx).unwrap();
+                    for &line in diff_info.diff_lines.range(extent) {
+                        block.add_line(&func_id.file, line, true);
                     }
                     block.add_line(&func_id.file, func_id.end_line, false);
 

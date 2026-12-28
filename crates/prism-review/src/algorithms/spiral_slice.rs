@@ -76,7 +76,7 @@ pub fn slice(
         };
         for &line in &diff_info.diff_lines {
             if let Some(func_node) = parsed.enclosing_function(line) {
-                let (start, end) = parsed.node_line_range(&func_node);
+                let (start, end) = parsed.function_extent_lines(&func_node);
                 for l in start..=end {
                     included
                         .entry((diff_info.file_path.clone(), l))

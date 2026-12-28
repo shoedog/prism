@@ -32,17 +32,14 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
         };
 
         // Find functions with diff lines
-        let mut changed_functions: BTreeMap<FunctionId, (usize, usize)> = BTreeMap::new();
+        let mut changed_functions = BTreeMap::new();
         for &line in &diff_info.diff_lines {
-            if let Some((_, func_id)) = ctx.cpg.function_at(&diff_info.file_path, line) {
-                changed_functions.insert(func_id.clone(), (func_id.start_line, func_id.end_line));
+            if let Some((idx, func_id)) = ctx.cpg.function_at(&diff_info.file_path, line) {
+                changed_functions.insert(func_id, idx);
             }
         }
 
-        for (func_id, (func_start, func_end)) in &changed_functions {
-            let Some(func_idx) = ctx.cpg.function_node_for_id(func_id) else {
-                continue;
-            };
+        for (func_id, &func_idx) in &changed_functions {
             // Find all callers in OTHER files (cross-module boundary),
             // preserving Exact and NameOnly recall for callback/fptr paths.
             let callers: Vec<_> = ctx
@@ -100,7 +97,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 DiffBlock::new(block_id, diff_info.file_path.clone(), ModifyType::Modified);
 
             // Include the changed function (the API being modified)
-            for line in *func_start..=*func_end {
+            for line in ctx.cpg.function_extent(func_idx).unwrap() {
                 let is_diff = diff_info.diff_lines.contains(&line);
                 block.add_line(&diff_info.file_path, line, is_diff);
             }
@@ -117,8 +114,9 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                             // Include the call site and a few lines of context
                             let ctx_start = edge.call_site_line.saturating_sub(2);
                             let ctx_end = edge.call_site_line + 2;
+                            let extent = ctx.cpg.function_extent(*caller_idx).unwrap();
                             for l in ctx_start..=ctx_end {
-                                if l >= caller_id.start_line && l <= caller_id.end_line {
+                                if extent.contains(&l) {
                                     block.add_line(&caller_id.file, l, false);
                                 }
                             }

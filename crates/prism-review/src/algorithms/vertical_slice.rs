@@ -138,10 +138,9 @@ pub fn slice(
                             && entry.function_name == func_id.name
                             && entry.start_line == func_id.start_line
                         {
-                            for &dl in &diff_info.diff_lines {
-                                if dl >= entry.start_line && dl <= entry.end_line {
-                                    block.add_line(&entry.file, dl, true);
-                                }
+                            let extent = ctx.cpg.function_extent(idx).unwrap();
+                            for &dl in diff_info.diff_lines.range(extent) {
+                                block.add_line(&entry.file, dl, true);
                             }
                         }
                     }

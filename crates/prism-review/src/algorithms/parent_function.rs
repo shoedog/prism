@@ -24,7 +24,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
 
         for &line in &diff_info.diff_lines {
             if let Some(func_node) = parsed.enclosing_function(line) {
-                let range = parsed.node_line_range(&func_node);
+                let range = parsed.function_extent_lines(&func_node);
                 function_ranges.insert(range);
             }
         }

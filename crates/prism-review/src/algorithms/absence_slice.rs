@@ -551,8 +551,9 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
 
                 let (func_start, func_end) = parsed.node_line_range(&func_node);
 
-                // Collect AST call names across the entire function body (for close check).
-                let func_lines: Vec<usize> = (func_start..=func_end).collect();
+                // Look for a matching call anywhere in the function extent.
+                let (first, last) = parsed.function_extent_lines(&func_node);
+                let func_lines: Vec<usize> = (first..=last).collect();
                 let func_calls = parsed.call_names_on_lines(&func_lines);
 
                 // Search the entire function for the close counterpart.

@@ -134,6 +134,7 @@ pub(super) struct SerializedCpgRef<'a> {
     pub(super) direct_results: &'a crate::cpg::DirectResults,
     pub(super) later_reads: &'a BTreeMap<usize, crate::cpg::later_reads::Read>,
     pub(super) dfg_label_stats: &'a DfgLabelStats,
+    pub(super) function_header_starts: &'a BTreeMap<usize, usize>,
 }
 
 /// The graph's nodes in index order, encoded as `Vec<CpgNode>` is.

@@ -68,14 +68,13 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
         for &line in &diff_info.diff_lines {
             // Find function node containing this line
             for &func_idx in ctx.cpg.function_nodes().iter() {
-                if let CpgNode::Function {
-                    file,
-                    start_line,
-                    end_line,
-                    ..
-                } = ctx.cpg.node(func_idx)
-                {
-                    if file == &diff_info.file_path && line >= *start_line && line <= *end_line {
+                if let CpgNode::Function { file, .. } = ctx.cpg.node(func_idx) {
+                    if file == &diff_info.file_path
+                        && ctx
+                            .cpg
+                            .function_extent(func_idx)
+                            .is_some_and(|r| r.contains(&line))
+                    {
                         diff_func_nodes.insert(func_idx);
                     }
                 }
@@ -108,6 +107,13 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 // Include function signature lines
                 block.add_line(&fid.file, fid.start_line, false);
                 block.add_line(&fid.file, fid.end_line, false);
+
+                let extent = ctx.cpg.function_extent(func_idx).unwrap();
+                for change in diff.files.iter().filter(|d| d.file_path == fid.file) {
+                    for &line in change.diff_lines.range(*extent.start()..fid.start_line) {
+                        block.add_line(&fid.file, line, true);
+                    }
+                }
 
                 // Find call sites to the next function in the cycle
                 let next_idx_pos = cycle.iter().position(|&f| f == func_idx);

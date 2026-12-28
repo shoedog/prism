@@ -568,6 +568,7 @@ struct SerializedCpg {
     later_reads: BTreeMap<usize, crate::cpg::later_reads::Read>,
     /// DFG label counters survive cold/cache-hit parity.
     dfg_label_stats: DfgLabelStats,
+    function_header_starts: BTreeMap<usize, usize>,
 }
 
 /// Human-readable metadata written alongside the binary cache for debugging.
@@ -713,6 +714,7 @@ pub fn save_cache_with_topology(
             direct_results: &cpg.direct_results,
             later_reads: &cpg.later_reads,
             dfg_label_stats: &cpg.dfg_label_stats,
+            function_header_starts: &cpg.function_header_starts,
         },
     };
 
@@ -1005,6 +1007,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     cpg.later_reads = ser.later_reads;
     cpg.prepare_go_return_index();
     cpg.dfg_label_stats = ser.dfg_label_stats;
+    cpg.function_header_starts = ser.function_header_starts;
     cpg
 }
 
@@ -1992,6 +1995,7 @@ mod tests {
                 direct_results: Default::default(),
                 later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
+                function_header_starts: BTreeMap::new(),
             },
         };
         std::fs::write(
@@ -2031,6 +2035,7 @@ mod tests {
                 direct_results: Default::default(),
                 later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
+                function_header_starts: BTreeMap::new(),
             },
         };
         std::fs::write(
