@@ -78,10 +78,10 @@ fn g2_terra_03_computed_include_of_a_net_file() {
     }
 }
 
-// ---- G2-sol2-01 .. 04 (BOUNDARY): the other ways an in-repo header is not read ----
+// ---- G2-sol2-01: read since the loader follows an absolute include (#1331) ----
 
 #[test]
-fn boundary_g2_sol2_01_absolute_include_of_an_in_repo_file() {
+fn g2_sol2_01_absolute_include_of_an_in_repo_file() {
     for ext in ["c", "cc"] {
         let d = repo(ext, "", &[("defs.payload", PAYLOAD)]);
         // The prefix needs the canonical absolute path of the file it names.
@@ -91,10 +91,12 @@ fn boundary_g2_sol2_01_absolute_include_of_an_in_repo_file() {
             &format!("case.{ext}"),
             &format!("#include \"{}\"\n{BODY}", abs.display()),
         );
-        declare("A-inputs", &[], &[]);
+        assert_seen(d.path());
         assert_kept(d.path(), &format!("case.{ext}"), 3, 7, ext);
     }
 }
+
+// ---- G2-sol2-02 .. 04 (BOUNDARY): the other ways an in-repo header is not read ----
 
 #[test]
 fn boundary_g2_sol2_02_parent_after_a_directory_symlink() {

@@ -65,6 +65,7 @@ impl super::CallGraph {
         let outcome = self.admit_python_class_method(site, outcome);
         let outcome = self.admit_python_super_call(site, outcome);
         let outcome = self.admit_super_call(site, outcome);
+        let outcome = self.weigh_cpp_overloads(site, outcome);
         self.refuse_multi_occurrence(site, outcome)
     }
 

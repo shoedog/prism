@@ -15,7 +15,7 @@ pub(super) fn body(seq: &[Tok], params: &BTreeSet<String>) -> bool {
             Tok::Ident(name, literal_prefix) => *literal_prefix || params.contains(name),
             // A callable can also be parenthesized, as in (fn)(x).
             Tok::Open => i == 0 || !matches!(seq[i - 1], Tok::Ident(_, _) | Tok::Close),
-            Tok::Close | Tok::Value => true,
+            Tok::Close | Tok::Literal | Tok::Value => true,
             _ => false,
         })
 }

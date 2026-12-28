@@ -505,6 +505,8 @@ mod stream;
 /// - v305: `super.m()` in Java, JavaScript and TypeScript goes to the method above the class around
 ///   the call and never to the own one (#1331); the graph stores these calls (`SuperCalls`), call
 ///   edges and their flows change.
+/// - v306: the number of arguments of a C or C++ call is held against its certain targets (#1331):
+///   the graph stores the overloads (`CppOverloads`), call edges and their flows change.
 /// - v307: a Go package variable or constant gives a receiver the type that its declaration writes
 ///   or the static type of its value (#1257).
 const CACHE_VERSION: u32 = 307;
