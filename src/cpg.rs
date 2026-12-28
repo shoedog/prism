@@ -224,6 +224,8 @@ mod trace_frames_rows_tests;
 mod trace_frames_rule_tests;
 #[cfg(test)]
 mod trace_frames_tests;
+#[cfg(test)]
+mod trace_pair_sites_tests;
 mod trace_proofs;
 #[cfg(test)]
 mod trace_proofs_tests;

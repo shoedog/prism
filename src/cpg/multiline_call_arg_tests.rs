@@ -527,7 +527,7 @@ def f():
 }
 
 #[test]
-fn same_name_nested_multiline_trace_refuses_ambiguous_containing_calls() {
+fn same_name_nested_multiline_trace_descends_through_the_inner_call() {
     let source = r#"def g(p):
     sink(p)
 
@@ -548,15 +548,13 @@ def f():
         })
         .expect("callee parameter");
 
-    // The inner Step-5b edge (continuation-line `user` → g.p) MUST exist, so the
-    // non-descent below is provably the trace gate's ambiguity refusal (two
-    // containing same-name `g` spans), not a missing edge. (Review SMELL-1.)
+    // Both `g` calls hold `user`; it is an argument of the inner one, which takes it (#1325).
     assert!(
         has_edge_from_byte_to_param(&cpg, source, last_byte(source, "user"), "user", "g", "p"),
         "inner multiline argument must still bind user -> g.p"
     );
     assert!(
-        !trace.in_frontier(g_param),
-        "same-name nested spans are ambiguous and must not descend"
+        trace.in_frontier(g_param),
+        "the inner call must take its own argument"
     );
 }

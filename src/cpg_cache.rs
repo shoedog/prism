@@ -488,6 +488,8 @@ mod stream;
 ///   Same layout.
 /// - v294: the outermost function literal in the value of a package-level Go `var` is a caller (#1326)
 ///   with its own function node; call edges are added. Same layout.
+/// - v295: a Rust call has the receiver `self` only if it stands at that call (#1325; 293 and 294
+///   belong to branches that are not merged).
 const CACHE_VERSION: u32 = 294;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
