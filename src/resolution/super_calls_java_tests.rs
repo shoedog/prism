@@ -109,8 +109,8 @@ fn java_super_call_stops_at_platform_or_unreadable_types() {
         // An abstract redeclaration blocks the concrete implementation above it.
         ("abstract redeclaration", &[(file, "package a;\nclass Root { int run() { return 1; } }\nabstract class Base extends Root { abstract int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &[]),
         ("different abstract overload", &[(file, "package a;\nclass Root { int run(String s) { return 1; } }\nabstract class Base extends Root { abstract int run(int x); }\nabstract class Child extends Base { int call() { return super.run(\"s\"); } }\n")], S, &["src/a/Child.java:2"]),
-        // `add(E..)` hands on its array: not the abstract method that takes one element.
-        ("variadic beside an abstract overload", &[(file, "package a;\nabstract class Base<E> {\n  abstract void run(E e);\n  void run(E... es) {}\n}\nclass Child<E> extends Base<E> {\n  void run(E e) {}\n  void run(E... es) { super.run(es); }\n}\n")], S, &["src/a/Child.java:4!"]),
+        // Forwarding alone cannot certify a variadic target.
+        ("variadic beside an abstract overload", &[(file, "package a;\nabstract class Base<E> {\n  abstract void run(E e);\n  void run(E... es) {}\n}\nclass Child<E> extends Base<E> {\n  void run(E e) {}\n  void run(E... es) { super.run(es); }\n}\n")], S, &["src/a/Child.java:4"]),
         ("native declaration", &[(file, "package a;\nclass Base { native int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &["src/a/Child.java:2!"]),
     ]);
 }
@@ -282,7 +282,7 @@ class Child extends Base {
 "#,
             )],
             "super.m(",
-            &["p/Case.java:3!"],
+            &["p/Case.java:3", "p/Case.java:6"],
         ),
         (
             "java-default-interface",
@@ -301,7 +301,7 @@ class Child implements B {
 "#,
             )],
             "B.super.m(",
-            &["p/Case.java:3!"],
+            &["p/Case.java:3", "p/Case.java:6"],
         ),
         (
             "java-interface-specificity",
@@ -535,9 +535,190 @@ fn java_super_call_keeps_what_is_proved_beside_the_platform() {
         ("types of two files with other imports beside", &[(file, child), ("src/a/Base.java", &same)], S, &["src/a/Base.java:4!"]),
         ("the same name from another package", &[(file, child), ("src/a/Base.java", &other)], S, &["src/a/Base.java:4", "src/a/Base.java:5"]),
         ("an import on demand", &[(file, child), ("src/a/Base.java", &on_demand)], S, &["src/a/Base.java:4", "src/a/Base.java:5"]),
-        ("a class that implements a platform interface", &[(file, "package a;\nimport java.util.Map;\nabstract class Base<K, V> implements Map<K, V> { public V put(K k, V v) { return null; } }\nabstract class Child<K, V> extends Base<K, V> { V add(K k) { return super.put(k, null); } }\n")], "super.put(", &["src/a/Child.java:3!"]),
+        ("a class that implements a platform interface", &[(file, "package a;\nimport java.util.Map;\nabstract class Base<K, V> implements Map<K, V> { public V put(K k, V v) { return null; } }\nabstract class Child<K, V> extends Base<K, V> { V add(K k) { return super.put(k, null); } }\n")], "super.put(", &["src/a/Child.java:3"]),
         ("a default beside a platform interface", &[(file, "package a;\ninterface I extends Iterable<Object> { default int run(int x) { return 1; } }\nclass Child implements I { int call() { return I.super.run(1); } }\n")], "I.super.run(", &["src/a/Child.java:2"]),
         ("an error in the body of another method", &[(file, "package a;\nclass Base {\n  int run(int x) { return 1; }\n  void broken() { int = ; }\n}\nclass Child extends Base { int run(int x) { return super.run(1); } }\n")], S, &["src/a/Child.java:3!"]),
         ("an error among the members", &[(file, "package a;\nclass Base {\n  int run(int x) { return 1; }\n  int broken(int, ) { return 1; }\n}\nclass Child extends Base { int run(int x) { return super.run(1); } }\n")], S, &["src/a/Child.java:3"]),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_fixed_forwarding() {
+    let source = "class Base {\n  void m(Object x) {}\n  void m(String... xs) {}\n}\nclass Child extends Base { void go(String[] xs) { super.m(xs); } }";
+    let control = source.replace("String... xs", "String[] xs");
+    check(&[
+        (
+            "varargs target",
+            &[("Case.java", source)],
+            "super.m(",
+            &["Case.java:2", "Case.java:3"],
+        ),
+        (
+            "fixed target",
+            &[("Case.java", &control)],
+            "super.m(",
+            &["Case.java:3!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_platform_overload() {
+    let source = "import java.util.Iterator;\nabstract class Base implements Iterator<String> {\n  public void remove(Object... xs) {}\n}\nabstract class Child extends Base { void go() { super.remove(); } }";
+    let control = source.replace("Object... xs", "");
+    check(&[
+        (
+            "unread default",
+            &[("Case.java", source)],
+            "super.remove(",
+            &["Case.java:3"],
+        ),
+        (
+            "nearest zero-parameter method",
+            &[("Case.java", &control)],
+            "super.remove(",
+            &["Case.java:3!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_nearer_spelling() {
+    let source = "class A { void m(String x) {} }\nclass B extends A { void m(java.lang.String x) {} }\nclass Child extends B { void go(String x) { super.m(x); } }";
+    let control = source.replace("m(java.lang.String x)", "m(int x, int y)");
+    check(&[
+        (
+            "possible override",
+            &[("Case.java", source)],
+            "super.m(",
+            &["Case.java:1", "Case.java:2"],
+        ),
+        (
+            "different arity",
+            &[("Case.java", &control)],
+            "super.m(",
+            &["Case.java:1!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_member_types() {
+    let platform = "import java.awt.geom.Point2D;\nabstract class Outer extends Point2D {\n  static class Child extends Double { double go() { return super.getX(); } }\n}\nclass Double { double getX() { return 1; } }";
+    let empty = platform.replace("extends Point2D", "implements java.io.Serializable");
+    let hidden = "class Hidden { private static class Base { void m() {} } }\nclass Outer extends Hidden { static class Child extends Base { void go() { super.m(); } } }\nclass Base { void m() {} }";
+    let inherited = hidden.replace("private static", "protected static");
+    let loader = "import java.net.URLClassLoader;\nimport org.lib.TestCase;\nclass Outer extends TestCase {\n  static class Child extends URLClassLoader { Class<?> go(String name) { return super.loadClass(name); } }\n}";
+    let other = "class Other { Class<?> loadClass(String name) { return null; } }";
+    let child = ("p/Case.java", "package p; class Outer extends q.Hidden { static class Child extends Base { void go() { super.m(); } } }\nclass Base { void m() {} }");
+    let package = (
+        "q/Hidden.java",
+        "package q; public class Hidden { static class Base { public void m() {} } }",
+    );
+    check(&[
+        (
+            "unknown platform members",
+            &[("Case.java", platform)],
+            "super.getX(",
+            &["Case.java:5"],
+        ),
+        (
+            "known empty platform members",
+            &[("Case.java", &empty)],
+            "super.getX(",
+            &["Case.java:5!"],
+        ),
+        (
+            "private member is not inherited",
+            &[("Case.java", hidden)],
+            "super.m(",
+            &["Case.java:3!"],
+        ),
+        (
+            "protected member is inherited",
+            &[("Case.java", &inherited)],
+            "super.m(",
+            &["Case.java:1!"],
+        ),
+        (
+            "a class of the platform inside a class with an unread base",
+            &[("Case.java", loader), ("Other.java", other)],
+            "super.loadClass(",
+            &[],
+        ),
+        (
+            "package member across packages",
+            &[child, package],
+            "super.m(",
+            &["p/Case.java:2!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_external_types() {
+    let child = "import static java.security.KeyStore.*;\nclass Child extends Base { void go(Entry x) { super.m(x); } }";
+    let base = "import static java.util.Map.*;\nclass Base {\n  void m(Entry x) {}\n  void m(Object x) {}\n}";
+    let child_control = child.replace(
+        "import static java.security.KeyStore.*",
+        "import java.util.Map.Entry",
+    );
+    let base_control = base.replace(
+        "import static java.util.Map.*",
+        "import java.util.Map.Entry",
+    );
+    check(&[
+        (
+            "static on-demand imports",
+            &[("Child.java", child), ("Base.java", base)],
+            "super.m(",
+            &["Base.java:3", "Base.java:4"],
+        ),
+        (
+            "matching single-type imports",
+            &[("Child.java", &child_control), ("Base.java", &base_control)],
+            "super.m(",
+            &["Base.java:3!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_hiding_before_arity() {
+    let source = "class A {\n  void m(String... xs) {}\n  void m(Object... xs) {}\n}\nclass B extends A { void m(String[] xs) {} }\nclass Child extends B { void go() { super.m(); } }";
+    let control = source.replace("m(String[] xs)", "m()");
+    check(&[
+        (
+            "array override hides varargs",
+            &[("Case.java", source)],
+            "super.m(",
+            &["Case.java:3!"],
+        ),
+        (
+            "zero-parameter override beats varargs",
+            &[("Case.java", &control)],
+            "super.m(",
+            &["Case.java:5!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_fold_swallowed_member() {
+    let source = "class Parent { int run(int x) { return 1; } }\nclass Base extends Parent {\n  void broken() {\n    if (true) {\n  }\n  int run(int x) { return 2; }\n  }\n}\nclass Child extends Base { int run(int x) { return super.run(x); } }";
+    let control = "class Parent { int run(int x) { return 1; } }\nclass Base extends Parent { void broken() { int = ; } }\nclass Child extends Base { int run(int x) { return super.run(x); } }";
+    check(&[
+        (
+            "broken body with a swallowed method",
+            &[("Case.java", source)],
+            S,
+            &["Case.java:1"],
+        ),
+        (
+            "ordinary body error",
+            &[("Case.java", control)],
+            S,
+            &["Case.java:1!"],
+        ),
     ]);
 }

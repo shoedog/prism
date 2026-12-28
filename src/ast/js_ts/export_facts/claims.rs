@@ -43,17 +43,29 @@ impl ParsedFile {
         claims == 1
     }
 
-    /// An explicit value export and its class declaration, if it has one.
-    pub(crate) fn js_ts_super_export<'a>(&'a self, name: &str) -> Option<(bool, Option<Node<'a>>)> {
+    /// Whether the claims were readable, whether the name is explicit, and its class.
+    pub(crate) fn js_ts_super_export(&self, name: &str) -> Option<(bool, bool, Option<Node<'_>>)> {
         let root = self.tree.root_node();
         let mut cursor = root.walk();
         let mut claim = false;
         let mut class = None;
-        for statement in root
-            .named_children(&mut cursor)
-            .filter(|n| n.kind() == "export_statement")
-        {
-            match self.js_ts_value_export_claims(statement, name, true)? {
+        let mut readable = true;
+        for statement in root.named_children(&mut cursor) {
+            if statement.kind() != "export_statement" {
+                if statement.has_error() {
+                    let first = self
+                        .node_text(&statement)
+                        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                        .next();
+                    readable &= !matches!(first, Some("export" | "declare"));
+                }
+                continue;
+            }
+            let Some(count) = self.js_ts_value_export_claims(statement, name, true) else {
+                readable = false;
+                continue;
+            };
+            match count {
                 0 => continue,
                 1 if !claim => {}
                 _ => return None,
@@ -64,7 +76,7 @@ impl ParsedFile {
                 .or_else(|| statement.child_by_field_name("value"))
                 .filter(|node| js_binding::is_class(node.kind()));
         }
-        Some((claim, class))
+        Some((readable, claim, class))
     }
 
     fn js_ts_value_export_claims(
@@ -92,7 +104,17 @@ impl ParsedFile {
         if self.js_ts_export_statement_is_default(statement) {
             return Some(usize::from(member == "default"));
         }
-        if let Some(declaration) = statement.child_by_field_name("declaration") {
+        if let Some(mut declaration) = statement.child_by_field_name("declaration") {
+            while explicit_only && declaration.kind() == "ambient_declaration" {
+                if declaration.has_error() {
+                    return None;
+                }
+                let mut cursor = declaration.walk();
+                let inner = declaration
+                    .named_children(&mut cursor)
+                    .find(|n| !n.is_extra());
+                declaration = inner?;
+            }
             return match declaration.kind() {
                 "interface_declaration" | "type_alias_declaration" => Some(0),
                 "lexical_declaration" | "variable_declaration" => {

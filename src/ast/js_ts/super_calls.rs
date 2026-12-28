@@ -115,19 +115,21 @@ impl ParsedFile {
         }
     }
 
-    /// The class that the module declares once under `name` and never writes.
+    /// The named module class. Unread export claims permit a possible declaration.
     pub(crate) fn js_ts_module_class<'a>(
         &'a self,
         name: &str,
         cache: &mut JsBindingCache<'a>,
+        claims_readable: bool,
     ) -> Option<Node<'a>> {
         let class = self.js_ts_top_level_classes().find(|class| {
             class
                 .child_by_field_name("name")
                 .is_some_and(|n| self.node_text(&n) == name)
         })?;
-        (self.js_ts_module_binding(name, class, cache) == JsBinding::Refused("not_callable"))
-            .then_some(class)
+        (!claims_readable
+            || self.js_ts_module_binding(name, class, cache) == JsBinding::Refused("not_callable"))
+        .then_some(class)
     }
 
     fn js_ts_top_level_classes(&self) -> impl Iterator<Item = Node<'_>> {
@@ -197,6 +199,9 @@ impl ParsedFile {
                 .or_else(|| member.child_by_field_name("property"));
             let Some(key) = key else { continue };
             let text = self.node_text(&key);
+            if text.contains('\\') {
+                return JsMember::Unclear;
+            }
             let named = match key.kind() {
                 "computed_property_name" if self.js_ts_well_known_symbol(key, cache) => false,
                 "computed_property_name" => return JsMember::Unclear,

@@ -1164,31 +1164,46 @@ also lists a nested class's call gets NameOnly.
 JS/TS (`super_calls/js_ts.rs`, syntax in `src/ast/js_ts/super_calls.rs`): `extends` is a
 plain class name or an import whose module route and export facts lead to one class.
 Star exports agree when they lead to the same class. A competing value export blocks the
-lookup. Static calls look at static members, and a static field uses the ladder's possible
-targets. A base decorator, parse error, ambiguous computed name, static block on a static
-lookup, or visible prototype change prevents certainty. A decorator on the calling class
-does not by itself change the result.
+lookup. An ambient export claims its own name. An unread export claim leaves a known
+target possible. Static calls look at static members, and a static field uses the
+ladder's possible targets. A base decorator, parse error, computed or escaped member name
+that cannot be matched, or static block on any class from caller to target prevents
+certainty. The same applies when any of those classes' files contains
+`setPrototypeOf`, `__proto__`, or the word `prototype`. This check can miss writes
+from other files and writes through aliases. A decorator on the calling class does
+not by itself change the result.
 
 Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the
 enclosing blocks, switch groups and classes, then the single imports, package and on-demand
 imports. The lookup reads anonymous classes, enum constants, `Outer.super.m()` and
-`I.super.m()`. It keeps accessible overloads of the right arity from classes and interfaces
-and removes the signatures they override. An abstract redeclaration hides the overridden
-method and supplies no target. Private access requires the same top-level type, and
-package access requires the same package. Exact requires either one surviving overload
-in a fully read hierarchy ending at `Object`, or one survivor whose written parameter
-types match the parameters forwarded by the caller. With an unread or platform superclass,
-the latter proof requires a fully read class path to the method. A call without arguments
-takes the nearest method without parameters. A platform interface leaves a method of a class
-certain (limit: `Collection.toArray(IntFunction)` beside `toArray(T[])`). A type of no loaded
-file is the same type if one import names it, or if package and on-demand imports agree.
-A platform class passes on only the member types in `INHERITED` (`Entry`, `State`, ...).
-A syntax error in the body of a method hides no member. Type parameters need
-a direct forwarding proof through the class headers, and member types are excluded from
-the written-type proof. A type from an uncertain source folder gives only NameOnly.
+`I.super.m()`. It computes which signatures accessible methods override before filtering
+by argument count. An abstract redeclaration hides the overridden method and supplies
+no target. Exact uses one of three proofs.
+
+1. For a call without arguments, take the nearest zero-parameter method on a read class path.
+2. If the caller passes its parameters unchanged and in order, take the unique matching
+   fixed-arity method when no nearer class has an accessible method of the same name and
+   applicable arity. A class target needs a read path to its declaration. An interface target
+   needs a complete hierarchy and no potentially overriding candidate before it.
+3. Take the one accessible method that accepts the argument count when the class chain is
+   read to `Object` and every visited interface is read. An unread or platform ancestor
+   rules out this proof, as does a competing method of `Object`.
+
+Forwarding needs type identity as well as matching spelling. Type parameters need a
+direct binding through the class headers. For an unloaded type, the proof can use matching
+single-type imports, a known `java.lang` name in files without on-demand imports, or the
+shared scope of top-level classes in one file. A same-package type outside the repository
+can still hide a `java.lang` name. Member types are excluded from the written-type proof.
+A type from an uncertain source folder gives only NameOnly.
+
+The platform member-type table is keyed by fully qualified type name and includes
+inherited public and protected members through Java 21. The members of unlisted
+platform types are unknown. Private member types are never inherited, and package
+members are inherited only within the package. Body syntax errors can prevent certainty
+when a brace is missing or the parse error could hide a method.
 
 Known limits include a calling-class decorator that swaps prototypes, a base bound as
-`const Base = class { … }`, `(super.m)()`, escaped names, calls in field initializers and
+`const Base = class { … }`, `(super.m)()`, escapes in call names, calls in field initializers and
 static blocks, and Java wildcard imports of platform types. JS mixins, `extends ns.Base`,
 CommonJS, object literals, `super.m.call(..)` and `super["m"](..)` are also outside this lookup.
 

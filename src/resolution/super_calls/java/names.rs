@@ -1,5 +1,5 @@
-use super::{is_type, Lookup, Name, Reader, Type};
-use crate::ast::java::java_type_parameters;
+use super::{is_type, platform, Lookup, Name, Reader, Type};
+use crate::ast::java::{java_member_access, java_type_parameters, JavaAccess};
 use tree_sitter::Node;
 
 /// The usual types of `java.lang`, which need no import.
@@ -34,17 +34,6 @@ pub(super) const LANG: [&str; 28] = [
     "Void",
 ];
 
-/// Member types that classes inherit from the platform types they mostly extend or implement:
-/// `Map`, `AbstractMap`, `Thread`, `Calendar`, `Locale`.
-const INHERITED: [&str; 6] = [
-    "Builder",
-    "Entry",
-    "SimpleEntry",
-    "SimpleImmutableEntry",
-    "State",
-    "UncaughtExceptionHandler",
-];
-
 impl<'a> Reader<'a> {
     /// The type that `name`, written in the header of `at`, stands for.
     pub(super) fn named(&self, at: Type<'a>, name: Node<'a>, lookup: &mut Lookup<'a>) -> Name<'a> {
@@ -59,6 +48,8 @@ impl<'a> Reader<'a> {
             Name::Unknown if !rest.is_empty() => self.qualified(at.file, &names, lookup),
             found => rest.iter().fold(found, |outer, name| match outer {
                 Name::Type(outer, sure) => self.member(outer, name, lookup).only_if(sure),
+                Name::Platform(path) => Name::Platform(format!("{path}.{name}")),
+                Name::Object => Name::Unknown,
                 other => other,
             }),
         };
@@ -105,9 +96,10 @@ impl<'a> Reader<'a> {
             }
             match self.qualified(at.file, &import.names, lookup) {
                 Name::Type(found, one) => return Name::Type(found, one && sure),
-                // `import static` can name a method.
-                _ if import.is_static => {}
-                other => return other,
+                Name::Missing if import.is_static => {}
+                // An unread static import might name a type.
+                _ if import.is_static => sure = false,
+                other => return other.only_if(sure),
             }
         }
         if let Some((found, one)) = self.top(at.file, &at.parsed.java_package(), name) {
@@ -123,7 +115,9 @@ impl<'a> Reader<'a> {
         match (found.next(), found.next()) {
             (Some(one), None) => one,
             (None, _) if name == "Object" && sure => Name::Object,
-            (None, _) if LANG.contains(&name) => Name::Platform,
+            (None, _) if LANG.contains(&name) => {
+                Name::Platform(format!("java.lang.{name}")).only_if(sure)
+            }
             _ => Name::Unknown,
         }
     }
@@ -132,14 +126,14 @@ impl<'a> Reader<'a> {
     pub(super) fn member(&self, of: Type<'a>, name: &'a str, lookup: &mut Lookup<'a>) -> Name<'a> {
         let key = (of.key(), name);
         if let Some(result) = lookup.members.get(&key) {
-            return *result;
+            return result.clone();
         }
         if !lookup.budget.step() {
             return Name::Unknown;
         }
         lookup.members.insert(key, Name::Unknown);
         let result = self.find_member(of, name, lookup);
-        lookup.members.insert(key, result);
+        lookup.members.insert(key, result.clone());
         result
     }
 
@@ -147,34 +141,57 @@ impl<'a> Reader<'a> {
         if let Some(node) = of.parsed.java_declared_type(of.node, name) {
             return Name::Type(Type { node, ..of }, true);
         }
-        let base = self.base(of, lookup);
-        let mut out = match base {
-            Name::Type(base, one) => self.member(base, name, lookup).only_if(one),
-            Name::Object | Name::Missing => Name::Missing,
-            Name::Platform if !INHERITED.contains(&name) => Name::Missing,
-            other => other,
-        };
+        let mut out = self.inherited_member(of, self.base(of, lookup), name, lookup);
         let mut complete = matches!(out, Name::Missing | Name::Type(_, true));
         for above in of.parsed.java_interfaces(of.node) {
-            match self.named(of, above, lookup) {
-                Name::Type(above, one) => match self.member(above, name, lookup).only_if(one) {
-                    Name::Missing => {}
-                    Name::Type(found, one) => {
-                        complete &= one;
-                        if let Name::Type(previous, _) = out {
-                            if previous.key() != found.key() {
-                                return Name::Unknown;
-                            }
+            let above = self.named(of, above, lookup);
+            match self.inherited_member(of, above, name, lookup) {
+                Name::Missing => {}
+                Name::Type(found, one) => {
+                    complete &= one;
+                    if let Name::Type(previous, _) = out {
+                        if previous.key() != found.key() {
+                            return Name::Unknown;
                         }
-                        out = Name::Type(found, one);
                     }
-                    _ => complete = false,
-                },
-                Name::Platform if !INHERITED.contains(&name) => {}
+                    out = Name::Type(found, one);
+                }
                 _ => complete = false,
             }
         }
         out.only_if(complete)
+    }
+
+    fn inherited_member(
+        &self,
+        child: Type<'a>,
+        parent: Name<'a>,
+        name: &'a str,
+        lookup: &mut Lookup<'a>,
+    ) -> Name<'a> {
+        match parent {
+            Name::Type(parent, one) => {
+                let member = self.member(parent, name, lookup);
+                if let Name::Type(found, sure) = member {
+                    let owner = found.node.parent().and_then(|body| body.parent());
+                    let access = java_member_access(owner.unwrap_or(parent.node), found.node);
+                    let inherited = match access {
+                        JavaAccess::Inherited => true,
+                        JavaAccess::Private => false,
+                        JavaAccess::Package => {
+                            found.parsed.java_package() == child.parsed.java_package()
+                        }
+                    };
+                    if !inherited {
+                        return Name::Missing.only_if(one && sure);
+                    }
+                }
+                member.only_if(one)
+            }
+            Name::Platform(path) if platform::excludes_member(&path, name) => Name::Missing,
+            Name::Object | Name::Missing => Name::Missing,
+            _ => Name::Unknown,
+        }
     }
 
     /// `a.b.Outer.Inner`: the package ends before the first name that is a type of it.
@@ -192,7 +209,7 @@ impl<'a> Reader<'a> {
         }
         match names {
             ["java", "lang", "Object"] => Name::Object,
-            ["java" | "javax", ..] => Name::Platform,
+            ["java" | "javax", ..] => Name::Platform(names.join(".")),
             _ => Name::Unknown,
         }
     }

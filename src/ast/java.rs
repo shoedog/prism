@@ -69,7 +69,7 @@ fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.named_child_count()).filter_map(move |i| node.named_child(i))
 }
 
-/// The header and the members of a type are read. An error in the body of a method hides none.
+/// The header and the members of a type are read.
 pub(crate) fn is_read(class: Node<'_>) -> bool {
     let mut left = vec![class];
     while let Some(node) = left.pop() {
@@ -77,11 +77,62 @@ pub(crate) fn is_read(class: Node<'_>) -> bool {
             return false;
         }
         let inside = (0..node.child_count()).filter_map(|i| node.child(i));
-        left.extend(
-            inside.filter(|n| n.has_error() && !matches!(n.kind(), "block" | "constructor_body")),
-        );
+        for child in inside.filter(|n| n.has_error()) {
+            if matches!(child.kind(), "block" | "constructor_body") {
+                if body_can_hide_member(child) {
+                    return false;
+                }
+            } else {
+                left.push(child);
+            }
+        }
     }
     true
+}
+
+fn body_can_hide_member(body: Node<'_>) -> bool {
+    let mut left = vec![(body, false)];
+    while let Some((node, broken)) = left.pop() {
+        let broken = broken || node.is_error();
+        if (node.is_missing() && matches!(node.kind(), "{" | "}"))
+            || (broken && matches!(node.kind(), "formal_parameters" | "method_declaration"))
+        {
+            return true;
+        }
+        let children = (0..node.child_count()).filter_map(|i| node.child(i));
+        left.extend(
+            children
+                .filter(|n| broken || n.has_error())
+                .map(|n| (n, broken)),
+        );
+    }
+    false
+}
+
+pub(crate) fn java_member_access(owner: Node<'_>, member: Node<'_>) -> JavaAccess {
+    if has_modifier(member, "private") {
+        JavaAccess::Private
+    } else if has_modifier(member, "public")
+        || has_modifier(member, "protected")
+        || matches!(
+            owner.kind(),
+            "interface_declaration" | "annotation_type_declaration"
+        )
+    {
+        JavaAccess::Inherited
+    } else {
+        JavaAccess::Package
+    }
+}
+
+fn has_modifier(node: Node<'_>, word: &str) -> bool {
+    children(node)
+        .find(|n| n.kind() == "modifiers")
+        .is_some_and(|modifiers| {
+            let mut cursor = modifiers.walk();
+            let found = modifiers.children(&mut cursor).any(|n| n.kind() == word);
+            found
+        })
 }
 
 /// The members of a type, `new T() { .. }` or enum constant.
@@ -199,13 +250,6 @@ impl ParsedFile {
                 let parameters: Vec<_> = children(node.child_by_field_name("parameters")?)
                     .filter(|n| matches!(n.kind(), "formal_parameter" | "spread_parameter"))
                     .collect();
-                let modifiers = children(node).find(|n| n.kind() == "modifiers");
-                let has = |word| {
-                    modifiers.is_some_and(|modifiers| {
-                        (0..modifiers.child_count())
-                            .any(|i| modifiers.child(i).is_some_and(|n| n.kind() == word))
-                    })
-                };
                 Some(JavaMethod {
                     node,
                     names: parameters
@@ -244,18 +288,10 @@ impl ParsedFile {
                     variadic: parameters
                         .last()
                         .is_some_and(|p| p.kind() == "spread_parameter"),
-                    access: if has("private") {
-                        JavaAccess::Private
-                    } else if has("public")
-                        || has("protected")
-                        || class.kind() == "interface_declaration"
-                    {
-                        JavaAccess::Inherited
-                    } else {
-                        JavaAccess::Package
-                    },
-                    is_static: has("static"),
-                    callable: node.child_by_field_name("body").is_some() || has("native"),
+                    access: java_member_access(class, node),
+                    is_static: has_modifier(node, "static"),
+                    callable: node.child_by_field_name("body").is_some()
+                        || has_modifier(node, "native"),
                 })
             })
             .collect()
@@ -280,7 +316,9 @@ impl ParsedFile {
                 Some(JavaImport {
                     names: self.java_type_names(name),
                     all: children(n).any(|n| n.kind() == "asterisk"),
-                    is_static: n.child(1).is_some_and(|second| second.kind() == "static"),
+                    is_static: (0..n.child_count())
+                        .filter_map(|i| n.child(i))
+                        .any(|child| child.kind() == "static"),
                 })
             })
             .collect()

@@ -1,6 +1,7 @@
 //! Java superclass and superinterface candidates.
 
 mod names;
+mod platform;
 mod signatures;
 
 use super::{identity, Budget, Found, SuperSite};
@@ -38,11 +39,12 @@ impl<'a> Type<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Name<'a> {
     Type(Type<'a>, bool),
     Object,
-    Platform,
+    /// The full name; empty for a type of the platform that is not known for certain.
+    Platform(String),
     Missing,
     Unknown,
 }
@@ -51,7 +53,8 @@ impl Name<'_> {
     fn only_if(self, certain: bool) -> Self {
         match self {
             Self::Type(at, one) => Self::Type(at, one && certain),
-            Self::Missing | Self::Object | Self::Platform if !certain => Self::Unknown,
+            Self::Platform(_) if !certain => Self::Platform(String::new()),
+            Self::Missing | Self::Object if !certain => Self::Unknown,
             _ => self,
         }
     }
@@ -90,9 +93,8 @@ struct Candidates<'a> {
     methods: Vec<Candidate<'a>>,
     parents: BTreeMap<TypeKey<'a>, Vec<TypeKey<'a>>>,
     order: Vec<TypeKey<'a>>,
-    /// Up to `Object`; an interface of the platform counts below.
+    /// Every ancestor up to `Object` is read.
     complete: bool,
-    platform_interface: bool,
     unresolved: bool,
     object_competes: bool,
 }
@@ -137,16 +139,11 @@ impl<'a> Reader<'a> {
             same.then(|| self.signature(class, &own, &Bindings::new(), &mut lookup))
                 .flatten()
         });
-        // Without arguments the nearest method without parameters is the one, whatever is above.
-        let forwarded = match call.arguments.is_empty() {
-            true => Some(Signature::empty()),
-            false => of_method,
-        };
         let wanted = Wanted {
             class,
             name: call.name,
             arguments: call.arguments.len(),
-            forwarded,
+            forwarded: of_method,
         };
         let outer = call
             .qualifier
@@ -184,7 +181,6 @@ impl<'a> Reader<'a> {
             parents: BTreeMap::new(),
             order: Vec::new(),
             complete: is_read(from.node),
-            platform_interface: false,
             unresolved: false,
             object_competes: qualified.is_none() && object_admits(wanted.name, wanted.arguments),
         };
@@ -252,10 +248,6 @@ impl<'a> Reader<'a> {
             };
             if !lookup.budget.step() {
                 return Found::Unknown;
-            }
-            if matches!(name, Name::Platform) {
-                out.platform_interface = true;
-                continue;
             }
             let Some((at, _)) = out.read_type(name) else {
                 continue;
@@ -328,10 +320,7 @@ impl<'a> Reader<'a> {
                 JavaAccess::Package => same_package,
                 JavaAccess::Private => direct && owner.top_level() == wanted.class.top_level(),
             };
-            if method.admits(wanted.arguments)
-                && accessible
-                && !(owner.is_interface() && method.is_static)
-            {
+            if accessible && !(owner.is_interface() && method.is_static) {
                 let signature = self.signature(owner, &method, bindings, lookup);
                 out.methods.push(Candidate {
                     owner,
@@ -348,7 +337,8 @@ impl<'a> Reader<'a> {
             "enum_constant" => std::iter::successors(at.node.parent(), |n| n.parent())
                 .find(|n| n.kind() == "enum_declaration")
                 .map_or(Name::Unknown, |node| Name::Type(Type { node, ..at }, true)),
-            "enum_declaration" | "record_declaration" => Name::Platform,
+            "enum_declaration" => Name::Platform("java.lang.Enum".into()),
+            "record_declaration" => Name::Platform("java.lang.Record".into()),
             _ => at
                 .parsed
                 .java_base(at.node)
@@ -371,7 +361,7 @@ impl<'a> Candidates<'a> {
                 }
                 Some((at, sure))
             }
-            Name::Platform => {
+            Name::Platform(_) => {
                 self.complete = false;
                 None
             }
@@ -384,38 +374,43 @@ impl<'a> Candidates<'a> {
     }
 
     fn finish(self, wanted: &Wanted<'a>, budget: &mut Budget) -> Found {
-        let remaining = self.remaining(budget);
-        let forwarded: Vec<_> = remaining
-            .iter()
-            .copied()
-            .filter(|candidate| {
-                wanted.forwarded.is_some() && candidate.signature == wanted.forwarded
-            })
+        let remaining: Vec<_> = self
+            .remaining(budget)
+            .into_iter()
+            .filter(|m| m.method.admits(wanted.arguments))
             .collect();
-        if let [only] = forwarded.as_slice() {
-            let class_proof = only.class_path
-                && self
+        if wanted.arguments == 0 {
+            if let Some(nearest) = remaining
+                .iter()
+                .find(|m| m.class_path && m.method.types.is_empty())
+            {
+                return targets(&[nearest], true, false);
+            }
+        }
+        if let Some(signature) = &wanted.forwarded {
+            let mut matches = remaining
+                .iter()
+                .copied()
+                .filter(|m| !m.method.variadic && m.signature.as_ref() == Some(signature));
+            if let Some(only) = matches.next() {
+                // Another spelling in a nearer declaration may be an override.
+                let nearer_class = self
                     .methods
                     .iter()
                     .take_while(|m| m.owner.key() != only.owner.key())
-                    .all(|m| m.signature.is_some());
-            if class_proof
-                || self.complete
-                    && !self.platform_interface
-                    && !self.object_competes
-                    && remaining.iter().all(|m| m.signature.is_some())
-            {
-                return targets(&[only], true, false);
+                    .any(|m| !m.owner.is_interface() && m.method.admits(wanted.arguments));
+                if matches.next().is_none()
+                    && !nearer_class
+                    && (only.class_path
+                        || self.complete
+                            && !self.object_competes
+                            && remaining[0].owner.key() == only.owner.key())
+                {
+                    return targets(&[only], true, false);
+                }
             }
         }
-        // The classes implement what an interface of the platform asks for.
-        let certain = self.complete
-            && remaining.len() == 1
-            && (!self.platform_interface || remaining[0].class_path)
-            && (!self.object_competes
-                || remaining[0].class_path
-                    && wanted.arguments == 0
-                    && !remaining[0].method.variadic);
+        let certain = self.complete && remaining.len() == 1 && !self.object_competes;
         targets(&remaining, certain, self.unresolved)
     }
 

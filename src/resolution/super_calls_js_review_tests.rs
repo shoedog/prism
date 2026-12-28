@@ -1,4 +1,4 @@
-use super::check;
+use super::{check, A, S};
 
 #[test]
 fn js_super_call_review_own_and_members() {
@@ -360,5 +360,135 @@ fn js_super_call_review_positive_controls() {
             "super.m(", &["case.js:1"]),
         ("caller decorator alone", &[("case.ts", "class Base { m() {} }\n@sealed class Child extends Base { go() { return super.m(); } }")],
             "super.m(", &["case.ts:1!"]),
+    ]);
+}
+
+#[test]
+fn js_super_call_fold_mutable_path() {
+    let base = "export class Base {\n  run() {}\n  static run() {}\n}";
+    let child = ("a.ts", A);
+    let static_child = ("a.ts", "import { Base } from './base';\nclass A extends Base { static go() { return super.run(); } }");
+    let bracket = format!("{base}\nBase['prototype'].run = other;");
+    let comment = format!("{base}\nBase /* gap */ .prototype.run = other;");
+    let reparent = format!("{base}\nObject.setPrototypeOf(Base, other);");
+    let base_block = base.replace("  run()", "  static { initialize(); }\n  run()");
+    let caller_block = A.replace("  run(x)", "  static { initialize(); }\n  run(x)");
+    let proto = format!("{base}\nBase.__proto__ = other;");
+    check(&[
+        (
+            "bracket key",
+            &[child, ("base.ts", &bracket)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "comment gap",
+            &[child, ("base.ts", &comment)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "reparent ancestor",
+            &[static_child, ("base.ts", &reparent)],
+            S,
+            &["base.ts:3"],
+        ),
+        (
+            "ancestor static block for instance call",
+            &[child, ("base.ts", &base_block)],
+            S,
+            &["base.ts:3"],
+        ),
+        (
+            "calling-class static block",
+            &[("a.ts", &caller_block), ("base.ts", base)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "dunder proto",
+            &[static_child, ("base.ts", &proto)],
+            S,
+            &["base.ts:3"],
+        ),
+        (
+            "instance control",
+            &[child, ("base.ts", base)],
+            S,
+            &["base.ts:2!"],
+        ),
+        (
+            "static control",
+            &[static_child, ("base.ts", base)],
+            S,
+            &["base.ts:3!"],
+        ),
+    ]);
+}
+
+#[test]
+fn js_super_call_fold_ambient_claims() {
+    let child = ("a.ts", A);
+    let base = "export class Base {\n  run() {}\n}";
+    let ambient = format!("{base}\nexport declare const buildId: string;\nexport declare function version(): string;\nexport declare namespace Meta {{}}\nexport declare class Version {{}}");
+    let unknown =
+        format!("{base}\nexport declare global {{ interface Window {{ buildId: string }} }}");
+    let missing_name = format!("{base}\nexport declare const ;");
+    let truncated = format!("{base}\nexport declare function buildId(");
+    check(&[
+        (
+            "named ambient exports",
+            &[child, ("base.ts", &ambient)],
+            S,
+            &["base.ts:2!"],
+        ),
+        (
+            "named ambient exports through a barrel",
+            &[
+                child,
+                ("base.ts", "export * from './impl';"),
+                ("impl.ts", &ambient),
+            ],
+            S,
+            &["impl.ts:2!"],
+        ),
+        (
+            "unread claim keeps the method",
+            &[child, ("base.ts", &unknown)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "missing ambient name",
+            &[child, ("base.ts", &missing_name)],
+            S,
+            &["base.ts:2"],
+        ),
+        (
+            "recovered ambient declaration",
+            &[child, ("base.ts", &truncated)],
+            S,
+            &["base.ts:2"],
+        ),
+        ("control", &[child, ("base.ts", base)], S, &["base.ts:2!"]),
+    ]);
+}
+
+#[test]
+fn js_super_call_fold_escaped_keys() {
+    let source = r"class Base {
+  run() {}
+  r\u0075n() {}
+}
+class Child extends Base { go() { return super.run(); } }";
+    let control = source.replace(r"r\u0075n", "other");
+    check(&[
+        ("escaped duplicate", &[("a.js", source)], S, &["a.js:2"]),
+        (
+            "ordinary other name",
+            &[("a.js", &control)],
+            S,
+            &["a.js:2!"],
+        ),
     ]);
 }

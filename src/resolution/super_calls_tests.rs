@@ -490,7 +490,7 @@ fn js_super_call_reads_the_effective_member() {
     );
     check(&[
         ("quoted name", &[("a.js", &quoted)], S, &["a.js:2!"]),
-        ("escaped name", &[("a.js", &escaped)], S, &["a.js:2!"]),
+        ("escaped name", &[("a.js", &escaped)], S, &[]),
         ("private name", &[("a.js", &private)], S, &["a.js:2!"]),
         // Later method and accessor definitions replace earlier ones.
         ("duplicate method", &[("a.js", &duplicate)], S, &["a.js:3!"]),

@@ -19,6 +19,7 @@ pub(super) struct Reader<'a> {
     cg: &'a CallGraph,
     files: &'a BTreeMap<String, ParsedFile>,
     caches: BTreeMap<&'a str, JsBindingCache<'a>>,
+    prototype_access: BTreeMap<&'a str, bool>,
 }
 
 impl<'a> Reader<'a> {
@@ -27,6 +28,7 @@ impl<'a> Reader<'a> {
             cg,
             files,
             caches: BTreeMap::new(),
+            prototype_access: BTreeMap::new(),
         }
     }
 
@@ -58,9 +60,7 @@ impl<'a> Reader<'a> {
 
     fn walk(&mut self, from: Class<'a>, name: &str, is_static: bool, budget: &mut Budget) -> Found {
         let mut class = from;
-        let mut certain = !from.node.has_error()
-            && !prototype_access(from)
-            && !from.parsed.source.contains("setPrototypeOf");
+        let mut certain = self.dispatch_readable(from);
         let mut seen = BTreeSet::new();
         while budget.step() && seen.insert((class.file, class.node.id())) {
             let cache = self
@@ -72,17 +72,18 @@ impl<'a> Reader<'a> {
                 JsBase::Unknown => return Found::Unknown,
                 JsBase::Local(node) => Class { node, ..class },
                 JsBase::Import(local) => match self.imported(class.file, local, budget) {
-                    Ok(class) => class,
+                    Ok((class, exports_readable)) => {
+                        certain &= exports_readable;
+                        class
+                    }
                     Err(found) => return found,
                 },
             };
             if seen.contains(&(class.file, class.node.id())) {
                 return Found::Unknown;
             }
-            certain &= !prototype_access(class)
-                && !class.node.has_error()
-                && !class.parsed.js_ts_class_decorated(class.node)
-                && !(is_static && has_static_block(class.node));
+            certain &=
+                self.dispatch_readable(class) && !class.parsed.js_ts_class_decorated(class.node);
             let cache = self
                 .caches
                 .entry(class.file)
@@ -108,12 +109,24 @@ impl<'a> Reader<'a> {
         Found::Unknown
     }
 
+    fn dispatch_readable(&mut self, class: Class<'a>) -> bool {
+        let prototype_access = self.prototype_access.entry(class.file).or_insert_with(|| {
+            let source = &class.parsed.source;
+            source.contains("setPrototypeOf")
+                || source.contains("__proto__")
+                || source
+                    .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                    .any(|word| word == "prototype")
+        });
+        !*prototype_access && !class.node.has_error() && !has_static_block(class.node)
+    }
+
     fn imported(
         &mut self,
         file: &'a str,
         local: &str,
         budget: &mut Budget,
-    ) -> Result<Class<'a>, Found> {
+    ) -> Result<(Class<'a>, bool), Found> {
         let mut bindings = self
             .cg
             .import_bindings
@@ -142,11 +155,12 @@ impl<'a> Reader<'a> {
         spec: &'a str,
         name: &'a str,
         budget: &mut Budget,
-    ) -> Result<Class<'a>, Found> {
+    ) -> Result<(Class<'a>, bool), Found> {
         let mut pending = vec![(from, spec, name)];
         let mut seen = BTreeSet::new();
         let mut found: Option<Class<'a>> = None;
         let mut unread = false;
+        let mut claims_readable = true;
         while let Some((from, spec, name)) = pending.pop() {
             if !budget.step() {
                 return Err(Found::Unknown);
@@ -163,7 +177,9 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let facts = self.cg.js_ts_exports.get(file);
-            let (explicit, declaration) = parsed.js_ts_super_export(name).ok_or(Found::Nothing)?;
+            let (readable, explicit, declaration) =
+                parsed.js_ts_super_export(name).ok_or(Found::Nothing)?;
+            claims_readable &= readable;
             if !explicit {
                 if name != "default" {
                     pending.extend(
@@ -196,13 +212,15 @@ impl<'a> Reader<'a> {
                 .or_insert_with(JsBindingCache::for_sites);
             let node = if let Some(node) = declaration {
                 match node.child_by_field_name("name") {
-                    Some(name) => parsed.js_ts_module_class(parsed.node_text(&name), cache),
-                    None => Some(node),
+                    Some(name) if readable => {
+                        parsed.js_ts_module_class(parsed.node_text(&name), cache, readable)
+                    }
+                    Some(_) | None => Some(node),
                 }
             } else {
                 match fact {
                     Some(JsExportTarget::Class(local) | JsExportTarget::UnprovenLocal(local)) => {
-                        parsed.js_ts_module_class(local, cache)
+                        parsed.js_ts_module_class(local, cache, readable)
                     }
                     _ => None,
                 }
@@ -216,15 +234,10 @@ impl<'a> Reader<'a> {
         if unread {
             return Err(Found::Unknown);
         }
-        found.ok_or(Found::Unknown)
+        found
+            .map(|class| (class, claims_readable))
+            .ok_or(Found::Unknown)
     }
-}
-
-fn prototype_access(class: Class<'_>) -> bool {
-    class.node.child_by_field_name("name").is_some_and(|name| {
-        let prototype = format!("{}.prototype", class.parsed.node_text(&name));
-        class.parsed.source.contains(&prototype)
-    })
 }
 
 fn has_static_block(class: Node<'_>) -> bool {
