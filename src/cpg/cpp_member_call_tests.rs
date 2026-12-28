@@ -95,29 +95,27 @@ fn change(files: &[(&str, &str)], path: &str, text: &str) -> (Vec<String>, Vec<S
     (certain(&first), certain(&cold))
 }
 
-const TEST: &str = "#include \"h.h\"\nint m(int a) { return a; }\nstruct F : testing::Test {\n  int m(int a) { return a; }\n};\nTEST_F(F, One) {\n  int x = 1;\n  m(x);\n}\n";
+const TEST: &str = "#include \"gtest/gtest.h\"\n#include \"h.h\"\nint m(int a) { return a; }\nstruct F : testing::Test {\n  int m(int a) { return a; }\n};\nTEST_F(F, One) {\n  int x = 1;\n  m(x);\n}\n";
 
 #[test]
 fn cpp_member_calls_match_cold_after_a_change() {
-    const GOOGLE: &str = "#include \"gtest/gtest.h\"\n";
     let row = |line: usize, kind: &str| vec![format!("\"a.cc\", {line}) {kind} Exact")];
-    let method = row(4, "ImplicitThis");
+    let method = row(5, "ImplicitThis");
     let without = TEST.replace(
         "  int m(int a) { return a; }\n",
         "  int k(int a) { return a; }\n",
     );
-    let own = format!("{GOOGLE}#define TEST_F(F, N) int N()\n");
-    let name = format!("{GOOGLE}#define F G\n");
-    // Each row there and back: an include, the macro of the test, a macro of the class, a method.
+    let no_include = TEST.replace("#include \"gtest/gtest.h\"", "// no framework include");
+    // Each row goes there and back through a partial update and a stored hit.
     for (path, one, two) in [
-        ("h.h", GOOGLE, "// nothing\n"),
-        ("h.h", GOOGLE, own.as_str()),
-        ("h.h", GOOGLE, name.as_str()),
+        ("a.cc", TEST, no_include.as_str()),
+        ("h.h", "", "#define TEST_F(F, N) int N()\n"),
+        ("h.h", "", "#define F G\n"),
         ("a.cc", TEST, without.as_str()),
     ] {
         let files = |text| match path {
             "h.h" => [("a.cc", TEST), ("h.h", text)],
-            _ => [("a.cc", text), ("h.h", GOOGLE)],
+            _ => [("a.cc", text), ("h.h", "")],
         };
         let (before, after) = change(&files(one), path, two);
         assert_eq!(before, method, "{two}");
@@ -172,9 +170,8 @@ fn fixture_taint_witness() {
 /// The second session reads what the first one stored.
 #[test]
 fn cpp_member_calls_survive_the_navigation_cache() {
-    let text = TEST.replace("h.h", "gtest/gtest.h");
     let cache = tempfile::tempdir().unwrap();
-    let (dir, first) = session(&text, Some(cache.path()));
+    let (dir, first) = session(TEST, Some(cache.path()));
     let options = NavOptions {
         cache_dir: Some(cache.path().into()),
         ..Default::default()
@@ -184,5 +181,5 @@ fn cpp_member_calls_survive_the_navigation_cache() {
     assert_eq!(facts(&first), facts(&second));
     assert!(facts(&second)
         .iter()
-        .any(|f| f.ends_with("(\"a.cc\", 4) ImplicitThis Exact")));
+        .any(|f| f.ends_with("(\"a.cc\", 5) ImplicitThis Exact")));
 }

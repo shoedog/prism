@@ -923,20 +923,28 @@ decides (syntax in `src/ast/cpp_classes.rs`), stores the answers in `CppMemberCa
 weighed. The target is certain (`implicit_this`) when all of this is proved; without one of them the
 answer of the ladder stays:
 
-- The class is the only one of its name in the file, no macro has its name, and neither the class nor
-  the method stands in a branch of the preprocessor. The guard around a header is no branch.
-- The fixture stands before the test, in the same namespace, and `TEST_F` is the macro of GoogleTest:
-  the file, or a header of the repository that it includes, includes a `gtest.h` or `gmock.h`, and
-  none of these files defines or undefines `TEST_F`, except `gtest/gtest.h`. An include that the
-  repository does not have decides nothing; with a computed include every file counts.
-- Nothing nearer has the name. Every place of the name in the function and in the class body that is
-  no known use (`m(..)`, `x.m`, `N::m`) counts as a declaration.
+- The class is the only one of its name in the file, and no macro has its name. The class and the
+  selected method must be unconditional. The class guard exception applies to `.h`, `.hh`,
+  `.hpp` and `.hxx` headers. A templated class, a class nested in a template, or a method template
+  of the same name can defer the binding to specialization.
+- The fixture directly names `testing::Test` or `::testing::Test` as a base. It precedes the test
+  in the same namespace, with no second declaration of its name in the file and no macro named
+  after a namespace component. The test file directly includes `gtest.h` or `gmock.h` at top level
+  before the test. A reachable definition or detected undefinition of `TEST_F` outside
+  `gtest/gtest.h` defeats that evidence. A computed include can make every file count.
+- Nothing nearer has the name. The fixture name, `TestBody` and `F_N_Test` are reserved in the
+  generated test. A potential declaration of the name or an include in the function or class
+  body prevents promotion.
 - The number of arguments is proved, the method takes it, and no other method of the name does. A
   method without a body can get defaults elsewhere, so too few arguments do not rule it out.
 
-If several methods of the class take the arguments, a certain target of the ladder becomes possible.
-Not read: bases, classes of other files, bodies outside of the class, constructors, `this->m()`,
-`TEST_P`, and a method that a macro in the class body declares without its name in the text.
+Inherited methods, classes of other files, bodies outside the class, constructors, `this->m()`
+and `TEST_P` use the existing resolution steps.
+As with `this->m()`, a virtual method can be `Exact` for static binding even when dispatch can
+reach an override.
+The proof uses the written source and repository macro census, with limits for declarations
+whose names are absent from the text, enclosing macros that qualify or discard calls,
+build-supplied macro arguments, and external headers that redefine `TEST_F`.
 
 ## Overloads of C++ and the number of arguments in C (#1331)
 

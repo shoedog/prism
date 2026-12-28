@@ -138,7 +138,7 @@ fn with_free(rest: &str) -> String {
 
 #[test]
 fn fixture_requires_framework_evidence() {
-    let class = "struct B {\n  int m() { return 2; }\n};\n";
+    let class = "struct B : testing::Test {\n  int m() { return 2; }\n};\n";
     let case =
         |head: &str, test: &str| with_free(&format!("{class}{head}\n{test} {{ return m(); }}\n"));
     let include = "#include \"gtest/gtest.h\"";
@@ -173,19 +173,37 @@ fn fixture_requires_framework_evidence() {
         ("TEST", &test, "m()", free),
     ]);
 
-    let through = case("#include \"util/harness.h\"", "TEST_F(B, G)");
+    let through = case(
+        "#include \"gtest/gtest.h\"\n#include \"util/harness.h\"",
+        "TEST_F(B, G)",
+    );
     let harness = |text: &'static str| [("util/harness.h", text)];
     check_with(
-        &harness("#include \"gtest/gtest.h\"\n"),
-        &[("a header leads to it", &through, "m()", fixture)],
+        &harness("// no replacement\n"),
+        &[(
+            "direct include with a second header",
+            &through,
+            "m()",
+            fixture,
+        )],
     );
     check_with(
         &harness("#define TEST_F(F, N) int N()\n"),
-        &[("the header has its own", &through, "m()", free)],
+        &[(
+            "an included header defines its own macro",
+            &through,
+            "m()",
+            free,
+        )],
     );
     check_with(
-        &harness("#include \"gtest/gtest.h\"\n#undef TEST_F\n#define TEST_F(F, N) int N()\n"),
-        &[("the header takes another", &through, "m()", free)],
+        &harness("#undef TEST_F\n"),
+        &[(
+            "an included header takes the macro away",
+            &through,
+            "m()",
+            free,
+        )],
     );
     let beside = case(
         "#include \"gtest/gtest.h\"\n#include \"not/here.h\"",
@@ -333,7 +351,7 @@ fn conditional_member_is_not_unconditional() {
     let either = format!("{free}struct F : testing::Test {{\n#ifdef X\n  int k() {{ return 2; }}\n#else\n  int m() {{ return 2; }}\n#endif\n}};\n{test}");
     let beside = format!("{free}struct F : testing::Test {{\n  int m() {{ return 2; }}\n#if X\n  int k() {{ return 2; }}\n  int m(int a) {{ return 2; }}\n#endif\n}};\n{test}");
     let taken = format!("{free}struct F : testing::Test {{\n  int m() {{ return 2; }}\n#if X\n  int m;\n#endif\n}};\n{test}");
-    let guard = format!("#ifndef A_H\n#define A_H\n{free}struct F : testing::Test {{\n  int m() {{ return 2; }}\n}};\n{test}#endif\n");
+    let guard = format!("{free}#ifndef A_H\n#define A_H\nstruct F : testing::Test {{\n  int m() {{ return 2; }}\n}};\n{test}#endif\n");
     let no_guard = guard.replace("#define A_H", "#define B_H");
     let free: &[&str] = &["a.cc:2!"];
     check(&[
@@ -347,14 +365,11 @@ fn conditional_member_is_not_unconditional() {
             &["a.cc:4!"],
         ),
         ("a conditional field", &taken, "m()", free),
-        (
-            "control: the guard of a header",
-            &guard,
-            "m()",
-            &["a.cc:6!"],
-        ),
-        ("no guard", &no_guard, "m()", &["a.cc:4!"]),
+        ("a source-file guard is conditional", &guard, "m()", free),
+        ("no guard", &no_guard, "m()", free),
     ]);
+    assert_eq!(targets(&[("a.hpp", &guard)], "m()"), ["a.hpp:6!"]);
+    assert_eq!(targets(&[("a.hpp", &no_guard)], "m()"), ["a.hpp:2!"]);
 }
 
 #[test]
@@ -368,7 +383,7 @@ fn the_class_is_the_one_that_the_name_means() {
     };
     let rows = [
         (test("", "TEST_F(F, One) { m(); }"), true),
-        (test("class F;\n", "TEST_F(F, One) { m(); }"), true),
+        (test("class F;\n", "TEST_F(F, One) { m(); }"), false),
         (test("", "TEST_F(::F, One) { m(); }"), false),
         (test("", "namespace N { TEST_F(F, One) { m(); } }"), false),
         (test("namespace N {\n", "}\nTEST_F(F, One) { m(); }"), false),
@@ -485,31 +500,6 @@ fn the_number_of_the_arguments_is_proved() {
     assert!(targets(&[("a.cc", text)], "m()").is_empty());
 }
 
-/// A certain target of before is only possible when another method takes the arguments too.
-#[test]
-fn a_second_method_that_fits_takes_the_certainty() {
-    let own = |other: &str| {
-        format!("struct B {{\n  {other}\n  int m(double) {{ return 2; }}\n  int g() {{ return m(1); }}\n}};\n")
-    };
-    let (fits, not, unknown) = (
-        own("int m(int);"),
-        own("int m(int, int);"),
-        own("template <class... T> int m(T... t);"),
-    );
-    let free = format!("int m(int a) {{ return a; }}\n{}", own("int m(int);"));
-    check(&[
-        ("both fit", &fits, "m(1)", &["a.cc:3"]),
-        ("control: one fits", &not, "m(1)", &["a.cc:3!"]),
-        ("control: one is not known", &unknown, "m(1)", &["a.cc:3!"]),
-        (
-            "both fit beside a free function",
-            &free,
-            "m(1)",
-            &["a.cc:1"],
-        ),
-    ]);
-}
-
 /// What this step does not read keeps the answer of the steps before.
 #[test]
 fn other_calls_keep_their_answer() {
@@ -538,4 +528,255 @@ fn other_calls_keep_their_answer() {
         )],
         &[("the fixture of another file", far, "m(1)", &[])],
     );
+}
+
+const GTEST: (&str, &str) = (
+    "gtest/gtest.h",
+    "namespace testing { struct Test {}; }\n#define TEST_F(F,N) struct F##_##N##_Test : F { int TestBody(); }; int F##_##N##_Test::TestBody()\n",
+);
+
+#[test]
+fn fixture_certificate() {
+    let include = "#include \"gtest/gtest.h\"\n";
+    let class = "struct F : public testing::Test { int m(int) { return 2; } };\n";
+    let test = "TEST_F(F, T) { return m(0); }\n";
+    let program = |include: &str, class: &str, test: &str| {
+        format!("int m(int) {{ return 1; }}\n{include}{class}{test}")
+    };
+    let free: &[&str] = &["a.cc:1!"];
+    let method: &[&str] = &["a.cc:3!"];
+    check_with(
+        &[
+            GTEST,
+            ("f.hpp", "namespace N { struct F : testing::Test {}; }"),
+        ],
+        &[
+            (
+                "direct base and earlier include",
+                &program(include, class, test),
+                "m(0)",
+                method,
+            ),
+            (
+                "assertion macro arguments",
+                &program(
+                    include,
+                    class,
+                    &test.replace("return m(0)", "ASSERT_EQ(2, m(0))"),
+                ),
+                "m(0)",
+                method,
+            ),
+            (
+                "globally qualified base",
+                &program(include, &class.replace("testing::", "::testing::"), test),
+                "m(0)",
+                method,
+            ),
+            (
+                "no base",
+                &program(include, &class.replace(" : public testing::Test", ""), test),
+                "m(0)",
+                free,
+            ),
+            (
+                "aliased base",
+                &program(
+                    include,
+                    &format!(
+                        "using Base = testing::Test;\n{}",
+                        class.replace("testing::Test", "Base")
+                    ),
+                    test,
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "conditional include",
+                &program(&format!("#if 0\n{include}#endif\n"), class, test),
+                "m(0)",
+                free,
+            ),
+            (
+                "late include",
+                &program("", class, &format!("{test}{include}")),
+                "m(0)",
+                free,
+            ),
+            (
+                "source feature guard",
+                &program(
+                    include,
+                    &format!("#ifndef SUPPRESS_F\n#define SUPPRESS_F\n{class}#endif\n"),
+                    test,
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "using alias in unnamed namespace",
+                &program(
+                    include,
+                    class,
+                    &format!("namespace {{ using F = testing::Test;\n{test}}}\n"),
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "typedef",
+                &program(
+                    include,
+                    class,
+                    &format!("namespace {{ typedef testing::Test F;\n{test}}}\n"),
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "using declaration",
+                &program(
+                    &format!("{include}#include \"f.hpp\"\n"),
+                    class,
+                    &format!("namespace {{ using N::F;\n{test}}}\n"),
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "enumerator",
+                &program(
+                    include,
+                    class,
+                    &format!("namespace N {{ enum E {{ F }}; }}\n{test}"),
+                ),
+                "m(0)",
+                free,
+            ),
+            (
+                "namespace alias",
+                &program(
+                    include,
+                    class,
+                    &format!("namespace N {{ namespace F = testing; }}\n{test}"),
+                ),
+                "m(0)",
+                free,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn templates_can_choose_a_specialization() {
+    check(&[
+        ("ordinary class", "struct B {\n int m(int) { return 1; }\n int m(int, int);\n int g() { return m(0); }\n};", "m(0)", &["a.cc:2!"]),
+        ("class template", "template <class T> struct B {\n int m(int) { return 1; }\n int g() { return m(0); }\n};\ntemplate<> int B<int>::m(int) { return 2; }", "m(0)", &["a.cc:2", "a.cc:5"]),
+        ("class inside a variadic template", "template <class...> struct Outer {\n struct B {\n int m(int) { return 1; }\n int m(int, int) { return 3; }\n int g() { return m(0); }\n };\n};", "m(0)", &["a.cc:3", "a.cc:4"]),
+        ("member function template", "struct B {\n template<class T> int m(T) { return 1; }\n int m(int, int) { return 3; }\n template<class T> int g(T x) { return m(x); }\n};\ntemplate<> int B::m<int>(int) { return 2; }", "m(x)", &["a.cc:2", "a.cc:3"]),
+    ]);
+}
+
+#[test]
+fn includes_can_declare_locals() {
+    let fixture = "#include \"gtest/gtest.h\"\nint other(int) { return 2; }\nstruct F : public testing::Test { int m(int) { return 1; } };\n";
+    let own = "int other(int) { return 2; }\nstruct F {\n int m(int) { return 1; }\n int m(int, int) { return 3; }\n int g() {\n";
+    check_with(
+        &[GTEST, ("local.hpp", "auto m = other;")],
+        &[
+            (
+                "fixture control",
+                &format!("{fixture}TEST_F(F, T) {{ return m(0); }}"),
+                "m(0)",
+                &["a.cc:3!"],
+            ),
+            (
+                "fixture body include",
+                &format!("{fixture}TEST_F(F, T) {{\n#include \"local.hpp\"\n return m(0); }}"),
+                "m(0)",
+                &[],
+            ),
+            (
+                "own class control",
+                &format!("{own} return m(0); }} }};"),
+                "m(0)",
+                &["a.cc:3!"],
+            ),
+            (
+                "own class body include",
+                &format!("{own}#include \"local.hpp\"\n return m(0); }} }};"),
+                "m(0)",
+                &["a.cc:3", "a.cc:4"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn fixture_generated_and_namespace_names() {
+    let class = "#include \"gtest/gtest.h\"\nstruct F : public testing::Test {\n int F_T_Test() { return 1; }\n};\n";
+    let ns = "#include \"gtest/gtest.h\"\n#include \"f.hpp\"\nnamespace A::B {\n struct F : public testing::Test { int m() { return 2; } };\n}\n";
+    check_with(
+        &[
+            GTEST,
+            (
+                "f.hpp",
+                "namespace X::B { struct F : testing::Test { int m() { return 3; } }; }",
+            ),
+        ],
+        &[
+            (
+                "different generated name",
+                &format!("{class}TEST_F(F, Other) {{ F_T_Test(); }}"),
+                "F_T_Test()",
+                &["a.cc:3!"],
+            ),
+            (
+                "generated class name",
+                &format!("{class}TEST_F(F, T) {{ F_T_Test(); }}"),
+                "F_T_Test()",
+                &[],
+            ),
+            (
+                "nested namespace control",
+                &format!("{ns}namespace A::B {{ TEST_F(F, One) {{ m(); }} }}"),
+                "m()",
+                &["a.cc:4!"],
+            ),
+            (
+                "nested namespace macro",
+                &format!("{ns}#define A X\nnamespace A::B {{ TEST_F(F, One) {{ m(); }} }}"),
+                "m()",
+                &[],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn overloads_keep_the_old_exact_target() {
+    let program = |defined: &str, declared: &str, arg: &str| {
+        format!("struct B {{\n int m(int) {defined} {{ return 2; }}\n int m{declared};\n int g() {{ return m({arg}); }}\n}};")
+    };
+    check(&[
+        (
+            "const overload",
+            &program("", "(int) const", "0"),
+            "m(0)",
+            &["a.cc:2!"],
+        ),
+        (
+            "ref overload",
+            &program("&", "(int) &&", "0"),
+            "m(0)",
+            &["a.cc:2!"],
+        ),
+        (
+            "type overload",
+            &program("", "(int*)", "1"),
+            "m(1)",
+            &["a.cc:2!"],
+        ),
+    ]);
 }
