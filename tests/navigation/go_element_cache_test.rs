@@ -1,4 +1,4 @@
-//! A call on an element of a written collection (#1257) has the same answer without a cache, with
+//! A call on an element of a collection (#1257) has the same answer without a cache, with
 //! a new one, from the CPG cache, from the call-edge sidecar and after a partial rebuild.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
@@ -43,6 +43,7 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("special.go", "package p\n".to_string()),
         ("ordinary.go", "package p\n".to_string()),
         ("q/q.go", methods("q", "T")),
+        ("q/l.go", "package q\n".to_string()),
         ("r/r.go", methods("r", "T")),
     ])
 }
@@ -107,14 +108,39 @@ fn steps() -> Vec<Step> {
             )],
             [Q, Q, Q],
         ),
-        // The elements of a named collection are not read.
+        step(
+            "the collection has a name in the package of its elements",
+            &[
+                ("s.go", "package p\n\nimport \"example/q\"\n\ntype S struct{ ts q.L }\n"),
+                ("q/l.go", "package q\n\ntype L []*T\n"),
+            ],
+            [Q, Q, Q],
+        ),
+        // Only the declaration of the name changes, in a file without a call or a field.
+        step(
+            "the name is another collection",
+            &[
+                ("s.go", "package p\n\nimport \"example/q\"\n\ntype S struct{ ts q.L }\n"),
+                ("q/l.go", "package q\n\nimport \"example/r\"\n\ntype L []*r.T\n"),
+            ],
+            [R, R, Q],
+        ),
+        // The elements of a generic collection are not read.
+        step(
+            "the collection is generic",
+            &[(
+                "s.go",
+                "package p\n\nimport \"example/q\"\n\ntype L[E any] []E\n\ntype S struct{ ts L[*q.T] }\n",
+            )],
+            [&[], &[], Q],
+        ),
         step(
             "the collection has a name",
             &[(
                 "s.go",
                 "package p\n\nimport \"example/q\"\n\ntype L []*q.T\n\ntype S struct{ ts L }\n",
             )],
-            [&[], &[], Q],
+            [Q, Q, Q],
         ),
         step(
             "(*T).Run has another name",

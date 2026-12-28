@@ -494,7 +494,9 @@ mod stream;
 ///   body makes no Use and no edge on a signature line; data-flow edges change. Same layout.
 /// - v299: the value of a package-level Go `var` is a caller (`var NAME`) if a call stands in it
 ///   outside every function literal (#1326): function nodes and call edges are added. Same layout.
-const CACHE_VERSION: u32 = 299;
+/// - v300: the element of a Go collection is read when the collection has a name of its own, and
+///   when the element is an interface (#1257).
+const CACHE_VERSION: u32 = 300;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1044,7 +1046,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 299);
+        assert_eq!(super::CACHE_VERSION, 300);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -421,12 +421,14 @@ func Walk(items []any) {{
 }
 
 /// Without a type of the local's name the lookup by the method's name is still there, and it is
-/// there with one. The elements of a named collection have no type; those of a written one do.
+/// there with one. The elements of a generic collection have no type; those of a named one do.
 #[test]
 fn an_untyped_local_keeps_the_lookup_by_the_methods_name() {
     for (name, collection, grade) in [
-        ("it", "list", "nameonly"),
-        ("item", "list", "nameonly"),
+        ("it", "of[item]", "nameonly"),
+        ("item", "of[item]", "nameonly"),
+        ("it", "list", "exact"),
+        ("item", "list", "exact"),
         ("it", "[]item", "exact"),
         ("item", "[]item", "exact"),
     ] {
@@ -444,6 +446,8 @@ func Walk(items {collection}) {{
 }}
 
 type list []item
+
+type of[E any] []E
 "
         );
         let edges = found(&[GO_MOD, ("app/app.go", &app)], &format!("{name}.Only"));
