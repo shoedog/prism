@@ -6,10 +6,12 @@
 
 use crate::output::mermaid::safe_node_id;
 use anyhow::Result;
+use petgraph::{graph::NodeIndex, visit::EdgeRef};
 use prism::ast::ParsedFile;
 use prism::cpg::query::ConfidenceFilter;
-use prism::cpg::CpgContext;
+use prism::cpg::{CpgContext, CpgEdge};
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
+use prism::resolution::ResolutionConfidence;
 use prism::slice::{
     EdgeStyle, GraphEdge, GraphNode, GraphShape, NodeCluster, NodeKind, SliceGraph, SliceResult,
     SlicingAlgorithm,
@@ -77,118 +79,49 @@ pub fn slice(
         assign_layers(ctx.files, &vertical_config.layers)
     };
 
-    // Diagram accumulators (one Layered diagram per result).
-    let mut graph_nodes: Vec<GraphNode> = Vec::new();
-    let mut graph_edges: Vec<GraphEdge> = Vec::new();
-    let mut layer_to_nodes: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut layer_order: Vec<String> = Vec::new();
-    let mut seen_node_ids: BTreeSet<String> = BTreeSet::new();
-    let mut seen_edges: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut diagram_functions = Vec::new();
+    let mut seen_nodes = BTreeSet::new();
 
-    // For each diff function, trace upward and downward through layers
+    // For each diff function, trace upward and downward through layers.
     let mut block_id = 0;
     for diff_info in &diff.files {
         for &line in &diff_info.diff_lines {
             if let Some((idx, func_id)) = ctx.cpg.function_at(&diff_info.file_path, line) {
-                let mut path: Vec<LayerEntry> = Vec::new();
-
-                // Trace up: callers toward the entry point from the exact function node.
-                let callers: Vec<_> = ctx
+                let mut functions = ctx
                     .cpg
-                    .callers_of_node(idx, 10, ConfidenceFilter::ExactOnly)
-                    .into_iter()
-                    .filter_map(|(idx, depth)| ctx.cpg.to_function_id(idx).map(|id| (id, depth)))
-                    .collect();
-                for (caller_id, _depth) in callers.iter().rev() {
-                    let layer = file_layers
-                        .get(&caller_id.file)
-                        .cloned()
-                        .unwrap_or_else(|| "Unknown".to_string());
-                    path.push(LayerEntry {
-                        layer_name: layer,
-                        file: caller_id.file.clone(),
-                        function_name: caller_id.name.clone(),
-                        start_line: caller_id.start_line,
-                        end_line: caller_id.end_line,
-                    });
-                }
+                    .callers_of_node(idx, 10, ConfidenceFilter::ExactOnly);
+                functions.reverse();
+                functions.push((idx, 0));
+                functions.extend(
+                    ctx.cpg
+                        .callees_of_node(idx, 10, ConfidenceFilter::ExactOnly),
+                );
 
-                // The diff function itself
-                let diff_layer = file_layers
-                    .get(&diff_info.file_path)
-                    .cloned()
-                    .unwrap_or_else(|| "Unknown".to_string());
-                path.push(LayerEntry {
-                    layer_name: diff_layer,
-                    file: func_id.file.clone(),
-                    function_name: func_id.name.clone(),
-                    start_line: func_id.start_line,
-                    end_line: func_id.end_line,
-                });
-
-                // Trace down: callees toward persistence
-                let callees: Vec<_> = ctx
-                    .cpg
-                    .callees_of_node(idx, 10, ConfidenceFilter::ExactOnly)
-                    .into_iter()
-                    .filter_map(|(idx, depth)| ctx.cpg.to_function_id(idx).map(|id| (id, depth)))
-                    .collect();
-                for (callee_id, _depth) in &callees {
-                    let layer = file_layers
-                        .get(&callee_id.file)
-                        .cloned()
-                        .unwrap_or_else(|| "Unknown".to_string());
-                    path.push(LayerEntry {
-                        layer_name: layer,
-                        file: callee_id.file.clone(),
-                        function_name: callee_id.name.clone(),
-                        start_line: callee_id.start_line,
-                        end_line: callee_id.end_line,
-                    });
-                }
-
-                // Deduplicate by FunctionId identity (file + name + start_line) — NOT
-                // file+name, which would collapse distinct same-file same-name functions.
-                let mut seen: BTreeSet<String> = BTreeSet::new();
-                path.retain(|e| {
-                    seen.insert(format!("{}:{}:{}", e.file, e.function_name, e.start_line))
-                });
-
-                // For the diagram: each unique LayerEntry becomes a node; consecutive
-                // entries within this path become an edge.
-                let mut path_node_ids: Vec<String> = Vec::new();
-                for entry in &path {
-                    let nid = safe_node_id(&entry.file, entry.start_line);
-                    path_node_ids.push(nid.clone());
-                    if seen_node_ids.insert(nid.clone()) {
-                        graph_nodes.push(GraphNode {
-                            id: nid.clone(),
-                            label: format!(
-                                "{}:{}\n{}",
-                                entry.file, entry.start_line, entry.function_name
-                            ),
-                            kind: NodeKind::Step,
-                            file: Some(entry.file.clone()),
-                            line: Some(entry.start_line),
-                        });
-                        if !layer_to_nodes.contains_key(&entry.layer_name) {
-                            layer_order.push(entry.layer_name.clone());
-                        }
-                        layer_to_nodes
-                            .entry(entry.layer_name.clone())
-                            .or_default()
-                            .push(nid);
+                let mut path = Vec::new();
+                let mut seen = BTreeSet::new();
+                for (node, _) in functions {
+                    let Some(id) = ctx.cpg.to_function_id(node) else {
+                        continue;
+                    };
+                    let entry = LayerEntry {
+                        layer_name: file_layers
+                            .get(&id.file)
+                            .cloned()
+                            .unwrap_or_else(|| "Unknown".to_string()),
+                        file: id.file,
+                        function_name: id.name,
+                        start_line: id.start_line,
+                        end_line: id.end_line,
+                    };
+                    if seen_nodes.insert(node) {
+                        diagram_functions.push((node, entry.clone()));
                     }
-                }
-                for pair in path_node_ids.windows(2) {
-                    let edge_key = (pair[0].clone(), pair[1].clone());
-                    if seen_edges.insert(edge_key) {
-                        graph_edges.push(GraphEdge {
-                            from: pair[0].clone(),
-                            to: pair[1].clone(),
-                            label: None,
-                            style: EdgeStyle::Solid,
-                        });
+                    // Keep the existing block deduplication separate from diagram identity.
+                    if seen.insert(format!(
+                        "{}:{}:{}",
+                        entry.file, entry.function_name, entry.start_line
+                    )) {
+                        path.push(entry);
                     }
                 }
 
@@ -220,25 +153,95 @@ pub fn slice(
         }
     }
 
-    if !graph_nodes.is_empty() {
-        let clusters: Vec<NodeCluster> = layer_order
-            .iter()
-            .map(|layer| NodeCluster {
-                label: layer.clone(),
-                node_ids: layer_to_nodes.get(layer).cloned().unwrap_or_default(),
-            })
-            .collect();
-        result.diagrams.push(SliceGraph {
-            title: Some("Layered call graph".to_string()),
-            shape: GraphShape::Layered,
-            nodes: graph_nodes,
-            edges: graph_edges,
-            clusters,
-            mermaid: String::new(),
-        });
+    if !diagram_functions.is_empty() {
+        result
+            .diagrams
+            .push(layered_diagram(ctx, &diagram_functions));
     }
 
     Ok(result)
+}
+
+fn layered_diagram(ctx: &CpgContext, functions: &[(NodeIndex, LayerEntry)]) -> SliceGraph {
+    let mut by_base_id: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (node, entry) in functions {
+        by_base_id
+            .entry(safe_node_id(&entry.file, entry.start_line))
+            .or_default()
+            .push((*node, entry));
+    }
+    let mut node_ids = BTreeMap::new();
+    for (base, mut group) in by_base_id {
+        if let [(node, _)] = group.as_slice() {
+            node_ids.insert(*node, base);
+        } else {
+            group.sort_by_key(|(node, entry)| {
+                (
+                    &entry.file,
+                    entry.start_line,
+                    &entry.function_name,
+                    entry.end_line,
+                    *node,
+                )
+            });
+            for (ordinal, (node, _)) in group.into_iter().enumerate() {
+                // The suffix cannot collide with a base ID, which ends in an underscore and line number.
+                node_ids.insert(node, format!("{base}_fn{}", ordinal + 1));
+            }
+        }
+    }
+
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut clusters: Vec<NodeCluster> = Vec::new();
+    let mut layer_indices = BTreeMap::new();
+    for (node, entry) in functions {
+        let id = &node_ids[node];
+        nodes.push(GraphNode {
+            id: id.clone(),
+            label: format!(
+                "{}:{}\n{}",
+                entry.file, entry.start_line, entry.function_name
+            ),
+            kind: NodeKind::Step,
+            file: Some(entry.file.clone()),
+            line: Some(entry.start_line),
+        });
+        let cluster = *layer_indices.entry(&entry.layer_name).or_insert_with(|| {
+            clusters.push(NodeCluster {
+                label: entry.layer_name.clone(),
+                node_ids: Vec::new(),
+            });
+            clusters.len() - 1
+        });
+        clusters[cluster].node_ids.push(id.clone());
+
+        let mut seen_targets = BTreeSet::new();
+        for edge in ctx.cpg.graph.edges(*node) {
+            if !matches!(edge.weight(), CpgEdge::Call(ResolutionConfidence::Exact)) {
+                continue;
+            }
+            if let Some(target) = node_ids.get(&edge.target()) {
+                if seen_targets.insert(edge.target()) {
+                    edges.push(GraphEdge {
+                        from: id.clone(),
+                        to: target.clone(),
+                        label: None,
+                        style: EdgeStyle::Solid,
+                    });
+                }
+            }
+        }
+    }
+
+    SliceGraph {
+        title: Some("Layered call graph".to_string()),
+        shape: GraphShape::Layered,
+        nodes,
+        edges,
+        clusters,
+        mermaid: String::new(),
+    }
 }
 
 fn detect_layers(files: &BTreeMap<String, ParsedFile>) -> BTreeMap<String, String> {

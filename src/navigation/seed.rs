@@ -31,13 +31,13 @@ pub(crate) fn fn_symbol(s: &NavigationSession, idx: NodeIndex) -> Option<SymbolR
     }
 }
 
-/// Anonymous callables (`<anon@L:C>`) are reached by location only. A symbol seed spelling an
-/// anonymous owner name is refused up front, with an error that says what to use instead.
+/// A symbol seed spelling an anonymous owner name is refused up front. A location seed
+/// can select the enclosing named callable when one exists.
 pub(crate) fn reject_anonymous_symbol(name: &str) -> Result<(), QueryError> {
     if crate::anon_owner::is_anonymous_owner_name(name) {
         return Err(QueryError::SymbolNotFound {
             seed: format!(
-                "symbol:{name} is an anonymous callable; use a location seed (file:line)"
+                "symbol:{name} is an anonymous callable, and a location seed (file:line) only works within a named callable"
             ),
         });
     }

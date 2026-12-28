@@ -596,3 +596,71 @@ void drive() {
         result.blocks
     );
 }
+
+#[test]
+fn membrane_go_checks_only_the_callers_own_bytes_on_boundary_lines() {
+    let sources = [
+        (
+            "lib.go",
+            "package p\n\nfunc serve() error { return nil }\ntype Worker struct{}\nfunc (Worker) Run() {}\n",
+        ),
+        (
+            "use.go",
+            concat!(
+                "package p\n\n",
+                "func hook() { serve() }\n",
+                "func h0() { serve() }; func h1() { panic(\"elsewhere\") }\n",
+                "func shadow(serve func()) { serve() }\n",
+                "func before() { panic(\"é\") }; func multiline() {\n",
+                "    serve()\n",
+                "}\n",
+                "func trailing() {\n",
+                "    serve()\n",
+                "}; func after() { panic(\"elsewhere\") }\n",
+                "func protected() { if err := serve(); err != nil { panic(err) } }\n",
+                "func start() { w := Worker{}; w.Run() }\n",
+            ),
+        ),
+    ];
+    let files = sources
+        .into_iter()
+        .map(|(file, source)| {
+            (
+                file.to_owned(),
+                ParsedFile::parse(file, source, Language::Go).unwrap(),
+            )
+        })
+        .collect();
+    let diff = DiffInput {
+        files: vec![
+            DiffInfo {
+                file_path: "lib.go".into(),
+                modify_type: ModifyType::Modified,
+                diff_lines: BTreeSet::from([3, 5]),
+            },
+            DiffInfo {
+                file_path: "use.go".into(),
+                modify_type: ModifyType::Modified,
+                diff_lines: BTreeSet::from([2]),
+            },
+        ],
+    };
+    let config = SliceConfig::default().with_algorithm(SlicingAlgorithm::MembraneSlice);
+    let result = algorithms::run_slicing_compat(&files, &diff, &config, None).unwrap();
+    let mut callers: Vec<_> = result
+        .findings
+        .iter()
+        .map(|f| (f.function_name.as_deref().unwrap(), f.line))
+        .collect();
+    callers.sort_unstable();
+    assert_eq!(
+        callers,
+        [
+            ("h0", 4),
+            ("hook", 3),
+            ("multiline", 7),
+            ("start", 13),
+            ("trailing", 10),
+        ]
+    );
+}
