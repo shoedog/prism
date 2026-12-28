@@ -486,11 +486,11 @@ mod stream;
 /// - v292: a Go receiver whose value comes out of a written slice, array or map has the concrete
 ///   type of the element (#1257); the sites get that type, and call edges and their flows change.
 ///   Same layout.
-/// - v294: the outermost function literal in the value of a package-level Go `var` is a caller (#1326)
-///   with its own function node; call edges are added. Same layout.
 /// - v295: a Rust call has the receiver `self` only if it stands at that call (#1325; 293 and 294
 ///   belong to branches that are not merged).
-const CACHE_VERSION: u32 = 294;
+/// - v296: the outermost function literal in the value of a package-level Go `var` is a caller (#1326)
+///   with its own function node; call edges are added. Same layout.
+const CACHE_VERSION: u32 = 296;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 294);
+        assert_eq!(super::CACHE_VERSION, 296);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
