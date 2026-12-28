@@ -1,3 +1,4 @@
+use super::forwarding::{argument_slot, Groups};
 use super::{
     collect, is_c_family, normalize_target, source_includes, text_includes, ArityMacros, Inc,
     MacroReplacement, RawDef,
@@ -8,12 +9,14 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
+use tree_sitter::Node;
 
 struct MacroFile<'a> {
     source: &'a str,
     language: Option<Language>,
-    includes: OnceCell<Option<(Vec<&'a str>, bool)>>,
+    includes: OnceCell<Option<Vec<&'a str>>>,
     facts: OnceCell<FileFacts>,
+    groups: OnceCell<Groups>,
 }
 
 #[derive(Default)]
@@ -29,6 +32,7 @@ impl<'a> MacroFile<'a> {
             language,
             includes: OnceCell::new(),
             facts: OnceCell::new(),
+            groups: OnceCell::new(),
         }
     }
 
@@ -57,7 +61,7 @@ impl<'a> MacroFile<'a> {
 pub(crate) struct ArityMacroScopes<'a> {
     files: BTreeMap<&'a str, MacroFile<'a>>,
     by_basename: BTreeMap<&'a str, Vec<&'a str>>,
-    source_scopes: BTreeMap<(&'a str, bool), Arc<ArityMacros>>,
+    source_scopes: BTreeMap<&'a str, Arc<ArityMacros>>,
     shared: BTreeMap<Vec<&'a str>, Arc<ArityMacros>>,
     whole_repo: OnceCell<Arc<ArityMacros>>,
     incomplete: bool,
@@ -106,21 +110,13 @@ impl<'a> ArityMacroScopes<'a> {
     }
 
     pub(crate) fn for_file(&mut self, path: &'a str) -> Arc<ArityMacros> {
-        self.scope(path, false)
-    }
-
-    pub(crate) fn for_member(&mut self, path: &'a str) -> Arc<ArityMacros> {
-        self.scope(path, true)
-    }
-
-    fn scope(&mut self, path: &'a str, member: bool) -> Arc<ArityMacros> {
-        if self.incomplete || (!member && !Self::is_source(path)) {
+        if self.incomplete || !Self::is_source(path) {
             return self.whole_repo();
         }
-        if let Some(scope) = self.source_scopes.get(&(path, member)) {
+        if let Some(scope) = self.source_scopes.get(path) {
             return Arc::clone(scope);
         }
-        let scope = if let Some(reached) = self.reachable_from(path, member) {
+        let scope = if let Some(reached) = self.reachable(path) {
             let key: Vec<_> = reached
                 .into_iter()
                 .filter(|path| {
@@ -138,9 +134,45 @@ impl<'a> ArityMacroScopes<'a> {
         } else {
             self.whole_repo()
         };
-        self.source_scopes
-            .insert((path, member), Arc::clone(&scope));
+        self.source_scopes.insert(path, Arc::clone(&scope));
         scope
+    }
+
+    pub(crate) fn admits_member(&self, parsed: &ParsedFile, call: Node<'_>, name: &str) -> bool {
+        let repo = self.whole_repo();
+        let defines = |name: &str| {
+            let in_repository = |(path, file): (&&str, &MacroFile<'_>)| {
+                !trusted_test_header(path) && file.facts().definitions.contains_key(name)
+            };
+            repo.defines(name) && self.files.iter().any(in_repository)
+        };
+        if repo.incomplete || defines(name) {
+            return false;
+        }
+        let Some(file) = self.files.get(parsed.path.as_str()) else {
+            return false;
+        };
+        let groups = || file.groups.get_or_init(|| Groups::new(parsed));
+        repo.replacements.is_empty()
+            || groups().forward(parsed, call, |callee, prefix| {
+                if !defines(callee) {
+                    let body = super::tokenize(callee, true);
+                    return body.idents.iter().all(|name| !defines(name));
+                }
+                let Some(index) = argument_slot(prefix) else {
+                    return false;
+                };
+                self.files
+                    .values()
+                    .filter_map(|file| file.facts().definitions.get(callee))
+                    .all(|def| {
+                        !def.free.iter().any(|name| defines(name))
+                            && def
+                                .forwarding
+                                .iter()
+                                .all(|args| args.get(index) == Some(&true))
+                    })
+            })
     }
 
     fn whole_repo(&self) -> Arc<ArityMacros> {
@@ -158,20 +190,26 @@ impl<'a> ArityMacroScopes<'a> {
 
     /// The files among `reached`, or among all, that define or undefine the macro `name`.
     pub(crate) fn names(&self, reached: Option<&BTreeSet<&str>>, name: &str) -> Vec<&'a str> {
+        // The facts of a file do not say which names it takes away.
+        let undefines = |source: &str| {
+            let mut words = source.lines().filter_map(|line| {
+                let line = line.trim_start().strip_prefix('#')?.trim_start();
+                line.strip_prefix("undef")?.split_whitespace().next()
+            });
+            source.contains("undef") && words.any(|word| word == name)
+        };
         let files = self.files.iter();
         files
             .filter(|(path, _)| reached.is_none_or(|reached| reached.contains(*path)))
-            .filter(|(_, file)| file.facts().definitions.contains_key(name))
+            .filter(|(_, file)| {
+                file.facts().definitions.contains_key(name) || undefines(file.source)
+            })
             .map(|(path, _)| *path)
             .collect()
     }
 
     /// `root` and the files that it includes; `None` if one of the includes is computed.
     pub(crate) fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
-        self.reachable_from(root, false)
-    }
-
-    fn reachable_from(&self, root: &'a str, member: bool) -> Option<BTreeSet<&'a str>> {
         let mut reached = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(path) = pending.pop() {
@@ -180,16 +218,12 @@ impl<'a> ArityMacroScopes<'a> {
             }
             let file = &self.files[path];
             let includes = file.includes.get_or_init(|| self.includes(path, file));
-            let (targets, computed) = includes.as_ref()?;
-            if member && *computed {
-                return None;
-            }
-            pending.extend(targets.iter().copied());
+            pending.extend(includes.as_ref()?.iter().copied());
         }
         Some(reached)
     }
 
-    fn includes(&self, including: &str, file: &MacroFile<'_>) -> Option<(Vec<&'a str>, bool)> {
+    fn includes(&self, including: &str, file: &MacroFile<'_>) -> Option<Vec<&'a str>> {
         let (targets, computed) = if file.language.is_some() {
             source_includes(file.source)
         } else {
@@ -237,21 +271,16 @@ impl<'a> ArityMacroScopes<'a> {
                 includes.extend(named);
             }
         }
-        Some((includes, !computed.is_empty()))
+        Some(includes)
     }
 
     fn merge<'facts>(files: impl Iterator<Item = &'facts FileFacts>) -> ArityMacros {
         let mut incomplete = false;
         let mut replacements = BTreeMap::new();
-        let mut forwarding = BTreeMap::<_, BTreeSet<_>>::new();
         let mut literals = Vec::new();
         for facts in files {
             incomplete |= facts.incomplete;
             for (name, def) in &facts.definitions {
-                forwarding
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(def.forwarding.iter().cloned());
                 let Some(replacement) = def.arity else {
                     continue;
                 };
@@ -278,10 +307,13 @@ impl<'a> ArityMacroScopes<'a> {
         }
         ArityMacros {
             replacements,
-            forwarding,
             incomplete,
         }
     }
+}
+
+fn trusted_test_header(path: &str) -> bool {
+    path.ends_with(".h") && matches!(path.rsplit('/').nth(1), Some("gtest" | "gmock"))
 }
 
 /// The path of `target` from the directory of `file`; `None` outside the repository.

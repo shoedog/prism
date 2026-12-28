@@ -2,9 +2,9 @@
 
 use super::{call_at, Definition, Files, Fit, Span};
 use crate::ast::cpp_classes::CppMembers;
-use crate::ast::cpp_parameters::{arity, last_name};
+use crate::ast::cpp_parameters::arity;
 use crate::ast::ParsedFile;
-use crate::call_graph::c::macro_census::{ArityMacroScopes, ArityMacros};
+use crate::call_graph::c::macro_census::ArityMacroScopes;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee};
@@ -65,35 +65,30 @@ pub(crate) fn compute<'a>(
         let mut around = None;
         for site in sites {
             let name = site.callee_name.as_str();
-            if site.qualifier.is_some()
-                || site.origin != CallSiteOrigin::Source
-                || !cg.functions.contains_key(name)
-            {
+            if site.qualifier.is_some() || site.origin != CallSiteOrigin::Source {
                 continue;
             }
             let span = (site.start_byte, site.end_byte);
-            let Some(&arguments) = proved.get(&span) else {
-                continue;
-            };
-            let Some((call, function)) = bare_call(parsed, span, name) else {
+            let Some((&arguments, (call, function))) = proved
+                .get(&span)
+                .and_then(|count| bare_call(parsed, span, name).map(|nodes| (count, nodes)))
+            else {
                 continue;
             };
             if around.as_ref().is_none_or(|(node, _)| *node != function) {
                 around = Some((function, reader.around(parsed, function)));
             }
-            if let Some((_, Some(around))) = &around {
-                if let Some(target) = reader.found(parsed, around, name, arguments) {
-                    let macros = reader.macros.for_member(&parsed.path);
-                    if macros.has_member_macro(name)
-                        || !wrappers_forward(parsed, &macros, call, function)
-                    {
-                        continue;
-                    }
-                    out.sites
-                        .entry(parsed.path.clone())
-                        .or_default()
-                        .insert(span, target);
-                }
+            let Some(target) = around
+                .as_ref()
+                .and_then(|(_, scope)| reader.found(parsed, scope.as_ref()?, name, arguments))
+            else {
+                continue;
+            };
+            if reader.macros.admits_member(parsed, call, name) {
+                out.sites
+                    .entry(parsed.path.clone())
+                    .or_default()
+                    .insert(span, target);
             }
         }
     }
@@ -125,27 +120,6 @@ fn bare_call<'a>(parsed: &'a ParsedFile, span: Span, name: &str) -> Option<(Node
         child = parent;
     }
     None
-}
-
-fn wrappers_forward(
-    parsed: &ParsedFile,
-    macros: &ArityMacros,
-    call: Node<'_>,
-    function: Node<'_>,
-) -> bool {
-    std::iter::successors(call.parent(), Node::parent)
-        .take_while(|n| *n != function)
-        .filter_map(|list| {
-            let wrapper = list.parent().filter(|n| {
-                n.kind() == "call_expression" && n.child_by_field_name("arguments") == Some(list)
-            })?;
-            let (callee, _) = last_name(wrapper.child_by_field_name("function")?)?;
-            Some((parsed.node_text(&callee), list.start_byte()))
-        })
-        .all(|(name, start)| {
-            !macros.has_member_macro(name)
-                || macros.forwards_at(name, &parsed.source[start..call.start_byte()])
-        })
 }
 
 /// The two names in `TEST_F(F, N) {`. A function of this name has a type.
@@ -181,8 +155,8 @@ fn googletest_include_end(parsed: &ParsedFile) -> Option<usize> {
 fn derives_from_test(parsed: &ParsedFile, class: Node<'_>) -> bool {
     class
         .named_children(&mut class.walk())
-        .find(|n| n.kind() == "base_class_clause")
-        .is_some_and(|bases| {
+        .filter(|n| n.kind() == "base_class_clause")
+        .any(|bases| {
             bases
                 .named_children(&mut bases.walk())
                 .any(|base| matches!(parsed.node_text(&base), "testing::Test" | "::testing::Test"))
@@ -192,12 +166,10 @@ fn derives_from_test(parsed: &ParsedFile, class: Node<'_>) -> bool {
 impl<'a> Reader<'a> {
     fn around(&mut self, parsed: &'a ParsedFile, function: Node<'a>) -> Option<Around<'a>> {
         let own = parsed.cpp_class_around(function);
-        let (name, test) = match own {
-            Some(class) => (parsed.node_text(&class.child_by_field_name("name")?), None),
-            None => {
-                let (fixture, test) = fixture_names(parsed, function)?;
-                (fixture, Some(test))
-            }
+        let (name, test) = if let Some(class) = own {
+            (parsed.node_text(&class.child_by_field_name("name")?), None)
+        } else {
+            fixture_names(parsed, function).map(|(fixture, test)| (fixture, Some(test)))?
         };
         let path = parsed.path.as_str();
         let names = self
