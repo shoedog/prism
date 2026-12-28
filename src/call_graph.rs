@@ -4715,15 +4715,10 @@ impl CallGraph {
         if !matches!(parsed.language, crate::languages::Language::Rust) {
             return None;
         }
-        // Only this call's receiver, not one elsewhere on the line: `self.f(0) + f(a)`. A call in
-        // a macro starts at its name, so the receiver stands before it.
-        let (before, text) = (parsed.source.get(..call.start)?, parsed.source.get(call)?);
-        // `// see self.` on the line above a call is no receiver.
-        let own = before.strip_suffix('.');
-        let own = own.and_then(|b| b.trim_end().strip_suffix("self"));
-        let in_macro =
-            own.is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || "_.#".contains(c)));
-        (in_macro || text.starts_with(&format!("self.{callee_name}"))).then(|| "self".to_string())
+        // Only this call's receiver, not one elsewhere on the line: `self.f(0) + f(a)`.
+        let text = parsed.source.get(call)?;
+        text.starts_with(&format!("self.{callee_name}"))
+            .then(|| "self".to_string())
     }
 
     /// Source-byte JS binding query; unsupported/synthetic callees remain Unchecked.
