@@ -38,6 +38,7 @@ mod own_receiver_identity_test;
 mod owner_partition_fix_wave_test;
 mod owner_partition_telemetry_test;
 mod owner_partition_test;
+mod package_literal_test;
 mod platform_method_test;
 mod promoted_field_controls_test;
 mod promoted_field_test;

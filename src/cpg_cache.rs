@@ -488,7 +488,9 @@ mod stream;
 ///   Same layout.
 /// - v295: a Rust call has the receiver `self` only if it stands at that call (#1325; 293 and 294
 ///   belong to branches that are not merged).
-const CACHE_VERSION: u32 = 295;
+/// - v296: the outermost function literal in the value of a package-level Go `var` is a caller (#1326)
+///   with its own function node; call edges are added. Same layout.
+const CACHE_VERSION: u32 = 296;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1038,7 +1040,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 295);
+        assert_eq!(super::CACHE_VERSION, 296);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
