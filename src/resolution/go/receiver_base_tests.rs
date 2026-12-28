@@ -1125,7 +1125,7 @@ func (s *S) F() { s.h.M() }
             "an element of a named collection",
             &[("app/app.go", &elsewhere)],
             "named[0].M",
-            AMBIGUOUS,
+            Q_M,
         ),
     ]);
 }

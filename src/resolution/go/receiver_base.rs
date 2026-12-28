@@ -164,20 +164,26 @@ impl CallGraph {
         base: Node<'_>,
         facts: &GoReceiverFacts<'_>,
     ) -> Option<GoOwnerIdentity> {
-        let profile = self.go_file_profiles.get(ctx.caller_file);
-        receiver_type_name(ctx, base)
-            .zip(profile)
-            .map(|(name, profile)| GoOwnerIdentity {
-                package_dir: dir_of(ctx.caller_file).to_string(),
-                package_clause: profile.package_clause.clone(),
-                name: name.to_string(),
-            })
-            .filter(|owner| {
-                let entry = facts.declaration_kinds.get(owner);
-                let mode = self.go_owner_reference_mode(owner, ctx.caller_file);
-                entry.is_some_and(|e| matches!(e.kind, GoDeclarationKind::Struct { .. }))
-                    && declaration_is_admissible(owner, ctx.caller_file, mode, facts).0
-            })
+        self.go_header_owner(ctx, base).filter(|owner| {
+            let entry = facts.declaration_kinds.get(owner);
+            let mode = self.go_owner_reference_mode(owner, ctx.caller_file);
+            entry.is_some_and(|e| matches!(e.kind, GoDeclarationKind::Struct { .. }))
+                && declaration_is_admissible(owner, ctx.caller_file, mode, facts).0
+        })
+    }
+
+    /// The type that the header of the method names for its receiver `base`.
+    pub(crate) fn go_header_owner(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        base: Node<'_>,
+    ) -> Option<GoOwnerIdentity> {
+        let profile = self.go_file_profiles.get(ctx.caller_file)?;
+        Some(GoOwnerIdentity {
+            package_dir: dir_of(ctx.caller_file).to_string(),
+            package_clause: profile.package_clause.clone(),
+            name: receiver_type_name(ctx, base)?.to_string(),
+        })
     }
 
     pub(crate) fn go_walk_written_fields(

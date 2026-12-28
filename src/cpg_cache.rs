@@ -492,7 +492,9 @@ mod stream;
 ///   with its own function node; call edges are added. Same layout.
 /// - v297: a Go parameter list declares its names, it does not read them (#1310): a write in the
 ///   body makes no Use and no edge on a signature line; data-flow edges change. Same layout.
-const CACHE_VERSION: u32 = 297;
+/// - v298: the element of a Go collection is read when the collection has a name of its own, and
+///   when the element is an interface (#1257).
+const CACHE_VERSION: u32 = 298;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1042,7 +1044,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 297);
+        assert_eq!(super::CACHE_VERSION, 298);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
