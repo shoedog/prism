@@ -19,7 +19,7 @@ const ACTIVE_SLICES: &[&str] = &["control", "A", "B", "C", "D", "E2"];
 type AssertionKey<'a> = (&'a str, &'a str, usize);
 type ExpectedRed<'a> = (AssertionKey<'a>, &'a str);
 
-const X2_2_RED_REASON: &str = "DESIGN §9 line 314: both step sites resolve only as r6_multi_owner_candidate, excluded from Step 5b. #893 tracks the candidate-binding decision. Green also needs unfiled resolver work to resolve super.m() to the base method and type a receiver through a method that returns this";
+const X2_2_RED_REASON: &str = "DESIGN §9 line 314: the second step site resolves only as r6_multi_owner_candidate, excluded from Step 5b. #893 tracks the candidate-binding decision. Green also needs unfiled resolver work to type a receiver through a method that returns this (super.step() is bound since #1331)";
 const X5_2_RED_REASON: &str = "DESIGN §9 line 315: the constructor site is absent (#892) and the take targets are navigation-only candidates. #893 tracks the candidate-binding decision. Green also needs unfiled resolver work to type the receiver from the constructor's explicit return";
 
 const CONSTRUCTOR_RED_REASON: &str =
@@ -32,11 +32,8 @@ const EXPECTED_RED: &[ExpectedRed<'_>] = &[
         ("x1-4", "js", 3),
         "DESIGN §9 line 313: an unimported builtin spelling resolves Exact free_single to an unrelated export; fixed by #891",
     ),
-    (("x2-2", "js", 1), X2_2_RED_REASON),
     (("x2-2", "js", 2), X2_2_RED_REASON),
-    (("x2-2", "ts", 1), X2_2_RED_REASON),
     (("x2-2", "ts", 2), X2_2_RED_REASON),
-    (("x2-2", "tsx", 1), X2_2_RED_REASON),
     (("x2-2", "tsx", 2), X2_2_RED_REASON),
     (("x5-2", "js", 1), X5_2_RED_REASON),
     (("x5-2", "js", 2), X5_2_RED_REASON),

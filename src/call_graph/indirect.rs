@@ -16,6 +16,8 @@ impl CallGraph {
     pub(crate) fn recompute_indirect_calls(&mut self, files: &BTreeMap<String, ParsedFile>) {
         self.executable_owner = None;
         self.clear_indirect_calls();
+        // First: the steps below resolve calls.
+        self.js_anonymous.super_calls = crate::resolution::super_calls::compute(self, files);
         let (sites, level3_telemetry) = self.compute_indirect_call_sites(files, true);
         self.apply_indirect_call_sites(sites);
         self.level3_indirect_resolved = level3_telemetry.edges;
@@ -30,6 +32,7 @@ impl CallGraph {
     pub(super) fn clear_indirect_calls(&mut self) {
         self.js_anonymous.arg_follow = Default::default();
         self.js_anonymous.constructors = Default::default();
+        self.js_anonymous.super_calls = Default::default();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
         for sites in self.calls.values_mut() {

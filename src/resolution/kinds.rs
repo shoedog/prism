@@ -97,6 +97,9 @@ pub enum ResolutionKind {
     JsConstructorCall,
     /// A zero-argument `super().m(..)` bound to the one method the base chain holds (#1087).
     PythonSuperCall,
+    /// `super.m(..)` in Java, JavaScript or TypeScript and the method found above the class that
+    /// holds it (#1331). Exact when the way up is proved, else NameOnly.
+    SuperCall,
 }
 
 impl ResolutionKind {
@@ -137,6 +140,7 @@ impl ResolutionKind {
             ResolutionKind::JsConstructorCall => "js_constructor_call",
             ResolutionKind::PythonClassMethod => "python_class_method",
             ResolutionKind::PythonSuperCall => "python_super_call",
+            ResolutionKind::SuperCall => "super_call",
         }
     }
 }

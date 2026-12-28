@@ -1124,6 +1124,39 @@ Remaining limits cover parameter-driven bases, reserved decorator slots such as 
 without naming it. The reader can withhold for two harmless conditional arms or an outside class
 written before the caller (`src/resolution/python/super_call_cases.json`).
 
+## `super.m()` in Java, JavaScript and TypeScript (#1331)
+
+`super.m()` starts its lookup above the class `K` around the call, so a method of `K` is never its
+target. `src/resolution/super_calls.rs` computes an index of these calls first in
+`recompute_indirect_calls`; it is applied last in a full resolution (`admit_super_call`), after the
+ladder. The kind is `super_call`. Python has its own rule (`super()`, above).
+
+- The way up is read and a method is found: it is the only target. Exact as stated below, for the
+  function that runs the call; a function around a nested class that lists it too gets NameOnly.
+- The way up ends without a method: no target. It ends at a class without a base, an accessor, a
+  method without a body, `java.lang.Object`, a type of `java.*` or `javax.*`, or one of the types of
+  `java.lang` listed in `LANG`.
+- The way up can not be read: the targets of the ladder without the methods of `K` named `m`.
+
+JS/TS (`super_calls/js_ts.rs`, syntax in `src/ast/js_ts/super_calls.rs`): `extends` is a plain name of
+a class of the file that nothing else is bound to, or of an `import` that the module route and the
+export facts lead to one class (re-exports, `export *`, abstract and decorated classes too). Static
+calls look at static methods. Exact unless a class of the way is decorated, has a parse error or its
+file writes `C.prototype`. Not read: a mixin `extends f(B)`, a member `extends ns.B`, CommonJS, a
+computed key, an object literal, `super.m.call(..)` and `super["m"](..)`.
+
+Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the blocks and
+classes around, then the single imports, the package and the imports on demand. `new T() { .. }`,
+enum constants, `Outer.super.m()` and `I.super.m()` are read. Overloads are chosen by the number of
+arguments; if the calling method hands on its own parameters, by their types as written. Exact needs
+one overload left, none of the same number above it with other types unless the types decided, no
+variadic method, and each class of the way in the source folder of the class below it. A class of
+another source folder gives NameOnly: a repository can hold the package twice. Not checked: access
+between packages, and a nested type inherited from the JDK that hides one of the same name.
+
+Limit: a review loads the files with a method of the called name, not a class between without it;
+the call then has no target from here.
+
 ## JavaScript and TypeScript `new C()` links (#892)
 
 `new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the

@@ -496,7 +496,10 @@ mod stream;
 ///   outside every function literal (#1326): function nodes and call edges are added. Same layout.
 /// - v300: the element of a Go collection is read when the collection has a name of its own, and
 ///   when the element is an interface (#1257).
-const CACHE_VERSION: u32 = 300;
+/// - v303: `super.m()` in Java, JavaScript and TypeScript goes to the method above the class around
+///   the call and never to the own one (#1331); the graph stores these calls (`SuperCalls`), call
+///   edges and their flows change.
+const CACHE_VERSION: u32 = 303;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1046,7 +1049,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 300);
+        assert_eq!(super::CACHE_VERSION, 303);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
