@@ -6,8 +6,9 @@
 //! the value and not the type. The caller has to see one declaration of the name, in a file that
 //! every build of the caller compiles: Go allows no second one beside it. The package is read
 //! completely. Every name that the value goes through counts as one origin, so that a cycle ends.
-//! The type that comes out has to be one of the caller's own module: of another module the index
-//! knows a directory with its path, and Go may take another copy (`replace`, `vendor`, `go.work`).
+//! No file of the caller's module may import another module of the repository: of that one the
+//! index knows a directory with its path, and Go may take another copy (`replace`, `vendor`,
+//! `go.work`). So every declaration on the way, and the method, is of the caller's own module.
 
 use super::binding_memo::NameMemo;
 use super::collection_receiver::list_items;

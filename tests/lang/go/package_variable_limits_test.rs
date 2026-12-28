@@ -5,6 +5,7 @@
 
 use super::call_answers::{answer, program, reviewed_answer, Program};
 use super::element_receiver_test::{write, KEPT, OTHER, OTHER_RUN, Q, SHARED, T_RUN};
+use super::grouped_package_var_test::review;
 use super::promoted_result_test::{all, vetted, Is};
 use super::test_support::load_graph;
 
@@ -295,13 +296,25 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
     let dep = |ty: &str| {
         format!(
             "package dep\n\ntype {ty} struct{{}}\n\nfunc ({ty}) Run() {{}}\n\ntype Kind = {ty}\n\n\
-             func New() {ty} {{ return {ty}{{}} }}\n\nvar Default = {ty}{{}}\n"
+             func New() {ty} {{ return {ty}{{}} }}\n\nvar Default = {ty}{{}}\n\n\
+             var Host = host.{ty}{{}}\n\nfunc NewHost() host.{ty} {{ return host.{ty}{{}} }}\n\n\
+             type Box struct{{ F host.{ty} }}\n"
+        )
+        .replace(
+            "package dep\n",
+            "package dep\n\nimport \"example.test/app/host\"\n",
         )
     };
+    let host = "package host\n\ntype Dev struct{}\n\nfunc (Dev) Run() {}\n\n\
+                type Shipped struct{}\n\nfunc (Shipped) Run() {}\n";
     let caller = "package main\n\nimport \"example.test/dep\"\n\nvar made = dep.New()\n\n\
                   var lit = dep.Kind{}\n\nvar copied = dep.Default\n\n\
-                  var all = []dep.Kind{{}}\n\nfunc main() {\n\tdep.Default.Run()\n\tmade.Run()\n\t\
-                  lit.Run()\n\tcopied.Run()\n\tall[0].Run()\n}\n";
+                  var all = []dep.Kind{{}}\n\ntype Alias = dep.Kind\n\nvar alias = Alias{}\n\n\
+                  type Outer struct{ dep.Kind }\n\nvar outer = Outer{}\n\n\
+                  var hosted = dep.NewHost()\n\nvar box = dep.Box{}\n\n\
+                  func main() {\n\tdep.Default.Run()\n\tmade.Run()\n\t\
+                  lit.Run()\n\tcopied.Run()\n\tall[0].Run()\n\talias.Run()\n\touter.Run()\n\t\
+                  dep.Host.Run()\n\thosted.Run()\n\tbox.F.Run()\n}\n";
     let (dev, shipped) = (dep("Dev"), dep("Shipped"));
     let dev_mod = "module example.test/dep\n\ngo 1.22\n";
     for (what, at, manifest, copy) in [
@@ -310,9 +323,10 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
         ("below the root", "app/", &to_shipped, "app/shipped/dep.go"),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let main = format!("{at}main.go");
+        let (main, hosts) = (format!("{at}main.go"), format!("{at}host/host.go"));
         let mut files = vec![
             (main.as_str(), caller),
+            (hosts.as_str(), host),
             ("dev/go.mod", dev_mod),
             ("dev/dep.go", dev.as_str()),
         ];
@@ -337,6 +351,11 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
             "lit.Run()",
             "copied.Run()",
             "all[0].Run()",
+            "alias.Run()",
+            "outer.Run()",
+            "dep.Host.Run()",
+            "hosted.Run()",
+            "box.F.Run()",
         ] {
             let targets = answer(&graph, caller, &main, call).0;
             let certain = targets.iter().any(|t| t.ends_with(" exact"));
@@ -345,30 +364,71 @@ fn a_copy_of_the_module_that_go_does_not_take_is_not_certain() {
     }
 }
 
-/// A module below another one: its own variables are certain, those of the module above are not.
+/// Two modules, one below the other: the variables of a module are certain as long as none of its
+/// files imports the other one.
 #[test]
-fn a_variable_of_the_callers_own_module_is_certain() {
+fn a_variable_of_a_module_that_leads_out_is_not_certain() {
     let v = "package v\n\ntype T struct{}\n\nfunc (T) Run() {}\n\nvar Default = T{}\n";
-    let caller = "package main\n\nimport (\n\t\"example.test/app/sub/v\"\n\tup \"example.test/app/v\"\n)\n\n\
-                  func main() {\n\tv.Default.Run()\n\tup.Default.Run()\n}\n";
+    let caller = |module: &str| {
+        format!("package main\n\nimport \"{module}/v\"\n\nfunc main() {{\n\tv.Default.Run()\n}}\n")
+    };
+    let (above, below) = (caller("example.test/app"), caller("example.test/app/sub"));
     let sub = "module example.test/app/sub\n\ngo 1.22\n\nrequire example.test/app v0.0.0\n\n\
                replace example.test/app => ../\n";
-    let root = tempfile::tempdir().unwrap();
-    write(
-        root.path(),
-        "module example.test/app\n\ngo 1.22\n",
-        &[
+    let other = "package other\n\nimport _ \"example.test/app/v\"\n";
+    let run = |more: &[(&str, &str)]| {
+        let root = tempfile::tempdir().unwrap();
+        let mut files = vec![
             ("v/v.go", v),
+            ("main.go", above.as_str()),
             ("sub/go.mod", sub),
             ("sub/v/v.go", v),
-            ("sub/main.go", caller),
-        ],
-    );
-    let graph = load_graph(root.path());
-    let own = answer(&graph, caller, "sub/main.go", "v.Default.Run()").0;
-    assert_eq!(own, ["T sub/v/v.go exact"]);
-    let above = answer(&graph, caller, "sub/main.go", "up.Default.Run()").0;
-    assert!(!above.iter().any(|t| t.ends_with(" exact")), "{above:?}");
+            ("sub/main.go", below.as_str()),
+        ];
+        files.extend_from_slice(more);
+        write(root.path(), "module example.test/app\n\ngo 1.22\n", &files);
+        let graph = load_graph(root.path());
+        let ask = |caller: &str, file: &str| answer(&graph, caller, file, "v.Default.Run()").0;
+        (ask(&above, "main.go"), ask(&below, "sub/main.go"))
+    };
+    let (up, down) = run(&[]);
+    assert_eq!(up, ["T v/v.go exact"]);
+    assert_eq!(down, ["T sub/v/v.go exact"]);
+    let (up, down) = run(&[("sub/other/other.go", other)]);
+    assert_eq!(up, ["T v/v.go exact"]);
+    assert!(!down.iter().any(|t| t.ends_with(" exact")), "{down:?}");
+}
+
+/// The import that leads out of the module stands in a file that the call does not name.
+#[test]
+fn an_import_that_leads_out_is_the_same_cold_cached_and_partial() {
+    let root = tempfile::tempdir().unwrap();
+    let v = "package v\n\ntype T struct{}\n\nfunc (T) Run() {}\n\nvar Default = T{}\n";
+    let caller = "package a\n\nimport \"example/v\"\n\nfunc f() { v.Default.Run() }\n";
+    let more = [
+        ("v/v.go", v),
+        ("a/a.go", caller),
+        ("b/b.go", "package b\n"),
+        ("dep/go.mod", "module example.test/dep\n\ngo 1.22\n"),
+        ("dep/dep.go", "package dep\n"),
+    ];
+    write(root.path(), "module example\n\ngo 1.22\n", &more);
+    let files = ["v/v.go", "a/a.go", "b/b.go", "dep/dep.go"];
+    let cache = tempfile::tempdir().unwrap();
+    let run = |scoped, cache| review(root.path(), &files, scoped, cache, ("f", "v.Default.Run"));
+    let exact = |targets: Vec<String>| targets.iter().any(|t| t.ends_with(" exact"));
+    assert!(exact(run(false, Some(cache.path()))));
+    for (import, expected) in [("import _ \"example.test/dep\"\n", false), ("", true)] {
+        let b = format!("package b\n\n{import}");
+        std::fs::write(root.path().join("b/b.go"), b).unwrap();
+        for scoped in [false, true] {
+            assert_eq!(exact(run(scoped, None)), expected, "cold {import} {scoped}");
+        }
+        for hit in ["partial", "full"] {
+            let stored = exact(run(false, Some(cache.path())));
+            assert_eq!(stored, expected, "{hit} hit {import}");
+        }
+    }
 }
 
 /// The grammar misreads a part of the caller's file, and with it the binding of the name. The

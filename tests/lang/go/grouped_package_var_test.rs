@@ -219,7 +219,7 @@ fn write(root: &Path, files: &[(&str, &str)]) {
 }
 
 /// The targets of `call` in a review whose diff touches `files`.
-fn review(
+pub(super) fn review(
     root: &Path,
     files: &[&str],
     scoped: bool,

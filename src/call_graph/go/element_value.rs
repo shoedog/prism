@@ -98,8 +98,7 @@ impl CallGraph {
         match value {
             Value::Owner(owner) => {
                 let index = &facts.names.import_facts.index;
-                let declared = &owner.owner().package_dir;
-                (!reader.package_variable || index.same_module(dir_of(ctx.caller_file), declared))
+                (!reader.package_variable || index.module_is_closed(dir_of(ctx.caller_file)))
                     .then_some(owner)
             }
             Value::Collection(_) => None,
