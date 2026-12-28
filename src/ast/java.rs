@@ -21,10 +21,23 @@ pub(crate) struct JavaMethod<'a> {
     pub node: Node<'a>,
     /// The parameter names and types as written.
     pub names: Vec<&'a str>,
-    pub types: Vec<&'a str>,
+    pub types: Vec<JavaParameterType<'a>>,
     pub variadic: bool,
-    pub private: bool,
+    pub access: JavaAccess,
+    pub is_static: bool,
     pub callable: bool,
+}
+
+pub(crate) struct JavaParameterType<'a> {
+    pub written: String,
+    pub references: Vec<Node<'a>>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum JavaAccess {
+    Private,
+    Package,
+    Inherited,
 }
 
 impl JavaMethod<'_> {
@@ -54,6 +67,21 @@ pub(crate) fn is_type(node: Node<'_>) -> bool {
 
 fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     (0..node.named_child_count()).filter_map(move |i| node.named_child(i))
+}
+
+/// The header and the members of a type are read. An error in the body of a method hides none.
+pub(crate) fn is_read(class: Node<'_>) -> bool {
+    let mut left = vec![class];
+    while let Some(node) = left.pop() {
+        if node.is_error() || node.is_missing() {
+            return false;
+        }
+        let inside = (0..node.child_count()).filter_map(|i| node.child(i));
+        left.extend(
+            inside.filter(|n| n.has_error() && !matches!(n.kind(), "block" | "constructor_body")),
+        );
+    }
+    true
 }
 
 /// The members of a type, `new T() { .. }` or enum constant.
@@ -158,7 +186,7 @@ impl ParsedFile {
     pub(crate) fn java_declared_type<'a>(&self, node: Node<'a>, name: &str) -> Option<Node<'a>> {
         let named = |n: &Node<'a>| is_type(*n) && self.java_name(*n) == Some(name);
         match node.kind() {
-            "block" => children(node).find(named),
+            "block" | "switch_block_statement_group" => children(node).find(named),
             _ => members(node).find(named),
         }
     }
@@ -171,10 +199,13 @@ impl ParsedFile {
                 let parameters: Vec<_> = children(node.child_by_field_name("parameters")?)
                     .filter(|n| matches!(n.kind(), "formal_parameter" | "spread_parameter"))
                     .collect();
-                let modifiers = children(node)
-                    .find(|n| n.kind() == "modifiers")
-                    .map_or("", |n| self.node_text(&n));
-                let has = |word| modifiers.split_whitespace().any(|m| m == word);
+                let modifiers = children(node).find(|n| n.kind() == "modifiers");
+                let has = |word| {
+                    modifiers.is_some_and(|modifiers| {
+                        (0..modifiers.child_count())
+                            .any(|i| modifiers.child(i).is_some_and(|n| n.kind() == word))
+                    })
+                };
                 Some(JavaMethod {
                     node,
                     names: parameters
@@ -192,20 +223,38 @@ impl ParsedFile {
                                     n.kind() != "modifiers" && n.kind() != "variable_declarator"
                                 })
                             });
-                            // `T...` with its dots, so that it is not `T`.
-                            let dots = (0..p.child_count())
-                                .filter_map(|i| p.child(i))
-                                .find(|n| n.kind() == "...");
-                            of_type.map_or("", |n| {
-                                let end = dots.map_or(n.end_byte(), |dots| dots.end_byte());
-                                &self.source[n.start_byte()..end]
-                            })
+                            let mut written =
+                                of_type.map_or(String::new(), |n| self.node_text(&n).to_owned());
+                            if let Some(dimensions) = p.child_by_field_name("dimensions") {
+                                written.push_str(self.node_text(&dimensions));
+                            }
+                            if p.kind() == "spread_parameter" {
+                                written.push_str("[]");
+                            }
+                            let mut references = Vec::new();
+                            if let Some(node) = of_type {
+                                java_type_references(node, &mut references);
+                            }
+                            JavaParameterType {
+                                written,
+                                references,
+                            }
                         })
                         .collect(),
                     variadic: parameters
                         .last()
                         .is_some_and(|p| p.kind() == "spread_parameter"),
-                    private: has("private"),
+                    access: if has("private") {
+                        JavaAccess::Private
+                    } else if has("public")
+                        || has("protected")
+                        || class.kind() == "interface_declaration"
+                    {
+                        JavaAccess::Inherited
+                    } else {
+                        JavaAccess::Package
+                    },
+                    is_static: has("static"),
                     callable: node.child_by_field_name("body").is_some() || has("native"),
                 })
             })
@@ -236,4 +285,29 @@ impl ParsedFile {
             })
             .collect()
     }
+}
+
+/// Each referenced type, including those in generic arguments.
+fn java_type_references<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
+    match node.kind() {
+        "type_identifier" | "scoped_type_identifier" => out.push(node),
+        "annotation" | "marker_annotation" => {}
+        _ => children(node).for_each(|child| java_type_references(child, out)),
+    }
+}
+
+pub(crate) fn java_type_parameters(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    children(node)
+        .find(|n| n.kind() == "type_parameters")
+        .into_iter()
+        .flat_map(children)
+        .filter(|n| n.kind() == "type_parameter")
+        .filter_map(|n| children(n).find(|child| child.kind() == "type_identifier"))
+}
+
+pub(crate) fn java_type_arguments(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    children(node)
+        .find(|n| n.kind() == "type_arguments")
+        .into_iter()
+        .flat_map(children)
 }

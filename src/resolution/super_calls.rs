@@ -20,6 +20,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
 
+/// Shared by every lookup for one call.
+struct Budget {
+    left: usize,
+    exhausted: bool,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            left: 512,
+            exhausted: false,
+        }
+    }
+
+    fn step(&mut self) -> bool {
+        if let Some(left) = self.left.checked_sub(1) {
+            self.left = left;
+            true
+        } else {
+            self.exhausted = true;
+            false
+        }
+    }
+}
+
 /// What the way up from the class gives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Found {
@@ -32,16 +57,6 @@ enum Found {
         targets: Vec<FunctionId>,
         certain: bool,
     },
-}
-
-impl Found {
-    /// The same, certain only if `sure` holds as well.
-    fn only_if(mut self, sure: bool) -> Self {
-        if let Found::Methods { certain, .. } = &mut self {
-            *certain &= sure;
-        }
-        self
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +150,7 @@ impl SuperSite {
             let all = targets.iter().all(|t| {
                 cg.functions.get(&t.name).is_some_and(|ids| ids.contains(t))
                     && !self.own.contains(t)
+                    && self.caller.as_ref() != Some(t)
             });
             if !all {
                 self.found = Found::Unknown;
@@ -174,9 +190,12 @@ impl CallGraph {
                 return ResolutionOutcome::hit(targets.iter().map(callee).collect());
             }
             Found::Nothing => outcome.resolved.clear(),
-            Found::Unknown => outcome
-                .resolved
-                .retain(|c| !call.own.contains(c.target) && call.caller.as_ref() != Some(c.target)),
+            Found::Unknown => {
+                outcome.resolved.retain_mut(|c| {
+                    c.confidence = ResolutionConfidence::NameOnly;
+                    !call.own.contains(c.target) && call.caller.as_ref() != Some(c.target)
+                });
+            }
         }
         if outcome.resolved.is_empty() && outcome.drop.is_none() {
             outcome.drop = Some(DropReason::UnknownName);

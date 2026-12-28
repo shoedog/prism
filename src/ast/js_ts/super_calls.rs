@@ -31,8 +31,9 @@ pub(crate) enum JsBase<'a> {
 pub(crate) enum JsMember<'a> {
     Absent,
     Method(Node<'a>),
-    /// An accessor, a signature without a body, or a static field: no method to call.
+    /// An accessor or a signature without a body.
     Other,
+    Field,
     /// A computed key that can be the name, or a missing body.
     Unclear,
 }
@@ -129,23 +130,6 @@ impl ParsedFile {
             .then_some(class)
     }
 
-    /// The local name of the class that an `export` statement declares as `exported`. The export
-    /// facts leave out abstract and decorated classes.
-    pub(crate) fn js_ts_exported_class_name(&self, exported: &str) -> Option<&str> {
-        self.js_ts_top_level_classes().find_map(|class| {
-            let statement = class.parent()?;
-            if statement.kind() != "export_statement" {
-                return None;
-            }
-            let name = self.node_text(&class.child_by_field_name("name")?);
-            let mut cursor = statement.walk();
-            let default = statement
-                .children(&mut cursor)
-                .any(|n| n.kind() == "default");
-            (exported == if default { "default" } else { name }).then_some(name)
-        })
-    }
-
     fn js_ts_top_level_classes(&self) -> impl Iterator<Item = Node<'_>> {
         let root = self.tree.root_node();
         (0..root.named_child_count()).filter_map(move |i| {
@@ -158,12 +142,35 @@ impl ParsedFile {
         })
     }
 
+    pub(crate) fn js_ts_own_methods<'a>(&self, class: Node<'a>) -> impl Iterator<Item = Node<'a>> {
+        class
+            .child_by_field_name("body")
+            .into_iter()
+            .flat_map(|body| {
+                (0..body.named_child_count())
+                    .filter_map(move |i| body.named_child(i))
+                    .filter_map(|member| match member.kind() {
+                        "method_definition" => Some(member),
+                        "field_definition" | "public_field_definition" => {
+                            member.child_by_field_name("value").filter(|value| {
+                                matches!(
+                                    value.kind(),
+                                    "arrow_function" | "function_expression" | "generator_function"
+                                )
+                            })
+                        }
+                        _ => None,
+                    })
+            })
+    }
+
     /// What the body of `class` declares as `name`.
     pub(crate) fn js_ts_member<'a>(
-        &self,
+        &'a self,
         class: Node<'a>,
         name: &str,
         is_static: bool,
+        cache: &mut JsBindingCache<'a>,
     ) -> JsMember<'a> {
         let Some(body) = class.child_by_field_name("body") else {
             return JsMember::Unclear;
@@ -171,6 +178,9 @@ impl ParsedFile {
         let mut cursor = body.walk();
         let mut found = JsMember::Absent;
         for member in body.named_children(&mut cursor) {
+            if is_static && member.kind() == "class_static_block" {
+                continue;
+            }
             if has_static(member) != is_static {
                 continue;
             }
@@ -179,7 +189,7 @@ impl ParsedFile {
                 "field_definition" | "public_field_definition"
             );
             // An instance field is no part of the prototype, where `super.m` looks.
-            if field && !is_static {
+            if field && (!is_static || has_token(member, "declare")) {
                 continue;
             }
             let key = member
@@ -188,7 +198,7 @@ impl ParsedFile {
             let Some(key) = key else { continue };
             let text = self.node_text(&key);
             let named = match key.kind() {
-                "computed_property_name" if text.starts_with("[Symbol.") => false,
+                "computed_property_name" if self.js_ts_well_known_symbol(key, cache) => false,
                 "computed_property_name" => return JsMember::Unclear,
                 "string" => self.js_ts_module_export_name(key).as_deref() == Some(name),
                 _ => text == name,
@@ -198,7 +208,7 @@ impl ParsedFile {
             }
             // Static fields run after the methods have been installed.
             if field {
-                return JsMember::Other;
+                return JsMember::Field;
             }
             let mut cursor = member.walk();
             let accessor = member
@@ -215,10 +225,53 @@ impl ParsedFile {
         }
         found
     }
+
+    fn js_ts_well_known_symbol<'a>(
+        &'a self,
+        key: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> bool {
+        let Some(member) = key
+            .named_child(0)
+            .filter(|node| node.kind() == "member_expression")
+        else {
+            return false;
+        };
+        let (Some(object), Some(property)) = (
+            member.child_by_field_name("object"),
+            member.child_by_field_name("property"),
+        ) else {
+            return false;
+        };
+        self.node_text(&object) == "Symbol"
+            && matches!(
+                self.node_text(&property),
+                "asyncIterator"
+                    | "hasInstance"
+                    | "isConcatSpreadable"
+                    | "iterator"
+                    | "match"
+                    | "matchAll"
+                    | "replace"
+                    | "search"
+                    | "species"
+                    | "split"
+                    | "toPrimitive"
+                    | "toStringTag"
+                    | "unscopables"
+                    | "dispose"
+                    | "asyncDispose"
+            )
+            && self.js_ts_site_binding(object, "Symbol", cache) == JsBinding::Refused("unbound")
+    }
 }
 
 fn has_static(member: Node<'_>) -> bool {
+    has_token(member, "static")
+}
+
+fn has_token(member: Node<'_>, token: &str) -> bool {
     let mut cursor = member.walk();
-    let found = member.children(&mut cursor).any(|n| n.kind() == "static");
+    let found = member.children(&mut cursor).any(|n| n.kind() == token);
     found
 }

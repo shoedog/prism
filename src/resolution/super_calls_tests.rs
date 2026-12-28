@@ -12,6 +12,9 @@ type Files<'a> = &'a [(&'a str, &'a str)];
 #[path = "super_calls_java_tests.rs"]
 mod java;
 
+#[path = "super_calls_js_review_tests.rs"]
+mod js_review;
+
 /// The targets of the calls whose source starts with `call`, as `file:line` with `!` if certain.
 fn targets(files: Files<'_>, call: &str) -> Vec<String> {
     let parsed: BTreeMap<String, ParsedFile> = files
@@ -233,7 +236,7 @@ fn js_super_call_is_only_possible_where_the_base_can_be_replaced() {
 
 const JAVA_BASE: (&str, &str) = (
     "src/a/Base.java",
-    "package a;\npublic class Base {\n  int run(int x) { return x; }\n  int run() { return 0; }\n}\n",
+    "package a;\npublic class Base {\n  int run(int x) { return x; }\n  protected int run() { return 0; }\n}\n",
 );
 const CHILD: &str =
     "package a;\nclass Child extends Base {\n  int run(int y) { return super.run(y); }\n}\n";
@@ -358,7 +361,7 @@ fn java_super_call_picks_the_overload_only_with_proof() {
             "variadic",
             &[(file, &variadic), base],
             "super.go(",
-            &["src/a/Base.java:5"],
+            &["src/a/Base.java:5!"],
         ),
         (
             "another overload above",
@@ -368,7 +371,7 @@ fn java_super_call_picks_the_overload_only_with_proof() {
                 ("src/a/Top.java", top),
             ],
             S,
-            &["src/a/Base.java:3"],
+            &["src/a/Base.java:3", "src/a/Top.java:3"],
         ),
     ]);
 }
@@ -493,7 +496,7 @@ fn js_super_call_reads_the_effective_member() {
         ("duplicate method", &[("a.js", &duplicate)], S, &["a.js:3!"]),
         ("accessor after method", &[("a.js", &accessor)], S, &[]),
         // Static fields initialize after methods are installed.
-        ("static field and method", &[("a.js", &field)], S, &[]),
+        ("static field and method", &[("a.js", &field)], S, &["a.js:3"]),
         ("unrelated static field", &[("a.js", &other_field)], S, &["a.js:3!"]),
         ("overload signature before implementation", &[("a.ts", "class Base {\n  run(): number;\n  run() { return 1; }\n}\nclass Child extends Base { call() { return super.run(); } }\n")], S, &["a.ts:3!"]),
     ]);

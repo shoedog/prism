@@ -108,7 +108,7 @@ fn java_super_call_stops_at_platform_or_unreadable_types() {
         ("ambiguous source roots", &[(file, child), ("one/a/Base.java", base), ("two/a/Base.java", base)], S, &["one/a/Base.java:2", "two/a/Base.java:2"]),
         // An abstract redeclaration blocks the concrete implementation above it.
         ("abstract redeclaration", &[(file, "package a;\nclass Root { int run() { return 1; } }\nabstract class Base extends Root { abstract int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &[]),
-        ("different abstract overload", &[(file, "package a;\nclass Root { int run(String s) { return 1; } }\nabstract class Base extends Root { abstract int run(int x); }\nabstract class Child extends Base { int call() { return super.run(\"s\"); } }\n")], S, &["src/a/Child.java:2!"]),
+        ("different abstract overload", &[(file, "package a;\nclass Root { int run(String s) { return 1; } }\nabstract class Base extends Root { abstract int run(int x); }\nabstract class Child extends Base { int call() { return super.run(\"s\"); } }\n")], S, &["src/a/Child.java:2"]),
         // `add(E..)` hands on its array: not the abstract method that takes one element.
         ("variadic beside an abstract overload", &[(file, "package a;\nabstract class Base<E> {\n  abstract void run(E e);\n  void run(E... es) {}\n}\nclass Child<E> extends Base<E> {\n  void run(E e) {}\n  void run(E... es) { super.run(es); }\n}\n")], S, &["src/a/Child.java:4!"]),
         ("native declaration", &[(file, "package a;\nclass Base { native int run(); }\nclass Child extends Base { int run() { return super.run(); } }\n")], S, &["src/a/Child.java:2!"]),
@@ -123,8 +123,8 @@ fn java_super_call_keeps_uncertainty_from_an_incomplete_hierarchy() {
         ("uncertain inherited member", &[(file, "package a;\nclass Outer extends Parent {\n  static class Child extends Base { int run() { return super.run(); } }\n}\nclass Base { int run() { return 1; } }\n"), ("other/a/Parent.java", "package a; public class Parent {}\n")], S, &["src/a/Child.java:5"]),
         ("platform member interface", &[(file, "package a;\nabstract class Mid implements Iterable<Object>, Thread.UncaughtExceptionHandler {}\nabstract class Child extends Mid { void call() { super.forEach(x -> {}); } }\n")], "super.forEach(", &[]),
         // The unloaded interface supplies run(String).
-        ("unloaded interface beside a default", &[(file, "package a;\ninterface J { default int run(int x) { return x; } }\ninterface I extends J, Missing {}\nclass Child implements I { int call() { return I.super.run(\"s\"); } }\n")], "I.super.run(", &[]),
-        ("unloaded interface above a class with a default", &[(file, "package a;\ninterface J { default int run(int x) { return x; } }\nclass Parent implements Missing {}\nclass Mid extends Parent implements J {}\nclass Child extends Mid { int call() { return super.run(\"s\"); } }\n")], S, &[]),
+        ("unloaded interface beside a default", &[(file, "package a;\ninterface J { default int run(int x) { return x; } }\ninterface I extends J, Missing {}\nclass Child implements I { int call() { return I.super.run(\"s\"); } }\n")], "I.super.run(", &["src/a/Child.java:2"]),
+        ("unloaded interface above a class with a default", &[(file, "package a;\ninterface J { default int run(int x) { return x; } }\nclass Parent implements Missing {}\nclass Mid extends Parent implements J {}\nclass Child extends Mid { int call() { return super.run(\"s\"); } }\n")], S, &["src/a/Child.java:2"]),
         // The unloaded parent supplies Middle and its nested Base.
         ("unloaded part of a qualified name", &[(file, "package a;\nclass Outer extends dep.Parent {}\nclass Child extends a.Outer.Middle.Base { int run() { return super.run(); } }\n")], S, &[]),
         ("primitive in unfinished superclass clause", &[(file, "package a;\nclass Child extends int { void run() { super.run(); } }\n")], S, &[]),
@@ -168,5 +168,376 @@ fn java_super_call_bounds_long_hierarchies() {
             "I34.super.forEach(",
             &[],
         ),
+    ]);
+}
+
+#[test]
+fn java_super_call_review_overloads() {
+    check(&[
+        (
+            "java-array",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Base {
+  int m(String arg) { return 1; }
+  int m(String[] arg) { return 2; }
+}
+class Child extends Base {
+  int go(String arg[]) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:4!"],
+        ),
+        (
+            "java-token",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Base {
+  static class Token {}
+  int m(Token arg) { return 1; }
+  int m(Object arg) { return 2; }
+}
+class Child extends Base {
+  static class Token {}
+  int go(Token arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:4", "p/Case.java:5"],
+        ),
+        (
+            "java-generic-bridge",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Base<T> {
+  int m(T arg) { return 1; }
+  int m(Number arg) { return 2; }
+}
+class Child<T extends Number> extends Base<String> {
+  int go(T arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3", "p/Case.java:4"],
+        ),
+        (
+            "java-boxing",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class A {
+  int m(long arg) { return 1; }
+}
+class B extends A {
+  int m(Integer arg) { return 2; }
+}
+class Child extends B {
+  int go(int arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3", "p/Case.java:6"],
+        ),
+        (
+            "java-varargs-phase",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Base {
+  int m(Object arg) { return 1; }
+}
+class Mid extends Base {
+  int m(String... arg) { return 2; }
+}
+class Child extends Mid {
+  int go(String arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3", "p/Case.java:6"],
+        ),
+        (
+            "java-default-class",
+            &[(
+                "p/Case.java",
+                r#"package p;
+interface I {
+  default int m(String arg) { return 1; }
+}
+class Base implements I {
+  int m(Integer arg) { return 2; }
+}
+class Child extends Base {
+  int go(String arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3!"],
+        ),
+        (
+            "java-default-interface",
+            &[(
+                "p/Case.java",
+                r#"package p;
+interface A {
+  default int m(String arg) { return 1; }
+}
+interface B extends A {
+  default int m(Integer arg) { return 2; }
+}
+class Child implements B {
+  int go(String arg) { return B.super.m(arg); }
+}
+"#,
+            )],
+            "B.super.m(",
+            &["p/Case.java:3!"],
+        ),
+        (
+            "java-interface-specificity",
+            &[(
+                "p/Case.java",
+                r#"package p;
+interface A {
+  default int m() { return 1; }
+}
+interface B extends A {
+  default int m() { return 2; }
+}
+interface C extends A, B {}
+class Child implements C {
+  int go() { return C.super.m(); }
+}
+"#,
+            )],
+            "C.super.m(",
+            &["p/Case.java:6!"],
+        ),
+        (
+            "java-default-object",
+            &[(
+                "p/Case.java",
+                r#"package p;
+interface I {
+  default int m() { return 1; }
+}
+class Base extends Object implements I {}
+class Child extends Base {
+  int go() { return super.m(); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3!"],
+        ),
+        (
+            "java-default-object-name",
+            &[(
+                "p/Case.java",
+                r#"package p;
+interface I {
+  default int toString(int i) { return i; }
+}
+class Base implements I {}
+class Child extends Base {
+  int go() { return super.toString(1); }
+}
+"#,
+            )],
+            "super.toString(",
+            &["p/Case.java:3!"],
+        ),
+        (
+            "java-private-same-file",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Grand {
+  int m(Object arg) { return 1; }
+}
+class Base extends Grand {
+  private int m(String arg) { return 2; }
+}
+class Child extends Base {
+  int go(String arg) { return super.m(arg); }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:3!"],
+        ),
+        (
+            "java-package-access",
+            &[
+                (
+                    "p/Case.java",
+                    r#"package p;
+class Child extends q.Base {
+  int go(String arg) { return super.m(arg); }
+}
+"#,
+                ),
+                (
+                    "q/Base.java",
+                    r#"package q;
+public class Base extends Grand {
+  int m(String arg) { return 1; }
+}
+"#,
+                ),
+                (
+                    "q/Grand.java",
+                    r#"package q;
+public class Grand {
+  protected int m(Object arg) { return 2; }
+}
+"#,
+                ),
+            ],
+            "super.m(",
+            &["q/Grand.java:3!"],
+        ),
+        (
+            "java-local-switch",
+            &[(
+                "p/Case.java",
+                r#"package p;
+class Base {
+  int m() { return 1; }
+}
+class Outer {
+  int go(int flag) {
+    switch (flag) {
+      case 0:
+        class Base { int m() { return 2; } }
+        class Child extends Base {
+          int m() { return super.m(); }
+        }
+        return new Child().m();
+      default: return 0;
+    }
+  }
+}
+"#,
+            )],
+            "super.m(",
+            &["p/Case.java:9", "p/Case.java:9!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_review_qualified_cycle() {
+    check(&[(
+        "java-qualified-cycle",
+        &[(
+            "p/Case.java",
+            r#"package p;
+class Loop extends p.Loop.Missing {}
+class Child extends p.Loop.Missing {
+  int go() { return super.m(); }
+}
+"#,
+        )],
+        "super.m(",
+        &[],
+    )]);
+}
+
+#[test]
+fn java_super_call_review_diamond() {
+    use std::fmt::Write;
+    let mut source = String::new();
+    for i in 0..30 {
+        for side in ["L", "R"] {
+            let next = i + 1;
+            writeln!(source, "interface {side}{i} extends L{next}, R{next} {{}}").unwrap();
+        }
+    }
+    source.push_str("interface L30 {}\ninterface R30 {}\n");
+    let default = format!("{source}interface Good {{ default int m() {{ return 1; }} }}\ninterface Root extends L0, Good {{}}\nclass Child implements Root {{ int go() {{ return Root.super.m(); }} }}");
+    let member = format!("{source}class Base {{ int m() {{ return 1; }} }}\nclass Outer implements L0 {{ static class Child extends Base {{ int go() {{ return super.m(); }} }} }}");
+    let overrides = (0..30).flat_map(|i| ["L", "R"].map(move |side| {
+        let next = i + 1;
+        format!("interface {side}{i} extends L{next}, R{next} {{ default int m() {{ return 1; }} }}\n")
+    })).collect::<String>()
+        + "interface L30 {}\ninterface R30 {}\ninterface Root extends L0, R0 { default int m() { return 2; } }\nclass Child implements Root { int go() { return Root.super.m(); } }";
+    check(&[
+        (
+            "overrides through a diamond",
+            &[("Case.java", &overrides)],
+            "Root.super.m(",
+            &["Case.java:63!"],
+        ),
+        (
+            "default diamond",
+            &[("Case.java", &default)],
+            "Root.super.m(",
+            &["Case.java:63!"],
+        ),
+        (
+            "member diamond",
+            &[("Case.java", &member)],
+            "super.m(",
+            &["Case.java:63!"],
+        ),
+    ]);
+}
+
+#[test]
+fn java_super_call_review_partial_proof() {
+    check(&[
+        ("unread ancestor and forwarded primitive", &[("Case.java", "class Base extends Missing { void m(int x) {} }\nclass Child extends Base { void go(int x) { super.m(x); } }")],
+            "super.m(", &["Case.java:1!"]),
+        ("unread qualified ancestor", &[("Case.java", "class Outer {}\nclass Base extends Outer.Missing { void m(int x) {} }\nclass Child extends Base { void go() { super.m(1); } }")],
+            "super.m(", &["Case.java:2"]),
+        ("unread ancestor and argument expression", &[("Case.java", "class Base extends Missing { void m(int x) {} }\nclass Child extends Base { void go() { super.m(1); } }")],
+            "super.m(", &["Case.java:1"]),
+        ("platform ancestor and forwarded type parameter", &[("Case.java", "class Base<E> extends java.util.ArrayList<E> {\n  void m(int x) {}\n  void m(E x) {}\n}\nclass Child<E> extends Base<E> { void go(E x) { super.m(x); } }")],
+            "super.m(", &["Case.java:3!"]),
+        ("platform ancestor and argument expression", &[("Case.java", "class Base extends java.util.ArrayList<String> { void m(int x) {} }\nclass Child extends Base { void go() { super.m(1); } }")],
+            "super.m(", &["Case.java:1"]),
+        ("abstract redeclaration with unread ancestor", &[("Case.java", "abstract class Parent extends Missing { void m(int x) {} }\nabstract class Base extends Parent { abstract void m(int x); }\nabstract class Child extends Base { void go() { super.m(1); } }")],
+            "super.m(", &[]),
+        ("private method inside its top-level type", &[("Case.java", "class Outer {\n  static class Base { private void m() {} }\n  static class Child extends Base { void go() { super.m(); } }\n}")],
+            "super.m(", &["Case.java:2!"]),
+    ]);
+}
+
+/// Shapes of guava. Each has one proof that the platform or another file can not take away.
+#[test]
+fn java_super_call_keeps_what_is_proved_beside_the_platform() {
+    let file = "src/a/Child.java";
+    let base = |imports: &str| {
+        format!("package a;\n{imports}\nabstract class Base<E> extends AbstractCollection<E> {{\n  int run(Iterable<? extends E> es, List<String> x) {{ return 1; }}\n  int run(E e, String s) {{ return 2; }}\n}}\n")
+    };
+    let child = "package a;\nimport java.util.List;\nabstract class Child<E> extends Base<E> {\n  int run(Iterable<? extends E> es, List<String> x) { return super.run(es, x); }\n}\n";
+    let same =
+        base("import java.util.AbstractCollection; import java.util.List; import java.util.Set;");
+    let other = base("import java.util.AbstractCollection; import dep.List;");
+    let on_demand = base("import java.util.*;");
+    check(&[
+        // Without arguments no overload competes, whatever the platform has.
+        ("no arguments below a platform class", &[(file, "package a;\nimport java.util.AbstractCollection;\nabstract class Base<E> extends AbstractCollection<E> { int run() { return 1; } }\nabstract class Mid<E> extends Base<E> { int run() { return 2; } }\nabstract class Child<E> extends Mid<E> { int run() { return super.run(); } }\n")], S, &["src/a/Child.java:4!"]),
+        ("a member of a class below a platform class", &[(file, "package a;\nimport java.util.AbstractCollection; import java.util.Map;\nabstract class Outer<E> extends AbstractCollection<E> implements Map<E, E> {\n  static class Child extends Base { int run(int x) { return super.run(1); } }\n}\nclass Base { int run(int x) { return 1; } }\n")], S, &["src/a/Child.java:6!"]),
+        // `Entry` can be the one of `Map`.
+        ("a name that the platform passes on", &[(file, "package a;\nimport java.util.Map;\nabstract class Outer<E> implements Map<E, E> {\n  static class Child extends Entry { int run() { return super.run(); } }\n}\nclass Entry { int run() { return 1; } }\n")], S, &["src/a/Child.java:6"]),
+        ("types of two files with other imports beside", &[(file, child), ("src/a/Base.java", &same)], S, &["src/a/Base.java:4!"]),
+        ("the same name from another package", &[(file, child), ("src/a/Base.java", &other)], S, &["src/a/Base.java:4", "src/a/Base.java:5"]),
+        ("an import on demand", &[(file, child), ("src/a/Base.java", &on_demand)], S, &["src/a/Base.java:4", "src/a/Base.java:5"]),
+        ("a class that implements a platform interface", &[(file, "package a;\nimport java.util.Map;\nabstract class Base<K, V> implements Map<K, V> { public V put(K k, V v) { return null; } }\nabstract class Child<K, V> extends Base<K, V> { V add(K k) { return super.put(k, null); } }\n")], "super.put(", &["src/a/Child.java:3!"]),
+        ("a default beside a platform interface", &[(file, "package a;\ninterface I extends Iterable<Object> { default int run(int x) { return 1; } }\nclass Child implements I { int call() { return I.super.run(1); } }\n")], "I.super.run(", &["src/a/Child.java:2"]),
+        ("an error in the body of another method", &[(file, "package a;\nclass Base {\n  int run(int x) { return 1; }\n  void broken() { int = ; }\n}\nclass Child extends Base { int run(int x) { return super.run(1); } }\n")], S, &["src/a/Child.java:3!"]),
+        ("an error among the members", &[(file, "package a;\nclass Base {\n  int run(int x) { return 1; }\n  int broken(int, ) { return 1; }\n}\nclass Child extends Base { int run(int x) { return super.run(1); } }\n")], S, &["src/a/Child.java:3"]),
     ]);
 }

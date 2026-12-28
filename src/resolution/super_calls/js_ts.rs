@@ -1,15 +1,12 @@
-//! The way up from a JS/TS class: `extends` names a class of the file or an imported one.
+//! The way up from a JS/TS class.
 
-use super::{identity, Found, SuperSite};
+use super::{identity, Budget, Found, SuperSite};
 use crate::ast::js_ts::exports::JsExportTarget;
 use crate::ast::js_ts::super_calls::{JsBase, JsMember};
 use crate::ast::{JsBindingCache, ParsedFile};
 use crate::call_graph::{CallGraph, ImportBindingKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
-
-/// A chain of classes or of exports longer than this is not followed.
-const LIMIT: usize = 32;
 
 #[derive(Clone, Copy)]
 struct Class<'a> {
@@ -45,46 +42,58 @@ impl<'a> Reader<'a> {
             parsed,
             node: call.class,
         };
-        let mut own = Vec::new();
-        for is_static in [false, true] {
-            // An accessor or an unreadable key gives no method id to rule out.
-            if let JsMember::Method(m) = parsed.js_ts_member(call.class, call.name, is_static) {
-                own.extend(identity(parsed, m, file));
-            }
-        }
+        let own = parsed
+            .js_ts_own_methods(class.node)
+            .filter_map(|m| identity(parsed, m, file))
+            .collect();
         Some(SuperSite {
             caller: parsed
                 .js_ts_new_caller(node)
                 .ok()
                 .and_then(|owner| identity(parsed, owner, file)),
             own,
-            found: self.walk(class, call.name, call.is_static),
+            found: self.walk(class, call.name, call.is_static, &mut Budget::new()),
         })
     }
 
-    fn walk(&mut self, from: Class<'a>, name: &str, is_static: bool) -> Found {
+    fn walk(&mut self, from: Class<'a>, name: &str, is_static: bool, budget: &mut Budget) -> Found {
         let mut class = from;
-        let mut certain = true;
-        for _ in 0..LIMIT {
+        let mut certain = !from.node.has_error()
+            && !prototype_access(from)
+            && !from.parsed.source.contains("setPrototypeOf");
+        let mut seen = BTreeSet::new();
+        while budget.step() && seen.insert((class.file, class.node.id())) {
             let cache = self
                 .caches
                 .entry(class.file)
                 .or_insert_with(JsBindingCache::for_sites);
-            let base = match class.parsed.js_ts_base(class.node, cache) {
+            class = match class.parsed.js_ts_base(class.node, cache) {
                 JsBase::None => return Found::Nothing,
-                JsBase::Unknown => None,
-                JsBase::Local(node) => Some(Class { node, ..class }),
-                JsBase::Import(local) => self.imported(class.file, local),
+                JsBase::Unknown => return Found::Unknown,
+                JsBase::Local(node) => Class { node, ..class },
+                JsBase::Import(local) => match self.imported(class.file, local, budget) {
+                    Ok(class) => class,
+                    Err(found) => return found,
+                },
             };
-            let Some(base) = base else {
+            if seen.contains(&(class.file, class.node.id())) {
                 return Found::Unknown;
-            };
-            class = base;
-            certain &= is_plain(class);
-            match class.parsed.js_ts_member(class.node, name, is_static) {
+            }
+            certain &= !prototype_access(class)
+                && !class.node.has_error()
+                && !class.parsed.js_ts_class_decorated(class.node)
+                && !(is_static && has_static_block(class.node));
+            let cache = self
+                .caches
+                .entry(class.file)
+                .or_insert_with(JsBindingCache::for_sites);
+            match class
+                .parsed
+                .js_ts_member(class.node, name, is_static, cache)
+            {
                 JsMember::Absent => {}
                 JsMember::Other => return Found::Nothing,
-                JsMember::Unclear => return Found::Unknown,
+                JsMember::Field | JsMember::Unclear => return Found::Unknown,
                 JsMember::Method(method) => {
                     return identity(class.parsed, method, class.file).map_or(
                         Found::Unknown,
@@ -99,41 +108,75 @@ impl<'a> Reader<'a> {
         Found::Unknown
     }
 
-    /// The class behind the name of an `import` statement.
-    fn imported(&mut self, file: &str, local: &str) -> Option<Class<'a>> {
+    fn imported(
+        &mut self,
+        file: &'a str,
+        local: &str,
+        budget: &mut Budget,
+    ) -> Result<Class<'a>, Found> {
         let mut bindings = self
             .cg
             .import_bindings
-            .get(file)?
+            .get(file)
+            .ok_or(Found::Unknown)?
             .iter()
             .filter(|b| b.local == local);
-        let binding = bindings.next()?;
+        let binding = bindings.next().ok_or(Found::Unknown)?;
         if bindings.next().is_some()
             || !binding.eligible
             || binding.kind != ImportBindingKind::MemberImport
         {
-            return None;
+            return Err(Found::Unknown);
         }
         self.exported(
             file,
             &binding.module_path,
-            binding.member.as_deref()?,
-            LIMIT,
+            binding.member.as_deref().ok_or(Found::Unknown)?,
+            budget,
         )
     }
 
-    /// The class that the module `spec`, as written in `from`, exports as `name`.
-    fn exported(&mut self, from: &str, spec: &str, name: &str, left: usize) -> Option<Class<'a>> {
-        let left = left.checked_sub(1)?;
-        let (target, _) = self.cg.js_ts_import_module(spec, from)?;
-        let (file, parsed) = self.files.get_key_value(&target)?;
-        let facts = self.cg.js_ts_exports.get(file)?;
-        if facts.conflicted.contains(name) {
-            return None;
-        }
-        let local = match facts.named.get(name) {
-            Some(JsExportTarget::Class(local)) => local.as_str(),
-            Some(
+    fn exported(
+        &mut self,
+        from: &'a str,
+        spec: &'a str,
+        name: &'a str,
+        budget: &mut Budget,
+    ) -> Result<Class<'a>, Found> {
+        let mut pending = vec![(from, spec, name)];
+        let mut seen = BTreeSet::new();
+        let mut found: Option<Class<'a>> = None;
+        let mut unread = false;
+        while let Some((from, spec, name)) = pending.pop() {
+            if !budget.step() {
+                return Err(Found::Unknown);
+            }
+            let module = self
+                .cg
+                .js_ts_import_module(spec, from)
+                .and_then(|(target, _)| self.files.get_key_value(&target));
+            let Some((file, parsed)) = module else {
+                unread = true;
+                continue;
+            };
+            if !seen.insert((file, name)) {
+                continue;
+            }
+            let facts = self.cg.js_ts_exports.get(file);
+            let (explicit, declaration) = parsed.js_ts_super_export(name).ok_or(Found::Nothing)?;
+            if !explicit {
+                if name != "default" {
+                    pending.extend(
+                        facts
+                            .into_iter()
+                            .flat_map(|facts| &facts.star_reexports)
+                            .map(|module| (file.as_str(), module.as_str(), name)),
+                    );
+                }
+                continue;
+            }
+            let fact = facts.and_then(|facts| facts.named.get(name));
+            if let Some(
                 JsExportTarget::ReExport {
                     module_path,
                     imported,
@@ -142,38 +185,54 @@ impl<'a> Reader<'a> {
                     module_path,
                     imported,
                 },
-            ) => return self.exported(file, module_path, imported, left),
-            Some(_) => return None,
-            None => match parsed.js_ts_exported_class_name(name) {
-                Some(local) => local,
-                None if name == "default" => return None,
-                None => {
-                    // Two modules behind `export *` that export the name leave it out.
-                    let mut found = facts
-                        .star_reexports
-                        .iter()
-                        .filter_map(|module| self.exported(file, module, name, left));
-                    let class = found.next()?;
-                    return found.next().is_none().then_some(class);
+            ) = fact
+            {
+                pending.push((file, module_path, imported));
+                continue;
+            }
+            let cache = self
+                .caches
+                .entry(file)
+                .or_insert_with(JsBindingCache::for_sites);
+            let node = if let Some(node) = declaration {
+                match node.child_by_field_name("name") {
+                    Some(name) => parsed.js_ts_module_class(parsed.node_text(&name), cache),
+                    None => Some(node),
                 }
-            },
-        };
-        let cache = self
-            .caches
-            .entry(file)
-            .or_insert_with(JsBindingCache::for_sites);
-        let node = parsed.js_ts_module_class(local, cache)?;
-        Some(Class { file, parsed, node })
+            } else {
+                match fact {
+                    Some(JsExportTarget::Class(local) | JsExportTarget::UnprovenLocal(local)) => {
+                        parsed.js_ts_module_class(local, cache)
+                    }
+                    _ => None,
+                }
+            }
+            .ok_or(Found::Nothing)?;
+            if found.is_some_and(|old| old.file != file || old.node != node) {
+                return Err(Found::Nothing);
+            }
+            found = Some(Class { file, parsed, node });
+        }
+        if unread {
+            return Err(Found::Unknown);
+        }
+        found.ok_or(Found::Unknown)
     }
 }
 
-/// Nothing visible replaces the class or its methods: no decorator, no parse error, and no
-/// `C.prototype` in its file.
-fn is_plain(class: Class<'_>) -> bool {
-    let name = class.node.child_by_field_name("name");
-    let written = name.is_some_and(|n| {
-        let prototype = format!("{}.prototype", class.parsed.node_text(&n));
+fn prototype_access(class: Class<'_>) -> bool {
+    class.node.child_by_field_name("name").is_some_and(|name| {
+        let prototype = format!("{}.prototype", class.parsed.node_text(&name));
         class.parsed.source.contains(&prototype)
-    });
-    !written && !class.node.has_error() && !class.parsed.js_ts_class_decorated(class.node)
+    })
+}
+
+fn has_static_block(class: Node<'_>) -> bool {
+    class.child_by_field_name("body").is_some_and(|body| {
+        let mut cursor = body.walk();
+        let found = body
+            .named_children(&mut cursor)
+            .any(|n| n.kind() == "class_static_block");
+        found
+    })
 }

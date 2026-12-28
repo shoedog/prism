@@ -1156,28 +1156,41 @@ target. `src/resolution/super_calls.rs` computes an index of these calls first i
 `recompute_indirect_calls`; it is applied last in a full resolution (`admit_super_call`), after the
 ladder. The kind is `super_call`. Python has its own rule (`super()`, above).
 
-- The way up is read and a method is found: it is the only target. Exact as stated below, for the
-  function that runs the call; a function around a nested class that lists it too gets NameOnly.
-- The way up ends without a method: no target. It ends at a class without a base, an accessor, a
-  method without a body, `java.lang.Object`, a type of `java.*` or `javax.*`, or one of the types of
-  `java.lang` listed in `LANG`.
-- The way up can not be read: the targets of the ladder without the methods of `K` named `m`.
+The lookup uses one budget for the call. When the budget runs out or the way up cannot
+be read, the ladder can supply possible targets after excluding the calling class's methods.
+Only the function that runs the call can get an Exact target. An enclosing function that
+also lists a nested class's call gets NameOnly.
 
-JS/TS (`super_calls/js_ts.rs`, syntax in `src/ast/js_ts/super_calls.rs`): `extends` is a plain name of
-a class of the file that nothing else is bound to, or of an `import` that the module route and the
-export facts lead to one class (re-exports, `export *`, abstract and decorated classes too). Static
-calls look at static methods. Exact unless a class of the way is decorated, has a parse error or its
-file writes `C.prototype`. Not read: a mixin `extends f(B)`, a member `extends ns.B`, CommonJS, a
-computed key, an object literal, `super.m.call(..)` and `super["m"](..)`.
+JS/TS (`super_calls/js_ts.rs`, syntax in `src/ast/js_ts/super_calls.rs`): `extends` is a
+plain class name or an import whose module route and export facts lead to one class.
+Star exports agree when they lead to the same class. A competing value export blocks the
+lookup. Static calls look at static members, and a static field uses the ladder's possible
+targets. A base decorator, parse error, ambiguous computed name, static block on a static
+lookup, or visible prototype change prevents certainty. A decorator on the calling class
+does not by itself change the result.
 
-Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the blocks and
-classes around, then the single imports, the package and the imports on demand. `new T() { .. }`,
-enum constants, `Outer.super.m()` and `I.super.m()` are read. Overloads are chosen by the number of
-arguments; if the calling method hands on its own parameters, by their types as written. Exact needs
-one overload left, none of the same number above it with other types unless the types decided, no
-variadic method, and each class of the way in the source folder of the class below it. A class of
-another source folder gives NameOnly: a repository can hold the package twice. Not checked: access
-between packages, and a nested type inherited from the JDK that hides one of the same name.
+Java (`super_calls/java.rs`, syntax in `src/ast/java.rs`): a type name is looked up in the
+enclosing blocks, switch groups and classes, then the single imports, package and on-demand
+imports. The lookup reads anonymous classes, enum constants, `Outer.super.m()` and
+`I.super.m()`. It keeps accessible overloads of the right arity from classes and interfaces
+and removes the signatures they override. An abstract redeclaration hides the overridden
+method and supplies no target. Private access requires the same top-level type, and
+package access requires the same package. Exact requires either one surviving overload
+in a fully read hierarchy ending at `Object`, or one survivor whose written parameter
+types match the parameters forwarded by the caller. With an unread or platform superclass,
+the latter proof requires a fully read class path to the method. A call without arguments
+takes the nearest method without parameters. A platform interface leaves a method of a class
+certain (limit: `Collection.toArray(IntFunction)` beside `toArray(T[])`). A type of no loaded
+file is the same type if one import names it, or if package and on-demand imports agree.
+A platform class passes on only the member types in `INHERITED` (`Entry`, `State`, ...).
+A syntax error in the body of a method hides no member. Type parameters need
+a direct forwarding proof through the class headers, and member types are excluded from
+the written-type proof. A type from an uncertain source folder gives only NameOnly.
+
+Known limits include a calling-class decorator that swaps prototypes, a base bound as
+`const Base = class { … }`, `(super.m)()`, escaped names, calls in field initializers and
+static blocks, and Java wildcard imports of platform types. JS mixins, `extends ns.Base`,
+CommonJS, object literals, `super.m.call(..)` and `super["m"](..)` are also outside this lookup.
 
 Limit: a review loads the files with a method of the called name, not a class between without it;
 the call then has no target from here.

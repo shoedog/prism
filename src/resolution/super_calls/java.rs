@@ -1,46 +1,15 @@
-//! The way up from a Java class: the names after `extends` and `implements`, read by the scope
-//! rules of the language over the files of the repository, and the overloads that fit a call.
+//! Java superclass and superinterface candidates.
 
-use super::{identity, Found, SuperSite};
-use crate::ast::java::{is_type, JavaMethod, JavaSuperCall};
+mod names;
+mod signatures;
+
+use super::{identity, Budget, Found, SuperSite};
+use crate::ast::java::{is_read, is_type, JavaAccess, JavaMethod};
 use crate::ast::ParsedFile;
 use crate::languages::Language;
-use std::collections::BTreeMap;
+use signatures::{Bindings, Signature};
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
-
-/// A way up longer than this is not followed.
-const LIMIT: usize = 32;
-
-/// The methods of `java.lang.Object`: one that a class inherits from there wins over an interface.
-const OBJECT: [&str; 9] = [
-    "clone",
-    "equals",
-    "finalize",
-    "getClass",
-    "hashCode",
-    "notify",
-    "notifyAll",
-    "toString",
-    "wait",
-];
-
-/// Types of `java.lang`, which need no import, that classes extend or implement.
-const LANG: [&str; 14] = [
-    "Appendable",
-    "AutoCloseable",
-    "CharSequence",
-    "ClassLoader",
-    "Cloneable",
-    "Comparable",
-    "Error",
-    "Exception",
-    "Iterable",
-    "Number",
-    "Object",
-    "Runnable",
-    "RuntimeException",
-    "Thread",
-];
 
 #[derive(Clone, Copy)]
 struct Type<'a> {
@@ -49,44 +18,83 @@ struct Type<'a> {
     node: Node<'a>,
 }
 
-/// What a type name stands for.
+type TypeKey<'a> = (&'a str, usize);
+
+impl<'a> Type<'a> {
+    fn key(self) -> TypeKey<'a> {
+        (self.file, self.node.id())
+    }
+
+    fn is_interface(self) -> bool {
+        self.node.kind() == "interface_declaration"
+    }
+
+    fn top_level(self) -> TypeKey<'a> {
+        let node = std::iter::successors(Some(self.node), |n| n.parent())
+            .filter(|n| is_type(*n))
+            .last()
+            .unwrap_or(self.node);
+        (self.file, node.id())
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Name<'a> {
-    /// `false`: another type of the name can come first.
     Type(Type<'a>, bool),
-    /// A type of the Java platform.
+    Object,
     Platform,
+    Missing,
     Unknown,
+}
+
+impl Name<'_> {
+    fn only_if(self, certain: bool) -> Self {
+        match self {
+            Self::Type(at, one) => Self::Type(at, one && certain),
+            Self::Missing | Self::Object | Self::Platform if !certain => Self::Unknown,
+            _ => self,
+        }
+    }
+}
+
+struct Lookup<'a> {
+    budget: Budget,
+    members: BTreeMap<(TypeKey<'a>, &'a str), Name<'a>>,
 }
 
 pub(super) struct Reader<'a> {
     files: &'a BTreeMap<String, ParsedFile>,
-    /// Package, name of a type at the top of a file of it, and these files.
     types: BTreeMap<String, BTreeMap<&'a str, Vec<&'a str>>>,
 }
 
-/// The call: the name, the number of arguments and, if the calling method hands on its own
-/// parameters, their types.
 struct Wanted<'a> {
-    file: &'a str,
+    class: Type<'a>,
     name: &'a str,
     arguments: usize,
-    types: Option<Vec<&'a str>>,
+    forwarded: Option<Signature<'a>>,
 }
 
-impl<'a> Wanted<'a> {
-    fn fits(&self, at: Type<'a>) -> Vec<JavaMethod<'a>> {
-        let mut found = at.parsed.java_methods(at.node, self.name);
-        found.retain(|m| {
-            // An abstract overload blocks lookup only when its signature matches.
-            let matches_signature =
-                self.types.as_ref() == Some(&m.types) || self.arguments == 0 && m.types.is_empty();
-            m.admits(self.arguments)
-                && (!m.private || at.file == self.file)
-                && (m.callable || matches_signature)
-        });
-        found
-    }
+struct Candidate<'a> {
+    owner: Type<'a>,
+    method: JavaMethod<'a>,
+    signature: Option<Signature<'a>>,
+    class_path: bool,
+}
+
+enum InterfaceStep<'a> {
+    Enter(Name<'a>),
+    Exit(TypeKey<'a>),
+}
+
+struct Candidates<'a> {
+    methods: Vec<Candidate<'a>>,
+    parents: BTreeMap<TypeKey<'a>, Vec<TypeKey<'a>>>,
+    order: Vec<TypeKey<'a>>,
+    /// Up to `Object`; an interface of the platform counts below.
+    complete: bool,
+    platform_interface: bool,
+    unresolved: bool,
+    object_competes: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -113,34 +121,47 @@ impl<'a> Reader<'a> {
             parsed,
             node: call.class,
         };
-        let mut holders = vec![class];
+        let mut lookup = Lookup {
+            budget: Budget::new(),
+            members: BTreeMap::new(),
+        };
+        let of_method = call.method.and_then(|method| {
+            let own = parsed
+                .java_methods(class.node, parsed.java_name(method)?)
+                .into_iter()
+                .find(|m| m.node == method)?;
+            let same = own.names.len() == call.arguments.len()
+                && own.names.iter().zip(&call.arguments).all(|(name, arg)| {
+                    arg.kind() == "identifier" && parsed.node_text(arg) == *name
+                });
+            same.then(|| self.signature(class, &own, &Bindings::new(), &mut lookup))
+                .flatten()
+        });
+        // Without arguments the nearest method without parameters is the one, whatever is above.
+        let forwarded = match call.arguments.is_empty() {
+            true => Some(Signature::empty()),
+            false => of_method,
+        };
         let wanted = Wanted {
-            file,
+            class,
             name: call.name,
             arguments: call.arguments.len(),
-            types: call
-                .method
-                .and_then(|method| handed_on(parsed, call.class, method, &call)),
+            forwarded,
         };
-        let found = match call.qualifier {
-            None => self.above(class, &wanted),
-            // A class around the call, or an interface that the class implements.
-            Some(name) => match around(class, parsed.node_text(&name)) {
-                Some(outer) => {
-                    holders.push(outer);
-                    self.above(outer, &wanted)
-                }
-                None => match self.named(class, name, LIMIT) {
-                    Name::Type(start, one) => {
-                        self.default_method(start, &wanted, LIMIT).only_if(one)
-                    }
-                    Name::Platform => Found::Nothing,
-                    Name::Unknown => Found::Unknown,
-                },
-            },
+        let outer = call
+            .qualifier
+            .and_then(|name| around(class, parsed.node_text(&name)));
+        let mut found = if let Some(name) = call.qualifier.filter(|_| outer.is_none()) {
+            let start = self.named(class, name, &mut lookup);
+            self.collect(class, Some(start), &wanted, &mut lookup)
+        } else {
+            self.collect(outer.unwrap_or(class), None, &wanted, &mut lookup)
         };
-        let own = holders
-            .into_iter()
+        if lookup.budget.exhausted {
+            found = Found::Unknown;
+        }
+        let own = std::iter::once(class)
+            .chain(outer)
             .flat_map(|t| t.parsed.java_methods(t.node, call.name))
             .filter_map(|m| identity(parsed, m.node, file))
             .collect();
@@ -151,296 +172,315 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The method that a lookup above the class `from` finds.
-    fn above(&self, from: Type<'a>, wanted: &Wanted<'a>) -> Found {
-        let mut class = from;
-        let mut sure = true;
-        let mut first: Option<(Type<'a>, Vec<JavaMethod<'a>>)> = None;
-        // The classes above `from`; a method can come from an interface of theirs.
-        let mut interfaces = Vec::new();
-        for _ in 0..LIMIT {
-            let base = match self.base(class) {
-                Some(Name::Type(base, base_sure)) => {
-                    // `new I() { .. }` extends `Object`.
-                    if base.node.kind() == "interface_declaration" {
-                        None
-                    } else {
-                        sure &= base_sure;
-                        Some(base)
-                    }
-                }
-                Some(Name::Platform) => {
-                    // The platform can have an overload that fits better.
-                    return first.map_or(Found::Nothing, |f| overloads(f, false));
-                }
-                Some(Name::Unknown) => {
-                    return first.map_or(Found::Unknown, |f| overloads(f, false));
-                }
-                None => None,
-            };
-            let Some(base) = base else {
-                // `Object` ends the way; without a method so far, the interfaces are left.
-                return match first {
-                    Some(found) => overloads(found, sure),
-                    None if OBJECT.contains(&wanted.name) => Found::Nothing,
-                    None => self.default_of(&interfaces, wanted).only_if(sure),
-                };
-            };
-            class = base;
-            interfaces.push(class);
-            let here = wanted.fits(class);
-            match &first {
-                None if here.is_empty() => {}
-                None => {
-                    let same = |m: &JavaMethod<'_>| wanted.types.as_ref() == Some(&m.types);
-                    if let [only] = &here.iter().filter(|m| same(m)).collect::<Vec<_>>()[..] {
-                        // The types of the arguments are the ones of this overload.
-                        return methods(class, &[only], sure);
-                    }
-                    first = Some((class, here));
-                }
-                // An overload that `first` does not override may fit better.
-                Some((_, found)) => {
-                    sure &= here
-                        .iter()
-                        .all(|m| found.iter().any(|f| f.types == m.types));
-                }
-            }
-        }
-        Found::Unknown
-    }
-
-    /// A method with a body in the interface `at` or above it.
-    fn default_method(&self, at: Type<'a>, wanted: &Wanted<'a>, left: usize) -> Found {
-        let here = wanted.fits(at);
-        if !here.is_empty() {
-            let certain = here.len() == 1 && !here[0].variadic;
-            return methods(at, &here.iter().collect::<Vec<_>>(), certain);
-        }
-        self.default_above(at, wanted, left)
-    }
-
-    fn default_of(&self, classes: &[Type<'a>], wanted: &Wanted<'a>) -> Found {
-        let mut out = Found::Nothing;
-        for class in classes {
-            match self.default_above(*class, wanted, LIMIT) {
-                Found::Nothing => {}
-                found => {
-                    if out != Found::Nothing && out != found {
-                        return Found::Unknown;
-                    }
-                    out = found;
-                }
-            }
-        }
-        out
-    }
-
-    fn default_above(&self, at: Type<'a>, wanted: &Wanted<'a>, left: usize) -> Found {
-        let Some(left) = left.checked_sub(1) else {
-            return Found::Unknown;
+    fn collect(
+        &self,
+        from: Type<'a>,
+        qualified: Option<Name<'a>>,
+        wanted: &Wanted<'a>,
+        lookup: &mut Lookup<'a>,
+    ) -> Found {
+        let mut out = Candidates {
+            methods: Vec::new(),
+            parents: BTreeMap::new(),
+            order: Vec::new(),
+            complete: is_read(from.node),
+            platform_interface: false,
+            unresolved: false,
+            object_competes: qualified.is_none() && object_admits(wanted.name, wanted.arguments),
         };
-        let mut out = Found::Nothing;
-        for name in at.parsed.java_interfaces(at.node) {
-            let found = match self.named(at, name, left) {
-                Name::Type(interface, one) => {
-                    self.default_method(interface, wanted, left).only_if(one)
+        let mut interfaces = Vec::new();
+        let mut class = from;
+        let mut class_path = out.complete;
+        let mut seen = BTreeSet::from([from.key()]);
+        let mut bindings = Bindings::new();
+        let mut direct = true;
+        let mut same_package = from.parsed.java_package() == wanted.class.parsed.java_package();
+        if let Some(start) = qualified {
+            interfaces.push(InterfaceStep::Enter(start));
+        } else {
+            while lookup.budget.step() {
+                let base = self.base(class, lookup);
+                let Some((next, one)) = out.read_type(base) else {
+                    break;
+                };
+                // An anonymous class implementing an interface extends Object.
+                if next.is_interface() {
+                    if class.node.kind() != "object_creation_expression" {
+                        out.unread();
+                    }
+                    break;
                 }
-                Name::Platform => Found::Nothing,
-                Name::Unknown => Found::Unknown,
+                if !seen.insert(next.key()) {
+                    return Found::Unknown;
+                }
+                class_path &= one && is_read(next.node);
+                if one {
+                    out.parents.entry(class.key()).or_default().push(next.key());
+                }
+                bindings = signatures::forward(class, next, &bindings);
+                class = next;
+                out.order.push(class.key());
+                same_package &= class.parsed.java_package() == wanted.class.parsed.java_package();
+                self.add_methods(
+                    &mut out,
+                    class,
+                    wanted,
+                    &bindings,
+                    class_path,
+                    direct,
+                    same_package,
+                    lookup,
+                );
+                interfaces.extend(
+                    self.interfaces(class, lookup)
+                        .into_iter()
+                        .map(InterfaceStep::Enter),
+                );
+                direct = false;
+            }
+        }
+        let mut active = BTreeSet::new();
+        let mut postorder = Vec::new();
+        while let Some(step) = interfaces.pop() {
+            let name = match step {
+                InterfaceStep::Enter(name) => name,
+                InterfaceStep::Exit(key) => {
+                    active.remove(&key);
+                    postorder.push(key);
+                    continue;
+                }
             };
-            if out != Found::Nothing && found != Found::Nothing && out != found {
+            if !lookup.budget.step() {
                 return Found::Unknown;
             }
-            if found != Found::Nothing {
-                // The interface next to this one can declare the method again.
-                out = found;
-            }
-        }
-        out
-    }
-
-    /// What the class extends; `None` for `Object`.
-    fn base(&self, class: Type<'a>) -> Option<Name<'a>> {
-        match class.node.kind() {
-            "enum_constant" => {
-                let of = std::iter::successors(class.node.parent(), |n| n.parent());
-                let node = of.into_iter().find(|n| n.kind() == "enum_declaration")?;
-                Some(Name::Type(Type { node, ..class }, true))
-            }
-            "enum_declaration" | "record_declaration" => Some(Name::Platform),
-            _ => {
-                let name = class.parsed.java_base(class.node)?;
-                Some(self.named(class, name, LIMIT))
-            }
-        }
-    }
-
-    /// The type that `name`, written in the header of `at`, stands for.
-    fn named(&self, at: Type<'a>, name: Node<'a>, left: usize) -> Name<'a> {
-        let names = at.parsed.java_type_names(name);
-        let Some((first, rest)) = names.split_first() else {
-            return Name::Unknown;
-        };
-        match self.simple(at, first, left) {
-            Name::Unknown if !rest.is_empty() => self.qualified(at.file, &names),
-            found => rest.iter().fold(found, |outer, name| match outer {
-                Name::Type(outer, sure) => self.member(outer, name, sure, left),
-                other => other,
-            }),
-        }
-    }
-
-    fn simple(&self, at: Type<'a>, name: &str, left: usize) -> Name<'a> {
-        let Some(left) = left.checked_sub(1) else {
-            return Name::Unknown;
-        };
-        let mut sure = true;
-        let mut node = at.node;
-        while let Some(parent) = node.parent() {
-            let found = match parent.kind() {
-                "block" => at
-                    .parsed
-                    .java_declared_type(parent, name)
-                    .filter(|decl| decl.start_byte() <= node.start_byte()),
-                _ => None,
-            };
-            if let Some(node) = found {
-                return Name::Type(Type { node, ..at }, sure);
-            }
-            // The types that a class declares or inherits are in scope in its body.
-            let in_body = node.kind().ends_with("_body");
-            if in_body && (is_type(parent) || parent.kind() == "object_creation_expression") {
-                let around = Type { node: parent, ..at };
-                match self.member(around, name, sure, left) {
-                    Name::Type(found, sure) => return Name::Type(found, sure),
-                    Name::Platform => {}
-                    Name::Unknown => sure = false,
-                }
-            }
-            node = parent;
-        }
-        let imports = at.parsed.java_imports();
-        for import in &imports {
-            if import.all || import.names.last() != Some(&name) {
+            if matches!(name, Name::Platform) {
+                out.platform_interface = true;
                 continue;
             }
-            match self.qualified(at.file, &import.names) {
-                Name::Type(found, one) => return Name::Type(found, one && sure),
-                // `import static` can name a method.
-                _ if import.is_static => {}
-                other => return other,
-            }
-        }
-        if let Some((found, one)) = self.top(at.file, &at.parsed.java_package(), name) {
-            return Name::Type(found, one && sure);
-        }
-        let mut found = imports.iter().filter(|i| i.all).filter_map(|i| {
-            let names: Vec<_> = i.names.iter().copied().chain([name]).collect();
-            match self.qualified(at.file, &names) {
-                Name::Type(found, one) => Some(Name::Type(found, one && sure)),
-                _ => None,
-            }
-        });
-        match (found.next(), found.next()) {
-            (Some(one), None) => one,
-            (None, _) if LANG.contains(&name) => Name::Platform,
-            _ => Name::Unknown,
-        }
-    }
-
-    /// The type `name` that `of` declares or inherits. `Platform` says that there is none.
-    fn member(&self, of: Type<'a>, name: &str, sure: bool, left: usize) -> Name<'a> {
-        let Some(left) = left.checked_sub(1) else {
-            return Name::Unknown;
-        };
-        if let Some(node) = of.parsed.java_declared_type(of.node, name) {
-            return Name::Type(Type { node, ..of }, sure);
-        }
-        let base = of.parsed.java_base(of.node);
-        let supers = base.into_iter().chain(of.parsed.java_interfaces(of.node));
-        let mut out = Name::Platform;
-        for above in supers {
-            let found = match self.named(of, above, left) {
-                Name::Type(above, one) => match self.member(above, name, sure && one, left) {
-                    // Another type of the name of `above` can have the member.
-                    Name::Platform if !one => Name::Unknown,
-                    found => found,
-                },
-                other => other,
-            };
-            match found {
-                Name::Type(..) => return found,
-                Name::Platform => {}
-                Name::Unknown => out = Name::Unknown,
-            }
-        }
-        out
-    }
-
-    /// `a.b.Outer.Inner`: the package ends before the first name that is a type of it.
-    fn qualified(&self, from: &str, names: &[&str]) -> Name<'a> {
-        for i in 1..names.len() {
-            let Some((top, one)) = self.top(from, &names[..i].join("."), names[i]) else {
+            let Some((at, _)) = out.read_type(name) else {
                 continue;
             };
-            return names[i + 1..]
-                .iter()
-                .fold(Name::Type(top, one), |outer, name| match outer {
-                    Name::Type(outer, sure) => self.member(outer, name, sure, LIMIT),
-                    other => other,
+            if !at.is_interface() {
+                out.unread();
+                continue;
+            }
+            if active.contains(&at.key()) {
+                return Found::Unknown;
+            }
+            if !seen.insert(at.key()) {
+                continue;
+            }
+            active.insert(at.key());
+            interfaces.push(InterfaceStep::Exit(at.key()));
+            self.add_methods(
+                &mut out,
+                at,
+                wanted,
+                &Bindings::new(),
+                false,
+                false,
+                false,
+                lookup,
+            );
+            let parents = self.interfaces(at, lookup);
+            out.parents.insert(
+                at.key(),
+                parents
+                    .iter()
+                    .filter_map(|p| match p {
+                        Name::Type(parent, true) => Some(parent.key()),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+            interfaces.extend(parents.into_iter().map(InterfaceStep::Enter));
+        }
+        out.order.extend(postorder.into_iter().rev());
+        out.finish(wanted, &mut lookup.budget)
+    }
+
+    fn interfaces(&self, at: Type<'a>, lookup: &mut Lookup<'a>) -> Vec<Name<'a>> {
+        at.parsed
+            .java_interfaces(at.node)
+            .into_iter()
+            .map(|name| self.named(at, name, lookup))
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_methods(
+        &self,
+        out: &mut Candidates<'a>,
+        owner: Type<'a>,
+        wanted: &Wanted<'a>,
+        bindings: &Bindings<'a>,
+        class_path: bool,
+        direct: bool,
+        same_package: bool,
+        lookup: &mut Lookup<'a>,
+    ) {
+        for method in owner.parsed.java_methods(owner.node, wanted.name) {
+            if !lookup.budget.step() {
+                return;
+            }
+            let accessible = match method.access {
+                JavaAccess::Inherited => true,
+                JavaAccess::Package => same_package,
+                JavaAccess::Private => direct && owner.top_level() == wanted.class.top_level(),
+            };
+            if method.admits(wanted.arguments)
+                && accessible
+                && !(owner.is_interface() && method.is_static)
+            {
+                let signature = self.signature(owner, &method, bindings, lookup);
+                out.methods.push(Candidate {
+                    owner,
+                    method,
+                    signature,
+                    class_path,
                 });
-        }
-        match names.first() {
-            Some(&("java" | "javax")) => Name::Platform,
-            _ => Name::Unknown,
-        }
-    }
-
-    /// The type at the top of a package. The file in the source folder of `from` is the one. From
-    /// another folder the nearest file is taken without certainty: a repository can hold the
-    /// package twice, and a review can have loaded only one of the two.
-    fn top(&self, from: &str, package: &str, name: &str) -> Option<(Type<'a>, bool)> {
-        let files = self.types.get(package)?.get(name)?;
-        let folder = self.source_folder(from);
-        let beside: Vec<_> = files
-            .iter()
-            .filter(|f| folder.is_some() && self.source_folder(f) == folder)
-            .collect();
-        let steps = |file: &str| {
-            let same = file.split('/').zip(from.split('/'));
-            let same = same.take_while(|(a, b)| a == b).count();
-            // Up from the one and down to the other.
-            file.split('/').count() + from.split('/').count() - 2 * same
-        };
-        let (file, certain) = match (&beside[..], &files[..]) {
-            ([file], _) => (**file, true),
-            _ => {
-                let least = files.iter().map(|f| steps(f)).min()?;
-                let mut nearest = files.iter().filter(|f| steps(f) == least);
-                let file = nearest.next()?;
-                if nearest.next().is_some() {
-                    return None;
-                }
-                (*file, false)
             }
-        };
-        let parsed = self.files.get(file)?;
-        let node = parsed
-            .java_top_types()
-            .find(|t| parsed.java_name(*t) == Some(name))?;
-        Some((Type { file, parsed, node }, certain))
+        }
     }
 
-    /// The directory of `file` without the directories of its package.
-    fn source_folder<'f>(&self, file: &'f str) -> Option<&'f str> {
-        let directory = file.rsplit_once('/').map_or("", |(d, _)| d);
-        let package = self.files.get(file)?.java_package().replace('.', "/");
-        directory.strip_suffix(package.as_str())
+    fn base(&self, at: Type<'a>, lookup: &mut Lookup<'a>) -> Name<'a> {
+        match at.node.kind() {
+            "enum_constant" => std::iter::successors(at.node.parent(), |n| n.parent())
+                .find(|n| n.kind() == "enum_declaration")
+                .map_or(Name::Unknown, |node| Name::Type(Type { node, ..at }, true)),
+            "enum_declaration" | "record_declaration" => Name::Platform,
+            _ => at
+                .parsed
+                .java_base(at.node)
+                .map_or(Name::Object, |name| self.named(at, name, lookup)),
+        }
     }
 }
 
-/// The class named `name` around `class`, or `class` itself.
+impl<'a> Candidates<'a> {
+    fn unread(&mut self) {
+        self.complete = false;
+        self.unresolved = true;
+    }
+
+    fn read_type(&mut self, name: Name<'a>) -> Option<(Type<'a>, bool)> {
+        match name {
+            Name::Type(at, sure) => {
+                if !sure || !is_read(at.node) {
+                    self.unread();
+                }
+                Some((at, sure))
+            }
+            Name::Platform => {
+                self.complete = false;
+                None
+            }
+            Name::Object | Name::Missing => None,
+            Name::Unknown => {
+                self.unread();
+                None
+            }
+        }
+    }
+
+    fn finish(self, wanted: &Wanted<'a>, budget: &mut Budget) -> Found {
+        let remaining = self.remaining(budget);
+        let forwarded: Vec<_> = remaining
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                wanted.forwarded.is_some() && candidate.signature == wanted.forwarded
+            })
+            .collect();
+        if let [only] = forwarded.as_slice() {
+            let class_proof = only.class_path
+                && self
+                    .methods
+                    .iter()
+                    .take_while(|m| m.owner.key() != only.owner.key())
+                    .all(|m| m.signature.is_some());
+            if class_proof
+                || self.complete
+                    && !self.platform_interface
+                    && !self.object_competes
+                    && remaining.iter().all(|m| m.signature.is_some())
+            {
+                return targets(&[only], true, false);
+            }
+        }
+        // The classes implement what an interface of the platform asks for.
+        let certain = self.complete
+            && remaining.len() == 1
+            && (!self.platform_interface || remaining[0].class_path)
+            && (!self.object_competes
+                || remaining[0].class_path
+                    && wanted.arguments == 0
+                    && !remaining[0].method.variadic);
+        targets(&remaining, certain, self.unresolved)
+    }
+
+    /// Visit each type before its parents. Carry the signatures it hides up each known edge.
+    fn remaining(&self, budget: &mut Budget) -> Vec<&Candidate<'a>> {
+        let mut by_type: BTreeMap<TypeKey<'a>, Vec<&Candidate<'a>>> = BTreeMap::new();
+        for method in &self.methods {
+            by_type.entry(method.owner.key()).or_default().push(method);
+        }
+        let mut hidden: BTreeMap<TypeKey<'a>, BTreeSet<&Signature<'a>>> = BTreeMap::new();
+        let mut class_signatures = BTreeSet::new();
+        let mut remaining = Vec::new();
+        for at in &self.order {
+            let mut inherited = hidden.remove(at).unwrap_or_default();
+            let methods = by_type.remove(at).unwrap_or_default();
+            remaining.extend(methods.iter().copied().filter(|method| {
+                !method.signature.as_ref().is_some_and(|signature| {
+                    inherited.contains(signature)
+                        || method.owner.is_interface() && class_signatures.contains(signature)
+                })
+            }));
+            for method in methods {
+                if let Some(signature) = &method.signature {
+                    if method.method.access != JavaAccess::Private {
+                        inherited.insert(signature);
+                        if method.class_path {
+                            class_signatures.insert(signature);
+                        }
+                    }
+                }
+            }
+            if !inherited.is_empty() {
+                for parent in self.parents.get(at).into_iter().flatten() {
+                    if !budget.step() {
+                        return Vec::new();
+                    }
+                    hidden.entry(*parent).or_default().extend(&inherited);
+                }
+            }
+        }
+        remaining
+    }
+}
+
+fn targets(methods: &[&Candidate<'_>], certain: bool, unresolved: bool) -> Found {
+    let mut targets = Vec::new();
+    for m in methods.iter().filter(|m| m.method.callable) {
+        let Some(id) = identity(m.owner.parsed, m.method.node, m.owner.file) else {
+            return Found::Unknown;
+        };
+        if !targets.contains(&id) {
+            targets.push(id);
+        }
+    }
+    if targets.is_empty() {
+        if unresolved && methods.is_empty() {
+            Found::Unknown
+        } else {
+            Found::Nothing
+        }
+    } else {
+        Found::Methods { targets, certain }
+    }
+}
+
 fn around<'a>(class: Type<'a>, name: &str) -> Option<Type<'a>> {
     std::iter::successors(Some(class.node), |n| n.parent())
         .find(|n| {
@@ -451,42 +491,13 @@ fn around<'a>(class: Type<'a>, name: &str) -> Option<Type<'a>> {
         .map(|node| Type { node, ..class })
 }
 
-/// The parameter types of the calling method if the arguments are its parameters, in order.
-fn handed_on<'a>(
-    parsed: &'a ParsedFile,
-    class: Node<'a>,
-    method: Node<'a>,
-    call: &JavaSuperCall<'a>,
-) -> Option<Vec<&'a str>> {
-    let own = parsed.java_methods(class, parsed.java_name(method)?);
-    let own = own.into_iter().find(|m| m.node == method)?;
-    let same = own.names.len() == call.arguments.len()
-        && own
-            .names
-            .iter()
-            .zip(&call.arguments)
-            .all(|(name, argument)| {
-                argument.kind() == "identifier" && parsed.node_text(argument) == *name
-            });
-    same.then_some(own.types)
-}
-
-fn overloads((class, found): (Type<'_>, Vec<JavaMethod<'_>>), sure: bool) -> Found {
-    let certain = sure && found.len() == 1 && !found[0].variadic;
-    methods(class, &found.iter().collect::<Vec<_>>(), certain)
-}
-
-fn methods(class: Type<'_>, found: &[&JavaMethod<'_>], certain: bool) -> Found {
-    let ids: Option<Vec<_>> = found
-        .iter()
-        .filter(|m| m.callable)
-        .map(|m| identity(class.parsed, m.node, class.file))
-        .collect();
-    ids.map_or(Found::Unknown, |targets| {
-        if targets.is_empty() {
-            Found::Nothing
-        } else {
-            Found::Methods { targets, certain }
+fn object_admits(name: &str, arguments: usize) -> bool {
+    match name {
+        "clone" | "finalize" | "getClass" | "hashCode" | "notify" | "notifyAll" | "toString" => {
+            arguments == 0
         }
-    })
+        "equals" => arguments == 1,
+        "wait" => arguments <= 2,
+        _ => false,
+    }
 }
