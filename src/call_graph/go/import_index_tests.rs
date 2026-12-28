@@ -461,3 +461,33 @@ fn a_loss_without_a_module_path_reaches_the_paths_that_end_in_its_directory() {
     assert!(hidden("example.test/a/node_modules/p"));
     assert!(!hidden("example.test/a/node_modules_x"));
 }
+
+#[test]
+fn boundary_disagreement_survives_inventory_roundtrip_without_a_parse_error() {
+    let mut index = GoImportIndex {
+        coverage: GoCoverage::Full,
+        ..GoImportIndex::default()
+    };
+    for (path, source) in [
+        ("lib/lib.go", LIB),
+        (
+            "lib/boundary.go",
+            "package lib\ntype Right struct{}\n\
+                             type Holder struct {\n    Callback func() /*\n    */ Right\n}\n",
+        ),
+        ("broken/broken.go", "package broken\nfunc (\n"),
+    ] {
+        index.add_file(
+            path,
+            &ParsedFile::parse(path, source, Language::Go).unwrap(),
+            false,
+        );
+    }
+    let encoded = bincode::serialize(&index).unwrap();
+    let decoded: GoImportIndex = bincode::deserialize(&encoded).unwrap();
+    assert_eq!(decoded, index);
+    assert!(!decoded.dirs["lib"].files[1].parse_error);
+    assert!(!decoded.complete_package("lib/lib.go"));
+    assert!(decoded.dirs["broken"].files[0].parse_error);
+    assert!(!decoded.complete_package("broken/broken.go"));
+}

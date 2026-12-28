@@ -1114,12 +1114,7 @@ func (s *S) F() { s.h.M() }
             "pv.h.M",
             Q_M,
         ),
-        row(
-            "a result",
-            &[("app/app.go", &elsewhere)],
-            "get().h.M",
-            AMBIGUOUS,
-        ),
+        row("a result", &[("app/app.go", &elsewhere)], "get().h.M", Q_M),
         row("an element", &[("app/app.go", &elsewhere)], "hs[0].M", Q_M),
         row(
             "an element of a named collection",

@@ -64,7 +64,7 @@ const OTHER_S: &str = "type SBase struct{ store *Store }\n\ntype S struct{ SBase
     func NewS() Actual { return Actual{} }\n\n";
 
 #[test]
-fn control_a_value_that_is_no_literal() {
+fn a_value_that_is_no_literal() {
     let source = format!(
         "package p\n\n{OTHER_S}\
          type Server struct{{ SBase }}\n\n\
@@ -86,8 +86,9 @@ fn control_a_value_that_is_no_literal() {
         &program,
         USE,
         &[
-            ("a.store.Get()", &[DROP_EXTERNAL]),
-            ("b.store.Get()", &[DROP_EXTERNAL]),
+            // The result of a function has the type that its declaration writes.
+            ("a.store.Get()", &["Shop p/types.go exact"]),
+            ("b.store.Get()", &["Shop p/types.go exact"]),
             ("c.store.Get()", &[DROP_COLLISION]),
             ("d.store.Get()", &[DROP_COLLISION]),
             ("e.store.Get()", &[DROP_COLLISION]),
@@ -95,7 +96,7 @@ fn control_a_value_that_is_no_literal() {
             // The value comes out of an element (`element_receiver_test.rs`).
             ("r.store.Get()", &["Store p/types.go exact"]),
             ("h.store.Get()", &["Store p/types.go exact"]),
-            ("i.store.Get()", &[DROP_EXTERNAL]),
+            ("i.store.Get()", &["Store p/types.go exact"]),
             ("j.store.Get()", &[DROP_COLLISION]),
         ],
     );

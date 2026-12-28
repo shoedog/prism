@@ -498,6 +498,8 @@ mod stream;
 ///   when the element is an interface (#1257).
 /// - v301: a Go registration names its field, and the value of a package-level `var` hands functions
 ///   on too (#1326). The record has a new field.
+/// - v302: the result of a Go function or method gives a receiver, an element or a field its
+///   type (`rows := load(); rows[0].Run()`, `load().f.Run()`) (#1257).
 /// - v303: `super.m()` in Java, JavaScript and TypeScript goes to the method above the class around
 ///   the call and never to the own one (#1331); the graph stores these calls (`SuperCalls`), call
 ///   edges and their flows change.
