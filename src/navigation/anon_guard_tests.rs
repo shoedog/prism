@@ -90,6 +90,17 @@ fn location_seed_on_a_callback_line_resolves_to_the_named_function() {
 }
 
 #[test]
+fn location_seed_on_a_top_level_callback_has_no_named_callable() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), "[1].map((x) => x + 1);\n").unwrap();
+    let repo = Arc::new(crate::repo_loader::load_repo(dir.path()).unwrap());
+    let index = Arc::new(NavigationIndex::build(&repo));
+    let session = NavigationSession { repo, index };
+    let err = seed::resolve_fn(&session, None, None, Some("a.js:1")).unwrap_err();
+    assert!(matches!(err, QueryError::NoNamedEnclosingCallable { .. }));
+}
+
+#[test]
 fn symbol_seed_for_an_anonymous_owner_name_is_rejected_with_guidance() {
     let (_d, s) = with_anon_function();
     for name in [ANON, "<anon@2:21>"] {
@@ -97,6 +108,10 @@ fn symbol_seed_for_an_anonymous_owner_name_is_rejected_with_guidance() {
         match &err {
             QueryError::SymbolNotFound { seed } => {
                 assert!(seed.contains("location seed"), "{seed}");
+                assert!(
+                    seed.contains("only works within a named callable"),
+                    "{seed}"
+                );
                 assert!(seed.contains(name), "{seed}");
             }
             other => panic!("{other:?}"),

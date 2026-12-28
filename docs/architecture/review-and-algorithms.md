@@ -46,7 +46,7 @@
 - `circular_slice.rs` → Cross-function cycle detection (uses `call_graph.rs` + `data_flow.rs`)
 - `quantum_slice.rs` → Async state enumeration (language-specific pattern detection)
 - `horizontal_slice.rs` → Peer pattern consistency (decorator/name/class matching)
-- `vertical_slice.rs` → End-to-end feature path (uses `call_graph.rs` + layer heuristics)
+- `vertical_slice.rs` → Traces the feature path by layer and draws each Exact caller-to-callee edge within the slice once, including self-calls.
 - `angle_slice.rs` → Cross-cutting concern trace (keyword pattern matching)
 - `threed_slice.rs` → Temporal-structural risk (uses `call_graph.rs` + git)
 
@@ -57,7 +57,7 @@
 - `gradient_slice.rs` → Continuous relevance scoring (decaying scores)
 - `provenance_slice.rs` → Data origin tracing (user_input, config, database, etc.)
 - `phantom_slice.rs` → Recently deleted code surfacing (requires git history)
-- `membrane_slice.rs` → Module boundary impact (cross-file callers of changed APIs)
+- `membrane_slice.rs` → Shows cross-file callers of changed APIs and clips its error-handling scan to each caller's byte span.
 - `echo_slice.rs` → Ripple effect modeling (callers missing error handling)
 - `contract_slice.rs` → Implicit behavioral contract extraction and violation detection (guard clauses, postconditions)
 - `peer_consistency_slice.rs` → Peer-signature guard divergence — sibling functions sharing a first-parameter name where some/all lack a NULL guard
@@ -85,6 +85,8 @@ Algorithms fall into two categories:
 - `check_parse_warnings(...)` — reports tree-sitter parse errors (>10% warn, >30% skip)
 
 ## CLI Usage
+
+`--format callers` marks a caller with `"match": "name"` when every path to it relies on a call with the function's name that Prism did not resolve to it. The paths are those within `--caller-depth`. No call of the name is left out, except a followed JS/TS alias, which is listed under its target: a target, even an exact one, does not prove that nothing else can run there. The synthetic `g_signal_connect` rows go by the callback's name alone and say so with `caller_type`.
 
 ```bash
 # Single algorithm

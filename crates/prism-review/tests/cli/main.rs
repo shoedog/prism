@@ -11,6 +11,7 @@ mod call_stats_local_export_test;
 mod call_stats_module_routes_test;
 mod call_stats_test;
 mod call_stats_wrapped_export_test;
+mod callers_identity_test;
 mod confidence_test;
 mod diagram_e2e_test;
 mod diff_inputs_and_ast_fastpath_test;

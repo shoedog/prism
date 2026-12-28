@@ -13,7 +13,7 @@
 use anyhow::Result;
 use prism::call_graph::FunctionId;
 use prism::cpg::query::ConfidenceFilter;
-use prism::cpg::CpgContext;
+use prism::cpg::{CpgContext, CpgNode};
 use prism::diff::{DiffBlock, DiffInput, ModifyType};
 use prism::finding_confidence::{EvidenceHop, EvidencePath};
 use prism::resolution::{ResolutionKind, ResolvedCallEdge};
@@ -48,7 +48,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 .cpg
                 .callers_of_node(func_idx, 1, ConfidenceFilter::All)
                 .into_iter()
-                .filter_map(|(idx, depth)| ctx.cpg.to_function_id(idx).map(|id| (id, depth)))
+                .filter_map(|(idx, _)| ctx.cpg.to_function_id(idx).map(|id| (id, idx)))
                 .collect();
 
             // resolved_caller_edges scans every repo call site — compute once, not per caller.
@@ -104,7 +104,7 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                 block.add_line(&diff_info.file_path, line, is_diff);
             }
             // Include each cross-file caller with surrounding context
-            for (caller_id, _) in &cross_file_callers {
+            for (caller_id, caller_idx) in &cross_file_callers {
                 if let Some(caller_parsed) = ctx.files.get(&caller_id.file) {
                     // Include the caller function
                     block.add_line(&caller_id.file, caller_id.start_line, false);
@@ -124,19 +124,24 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput) -> Result<SliceResult> {
                         }
                     }
 
-                    // Check if the caller handles errors — scan the EXACT caller body by its
-                    // FunctionId range, NOT find_function_by_name (first same-name match), which
-                    // would scan the wrong body in a file with multiple same-named functions.
+                    // The caller's byte span excludes neighboring code on its boundary lines.
                     {
-                        let (cs, ce) = (caller_id.start_line, caller_id.end_line);
-                        let caller_source: Vec<&str> = caller_parsed.source.lines().collect();
+                        let CpgNode::Function {
+                            start_byte,
+                            end_byte,
+                            ..
+                        } = ctx.cpg.node(*caller_idx)
+                        else {
+                            continue;
+                        };
+                        let caller_source = caller_parsed
+                            .source
+                            .get(*start_byte..*end_byte)
+                            .unwrap_or_default();
 
                         // Look for error handling around the call site
-                        let has_error_handling = (cs..=ce).any(|l| {
-                            if l == 0 || l > caller_source.len() {
-                                return false;
-                            }
-                            let lt = caller_source[l - 1].trim();
+                        let has_error_handling = caller_source.lines().any(|line| {
+                            let lt = line.trim();
                             // === Cross-language / generic ===
                             lt.contains("try")
                                 || lt.contains("catch")
