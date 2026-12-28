@@ -43,7 +43,7 @@ function-value	STAY	main.go:178 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 generic-owner	STAY	main.go:179 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 unnamed-result	STAY	main.go:180 Mark	—	—	—	MultiOwnerCollision
 typed-package-var	RED	main.go:181 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
-inferred-package-var	STAY	main.go:182 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+inferred-package-var	RED	main.go:182 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 test-only-method	RED	main_test.go:9 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 test-multi	RED	main_test.go:11 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 platform-equal	RED	platform.go:6 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
