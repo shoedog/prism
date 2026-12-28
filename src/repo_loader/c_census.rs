@@ -341,9 +341,9 @@ impl<'a> PathIndex<'a> {
 
     /// Every in-repo file a target can name: starting from any directory (the includer's
     /// and the include directories are not known), each segment is a real directory or a
-    /// directory link, and the last is a file. Yields the listed paths, and the written path
-    /// too where a link is on the way. The end of an absolute path counts from the root.
-    fn resolve(&self, target: &str) -> Vec<String> {
+    /// directory link, and the last is a file. Yields the listed paths. The end of an absolute
+    /// path counts from the root.
+    fn resolve(&self, target: &str) -> Vec<&'a str> {
         let Some(norm) = normalize_target(target) else {
             return Vec::new();
         };
@@ -362,24 +362,14 @@ impl<'a> PathIndex<'a> {
         out
     }
 
-    fn enter(&self, start: &str, segs: &[&str], out: &mut Vec<String>) {
-        let (mut cur, mut linked) = (start, false);
+    fn enter(&self, start: &str, segs: &[&str], out: &mut Vec<&'a str>) {
+        let mut cur = start;
         for (i, seg) in segs.iter().enumerate() {
             let last = i + 1 == segs.len();
             match self.dirs.get(cur).and_then(|c| c.get(seg)) {
-                Some(Child::File(p)) if last => {
-                    out.push((*p).to_owned());
-                    if linked {
-                        let written = segs.join("/");
-                        out.push(if start.is_empty() {
-                            written
-                        } else {
-                            format!("{start}/{written}")
-                        });
-                    }
-                }
+                Some(Child::File(p)) if last => out.push(*p),
                 Some(Child::Dir(d)) if !last => cur = d,
-                Some(Child::Link(t)) if !last => (cur, linked) = (t, true),
+                Some(Child::Link(t)) if !last => cur = t,
                 _ => return,
             }
         }
@@ -408,8 +398,8 @@ fn scan_tree(root: &Path, files: &BTreeMap<String, ParsedFile>) -> Scan {
         |targets: BTreeSet<(String, bool)>, queue: &mut Vec<String>, read: &BTreeSet<String>| {
             for (t, _quoted) in targets {
                 for p in index.resolve(&t) {
-                    if !parsed_c(&p) && !read.contains(&p) {
-                        queue.push(p);
+                    if !parsed_c(p) && !read.contains(p) {
+                        queue.push(p.to_owned());
                     }
                 }
             }
@@ -617,4 +607,34 @@ pub(crate) fn review_gap(
         );
     }
     (!gap.is_empty()).then(|| sha(gap.into_iter().collect::<Vec<_>>().join("\n").as_bytes()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// The way through a directory link does not go around the refusal of a file outside.
+    #[test]
+    fn an_include_through_a_directory_link_stays_in_the_repository() {
+        let (outside, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = root.path();
+        std::fs::write(outside.path().join("config"), "#define OUT 1\n").unwrap();
+        for dir in ["dep", "nested"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("dep/inside"), "#define IN 1\n").unwrap();
+        symlink(outside.path().join("config"), root.join("dep/config")).unwrap();
+        symlink("../dep", root.join("nested/current")).unwrap();
+        symlink("nested/current", root.join("alias")).unwrap();
+        let absolute = root.join("alias/config");
+        let source = format!(
+            "#include \"alias/config\"\n#include <alias/inside>\n#include \"{}\"\n",
+            absolute.display()
+        );
+        let parsed = ParsedFile::parse("a.c", &source, Language::C).unwrap();
+        let scan = scan_tree(root, &BTreeMap::from([("a.c".to_string(), parsed)]));
+        assert_eq!(scan.texts.keys().collect::<Vec<_>>(), ["dep/inside"]);
+        assert!(scan.lost.contains_key("dep/config"));
+    }
 }

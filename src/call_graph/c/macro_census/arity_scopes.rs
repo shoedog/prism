@@ -192,12 +192,21 @@ impl<'a> ArityMacroScopes<'a> {
                 continue;
             };
             let basename = target.rsplit('/').next().unwrap_or(&target);
-            if let Some(paths) = self.by_basename.get(basename) {
-                includes.extend(paths.iter().copied().filter(|&path| {
-                    path != including
-                        && (Path::new(path).ends_with(&target)
-                            || (absolute && Path::new(&target).ends_with(path)))
-                }));
+            let named = self
+                .by_basename
+                .get(basename)
+                .into_iter()
+                .flatten()
+                .copied();
+            let named = named.filter(|path| *path != including);
+            let before = includes.len();
+            includes.extend(named.clone().filter(|path| {
+                Path::new(path).ends_with(&target)
+                    || (absolute && Path::new(&target).ends_with(path))
+            }));
+            // A directory link can be on the way: then any file of the name can be meant.
+            if includes.len() == before {
+                includes.extend(named);
             }
         }
         Some(includes)

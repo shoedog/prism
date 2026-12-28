@@ -892,7 +892,8 @@ A `.c` definition can also prove a shortage. A C-style ellipsis keeps the lower 
 Arity macro scopes follow literal includes through parsed files and the loader's text-only files.
 An ordinary quoted include prefers the file beside the includer. Other relative targets
 match path suffixes. `#include_next` searches all suffix matches except the including file.
-An absolute include matches in either suffix direction. A header under analysis or a computed
+An absolute include matches in either suffix direction. When no path matches, as behind a
+directory link, every file of that name counts. A header under analysis or a computed
 include uses repository-wide macro evidence. A bare operand with no repository definition is
 treated as external. Include conditions are ignored. A lost census input makes macro evidence
 incomplete.
