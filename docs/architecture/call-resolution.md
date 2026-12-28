@@ -712,6 +712,8 @@ clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts mus
 that `p` is the receiver and the identity must list the enclosing method; otherwise the lookup by bare
 name stays. A receiver with type arguments (`P[T]`) finds the one method that `P` declares under any
 spelling (`P[K]`) if every build of the caller compiles it; else its lookup by the spelling stays.
+Build tags are read as Go sets them: an operating system or architecture given by hand (`-tags nacl`) is
+not modelled.
 Declarations in files that Go
 ignores by name count only for a caller in such a file, those in a `_test.go` file only for a test
 caller. One declaration of `M` on the identity is `Exact`; if the lookup by name also finds another

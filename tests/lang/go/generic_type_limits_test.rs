@@ -319,6 +319,34 @@ fn control_an_own_method_of_two_builds_with_two_spellings() {
     }
 }
 
+/// The type has its own `Run` in one build only; the others take the one of the embedded type. The
+/// second spelling is the caller's own: the older lookup finds that one, whatever the build (#1257).
+#[test]
+fn an_own_method_of_one_build_hides_a_promoted_one_there_only() {
+    let set = |tag: &str| {
+        format!(
+            "{tag}package v\n\ntype Set[E any] struct{{ Base }}\n\n\
+             func (s Set[K]) Call() {{ s.Run() }}\n"
+        )
+    };
+    let own =
+        |name: &str| format!("//go:build feature\n\npackage v\n\nfunc (Set[{name}]) Run() {{}}\n");
+    let base = "package v\n\ntype Base struct{}\n\nfunc (Base) Run() {}\n";
+    let (every, feature) = (set(""), set("//go:build feature\n\n"));
+    for (caller, name, exact) in [
+        (&every, "T", false),
+        (&feature, "T", true),
+        (&every, "K", true),
+    ] {
+        let own = own(name);
+        let mut files = vec![("v/set.go", caller.as_str()), ("v/run.go", own.as_str())];
+        files.push(("v/base.go", base));
+        let targets = vetted(&files, &["feature"]).ask("v/set.go", "s.Run()").0;
+        let found = targets.iter().any(|t| t.ends_with("v/run.go exact"));
+        assert_eq!(found, exact, "{name}: {targets:?}");
+    }
+}
+
 /// A review must have read every file of the package of the alias. A file of every build declares
 /// `Box` and its `Run`, so no other file of `w` can.
 #[test]

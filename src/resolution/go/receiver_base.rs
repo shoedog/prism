@@ -23,7 +23,7 @@
 //! type that declares the name itself, in any build or test file, has no promoted method. Any
 //! line not proved keeps the outcome the site has without this rule, counted by that line.
 
-use super::build_profile::GoBuildProfile;
+use super::build_profile::{build_profile_implies, GoBuildImplication, GoBuildProfile};
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
 use super::owner_partition::{exact_declaration_visibility, GoMethodDeclaration};
 use super::promoted_route::GoPromotionAsk;
@@ -454,7 +454,8 @@ impl CallGraph {
     }
 
     /// The same for the generic type `owner`, whose methods are kept under the receiver types that
-    /// they write: `Set[T]`, `Set[K]`. The one that `method` writes stands beside it.
+    /// they write: `Set[T]`, `Set[K]`, and every build of the caller compiles the file of the one.
+    /// The one that `method` writes stands beside it.
     pub(crate) fn go_generic_method(
         &self,
         owner: &GoOwnerIdentity,
@@ -473,7 +474,11 @@ impl CallGraph {
                 let base = written.name.split_once('[').map(|(base, _)| base.trim());
                 base == Some(owner.name.as_str())
             });
-        self.one_seen_method(written, method, caller_file)
+        let (written, one) = self.one_seen_method(written, method, caller_file)?;
+        // A build of the caller without the method can take a promoted one.
+        let of = |file| self.go_file_profiles.get(file);
+        let implied = build_profile_implies(of(caller_file)?, of(&one.defining_file)?);
+        (implied == GoBuildImplication::Proven).then_some((written, one))
     }
 
     fn one_seen_method<'a>(
