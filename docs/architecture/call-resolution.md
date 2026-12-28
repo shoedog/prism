@@ -765,7 +765,7 @@ supported forms can still use the older local-shadow check. The registrar is the
 around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326,
 CPG v301). A value that only registers has no function node or call edge.
 
-A method is handed on in the same places (`src/call_graph/go/method_values.rs`, CPG v305):
+A method is handed on in the same places (`src/call_graph/go/method_values.rs`, CPG v304):
 `use(c.serve)`, `h.inner.serve`, and the method expressions `(*T).serve` and `T.serve`. The scan of
 the registrations keeps a selector if a method of that name exists. The receiver pass then asks
 each one as the call `c.serve()` in its place, together with the calls of the function around it,
