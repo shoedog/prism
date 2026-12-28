@@ -190,7 +190,8 @@ fn a_variable_of_the_own_package_is_typed_by_its_value() {
     );
 }
 
-/// An alias, a raw string, a package that has another name than its path, and a dot import beside
+/// An alias, a raw string, a package that has another name than its path, a second declaration in
+/// a file that Go ignores by its name, and a dot import beside
 /// a variable of the own package (open).
 #[test]
 fn the_import_decides_which_package_the_variable_is_of() {
@@ -199,6 +200,10 @@ fn the_import_decides_which_package_the_variable_is_of() {
     files.extend([
         ("v/v.go", V),
         ("v/kind.go", KIND),
+        (
+            "v/_old.go",
+            "package v\n\nimport \"example/q\"\n\nvar Written *q.Core\n",
+        ),
         ("go-v/v.go", named),
         (
             "a/alias.go",
