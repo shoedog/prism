@@ -15,6 +15,7 @@ mod method_result_receiver;
 mod method_results;
 pub(crate) mod method_values;
 pub(crate) mod module_graph;
+mod package_variable;
 mod promoted_field;
 mod receiver_admission;
 pub(crate) mod receiver_declaration;

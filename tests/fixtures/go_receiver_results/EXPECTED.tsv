@@ -33,6 +33,6 @@ variable_call	STAY	app/use.go:41 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pi
 several_rhs	STAY	app/use.go:42 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
 local_var_rhs	STAY	app/use.go:43 Pick	q/q.go:3:Pick	—	—
 later_different_type	STAY	app/use.go:44 Work	factory/p.go:9:Work	—	—
-package_var	STAY	app/use.go:46 Pick	—	q/q.go:3:Pick [name_only], r/r.go:3:Pick [name_only]	—
+package_var	RED	app/use.go:46 Pick	r/r.go:3:Pick	—	—
 mixed_profile	STAY	app/use.go:48 Pick	q/q.go:3:Pick	—	—
 by_dot	RED	dot/use.go:3 Pick	r/r.go:3:Pick	—	—

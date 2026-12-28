@@ -635,14 +635,14 @@ embed name keeps the earlier answer. An embed with a known name and an unreadabl
 beside the embed that supplies the field.
 
 A receiver whose value comes out of a slice, array or map, or is or goes through the result of a
-call, has the type of the element or of the result (#1257, `src/call_graph/go/element_value.rs`):
+call or a package variable, has the type of the element, result or variable (#1257, `src/call_graph/go/element_value.rs`):
 `s.ts[i].M()`, `t.M()` in `for _, t := range s.ts`, after `t := m[k]` or after `t, ok := m[k]`,
 `s.ts[i].sub.M()`, `rows[0].M()` after `rows, err := load()`, `load().f.M()`, `s.ts[i].Get().M()`.
 This reader is the last one: it runs only where all the others left the call without an `Exact`
 target. The receiver is a name or a call with any number of written fields, elements and method
 calls after it, and a local is followed to the value that its `:=`, untyped `var` or range clause
-gives it, with at most 8 declarations and results together. At least one element or one result must
-be on the way. The first name is the method's receiver, a parameter (`...T` is `[]T`), a named
+gives it, with at most 8 declarations and results together. At least one element, result
+or package variable must be on the way. The first name is the method's receiver, a parameter (`...T` is `[]T`), a named
 result, a `var` with a type, or a local from a literal or from the built-in `make`. `make([]T, n)`
 writes its type; for `make(L)` the reader proves that `make` is the built-in one (no name of the
 function, no declaration in any build of the caller's package, which is read completely) and that
@@ -664,13 +664,28 @@ type that its declaration writes, over at most 4 names, and the package of every
 read completely. Such a type can also be the method's receiver, and `(*l)[i]` and `range *l` read
 through a pointer. The last type passes the same admission as a field local, published as
 `FieldTyped`: a concrete type gives its one method, an interface its certain implementers, however
-many there are. This reader skips elements of generic collections, package variables, written
+many there are. This reader skips elements of generic collections, written
 pointers to collections (`p *[3]T`), and conversions. It reads elements of the built-in `make`
 through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
 of generic functions, methods of generic types, other built-in functions, function values, and
 calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
 parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
 function, channel and generic elements have no name to read.
+
+The first name of such a path can also be a variable or constant of a package
+(`src/call_graph/go/package_variable.rs`): `q.Default.Run()`, `q.Default.f.Run()`, `client.Run()`
+after `var client = q.New()`. `q` must be bound to an import, whose package is read by identity and
+not by spelling; a bare name must be bound to no local and to no import. The caller sees exactly one
+declaration of the name, in a file that every build of the caller compiles, and the package is read
+completely, so a variable that another build declares differently is refused. The type is the one
+that the declaration writes, or the static type of its value in the file of the declaration: a
+literal with or without `&`, `new(T)`, the built-in `make`, a conversion, a type assertion with one
+result, a function literal called at once, a call, or a path to another value. A constant of a spec
+without a value has the type of the spec that Go repeats. An assignment elsewhere never changes the
+type, and a variable of an interface type gives the implementers, not the type of its value. Each
+declaration counts among the 8 of the path, which also ends a cycle. Not read: variables of an
+anonymous struct, of a generic type or call, of a type outside the repository, a value received from
+a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook()`) is no receiver. A bare name beside a dot import stays open. "Every build" means the builds of the directory: a file list given to `go build` or `go run` by hand can combine files that no such build combines. The package of `q` is read as for every other qualified name, with the same two gaps: a `replace` of one version (`replace m v1.0.0 => ./x`) beside a module of the repository with the old path, and a module of the repository named like a package of the standard library.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove

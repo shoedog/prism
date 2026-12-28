@@ -103,7 +103,7 @@ pub(super) fn package_var_owner(
 /// an unknown package name cannot bind `name` in a valid build where the package declares it.
 /// A known binding, a dot import, `import "C"` for `C` or unread import facts still block recovery.
 /// Only a proven active unversioned `replace` into the repository blocks recovery on that basis.
-fn import_may_bind(facts: &GoReceiverFacts<'_>, file: &str, name: &str) -> bool {
+pub(super) fn import_may_bind(facts: &GoReceiverFacts<'_>, file: &str, name: &str) -> bool {
     let index = &facts.names.import_facts.index;
     let Some(imports) = facts.names.import_facts.files.get(file) else {
         return true;

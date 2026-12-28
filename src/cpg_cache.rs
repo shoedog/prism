@@ -502,7 +502,9 @@ mod stream;
 ///   type (`rows := load(); rows[0].Run()`, `load().f.Run()`) (#1257).
 /// - v304: a Go method that is handed on as a value has a registration too, and so has each value
 ///   that is returned or assigned (#1326). Same layout.
-const CACHE_VERSION: u32 = 304;
+/// - v307: a Go package variable or constant gives a receiver the type that its declaration writes
+///   or the static type of its value (#1257).
+const CACHE_VERSION: u32 = 307;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1052,7 +1054,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 304);
+        assert_eq!(super::CACHE_VERSION, 307);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

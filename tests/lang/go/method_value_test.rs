@@ -420,9 +420,9 @@ fn a_value_and_its_call_agree() {
         ("global.next.serve", 1),
         ("a.(Server).answer", 2),
         ("a.(*Conn).serve", 1),
+        ("free.serve", 1),
+        ("q.Def.Far", 1),
         // Known limits of the call.
-        ("free.serve", 0),
-        ("q.Def.Far", 0),
         ("(<-ch).serve", 0),
         ("new(Conn).serve", 0),
     ] {
@@ -592,6 +592,8 @@ func (c *Conn) promoted() {
         [
             "Base.based: promoted",
             "Conn.serve: direct",
+            "Other.based: promoted",
+            "Other.serve: direct",
             "Other.serve: direct"
         ]
     );

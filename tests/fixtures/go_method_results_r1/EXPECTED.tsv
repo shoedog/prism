@@ -21,7 +21,7 @@ package-var-uncovered	RED	platform/types.go:24 Mark	—	—	MultiOwnerCollision
 package-var-conflicting	STAY	platform/types.go:25 Mark	—	—	MultiOwnerCollision
 package-var-with-field	STAY	platform/types.go:26 Mark	platform/types.go:9:Mark	—	—
 package-var-covered	STAY	platform/var_linux.go:6 Mark	platform/types.go:9:Mark	—	—
-package-var-shadowed-by-import	RED	app/use.go:7 Mark	—	—	MultiOwnerCollision
+package-var-shadowed-by-import	RED	app/use.go:7 Mark	pkg/v2/v2.go:9:Mark	—	—
 package-var-in-other-file	STAY	app/vars.go:16 Mark	app/vars.go:12:Mark	—	—
 package-var-with-unread-plain-import	STAY	app/unread.go:7 Mark	app/vars.go:12:Mark	—	—
 incomplete-intermediate-field-owner	RED	fields/use.go:7 Mark	fields/end/types.go:9:Mark	—	—
@@ -29,7 +29,7 @@ import-path-names-mirror	STAY	mirroruse/use.go:5 Mark	mirror/dep.go:6:Mark	—	�
 platform-intermediate-uncovered	RED	platformfield/use.go:7 Mark	—	—	MultiOwnerCollision
 platform-intermediate-covered	STAY	platformfield/use_linux.go:3 Mark	fields/end/types.go:9:Mark	—	—
 package-function-visible-supplier	RED	functionpkg/app/use.go:5 Mark	functionpkg/lib/types.go:10:Mark	—	—
-go-ignored-var-supplier	RED	platform/types.go:31 Mark	—	—	MultiOwnerCollision
+go-ignored-var-supplier	RED	platform/types.go:31 Mark	platform/types.go:5:Mark	—	—
 legacy-direct-package-var	STAY	platform/types.go:24 Global.One	platform/types.go:13:One	—	—
 embedded-interface-on-method-receiver	STAY	fields/receiver.go:7 Mark	fields/end/types.go:9:Mark	—	—
 method-result-as-field-base	RED	fields/receiver.go:15 Mark	fields/end/types.go:9:Mark	—	—

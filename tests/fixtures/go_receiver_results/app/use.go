@@ -43,6 +43,6 @@ func several_rhs() { x, y := q.T{}, r.T{}; _ = y; x.Pick() } // STAY
 func local_var_rhs() { x := p.PlainOne(); x, _ = p.Pair(); x.Pick() } // STAY
 func later_different_type() { x, _ := p.NewI(); x, _ = p.PairForAssignment(); x.Work() } // STAY
 var _, packageResult = p.Pair()
-func package_var() { packageResult.Pick() } // STAY
+func package_var() { packageResult.Pick() } // RED
 var _ context.Context
 func mixed_profile() { x, _ := p.MixedProfile(); x.Pick() } // STAY

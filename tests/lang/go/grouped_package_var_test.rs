@@ -179,12 +179,13 @@ fn control_variable_missing_in_the_callers_build_stays_undecided() {
 }
 
 #[test]
-fn control_grouped_name_without_a_written_type_stays_untyped() {
+fn grouped_name_without_a_written_type_has_the_type_of_its_value() {
     let cg = with_use(
         "func make_() M { return T{} }\n\nvar (\n\tr = make_()\n\ts M\n)\n\nfunc f() { r.Run() }\n",
     );
     assert!(!cg.go_package_vars.keys().any(|(_, name)| name == "r"));
-    assert_eq!(answer(&cg, "f", "r.Run"), NOTHING);
+    // The last reader finds it (`package_variable_test.rs`).
+    assert_eq!(answer(&cg, "f", "r.Run"), [T_RUN]);
 }
 
 #[test]
