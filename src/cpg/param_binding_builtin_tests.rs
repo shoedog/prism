@@ -2,6 +2,7 @@
 
 use super::object_literal_arg_tests::{build, LANGS};
 use super::trace::{BoundaryKind, Relation};
+use super::trace_descent::DescentGates;
 use super::{CodePropertyGraph, CpgEdge, CpgNode, FlowConfidence, FlowDoubt, VarAccess};
 use petgraph::graph::NodeIndex;
 use std::collections::BTreeMap;
@@ -118,19 +119,19 @@ fn named_callback_and_exact_sibling_have_distinct_endpoints() {
 
         // Reuse identical endpoints to distinguish early label refusal from
         // site failure. Exact has already cached a successful site proof.
-        let mut warm = BTreeMap::new();
+        let mut warm = DescentGates::default();
         assert!(cpg
             .descend_target(direct, formal, Some(FlowConfidence::Exact), &mut warm)
             .is_ok());
-        assert_eq!(warm.len(), 1);
+        assert_eq!(warm.hops.len(), 1);
         assert!(cpg
             .descend_target(direct, formal, Some(D), &mut warm)
             .is_err());
-        let mut empty = BTreeMap::new();
+        let mut empty = DescentGates::default();
         assert!(cpg
             .descend_target(direct, formal, Some(D), &mut empty)
             .is_err());
-        assert!(empty.is_empty());
+        assert!(empty.hops.is_empty());
     }
 }
 

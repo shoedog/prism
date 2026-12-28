@@ -1,8 +1,8 @@
 //! Descent and ascent gates of the taint trace walker: which cross-function hops are crossed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use crate::call_graph::CallSite;
+use crate::call_graph::{CallSite, FunctionId};
 use crate::resolution::ResolutionConfidence;
 use petgraph::graph::NodeIndex;
 
@@ -82,6 +82,15 @@ pub(super) type DescentGateKey = (
     usize,     // target function start line
     NodeIndex, // target binding
 );
+
+/// What the descent gate has answered in one trace.
+#[derive(Default)]
+pub(super) struct DescentGates {
+    pub(super) hops: BTreeMap<DescentGateKey, Result<(), LossReason>>,
+    /// The certain targets of a call, by the address of its record in the graph of the trace: a
+    /// call on an interface has a hop into each target, and each one asks about the same call.
+    pub(super) targets: HashMap<*const CallSite, Vec<FunctionId>>,
+}
 
 pub(super) fn edge_own_not_exact(label: Option<FlowConfidence>) -> bool {
     match label {
@@ -257,7 +266,7 @@ impl CodePropertyGraph {
         from: NodeIndex,
         to: NodeIndex,
         binding_label: Option<FlowConfidence>,
-        descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        descent_gate_cache: &mut DescentGates,
     ) -> Result<(), LossReason> {
         if edge_own_not_exact(binding_label) {
             return Err(LossReason::NotExact);
@@ -282,7 +291,7 @@ impl CodePropertyGraph {
         &self,
         from: NodeIndex,
         to: NodeIndex,
-        descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        descent_gate_cache: &mut DescentGates,
     ) -> Result<(), LossReason> {
         if self.constructor_argument(from, to).is_some() {
             return Ok(());
@@ -322,24 +331,33 @@ impl CodePropertyGraph {
             *target_fn_start_line,
             to,
         );
-        if let Some(can_descend) = descent_gate_cache.get(&cache_key) {
+        if let Some(can_descend) = descent_gate_cache.hops.get(&cache_key) {
             return *can_descend;
         }
 
         let result = self.binding_site(from, to).and_then(|site| {
-            self.call_graph
-                .resolve_call_site_binding_targets(site)
-                .into_iter()
-                .any(|resolved| {
-                    resolved.confidence == ResolutionConfidence::Exact
-                        && resolved.target.file == *target_file
-                        && resolved.target.name == *target_fn
-                        && resolved.target.start_line == *target_fn_start_line
+            let certain = || {
+                let resolved = self.call_graph.resolve_call_site_binding_targets(site);
+                resolved
+                    .into_iter()
+                    .filter(|entry| entry.confidence == ResolutionConfidence::Exact)
+                    .map(|entry| entry.target.clone())
+                    .collect()
+            };
+            descent_gate_cache
+                .targets
+                .entry(std::ptr::from_ref(site))
+                .or_insert_with(certain)
+                .iter()
+                .any(|target| {
+                    target.file == *target_file
+                        && target.name == *target_fn
+                        && target.start_line == *target_fn_start_line
                 })
                 .then_some(())
                 .ok_or(LossReason::NotExact)
         });
-        descent_gate_cache.insert(cache_key, result);
+        descent_gate_cache.hops.insert(cache_key, result);
         result
     }
 
@@ -446,7 +464,7 @@ impl CodePropertyGraph {
         to: NodeIndex,
         label: Option<FlowConfidence>,
         depth: usize,
-        cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        cache: &mut DescentGates,
         policy: Option<&super::TaintCrossingPolicy<'_>>,
     ) -> Result<(), LossReason> {
         use super::BoundaryKind::*;

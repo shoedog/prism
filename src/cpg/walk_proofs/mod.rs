@@ -30,7 +30,8 @@ pub(super) use dispatch::prove_pool;
 pub(super) use fence::element_fence;
 #[cfg(test)]
 pub(super) use fence::read_only;
-pub(super) use return_flow::{prove_return_flow, return_flow_certificate};
+pub(super) use return_flow::prove_return_flow;
+use return_flow::return_flow_certificate;
 pub(super) use returns::return_statement_line;
 pub(super) use slot::prove_slot;
 pub(super) use value_role::prove_return_input;
@@ -181,6 +182,7 @@ type GoReturnCertificate = Result<(SiteCert, Option<String>), &'static str>;
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
     go_returns: BTreeMap<(NodeIndex, NodeIndex), GoReturnCertificate>,
+    return_targets: return_flow::ReturnTargets,
     // These projection decisions depend on the graph and view, independent of the root.
     pub(super) go_projection: Option<std::rc::Rc<super::go_returns::ProjectionCache>>,
     pub(super) go_neighbors:
@@ -203,7 +205,9 @@ impl ProofCache {
     ) -> Result<&(SiteCert, Option<String>), &'static str> {
         self.go_returns
             .entry((from, to))
-            .or_insert_with(|| return_flow_certificate(cpg, view, from, to))
+            .or_insert_with(|| {
+                return_flow_certificate(cpg, view, from, to, &mut self.return_targets)
+            })
             .as_ref()
             .map_err(|reason| *reason)
     }

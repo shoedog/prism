@@ -37,7 +37,7 @@
 //! from one whose claim was dropped for another reason (0 there); per root, framed state only.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::io::Write;
 
 use petgraph::graph::NodeIndex;
@@ -51,7 +51,7 @@ use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
 };
-use crate::call_graph::FunctionId;
+use crate::call_graph::{CallSite, FunctionId};
 
 #[path = "trace_frames/constructor_resume.rs"]
 mod constructor_resume;
@@ -142,14 +142,21 @@ pub(super) fn frame_for_descent(
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
-    descent_frame(cpg, view, (from, to, label), None)
+    descent_frame(cpg, view, (from, to, label), None, &mut SiteFrames::new())
 }
+
+/// The frame of a call, by the address of its record in the graph of the walk: a call on an
+/// interface has a hop into each of its targets, and each one asks. It depends on the call alone.
+/// The flag says that its callee was kept from several targets (`preserved_return_target`), so a
+/// hop into another one gets no frame.
+type SiteFrames = HashMap<*const CallSite, Option<(Frame, bool)>>;
 
 fn descent_frame(
     cpg: &CodePropertyGraph,
     view: Option<&dyn SameLineOrderView>,
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
     variant: Option<&super::go_returns::GoVariant>,
+    site_frames: &mut SiteFrames,
 ) -> Option<Frame> {
     if label != Some(FlowConfidence::Exact) {
         return None;
@@ -157,9 +164,8 @@ fn descent_frame(
     if let Some(binding) = cpg.constructor_argument(from, to) {
         return cpg.constructor_frame(binding);
     }
-    let build = |selected: Option<&super::go_returns::GoVariant>| {
-        let site = cpg.binding_site(from, to).ok()?;
-        let caller = view?.ledger_file(cpg.node(from).file())?;
+    let frame_of = |site: &CallSite, selected: Option<&super::go_returns::GoVariant>| {
+        let caller = view?.ledger_file(&site.caller.file)?;
         super::go_returns::source_call(caller, site)?;
         let mut resolved = cpg.call_graph.resolve_call_site_binding(site);
         if let Some(variant) = selected {
@@ -168,19 +174,7 @@ fn descent_frame(
                 .retain(|entry| entry.target == &variant.kept);
         }
         let callee = super::go_returns::ordinary_return_target(&resolved)?;
-        if resolved.preserved_return_target == Some(callee.target)
-            && !cpg.node_owner(to).is_some_and(|owner| {
-                owner
-                    == (
-                        callee.target.file.as_str(),
-                        callee.target.name.as_str(),
-                        callee.target.start_line,
-                    )
-            })
-        {
-            return None;
-        }
-        Some(Frame {
+        let frame = Frame {
             caller: site.caller.clone(),
             site: CrossingSite {
                 start_byte: site.start_byte,
@@ -188,7 +182,31 @@ fn descent_frame(
                 slot: None,
             },
             callee: callee.target.clone(),
-        })
+        };
+        Some((
+            frame,
+            resolved.preserved_return_target == Some(callee.target),
+        ))
+    };
+    let mut build = |selected: Option<&super::go_returns::GoVariant>| {
+        let site = cpg.binding_site(from, to).ok()?;
+        let (frame, preserved) = match selected {
+            Some(_) => frame_of(site, selected)?,
+            None => site_frames
+                .entry(std::ptr::from_ref(site))
+                .or_insert_with(|| frame_of(site, None))
+                .clone()?,
+        };
+        let callee = &frame.callee;
+        let enters = || {
+            let callee = (
+                callee.file.as_str(),
+                callee.name.as_str(),
+                callee.start_line,
+            );
+            cpg.node_owner(to).is_some_and(|owner| owner == callee)
+        };
+        (!preserved || enters()).then_some(frame)
     };
     let Some(variant) = variant else {
         return build(None);
@@ -376,6 +394,7 @@ pub(super) struct FramedRun {
     events: Vec<Attempt>,
     /// The descents the walk took, each hop once: whether it pushed a frame.
     descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
+    site_frames: SiteFrames,
     /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
     vetoes: ReturnVetoes,
 }
@@ -415,17 +434,15 @@ impl WalkRun for FramedRun {
                 }
             });
         }
-        let ret = if cpg.is_additive_go_return(hop.0, hop.1) {
+        let ret = if cpg.is_additive_go_return(hop.0, hop.1) || !projecting_go {
             view.and_then(|view| proofs.go_return_certificate(cpg, view, hop.0, hop.1).ok())
                 .map(|(cert, _)| frame_from_certificate(cert))
-        } else if projecting_go {
+        } else {
             proofs
                 .go_return_frames
                 .entry(hop)
                 .or_insert_with(|| frame_for_return(cpg, view, hop))
                 .clone()
-        } else {
-            frame_for_return(cpg, view, hop)
         };
         let step = return_step(&mut self.stacks, key.1, ret.as_ref());
         self.vetoes.record(hop, step);
@@ -504,6 +521,7 @@ impl WalkState for FramedState {
                             hop.view,
                             (hop.from, hop.to, hop.label),
                             hop.go_variant,
+                            &mut run.site_frames,
                         )
                     });
                 run.descents.insert((hop.from, hop.to), frame.is_some());

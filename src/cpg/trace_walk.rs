@@ -16,7 +16,7 @@ use petgraph::graph::NodeIndex;
 
 use super::trace::{ReturnFlowMode, SameLineOrderView, Trace};
 use super::trace_cuts::{BoundaryEdge, CrossingLedger, SiteEvidence, TraceCut};
-use super::trace_descent::{DescentGateKey, LossReason};
+use super::trace_descent::{DescentGates, LossReason};
 use super::trace_feeds::FeedStage;
 use super::trace_frames::StackId;
 use super::trace_vetoes::ReturnVetoes;
@@ -214,7 +214,7 @@ impl CodePropertyGraph {
         has_cfg: bool,
         order: Option<&dyn SameLineOrderView>,
         (proof_view, proof_cache): (Option<&dyn SameLineOrderView>, &mut ProofCache),
-        descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        descent_gate_cache: &mut DescentGates,
         excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
@@ -273,7 +273,7 @@ impl CodePropertyGraph {
         has_cfg: bool,
         order: Option<&dyn SameLineOrderView>,
         (proof_view, proof_cache): (Option<&dyn SameLineOrderView>, &mut ProofCache),
-        descent_gate_cache: &mut BTreeMap<DescentGateKey, Result<(), LossReason>>,
+        descent_gate_cache: &mut DescentGates,
         excluded_hops: ExcludedHops<'_>,
         return_flow_mode: ReturnFlowMode,
         policy: Option<&TaintCrossingPolicy<'_>>,
