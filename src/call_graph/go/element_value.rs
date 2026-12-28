@@ -12,13 +12,14 @@
 use super::asserted_operand::unparenthesized;
 use super::collection_receiver::{element_range, is_plain_name, range_value_collection};
 use super::field_local::{declared_values, has_written_type, is_named_literal, MAX_DECLARATIONS};
+use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::complete_package;
 use super::receiver_declaration::typed;
 use super::receiver_index::{
     screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
 };
 use crate::ast::go::qualifier_scope::GoBindingKind;
-use crate::call_graph::CallGraph;
+use crate::call_graph::{CallGraph, FunctionId};
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery};
@@ -205,36 +206,47 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
-    /// Only the built-in `make` takes a collection type as its first argument.
+    /// The collection that the built-in `make` gives.
     fn builtin_make(&self, call: Node<'_>) -> Option<Value> {
-        let (ctx, facts) = (self.ctx, self.facts);
+        let parsed = self.ctx.parsed;
         let function = call.child_by_field_name("function")?;
-        if ctx.parsed.node_text(&function) != "make"
-            || !matches!(
-                ctx.binding_of(function).kind,
-                GoBindingKind::Unresolved | GoBindingKind::ImportDefault(_)
-            )
-        {
-            return None;
-        }
-        let file = ctx.caller_file;
-        let index = &facts.names.import_facts.index;
-        // A dot import supplies only exported names. An unread file of this package can
-        // still declare `make`, so require the whole package before using the inventory.
-        if !complete_package(facts, file)
-            || facts.names.declares_function("make", file)
-            || index
+        (parsed.node_text(&function) == "make").then_some(())?;
+        let ty = call.child_by_field_name("arguments")?.named_child(0)?;
+        let raw = parsed.node_text(&ty);
+        // `[]T` can only be a type, and no other function takes one. A name can be a value.
+        let known = element_range(self.facts, raw).is_some()
+            || self.make_is_builtin(function)
+                && (raw.contains('.') || !self.ctx.binding_of(ty).is_local());
+        known.then_some(())?;
+        self.written(raw, self.ctx.caller_file, Some(ty.start_byte()))
+    }
+
+    /// Whether `function`, spelled `make`, is the built-in one: no name of the caller's function,
+    /// and no declaration in any build of its package, which is read completely. A dot import
+    /// gives only exported names.
+    fn make_is_builtin(&self, function: Node<'_>) -> bool {
+        let (names, file) = (self.facts.names, self.ctx.caller_file);
+        let index = &names.import_facts.index;
+        let in_package = |id: &FunctionId| {
+            dir_of(&id.file) == dir_of(file)
+                && !names.method_owners.contains_key(id)
+                && index
+                    .package_files(file)
+                    .any(|entry| base_of(&id.file) == entry.base)
+        };
+        matches!(
+            self.ctx.binding_of(function).kind,
+            GoBindingKind::Unresolved | GoBindingKind::ImportDefault(_)
+        ) && complete_package(self.facts, file)
+            && !index
                 .package_files(file)
                 .any(|entry| entry.declares("make"))
-        {
-            return None;
-        }
-        let ty = call.child_by_field_name("arguments")?.named_child(0)?;
-        let raw = ctx.parsed.node_text(&ty);
-        if is_plain_name(raw) && !raw.contains('.') && ctx.binding_of(ty).is_local() {
-            return None;
-        }
-        self.written(raw, file, Some(ty.start_byte()))
+            && !names
+                .functions
+                .get("make")
+                .into_iter()
+                .flatten()
+                .any(in_package)
     }
 
     /// The collection type `ty` that the caller's function writes, `prefix` before it.

@@ -454,6 +454,34 @@ fn a_constant_named_make_in_another_build_blocks_builtin_recovery() {
     );
 }
 
+/// `a` and `a_test` in one directory are two packages: a function `make` of the one hides nothing
+/// in the other. A written `[]T` is a type wherever it stands.
+#[test]
+fn make_of_the_external_test_package_does_not_shadow_the_builtin() {
+    let calls = "import \"example/q\"\n\n\
+                 func A() { xs := make([]*q.T, 1); xs[0].Run() }\n\n\
+                 func B() { ys := make(q.List, 1); ys[0].Run() }\n";
+    let declares = "func make() {}\n";
+    for (use_file, use_clause, make_file, make_clause) in [
+        ("a/use.go", "a", "a/make_test.go", "a_test"),
+        ("a/use_test.go", "a_test", "a/make.go", "a"),
+    ] {
+        let use_go = format!("package {use_clause}\n\n{calls}");
+        let make_go = format!("package {make_clause}\n\n{declares}");
+        let built = vetted(
+            &[
+                ("q/q.go", Q),
+                ("a/other.go", OTHER),
+                (make_file, &make_go),
+                (use_file, &use_go),
+            ],
+            &[""],
+        );
+        built.direct(use_file, "xs[0].Run()", "T q/q.go");
+        built.direct(use_file, "ys[0].Run()", "T q/q.go");
+    }
+}
+
 #[test]
 fn a_method_or_field_named_make_does_not_shadow_the_builtin() {
     let use_go = "package a\n\nimport . \"fmt\"\nimport \"example/q\"\n\n\
