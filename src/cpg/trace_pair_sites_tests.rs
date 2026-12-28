@@ -251,7 +251,7 @@ fn a_free_rust_call_beside_a_method_call_keeps_its_own_target() {
 /// A method call in a macro starts at its name; the receiver before it still names the owner.
 #[test]
 fn a_rust_call_in_a_macro_keeps_its_receiver() {
-    let source = "struct S;\nfn f() -> bool {\n    true\n}\nimpl S {\n    fn f(&self) -> bool {\n        true\n    }\n    fn run(&self, a: A) {\n        assert!(self.f());\n        assert!(!self.f() || f());\n        assert!(self .f() && self\n            .f());\n        // through self.\n        f();\n        assert!(a.this.f());\n        assert!(x(0..self.f()) && x(&a[..self.f()]) && x(A { b, ..self.f() }));\n        assert!(self. f());\n        assert!(a // not self\n            .f());\n    }\n}\nstruct A { this: B }\n";
+    let source = "struct S;\nfn f() -> bool {\n    true\n}\nimpl S {\n    fn f(&self) -> bool {\n        true\n    }\n    fn run(&self, a: A) {\n        assert!(self.f());\n        assert!(!self.f() || f());\n        assert!(self .f() && self\n            .f());\n        // through self.\n        f();\n        assert!(a.this.f());\n        assert!(x(0..self.f()) && x(&a[..self.f()]) && x(A { b, ..self.f() }));\n        assert!(self. f() && self /* c */ . /* c */ f /* c */ () && a. /* c */ this.f());\n        assert!(a // not self\n            .f());\n    }\n}\nstruct A { this: B }\n";
     let files = parse_files(Language::Rust, &[("a", source)], "rs");
     let graph = CodePropertyGraph::build(&files).call_graph;
     let mut found: Vec<_> = (graph.calls.values().flatten())
@@ -272,9 +272,11 @@ fn a_rust_call_in_a_macro_keeps_its_receiver() {
     assert_eq!(found[6].0, 16);
     assert_ne!(found[6], method(16));
     assert_eq!(found[7..10], [method(17), method(17), method(17)]);
-    assert_eq!(found[10], method(18));
-    assert_eq!(found[11].0, 20);
-    assert_ne!(found[11], method(20));
+    assert_eq!(found[10..12], [method(18), method(18)]);
+    assert_eq!(found[12].0, 18);
+    assert_ne!(found[12], method(18));
+    assert_eq!(found[13].0, 20);
+    assert_ne!(found[13], method(20));
 }
 
 /// One name, two functions: each value enters the function of its own call only.
