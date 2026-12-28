@@ -498,6 +498,8 @@ mod stream;
 ///   when the element is an interface (#1257).
 /// - v301: a Go registration names its field, and the value of a package-level `var` hands functions
 ///   on too (#1326). The record has a new field.
+/// - v302: the result of a Go function or method gives a receiver, an element or a field its
+///   type (`rows := load(); rows[0].Run()`, `load().f.Run()`) (#1257).
 /// - v305: the number of arguments of a C or C++ call is held against its certain targets (#1331):
 ///   the graph stores the overloads (`CppOverloads`), call edges and their flows change.
 const CACHE_VERSION: u32 = 305;
