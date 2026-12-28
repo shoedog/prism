@@ -197,19 +197,41 @@ impl<'r> Reader<'r, '_> {
         let value = unparenthesized(value)?;
         match value.kind() {
             "composite_literal" => self.local_collection("", value.child_by_field_name("type")?),
-            // No other function named `make` takes a type.
-            "call_expression" => {
-                let function = value.child_by_field_name("function")?;
-                (parsed.node_text(&function) == "make").then_some(())?;
-                let ty = value.child_by_field_name("arguments")?.named_child(0)?;
-                self.written(
-                    parsed.node_text(&ty),
-                    self.ctx.caller_file,
-                    Some(ty.start_byte()),
-                )
-            }
+            "call_expression" => self.builtin_make(value),
             _ => self.path(value, None),
         }
+    }
+
+    /// Only the built-in `make` takes a collection type as its first argument.
+    fn builtin_make(&self, call: Node<'_>) -> Option<Value> {
+        let (ctx, facts) = (self.ctx, self.facts);
+        let function = call.child_by_field_name("function")?;
+        if ctx.parsed.node_text(&function) != "make"
+            || !matches!(
+                ctx.binding_of(function).kind,
+                GoBindingKind::Unresolved | GoBindingKind::ImportDefault(_)
+            )
+        {
+            return None;
+        }
+        let file = ctx.caller_file;
+        let index = &facts.names.import_facts.index;
+        // A dot import supplies only exported names. An unread file of this package can
+        // still declare `make`, so require the whole package before using the inventory.
+        if !complete_package(facts, file)
+            || facts.names.declares_function("make", file)
+            || index
+                .package_files(file)
+                .any(|entry| entry.declares("make"))
+        {
+            return None;
+        }
+        let ty = call.child_by_field_name("arguments")?.named_child(0)?;
+        let raw = ctx.parsed.node_text(&ty);
+        if is_plain_name(raw) && !raw.contains('.') && ctx.binding_of(ty).is_local() {
+            return None;
+        }
+        self.written(raw, file, Some(ty.start_byte()))
     }
 
     /// The collection type `ty` that the caller's function writes, `prefix` before it.
@@ -291,20 +313,26 @@ impl<'r> Reader<'r, '_> {
     fn field(&self, owner: GoSettledOwner, name: Node<'_>) -> Option<Value> {
         let (graph, ctx, facts) = (self.graph, self.ctx, self.facts);
         let name = ctx.parsed.node_text(&name);
+        let file = self.complete_holder_file(&owner)?;
         let holder = match graph.settled_field(ctx, facts, &owner, name) {
             Ok(field) => return Some(Value::Owner(field)),
             Err("receiver_base_field") => graph.go_embed_with_field(ctx, facts, &owner, name)?,
-            Err(_) => return self.collection_field(&owner, name),
+            Err(_) => return self.collection_field(&owner, name, file),
         };
-        self.collection_field(&holder, name).or_else(|| {
+        let file = self.complete_holder_file(&holder)?;
+        self.collection_field(&holder, name, file).or_else(|| {
             let field = graph.settled_field(ctx, facts, &holder, name).ok()?;
             Some(Value::Owner(field))
         })
     }
 
-    fn collection_field(&self, holder: &GoSettledOwner, name: &str) -> Option<Value> {
+    fn complete_holder_file(&self, holder: &GoSettledOwner) -> Option<&str> {
         let kind = self.facts.declaration_kinds.get(holder.owner())?;
         let file = kind.declaring_file.as_deref()?;
+        complete_package(self.facts, file).then_some(file)
+    }
+
+    fn collection_field(&self, holder: &GoSettledOwner, name: &str, file: &str) -> Option<Value> {
         let declarations = self.facts.field_types.get(holder.owner())?;
         let raw = declarations
             .iter()

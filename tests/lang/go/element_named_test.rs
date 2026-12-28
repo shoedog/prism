@@ -346,6 +346,135 @@ fn known_limit_dot_imports_and_ignored_files_leave_the_element_possible() {
     }
 }
 
+#[test]
+fn make_shadowed_in_the_function_is_not_the_builtin() {
+    answers(
+        SHARED,
+        &[""],
+        &[
+            (
+                "type options []*q.T\n\nfunc A(make func(int) []*Other, options int) {\n\txs := make(options)\n\txs[0].Run()\n}",
+                "xs[0].Run()",
+                KEPT,
+            ),
+            (
+                "func B() { xs := make(options, 3); xs[0].Run() }",
+                "xs[0].Run()",
+                T_RUN,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn make_declared_in_another_file_is_not_the_builtin() {
+    let mut misses = Vec::new();
+    for (declaration, argument, tags) in [
+        ("func make(int) []*Other { return nil }", "options", ""),
+        (
+            "func make(int, int) []*Other { return nil }",
+            "options, 3",
+            "",
+        ),
+        ("type make []*Other", "options", ""),
+        (
+            "var make = func(int) []*Other { return nil }",
+            "options",
+            "",
+        ),
+        (
+            "func make(int) []*Other { return nil }",
+            "options",
+            "custom",
+        ),
+    ] {
+        let header = if tags.is_empty() {
+            ""
+        } else {
+            "//go:build custom\n\n"
+        };
+        let make_go = format!("{header}package a\n\n{declaration}\n");
+        let options_type = if declaration.starts_with("type") {
+            "[]*Other"
+        } else {
+            "int"
+        };
+        let use_go = format!(
+            "{header}package a\n\n\
+             func A(options {options_type}) {{ xs := make({argument}); xs[0].Run() }}\n\n\
+             func B(ys options) {{ ys[0].Run() }}\n"
+        );
+        let built = vetted(
+            &[
+                ("q/q.go", Q),
+                ("a/other.go", OTHER),
+                (
+                    "a/types.go",
+                    "package a\n\nimport \"example/q\"\n\ntype options []*q.T\n",
+                ),
+                ("a/make.go", &make_go),
+                ("a/use.go", &use_go),
+            ],
+            &[tags],
+        );
+        built.direct("a/use.go", "ys[0].Run()", "T q/q.go");
+        let got = built.ask("a/use.go", "xs[0].Run()");
+        if got != (vec!["drop MultiOwnerCollision".to_owned()], Vec::new()) {
+            misses.push(format!("{header}{declaration}, make({argument}): {got:?}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+fn a_constant_named_make_in_another_build_blocks_builtin_recovery() {
+    let built = vetted(
+        &[
+            ("q/q.go", Q),
+            ("a/other.go", OTHER),
+            (
+                "a/make.go",
+                "//go:build custom\n\npackage a\n\nconst make = 1\n",
+            ),
+            (
+                "a/use.go",
+                "//go:build !custom\n\npackage a\n\nimport \"example/q\"\n\n\
+                 func A() { xs := make(q.List, 3); xs[0].Run() }\n\n\
+                 func B(ys q.List) { ys[0].Run() }\n",
+            ),
+        ],
+        &["", "custom"],
+    );
+    all(
+        &built,
+        &[
+            ("a/use.go", "xs[0].Run()", KEPT),
+            ("a/use.go", "ys[0].Run()", T_RUN),
+        ],
+    );
+}
+
+#[test]
+fn a_method_or_field_named_make_does_not_shadow_the_builtin() {
+    let use_go = "package a\n\nimport . \"fmt\"\nimport \"example/q\"\n\n\
+                  type L map[int]*q.T\n\n\
+                  type WithMethod struct{}\nfunc (WithMethod) make(int) {}\n\n\
+                  type WithField struct{ make int }\n\n\
+                  func A(m WithMethod) { m.make(1); l := make(L); l[0].Run() }\n\n\
+                  func B(f WithField) { _ = Sprint(f.make); xs := make(L, 3); xs[0].Run() }\n";
+    let built = vetted(
+        &[("q/q.go", Q), ("a/other.go", OTHER), ("a/use.go", use_go)],
+        &[""],
+    );
+    all(
+        &built,
+        &[
+            ("a/use.go", "l[0].Run()", T_RUN),
+            ("a/use.go", "xs[0].Run()", T_RUN),
+        ],
+    );
+}
+
 /// A review must have read every file of each package that a name on the way belongs to.
 #[test]
 fn a_review_of_a_part_of_a_package_on_the_way_leaves_the_element_possible() {
@@ -377,4 +506,82 @@ fn a_review_of_a_part_of_a_package_on_the_way_leaves_the_element_possible() {
     assert_eq!(of(&["m/more.go", "l/more.go"]), ["T q/q.go exact"]);
     assert_eq!(of(&["m/more.go"]), ["drop MultiOwnerCollision"]);
     assert_eq!(of(&["l/more.go"]), ["drop MultiOwnerCollision"]);
+}
+
+#[test]
+fn a_review_requires_the_callers_package_to_prove_builtin_make() {
+    let use_go =
+        "package a\n\nimport \"example/q\"\n\nfunc A() { xs := make(q.List, 3); xs[0].Run() }\n";
+    let files = [
+        ("q/q.go", Q),
+        ("a/other.go", OTHER),
+        ("a/use.go", use_go),
+        ("a/more.go", "package a\n"),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "module example\n\ngo 1.22\n", &files);
+    let of = |reviewed: &[&str]| {
+        let call = ("a/use.go", use_go, "xs[0].Run()");
+        reviewed_answer(root.path(), reviewed, &["a/more.go"], call).0
+    };
+    assert_eq!(
+        of(&["a/use.go", "a/other.go", "q/q.go", "a/more.go"]),
+        ["T q/q.go exact"]
+    );
+    assert_eq!(
+        of(&["a/use.go", "a/other.go", "q/q.go"]),
+        ["drop MultiOwnerCollision"]
+    );
+}
+
+#[test]
+fn a_review_requires_every_holder_package_on_the_way_to_an_element() {
+    let use_go = "package a\n\nimport (\"example/h\"; \"example/w\")\n\n\
+                  func A(h h.H) { h.Many[0].Run(); h.Written[0].Run() }\n\n\
+                  func B(w w.Embed) { w.Many[0].Run() }\n\n\
+                  func C(w w.Nested) { w.H.Many[0].Run(); w.H.Written[0].Run() }\n";
+    let files = [
+        ("q/q.go", Q),
+        ("h/h.go", "package h\n\nimport \"example/q\"\n\ntype H struct{ Many q.List; Written []*q.T }\n"),
+        ("h/more.go", "package h\n"),
+        ("w/w.go", "package w\n\nimport \"example/h\"\n\ntype Embed struct{ h.H }\ntype Nested struct{ H h.H }\n"),
+        ("w/more.go", "package w\n"),
+        ("a/other.go", OTHER),
+        ("a/use.go", use_go),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "module example\n\ngo 1.22\n", &files);
+    let optional = ["h/more.go", "w/more.go"];
+    let of = |more: &[&str], call| {
+        let mut reviewed = vec!["a/use.go", "a/other.go", "q/q.go", "h/h.go", "w/w.go"];
+        reviewed.extend(more);
+        reviewed_answer(
+            root.path(),
+            &reviewed,
+            &optional,
+            ("a/use.go", use_go, call),
+        )
+        .0
+    };
+    let mut misses = Vec::new();
+    for (call, missing) in [
+        ("h.Many[0].Run()", "h/more.go"),
+        ("h.Written[0].Run()", "h/more.go"),
+        ("w.Many[0].Run()", "h/more.go"),
+        ("w.Many[0].Run()", "w/more.go"),
+        ("w.H.Many[0].Run()", "h/more.go"),
+        ("w.H.Many[0].Run()", "w/more.go"),
+        ("w.H.Written[0].Run()", "w/more.go"),
+    ] {
+        assert_eq!(of(&optional, call), ["T q/q.go exact"], "{call}");
+        let more: Vec<_> = optional
+            .into_iter()
+            .filter(|file| *file != missing)
+            .collect();
+        let got = of(&more, call);
+        if got != ["drop MultiOwnerCollision"] {
+            misses.push(format!("{call} without {missing}: {got:?}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
