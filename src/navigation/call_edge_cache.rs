@@ -180,7 +180,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v140: the receiver of a Rust call is read at that call (#1325, CPG v295).
 // v141: the calls inside a function literal of a package-level Go `var` have the literal as their
 // caller (CPG v296).
-// variable as their caller (CPG v298).
+// variable as their caller (CPG v299).
 // v143: the calls in the value of a package-level Go `var`, outside every function literal, have the
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 143;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

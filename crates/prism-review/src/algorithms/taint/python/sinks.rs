@@ -1,108 +1,11 @@
 //! Python sink outcomes: template rendering, SQL parametrisation, YAML loaders.
 
-use crate::algorithms::taint::cleansing::node_contains_line;
-use crate::algorithms::taint::python::sink_tables::{
-    PY_CWE502_SINKS, PY_CWE79_SINKS, PY_CWE89_SINKS, PY_CWE918_SINKS,
-};
-use crate::algorithms::taint::python::sources::node_contains_flask_request_data_access;
-use crate::algorithms::taint::sink_match::{
-    arg_is_tainted_in_path, arg_node_taints_match, call_literal_arg, call_passes_sink_semantics,
-    line_matches_structured_sink, sink_call_path_matches, SinkMatchOutcome,
-};
-#[cfg(test)]
-use crate::algorithms::taint::sink_rules::old_visits;
-use prism::ast::tree_helpers::{call_path_matches, call_path_text, collect_calls_on_line};
+use crate::algorithms::taint::sink_match::call_literal_arg;
+use prism::ast::tree_helpers::{call_path_matches, call_path_text};
 use prism::ast::ParsedFile;
-use prism::data_flow::FlowPath;
-use prism::frameworks::{SanitizerCategory, SinkPattern};
 use prism::languages::Language;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
-
-pub(in crate::algorithms::taint) fn python_sink_outcome(
-    parsed: &ParsedFile,
-    line: usize,
-    path: Option<&FlowPath>,
-) -> SinkMatchOutcome {
-    if let Some(outcome) = python_render_template_string_outcome(parsed, line, path) {
-        return outcome;
-    }
-
-    let mut any_call_path_match = false;
-    for pat in PY_CWE79_SINKS
-        .iter()
-        .chain(PY_CWE89_SINKS.iter())
-        .chain(PY_CWE918_SINKS.iter())
-        .chain(PY_CWE502_SINKS.iter())
-    {
-        match line_matches_structured_sink(parsed, line, pat, path) {
-            SinkMatchOutcome::Match(p) => return SinkMatchOutcome::Match(p),
-            SinkMatchOutcome::SemanticallyExcluded => any_call_path_match = true,
-            SinkMatchOutcome::NoMatch => {}
-        }
-    }
-    if any_call_path_match {
-        SinkMatchOutcome::SemanticallyExcluded
-    } else {
-        SinkMatchOutcome::NoMatch
-    }
-}
-
-fn python_render_template_string_outcome(
-    parsed: &ParsedFile,
-    line: usize,
-    path: Option<&FlowPath>,
-) -> Option<SinkMatchOutcome> {
-    let mut calls = Vec::new();
-    collect_calls_on_line(parsed, line, &mut calls);
-    let pat = PY_CWE79_SINKS
-        .iter()
-        .find(|p| p.call_path == "render_template_string")?;
-    let mut had_call = false;
-    for call in &calls {
-        if !node_contains_line(call, line) {
-            continue;
-        }
-        let actual = call_path_text(parsed, call)?;
-        if !call_path_matches(parsed, &actual, "render_template_string") {
-            continue;
-        }
-        had_call = true;
-        if let Some(p) = path {
-            if arg_is_tainted_in_path(parsed, call, 0, p) {
-                #[cfg(test)]
-                old_visits::selected_render(parsed, call, pat);
-                return Some(SinkMatchOutcome::Match(pat));
-            }
-        }
-        let unsafe_vars = python_render_unsafe_template_vars(parsed, call);
-        let autoescape_disabled = python_render_autoescape_disabled(parsed, call);
-        if unsafe_vars.is_empty() && !autoescape_disabled {
-            continue;
-        }
-        if path.is_none() {
-            #[cfg(test)]
-            old_visits::selected_render(parsed, call, pat);
-            return Some(SinkMatchOutcome::Match(pat));
-        }
-        if python_render_tainted_context_matches(
-            parsed,
-            call,
-            path?,
-            &unsafe_vars,
-            autoescape_disabled,
-        ) {
-            #[cfg(test)]
-            old_visits::selected_render(parsed, call, pat);
-            return Some(SinkMatchOutcome::Match(pat));
-        }
-    }
-    if had_call {
-        Some(SinkMatchOutcome::SemanticallyExcluded)
-    } else {
-        None
-    }
-}
 
 pub(super) fn python_render_unsafe_template_vars(
     parsed: &ParsedFile,
@@ -145,142 +48,28 @@ pub(super) fn python_render_autoescape_disabled(parsed: &ParsedFile, call: &Node
     })
 }
 
-pub(super) fn python_render_tainted_context_matches(
+pub(super) fn python_render_keyword_values<'a>(
     parsed: &ParsedFile,
-    call: &Node<'_>,
-    path: &FlowPath,
+    call: &Node<'a>,
     unsafe_vars: &BTreeSet<String>,
     autoescape_disabled: bool,
-) -> bool {
-    let args = match call.child_by_field_name("arguments") {
-        Some(a) => a,
-        None => return false,
+) -> Vec<Node<'a>> {
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return Vec::new();
     };
     let mut cursor = args.walk();
-    for child in args.named_children(&mut cursor) {
-        if child.kind() != "keyword_argument" {
-            continue;
-        }
-        let key = match child.child_by_field_name("name") {
-            Some(n) => parsed.node_text(&n).to_string(),
-            None => continue,
-        };
-        if !autoescape_disabled && !unsafe_vars.contains(&key) {
-            continue;
-        }
-        let value = child
-            .child_by_field_name("value")
-            .or_else(|| child.named_child(1));
-        if let Some(v) = value {
-            if arg_node_taints_match(parsed, &v, path) {
-                return true;
+    args.named_children(&mut cursor)
+        .filter(|child| child.kind() == "keyword_argument")
+        .filter_map(|child| {
+            let key = child.child_by_field_name("name")?;
+            if !autoescape_disabled && !unsafe_vars.contains(parsed.node_text(&key)) {
+                return None;
             }
-        }
-    }
-    false
-}
-
-pub(in crate::algorithms::taint) fn python_sink_with_inline_flask_source(
-    parsed: &ParsedFile,
-    line: usize,
-) -> Option<&'static SinkPattern> {
-    if parsed.language != Language::Python {
-        return None;
-    }
-
-    let mut calls = Vec::new();
-    collect_calls_on_line(parsed, line, &mut calls);
-    let render_pat = PY_CWE79_SINKS
-        .iter()
-        .find(|p| p.call_path == "render_template_string");
-
-    for call in &calls {
-        if !node_contains_line(call, line) {
-            continue;
-        }
-        let actual = match call_path_text(parsed, call) {
-            Some(s) => s,
-            None => continue,
-        };
-        if call_path_matches(parsed, &actual, "render_template_string") {
-            if let Some(pat) = render_pat {
-                if python_render_inline_flask_source_matches(parsed, call) {
-                    #[cfg(test)]
-                    old_visits::selected_call(parsed, call, pat);
-                    return Some(pat);
-                }
-            }
-            continue;
-        }
-
-        for pat in PY_CWE79_SINKS
-            .iter()
-            .chain(PY_CWE89_SINKS.iter())
-            .chain(PY_CWE918_SINKS.iter())
-            .chain(PY_CWE502_SINKS.iter())
-        {
-            if !sink_call_path_matches(parsed, call, &actual, pat) {
-                continue;
-            }
-            if !call_passes_sink_semantics(parsed, call, pat) {
-                continue;
-            }
-            if pat.category == SanitizerCategory::Sqli
-                && python_sql_call_is_parametrized(parsed, call)
-            {
-                continue;
-            }
-            if pat.category == SanitizerCategory::Deserialization
-                && python_yaml_load_uses_safe_loader(parsed, call)
-            {
-                continue;
-            }
-            if pat.tainted_arg_indices.iter().any(|&idx| {
-                parsed
-                    .language
-                    .call_argument(call, idx)
-                    .is_some_and(|arg| node_contains_flask_request_data_access(parsed, arg))
-            }) {
-                #[cfg(test)]
-                old_visits::selected_call(parsed, call, pat);
-                return Some(pat);
-            }
-        }
-    }
-    None
-}
-
-fn python_render_inline_flask_source_matches(parsed: &ParsedFile, call: &Node<'_>) -> bool {
-    let unsafe_vars = python_render_unsafe_template_vars(parsed, call);
-    let autoescape_disabled = python_render_autoescape_disabled(parsed, call);
-    if unsafe_vars.is_empty() && !autoescape_disabled {
-        return false;
-    }
-
-    let args = match call.child_by_field_name("arguments") {
-        Some(a) => a,
-        None => return false,
-    };
-    let mut cursor = args.walk();
-    for child in args.named_children(&mut cursor) {
-        if child.kind() != "keyword_argument" {
-            continue;
-        }
-        let key = match child.child_by_field_name("name") {
-            Some(n) => parsed.node_text(&n).to_string(),
-            None => continue,
-        };
-        if !autoescape_disabled && !unsafe_vars.contains(&key) {
-            continue;
-        }
-        let value = child
-            .child_by_field_name("value")
-            .or_else(|| child.named_child(1));
-        if value.is_some_and(|v| node_contains_flask_request_data_access(parsed, v)) {
-            return true;
-        }
-    }
-    false
+            child
+                .child_by_field_name("value")
+                .or_else(|| child.named_child(1))
+        })
+        .collect()
 }
 
 pub(in crate::algorithms::taint) fn python_sql_call_is_parametrized(
@@ -417,6 +206,9 @@ pub(in crate::algorithms::taint) fn python_yaml_load_uses_safe_loader(
 #[cfg(test)]
 mod comment_round1 {
     use super::*;
+    use crate::algorithms::taint::python::sink_index::PythonSinkIndex;
+    use prism::ast::tree_helpers::collect_calls_on_line;
+    use prism::frameworks::SanitizerCategory;
 
     #[test]
     fn parameterized_sql() {
@@ -440,7 +232,9 @@ mod comment_round1 {
                       def fetch():\n    return requests.get( # c\n        request.args.get('url'))\n";
         let parsed = ParsedFile::parse("app.py", source, Language::Python).unwrap();
         assert_eq!(
-            python_sink_with_inline_flask_source(&parsed, 4).map(|pat| pat.category),
+            PythonSinkIndex::new(&parsed)
+                .inline_source(4)
+                .map(|pat| pat.category),
             Some(SanitizerCategory::Ssrf),
             "the inline request value is the first argument to requests.get"
         );

@@ -1,33 +1,24 @@
 //! The taint slice entry point.
 
 use crate::algorithms::taint::attribution::{EmissionAttribution, LicenseRoute, Recorder};
-use crate::algorithms::taint::cleansing::{
-    apply_cleansers, cleansed_structured_sink_call_ranges, flow_path_cleansed_for_sink,
-    node_in_ranges, source_line_cleansed_for_sink, structured_sink_line_cleansed_for_path,
-    SinkWalk,
-};
+use crate::algorithms::taint::cleansing::{apply_cleansers, node_in_ranges, SinkWalk};
 use crate::algorithms::taint::diff_dependence::{self, DiffTouch};
 use crate::algorithms::taint::exit_paths::ExitPaths;
 use crate::algorithms::taint::flat::{
     detect_format_string_wrappers, detect_ipc_sources, detect_unquoted_expansions, SINK_PATTERNS,
 };
-use crate::algorithms::taint::go::sinks::{
-    find_sink_with_inline_framework_source, go_sink_outcome,
-};
-use crate::algorithms::taint::js_ts::sink_index::JsSinkIndex;
 use crate::algorithms::taint::js_ts::sinks::js_ts_flat_sink_identifier_has_tainted_request_source;
 use crate::algorithms::taint::js_ts::source_access::{
     js_ts_framework_source_access_ranges_by_line, js_ts_request_source_identifier,
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
-use crate::algorithms::taint::python::sinks::python_sink_with_inline_flask_source;
 use crate::algorithms::taint::report::{
     build_taint_chain_diagram, keep_best_evidence, source_line_text,
 };
 use crate::algorithms::taint::seeds::{
     detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
 };
-use crate::algorithms::taint::sink_match::{structured_sink_outcome, SinkMatchOutcome};
+use crate::algorithms::taint::sink_match::SinkMatchOutcome;
 #[cfg(test)]
 use crate::algorithms::taint::sink_rules::old_visits;
 use crate::algorithms::taint::sink_rules::NameSinks;
@@ -44,14 +35,17 @@ use prism::finding_confidence::EvidencePath;
 use prism::languages::Language;
 use prism::slice::{SliceFinding, SliceResult, SlicingAlgorithm};
 use std::borrow::Cow;
-use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 mod cache_tests;
-mod js_path_line;
+mod path_sink_line;
+mod sink_index;
+mod source_sinks;
 
-use js_path_line::JsPathLine;
+use path_sink_line::PathSinkLine;
+use sink_index::SinkIndex;
+use source_sinks::SourcePaths;
 
 pub fn slice(
     ctx: &CpgContext,
@@ -208,7 +202,23 @@ pub(super) fn slice_attributed_impl(
         &mut constructors,
         scope,
     );
-    exits.leave_inline(&taint_sources, ctx.files);
+    let mut sink_indexes = BTreeMap::new();
+    exits.leave_inline(&taint_sources, |file, line| {
+        let Some((key, parsed)) = ctx
+            .files
+            .get_key_value(file)
+            .filter(|(_, p)| p.language == Language::Python)
+        else {
+            return false;
+        };
+        match sink_indexes
+            .entry(key.as_str())
+            .or_insert_with(|| SinkIndex::new(parsed, scope))
+        {
+            Some(SinkIndex::Python(index)) => index.inline_source(line).is_some(),
+            _ => false,
+        }
+    });
     #[cfg(test)]
     super::exit_paths::tests::without_a_walk(&mut exits);
 
@@ -302,16 +312,9 @@ pub(super) fn slice_attributed_impl(
     let sink_classifier = taint_sinks::SinkClassifier::default();
     let names = NameSinks::new(&taint_config.extra_sinks, &wrapper_sinks);
     let extra_sinks: Vec<&str> = names.admission_patterns().collect();
-    let mut js_indexes = BTreeMap::new();
-    let mut js_flat_lines = BTreeMap::new();
+    let mut flat_lines = BTreeMap::new();
     let mut js_bindings = BTreeMap::new();
-    let js_index = |parsed| {
-        #[cfg(test)]
-        if let Some(count) = scope.js_sink_collections {
-            count.set(count.get() + 1);
-        }
-        JsSinkIndex::new(parsed)
-    };
+    let mut source_paths = SourcePaths::new(&paths[..added_from], ctx.files);
 
     for (at, path) in paths.iter().enumerate() {
         let index = stage_of(at);
@@ -327,7 +330,7 @@ pub(super) fn slice_attributed_impl(
             steps,
         };
         // Argument taint and cleansing read this path and its stage's walk.
-        let mut js_path_lines = BTreeMap::new();
+        let mut path_sink_lines = BTreeMap::new();
         for edge in &path.edges {
             let to = (edge.to.file.clone(), edge.to.line);
             let constructor = index == constructor_stage;
@@ -361,51 +364,34 @@ pub(super) fn slice_attributed_impl(
                 // the path is cleansed for `p.category`, suppress the structured
                 // finding and flat identifiers inside that structured call. Do
                 // not suppress unrelated flat sinks that share the same line.
-                let js = is_js_ts_language(parsed.language).then(|| {
-                    &*js_indexes
-                        .entry(edge.to.file.as_str())
-                        .or_insert_with(|| js_index(parsed))
-                });
+                let index = sink_indexes
+                    .entry(edge.to.file.as_str())
+                    .or_insert_with(|| SinkIndex::new(parsed, scope))
+                    .as_ref();
                 let line = edge.to.line;
-                let js_match = js.filter(|index| index.has_site(line)).map(|index| {
-                    let found = js_path_lines
+                let site = index.filter(|index| index.has_site(line)).map(|index| {
+                    let found = path_sink_lines
                         .entry((edge.to.file.as_str(), line))
-                        .or_insert_with(|| JsPathLine::new(index, walk, line, path));
+                        .or_insert_with(|| PathSinkLine::new(index, walk, line, path));
                     (index, &*found)
                 });
-                #[cfg(test)]
-                old_visits::begin_site();
-                let outcome = match js {
-                    Some(_) => {
-                        js_match.map_or(SinkMatchOutcome::NoMatch, |(_, found)| found.outcome)
-                    }
-                    None => structured_sink_outcome(parsed, line, Some(path)),
-                };
-                #[cfg(test)]
-                let selected = js_match
-                    .and_then(|(_, found)| found.selected)
-                    .or_else(old_visits::take_selected);
-
-                let other_ranges = LazyCell::new(|| {
-                    cleansed_structured_sink_call_ranges(parsed, walk, line, path)
+                if let Some((SinkIndex::Go(_), found)) = site {
+                    source_paths.keep(at, path, &edge.to.file, line, found.decision);
+                }
+                let outcome = site.map_or(SinkMatchOutcome::NoMatch, |(_, found)| {
+                    found.decision.outcome
                 });
+                #[cfg(test)]
+                let selected = site.and_then(|(_, found)| found.decision.selected);
                 let ranges = || -> &[(usize, usize)] {
-                    match js {
-                        Some(_) => js_match.map_or(&[], |(index, found)| {
-                            found
-                                .safe_ranges
-                                .get_or_init(|| index.safe_ranges(walk, line, path))
-                        }),
-                        None => &other_ranges,
-                    }
+                    site.map_or(&[], |(index, found)| {
+                        found
+                            .safe_ranges
+                            .get_or_init(|| index.safe_ranges(walk, line, path))
+                    })
                 };
-                let structured_suppressed_by_cleanser = match outcome {
-                    SinkMatchOutcome::Match(p) => match js_match {
-                        Some((_, found)) => found.suppressed,
-                        None => structured_sink_line_cleansed_for_path(parsed, walk, path, line, p),
-                    },
-                    _ => false,
-                };
+                let structured_suppressed_by_cleanser =
+                    site.is_some_and(|(_, found)| found.suppressed);
                 // A match takes the tainted value, whether it is silenced below or not.
                 if !go_return && !constructor && matches!(outcome, SinkMatchOutcome::Match(_)) {
                     exits.judge(&to, steps);
@@ -432,19 +418,24 @@ pub(super) fn slice_attributed_impl(
                         .is_some()
                         || extra_sinks.iter().any(|s| matches_sink(text, s))
                 };
-                let ids = if js.is_some() {
-                    let ids = js_flat_lines
+                let ids = if index.is_some() {
+                    let ids = flat_lines
                         .entry((edge.to.file.as_str(), line))
                         .or_insert_with(|| {
                             let mut ids = parsed.identifiers_on_line(line);
-                            let bindings = js_bindings
-                                .entry(edge.to.file.as_str())
-                                .or_insert_with(|| taint_sinks::JsBindingFacts::collect(parsed));
-                            ids.retain(|id| {
-                                let text = parsed.node_text(id);
-                                bindings.classify(parsed, *id, text).is_some()
-                                    || extra_sinks.iter().any(|s| matches_sink(text, s))
-                            });
+                            if is_js_ts_language(parsed.language) {
+                                let bindings =
+                                    js_bindings.entry(edge.to.file.as_str()).or_insert_with(|| {
+                                        taint_sinks::JsBindingFacts::collect(parsed)
+                                    });
+                                ids.retain(|id| {
+                                    let text = parsed.node_text(id);
+                                    bindings.classify(parsed, *id, text).is_some()
+                                        || extra_sinks.iter().any(|s| matches_sink(text, s))
+                                });
+                            } else {
+                                ids.retain(|id| is_flat_candidate(*id, parsed.node_text(id)));
+                            }
                             ids
                         });
                     Cow::Borrowed(ids.as_slice())
@@ -463,7 +454,7 @@ pub(super) fn slice_attributed_impl(
                     {
                         continue;
                     }
-                    if js.is_none() && !is_flat_candidate(*id, text) {
+                    if index.is_none() && !is_flat_candidate(*id, text) {
                         continue;
                     }
                     if node_in_ranges(id, ranges()) {
@@ -555,9 +546,12 @@ pub(super) fn slice_attributed_impl(
         if is_js_ts_language(parsed.language) {
             #[cfg(test)]
             old_visits::begin_site();
-            let index = js_indexes
+            let Some(SinkIndex::Js(index)) = sink_indexes
                 .entry(file.as_str())
-                .or_insert_with(|| js_index(parsed));
+                .or_insert_with(|| SinkIndex::new(parsed, scope))
+            else {
+                continue;
+            };
             for line in index.inline_yaml_sink_lines() {
                 #[cfg(test)]
                 old_visits::yaml(parsed, line);
@@ -567,147 +561,22 @@ pub(super) fn slice_attributed_impl(
         }
     }
 
-    // Source lines themselves are taint-bearing — a structured sink on the
-    // exact source line still fires. (E.g., `c.File(c.Param("f"))` — the
-    // c.Param source and the c.File sink share a line.)
-    //
-    // Three branches (see design note §2.3):
-    //   1. originating.is_empty() → primary Option::None fallback for pure
-    //      source==sink shapes (no FlowEdge connects source to sink because
-    //      they share a line and the source result is consumed inline).
-    //   2. originating non-empty → per-path Match-and-cleansing combined loop.
-    //      Fire iff at least one matching path is uncleansed. Non-matching
-    //      paths are skipped — their cleansing state is irrelevant because
-    //      per-arg DFG already says they don't fire this sink.
-    //   3. originating non-empty + branch 2 found no fire → secondary inline-
-    //      source fallback for mixed same-line shapes (the line hosts both a
-    //      non-inline source driving the FlowPath AND an inline source==sink
-    //      shape that conservative recursion can't recognize).
-    for (file, line) in &taint_sources {
-        if let Some(parsed) = ctx.files.get(file) {
-            if parsed.language == Language::Python {
-                #[cfg(test)]
-                old_visits::begin_site();
-                if let Some(pat) = python_sink_with_inline_flask_source(parsed, *line) {
-                    #[cfg(test)]
-                    let selected = old_visits::take_selected();
-                    let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, pat);
-                    if !cleansed {
-                        #[cfg(test)]
-                        old_visits::flask_inline(parsed, *line, selected);
-                        sink_lines.insert((file.clone(), *line));
-                        stage.inline_source_sinks.insert((file.clone(), *line));
-                    }
-                }
-                continue;
-            }
-            if parsed.language != Language::Go {
-                continue;
-            }
-            // Find every path whose source is this (file, line).
-            let originating: Vec<&FlowPath> = paths[..added_from]
-                .iter()
-                .filter(|p| {
-                    p.edges
-                        .first()
-                        .map(|e| e.from.file == *file && e.from.line == *line)
-                        .unwrap_or(false)
-                })
-                .collect();
-
-            if originating.is_empty() {
-                // No FlowPath originates — pure source==sink shape (e.g.
-                // c.File(c.Param("f"))). Pass None to skip per-arg DFG; the
-                // engine falls back to call_path + semantic_check matching.
-                // Preserves today's source==sink behavior.
-                #[cfg(test)]
-                old_visits::begin_site();
-                let sink_pat = match go_sink_outcome(parsed, *line, None) {
-                    SinkMatchOutcome::Match(p) => p,
-                    SinkMatchOutcome::SemanticallyExcluded | SinkMatchOutcome::NoMatch => continue,
-                };
-                #[cfg(test)]
-                let selected = old_visits::take_selected();
-                // No FlowPath cleansing applies. Fall back to function-body scan.
-                let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, sink_pat);
-                if !cleansed {
-                    #[cfg(test)]
-                    old_visits::go_primary(parsed, *line, selected);
-                    sink_lines.insert((file.clone(), *line));
-                    // The line matches as a whole: the request read may be no part of the call.
-                    let read_in_argument =
-                        find_sink_with_inline_framework_source(parsed, *line).is_some();
-                    let site = (file.clone(), *line);
-                    if read_in_argument {
-                        stage.inline_source_sinks.insert(site);
-                    } else {
-                        stage.unattributed_sinks.insert(site);
-                    }
-                }
-            } else {
-                // Per-arg DFG applies. Walk originating paths; for each that
-                // Matches, check whether its FlowPath is cleansed for the
-                // matched category. Fire iff AT LEAST ONE matching path is
-                // not cleansed.
-                //
-                // Crucially, we ONLY consult cleansing for paths that actually
-                // Match (per-arg DFG: relevant args are tainted on this path).
-                // A non-matching path's cleansing state is irrelevant — per-arg
-                // DFG already says it doesn't fire this sink, so its cleansing-
-                // or-not can't move the decision.
-                let mut any_matching_uncleansed = false;
-                for p in &originating {
-                    #[cfg(test)]
-                    old_visits::begin_site();
-                    if let SinkMatchOutcome::Match(pat) = go_sink_outcome(parsed, *line, Some(p)) {
-                        #[cfg(test)]
-                        let selected = old_visits::take_selected();
-                        if !flow_path_cleansed_for_sink(parsed, &ctx.cpg, p, *line, pat) {
-                            #[cfg(test)]
-                            old_visits::go_per_path(&paths, p, parsed, *line, selected);
-                            any_matching_uncleansed = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Secondary inline-source fallback for mixed same-line shapes.
-                // The line may host both a non-inline source (driving an
-                // originating FlowPath) AND an inline source==sink shape (e.g.
-                // `c.File(c.Param("f"))`) that the primary per-arg DFG can't
-                // recognize because its conservative recursion only checks
-                // identifiers against FlowPath edges, and the inline c.Param
-                // call generates no FlowEdge.
-                //
-                // The helper scans ALL (call, sink_pat) combinations on the
-                // line and returns the first sink pattern whose tainted_arg
-                // subtree contains an inline framework-source call. This is
-                // intentionally NOT routed through go_sink_outcome's first-
-                // match-wins aggregation — that would only consider the first
-                // matching sink and miss inline shapes when an unrelated
-                // structured sink earlier on the line shadows them.
-                if !any_matching_uncleansed {
-                    #[cfg(test)]
-                    old_visits::begin_site();
-                    if let Some(pat) = find_sink_with_inline_framework_source(parsed, *line) {
-                        #[cfg(test)]
-                        let selected = old_visits::take_selected();
-                        let cleansed = source_line_cleansed_for_sink(parsed, &ctx.cpg, *line, pat);
-                        if !cleansed {
-                            #[cfg(test)]
-                            old_visits::go_secondary(parsed, *line, selected);
-                            any_matching_uncleansed = true;
-                        }
-                    }
-                }
-
-                if any_matching_uncleansed {
-                    sink_lines.insert((file.clone(), *line));
-                    stage.inline_source_sinks.insert((file.clone(), *line));
-                }
-                // else: every matching path is cleansed (or no path matches
-                // AND no inline source==sink shape was detected). Suppress.
-            }
+    for source in &taint_sources {
+        let Some(parsed) = ctx
+            .files
+            .get(&source.0)
+            .filter(|parsed| matches!(parsed.language, Language::Python | Language::Go))
+        else {
+            continue;
+        };
+        let Some(index) = sink_indexes
+            .entry(source.0.as_str())
+            .or_insert_with(|| SinkIndex::new(parsed, scope))
+        else {
+            continue;
+        };
+        if source_paths.visit(index, parsed, ctx, &paths, source, &mut stage) {
+            sink_lines.insert(source.clone());
         }
     }
 
