@@ -1361,6 +1361,7 @@ impl CallGraph {
         receiver_config: &crate::resolution::ReceiverRecoveryConfig,
         scope_inputs: Option<&ScopeGraphBuildInputs>,
         go_inputs: GoImportInputs<'_>,
+        all_files: &BTreeMap<String, ParsedFile>,
     ) -> Self {
         let mut profile = crate::profile::Stages::new("call_graph", "call_graph.prelude");
         let classifier = receiver_config.classifier();
@@ -1864,10 +1865,8 @@ impl CallGraph {
         cg.apply_js_module_routes(files, scope_inputs);
         profile.next("call_graph.apply_js_export_resolution");
         cg.apply_js_export_resolution();
-        // Recompute the remaining whole-program indirect passes after all
-        // resolution facts are installed, including Go B1 Level-3 callbacks.
         profile.next("call_graph.indirect");
-        cg.recompute_indirect_calls(files);
+        cg.recompute_indirect_calls_in(files, all_files);
         cg
     }
 

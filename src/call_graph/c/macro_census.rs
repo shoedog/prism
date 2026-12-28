@@ -88,7 +88,7 @@ pub(crate) fn tokens_for_tests(text: &str, cxx: bool) -> Option<Vec<String>> {
                 Tok::RBracket => "]".into(),
                 Tok::Comma => ",".into(),
                 Tok::Digraph(k) => format!("digraph:{}", *k as char),
-                Tok::Value | Tok::Other => "other".into(),
+                Tok::Literal | Tok::Value | Tok::Other => "other".into(),
             })
             .collect(),
     )
@@ -134,6 +134,7 @@ pub struct MacroFacts {
 pub(crate) struct RawDef {
     /// None for an undef-only entry. Only actual definitions vote.
     pure: Option<bool>,
+    arity: Option<MacroReplacement>,
     params: BTreeSet<String>,
     free: BTreeSet<String>,
     control: bool,
@@ -333,7 +334,8 @@ enum Tok {
     RBracket,
     Comma,
     Digraph(u8),
-    Value, // a literal or an operator on the S1m allowlist
+    Literal,
+    Value, // an operator on the S1m allowlist
     Other,
 }
 
@@ -390,13 +392,15 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                     break;
                 }
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Value);
+                    seq.push(Tok::Literal);
                 }
             }
-            c if c.is_ascii_digit() => {
-                i = pp_number_end(b, i, cxx);
+            c if c.is_ascii_digit()
+                || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
+                i = pp_number_end(b, i + usize::from(c == b'.'), cxx);
                 if let Some(seq) = seq.as_deref_mut() {
-                    seq.push(Tok::Value);
+                    seq.push(Tok::Literal);
                 }
             }
             _ if is_ident_start(b, i) => {
@@ -415,7 +419,7 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         }
                     }
                     if let Some(seq) = seq.as_deref_mut() {
-                        seq.push(Tok::Value);
+                        seq.push(Tok::Literal);
                     }
                     continue;
                 }
@@ -443,13 +447,6 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         Punct::Structural(b']') => Tok::RBracket,
                         Punct::Structural(_) => Tok::Comma,
                         Punct::Digraph(k) => Tok::Digraph(k),
-                        Punct::Plain
-                            if c == b'.'
-                                && len == 1
-                                && b.get(i + 1).is_some_and(u8::is_ascii_digit) =>
-                        {
-                            Tok::Value
-                        }
                         Punct::Plain if purity::operator(&b[i..i + len]) => Tok::Value,
                         Punct::Paste | Punct::Plain => Tok::Other,
                     });
@@ -1081,6 +1078,37 @@ fn entry(p: &Parsed<'_>, cxx: bool, pos: usize) -> Entry {
     }
 }
 
+fn arity_entry(p: &Parsed<'_>, pos: usize) -> Entry {
+    let mut tokens = Vec::new();
+    let body = tokenize_seq(p.body, true, Some(&mut tokens));
+    let object = body.ok && !body.paste && !p.complex && p.params.is_none();
+    let replacement = match tokens.as_slice() {
+        [] if object => MacroReplacement::Empty,
+        [Tok::Literal] | [Tok::Ident(_, true), Tok::Literal] if object => MacroReplacement::Literal,
+        [Tok::Ident(name, false)]
+            if object && matches!(name.as_str(), "true" | "false" | "nullptr") =>
+        {
+            MacroReplacement::Literal
+        }
+        _ => MacroReplacement::Unknown,
+    };
+    Entry {
+        name: p.name.clone(),
+        def: RawDef {
+            arity: Some(replacement),
+            free: if replacement == MacroReplacement::Literal {
+                body.idents
+            } else {
+                BTreeSet::new()
+            },
+            ..RawDef::default()
+        },
+        hard: false,
+        soft: false,
+        pos,
+    }
+}
+
 /// Every logical `#define` line of `text`, with the directive prefix read through blanks
 /// and in-line comments. A line that looks like a define but names no macro sets
 /// `incomplete` in every pass, except in a comment-kept pass (`kept` is `Some`): there the
@@ -1095,6 +1123,7 @@ fn defs_in(
     cxx: bool,
     kept: Option<&dyn Fn(usize) -> bool>,
     incomplete: &mut Inc,
+    arity_only: bool,
 ) -> Vec<Entry> {
     let mut found = Vec::new();
     let mut line_start = 0;
@@ -1128,7 +1157,12 @@ fn defs_in(
                 incomplete.flag("bad_params_unclosed_param_list", line_no + 1, line);
             }
         }
-        found.push(entry(&p, cxx, origin(start + (line.len() - t.len()))));
+        let pos = origin(start + (line.len() - t.len()));
+        if !arity_only {
+            found.push(entry(&p, cxx, pos));
+        } else if kept.is_none() {
+            found.push(arity_entry(&p, pos));
+        }
     }
     found
 }
@@ -1276,7 +1310,13 @@ fn exotic_directive(spliced: &[u8]) -> Option<(&'static str, usize, String)> {
 /// stripped) sets `incomplete` for lexer state; every other pass only adds definitions, so a
 /// lexer divergence cannot lose one. A soft-poisoned definition keeps its poison unless
 /// another pass over the same buffer read that very definition without trouble.
-fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, incomplete: &mut Inc) {
+fn collect(
+    source: &str,
+    precise: bool,
+    out: &mut BTreeMap<String, RawDef>,
+    incomplete: &mut Inc,
+    arity_only: bool,
+) {
     let translated = translate(source, true);
     let plain = translate(source, false);
     // Names spelled with non-ASCII bytes, UCNs or trigraphs inside a directive: fail closed.
@@ -1358,6 +1398,7 @@ fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, inco
                     cxx,
                     None,
                     incomplete,
+                    arity_only,
                 ));
                 let unstripped = String::from_utf8_lossy(&spliced).into_owned();
                 group.extend(defs_in(
@@ -1367,6 +1408,7 @@ fn collect(source: &str, precise: bool, out: &mut BTreeMap<String, RawDef>, inco
                     cxx,
                     Some(&kept),
                     incomplete,
+                    arity_only,
                 ));
             }
             let recovered: BTreeSet<(usize, String)> = group
@@ -1393,6 +1435,13 @@ fn merge(out: &mut BTreeMap<String, RawDef>, name: String, def: RawDef) {
     let e = out.entry(name).or_default();
     if let Some(pure) = def.pure {
         e.pure = Some(e.pure.unwrap_or(true) && pure);
+    }
+    if let Some(arity) = def.arity {
+        e.arity = Some(match e.arity {
+            None => arity,
+            Some(old) if old == arity => arity,
+            _ => MacroReplacement::Unknown,
+        });
     }
     e.params.extend(def.params);
     e.free.extend(def.free);
@@ -1611,11 +1660,12 @@ pub(crate) fn texts_digest(texts: &BTreeMap<String, String>) -> String {
     CMacroCensus::close(raw, Inc::default()).digest()
 }
 
-/// The include targets spelled in `variants`, `(target, quoted)`: `#include`,
-/// `#include_next` and `#import` with a quoted or angle target, found after any directive
-/// leader on a line.
-pub(crate) fn include_targets_in(variants: &[String]) -> BTreeSet<(String, bool)> {
+// Literal targets carry a flag for lookup beside the includer.
+type Includes = (BTreeSet<(String, bool)>, BTreeSet<String>);
+
+fn include_targets_in(variants: &[String]) -> Includes {
     let mut out = BTreeSet::new();
+    let mut computed = BTreeSet::new();
     for text in variants {
         if !text.contains("include") && !text.contains("import") {
             continue;
@@ -1626,57 +1676,150 @@ pub(crate) fn include_targets_in(variants: &[String]) -> BTreeSet<(String, bool)
             }
             for rest in leader_rests(line) {
                 let r = skip_blanks(rest);
-                let Some(r) = r
-                    .strip_prefix("include")
-                    .map(|r| r.strip_prefix("_next").unwrap_or(r))
-                    .or_else(|| r.strip_prefix("import"))
-                else {
+                let (r, next) = if let Some(r) = r.strip_prefix("include") {
+                    r.strip_prefix("_next").map_or((r, false), |r| (r, true))
+                } else if let Some(r) = r.strip_prefix("import") {
+                    (r, false)
+                } else {
                     continue;
                 };
+                if r.as_bytes().first().is_some_and(|&c| is_ident_byte(c)) {
+                    continue;
+                }
                 let t = skip_blanks(r);
-                for (open, close, quoted) in [('"', '"', true), ('<', '>', false)] {
-                    if let Some(q) = t.strip_prefix(open) {
-                        if let Some(end) = q.find(close) {
-                            out.insert((q[..end].to_owned(), quoted));
-                        }
-                    }
+                let literal = [('"', '"', true), ('<', '>', false)].into_iter().find_map(
+                    |(open, close, quoted)| {
+                        let operand = t.strip_prefix(open)?;
+                        Some((&operand[..operand.find(close)?], quoted))
+                    },
+                );
+                if let Some((target, quoted)) = literal {
+                    out.insert((target.to_owned(), quoted && !next));
+                } else if !t.is_empty() && !t.starts_with("/*") && !t.starts_with("//") {
+                    // The variants with their comments end the operand here; the others have it whole.
+                    let end = t.find("//").into_iter().chain(t.find("/*")).min();
+                    computed.insert(t[..end.unwrap_or(t.len())].trim_end().to_owned());
                 }
             }
         }
     }
-    out
+    (out, computed)
 }
 
 /// The include targets of a census text (permissive variants only).
-pub(crate) fn text_include_targets(source: &str) -> BTreeSet<(String, bool)> {
+pub(crate) fn text_includes(source: &str) -> Includes {
     include_targets_in(&permissive_variants(source))
 }
 
 /// The include targets of a parsed C/C++ source, read on the comment-kept and the
 /// comment-stripped variants (both dialects, both splice modes, both trigraph modes).
 pub(crate) fn source_include_targets(source: &str) -> BTreeSet<(String, bool)> {
+    source_includes(source).0
+}
+
+fn source_includes(source: &str) -> Includes {
+    if !source.contains("include")
+        && !source.contains("import")
+        && !source.contains('\\')
+        && !source.contains("??/")
+    {
+        return Default::default();
+    }
     let mut variants: Vec<String> = Vec::new();
+    let mut read = Vec::new();
     for trigraphs in [true, false] {
         let t = translate(source, trigraphs);
         for lenient in [true, false] {
-            let (spliced, points) = splice(&t, lenient);
+            let text = splice(&t, lenient);
+            // Most files read the same in all four modes.
+            if read.contains(&text) {
+                continue;
+            }
+            read.push(text);
+            let (spliced, points) = &read[read.len() - 1];
             let mut push = |s: String| {
                 if !variants.contains(&s) {
                     variants.push(s);
                 }
             };
-            push(String::from_utf8_lossy(&spliced).into_owned());
+            push(String::from_utf8_lossy(spliced).into_owned());
             for cxx in [false, true] {
-                push(strip_comments(&spliced, &points, cxx, false).text);
+                push(strip_comments(spliced, points, cxx, false).text);
             }
         }
     }
     include_targets_in(&variants)
 }
 
+/// Drop leading parent components because the include search roots are unknown.
+pub(crate) fn normalize_target(target: &str) -> Option<String> {
+    let t = target.replace('\\', "/");
+    let mut segs: Vec<&str> = Vec::new();
+    for s in t.split('/') {
+        match s {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s),
+        }
+    }
+    (!segs.is_empty()).then(|| segs.join("/"))
+}
+
 fn is_c_family(parsed: &ParsedFile) -> bool {
     matches!(parsed.language, Language::C | Language::Cpp)
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacroReplacement {
+    Literal,
+    Empty,
+    Unknown,
+}
+
+#[derive(Default)]
+pub(crate) struct ArityMacros {
+    replacements: BTreeMap<String, MacroReplacement>,
+    incomplete: bool,
+}
+
+impl ArityMacros {
+    pub(crate) fn replacement(&self, name: &str) -> Option<MacroReplacement> {
+        self.replacements.get(name).copied()
+    }
+
+    pub(crate) fn changes_name(&self, name: &str) -> bool {
+        self.incomplete
+            || !matches!(
+                self.replacement(name),
+                None | Some(MacroReplacement::Literal)
+            )
+    }
+
+    pub(crate) fn changes_list(&self, text: &str, cpp: bool, allow_empty: bool) -> bool {
+        if self.incomplete || self.replacements.is_empty() {
+            return self.incomplete;
+        }
+        let spliced;
+        let text = if text.contains('\\') || text.contains("??/") {
+            spliced = splice(&translate(text, true), true).0;
+            std::str::from_utf8(&spliced).unwrap_or(text)
+        } else {
+            text
+        };
+        let body = tokenize(text, cpp);
+        !body.ok
+            || body.idents.iter().any(|name| match self.replacement(name) {
+                None | Some(MacroReplacement::Literal) => false,
+                Some(MacroReplacement::Empty) => !allow_empty,
+                Some(MacroReplacement::Unknown) => true,
+            })
+    }
+}
+
+mod arity_scopes;
+pub(crate) use arity_scopes::ArityMacroScopes;
 
 impl CMacroCensus {
     /// The census over every parsed C and C++ file of `files` (the whole repository, also
@@ -1697,6 +1840,7 @@ impl CMacroCensus {
                 parsed.language == Language::Cpp,
                 &mut raw,
                 &mut incomplete,
+                false,
             );
             if let Some(t) = parsed.c_census_texts() {
                 texts.extend(t.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -1728,6 +1872,7 @@ impl CMacroCensus {
                 parsed.language == Language::Cpp,
                 &mut raw,
                 &mut incomplete,
+                false,
             );
             for text in parsed.c_census_texts().into_iter().flat_map(|t| t.values()) {
                 collect_permissive(text, &mut raw);

@@ -862,6 +862,47 @@ The certificate compares names as spelled, so line splices within names, `\u` es
 `##`, header macros and linker names are outside its model, and it names both definitions
 of a function under `#if` as it would for a direct call.
 
+## Overloads of C++ and the number of arguments in C (#1331)
+
+A name binds a call to a function, and a C++ name can have several. `src/resolution/cpp_overloads.rs`
+checks certain targets of source calls against their number of arguments.
+`recompute_indirect_calls` builds the index before resolving indirect calls.
+`weigh_cpp_overloads` applies it before the final occurrence check in `admit_and_filter_family`.
+
+- A single certain C++ definition stays certain unless it is proved to reject the count. With
+  several, one must be proved to take the count and every other must be proved to reject it.
+  Otherwise all remain possible. Graph records for one template count as one definition, even
+  when the count is unknown.
+- C policy applies to every `.h` caller (#529). A proved mismatch makes all certain targets
+  possible. Several certain targets can stay certain when they all fit.
+
+The syntax trees supply argument and parameter counts. C++ syntax can recover a `.h` call or
+parameter list that the C tree could not read. In either tree, a comma between angle tokens
+leaves the count unknown unless all three are within the same parenthesis, bracket, or brace
+group inside the list. Constructor member initializers and explicit destructor calls have no
+proved call count. A destructor cannot be a regular call target. Unrecovered parse errors,
+directives, explicit object parameters, packs, and definitions sharing a line identity leave the
+count unknown. A lone unnamed type that may denote `void` leaves a zero-argument fit unknown.
+A list with one parameter and an empty macro has no proved count.
+
+A definition outside a `.c` file can prove that a call supplies too many arguments. A shortage
+below its written required parameters is unknown because another declaration can supply defaults.
+A `.c` definition can also prove a shortage. A C-style ellipsis keeps the lower bound.
+
+Arity macro scopes follow literal includes through parsed files and the loader's text-only files.
+An ordinary quoted include prefers the file beside the includer. Other relative targets
+match path suffixes. `#include_next` searches all suffix matches except the including file.
+An absolute include matches in either suffix direction. When no path matches, as behind a
+directory link, every file of that name counts. A header under analysis or a computed
+include uses repository-wide macro evidence. A bare operand with no repository definition is
+treated as external. Include conditions are ignored. A lost census input makes macro evidence
+incomplete.
+
+Known limits include macros from the compiler command line or outside the repository, and
+macros that change a header definition's name. A computed include spelled inside a string can
+widen the macro scope. Other limits include a called name hidden by a member, `getchar()` bound
+to a method of the same name and count, and alternatives of an `#if` in C.
+
 ## Static-Binding `Exact` Contract, JS/TS Aliases, `require` & Module Routes
 
 `Exact` is a static-binding grade: the site's name resolves, by the language's declaration, scope, import
