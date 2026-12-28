@@ -497,7 +497,7 @@ mod stream;
 /// - v300: the element of a Go collection is read when the collection has a name of its own, and
 ///   when the element is an interface (#1257).
 /// - v301: a Go registration names its field, and the value of a package-level `var` hands functions
-///   on too (#1326); the record has a new field (300 belongs to a branch that is not merged).
+///   on too (#1326). The record has a new field.
 const CACHE_VERSION: u32 = 301;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;

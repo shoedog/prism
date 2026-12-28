@@ -1,6 +1,6 @@
 //! `nav callers` of a function that is handed on: the place that registers it, and its field.
 
-use super::call_answers::{vetted, Files, LINUX, OTHER};
+use super::call_answers::{program, vetted, Files, LINUX, OTHER};
 use prism::navigation::{queries, render, NavigationIndex, NavigationSession};
 use std::sync::Arc;
 
@@ -226,6 +226,180 @@ fn control_a_local_hides_the_package() {
     }
 }
 
+#[test]
+fn a_registration_uses_the_binding_at_the_value() {
+    let cases = [
+        ("receiver", "func (B T) use() { hold(serve) }", true),
+        ("parameter", "func use(B F) { hold(serve) }", true),
+        (
+            "named result",
+            "func use() (B F) { hold(serve); return }",
+            true,
+        ),
+        (
+            "variadic parameter",
+            "func use(B ...F) { hold(serve) }",
+            true,
+        ),
+        (
+            "literal parameter",
+            "var use = func(B F) { hold(serve) }",
+            true,
+        ),
+        (
+            "literal result",
+            "var use = func() (B F) { hold(serve); return }",
+            true,
+        ),
+        (
+            "constant",
+            "func use() { const B = 0; hold(B); hold(serve) }",
+            true,
+        ),
+        (
+            "local type",
+            "func use() { type B int; hold(serve) }",
+            false,
+        ),
+        ("type parameter", "func use[B any]() { hold(serve) }", false),
+        (
+            "short declaration",
+            "func use() { B := F(nil); _ = B; hold(serve) }",
+            true,
+        ),
+        (
+            "var declaration",
+            "func use() { var B F; _ = B; hold(serve) }",
+            true,
+        ),
+        (
+            "if initializer",
+            "func use() { if B := F(nil); B == nil { hold(serve) } }",
+            true,
+        ),
+        (
+            "range",
+            "func use() { for _, B := range []F{} { _ = B; hold(serve) } }",
+            true,
+        ),
+        (
+            "select receive",
+            "func use(ch chan F) { select { case B := <-ch: _ = B; hold(serve) } }",
+            true,
+        ),
+        (
+            "type switch case",
+            "func use(a any) { switch B := a.(type) { case F: _ = B; hold(serve) } }",
+            true,
+        ),
+        (
+            "type switch default",
+            "func use(a any) { switch B := a.(type) { default: _ = B; hold(serve) } }",
+            true,
+        ),
+    ];
+    let mut mismatches = Vec::new();
+    for (case, body, valid) in cases {
+        for (binder, want) in [("serve", 0), ("other", 1)] {
+            let source = format!(
+                "package p\n\ntype T struct{{}}\nfunc hold(any) F {{ return nil }}\n{}\n",
+                body.replace('B', binder)
+            );
+            let files = [("lib.go", LIB), ("use.go", source.as_str())];
+            // A type name in value position is rejected by Go's type checker.
+            let p = if valid {
+                vetted(&files, &[""])
+            } else {
+                program(&files)
+            };
+            let got = p.graph.go_registrations.len();
+            // The constant case also passes the constant by its declared name.
+            let skips = if want == 0 {
+                1 + usize::from(case == "constant")
+            } else {
+                0
+            };
+            if (got, p.graph.go_registration_shadowed_skips) != (want, skips) {
+                mismatches.push(format!("{case}, {binder}: {got} rows, {} shadow skips, wanted {want} rows and {skips} skips", p.graph.go_registration_shadowed_skips));
+            }
+        }
+    }
+    for body in [
+        "func use() { B := hold(serve); _ = B }",
+        "func use() { var B = hold(serve); _ = B }",
+        "func use() { if B := hold(serve); B == nil {} }",
+    ] {
+        for binder in ["serve", "other"] {
+            let source = format!(
+                "package p\n\nfunc hold(F) F {{ return nil }}\n{}\n",
+                body.replace('B', binder)
+            );
+            let p = vetted(&[("lib.go", LIB), ("use.go", &source)], &[""]);
+            if p.graph.go_registrations.len() != 1 || p.graph.go_registration_shadowed_skips != 0 {
+                mismatches.push(format!("initializer lost its package function: {source}"));
+            }
+        }
+    }
+    for (body, want) in [
+        ("func (q T) use() { hold(q.Serve) }", 0),
+        ("func (t T) use() { hold(q.Serve) }", 1),
+        ("func use() { var q = hold(q.Serve); _ = q }", 1),
+    ] {
+        let source = format!("package p\n\nimport \"example/q\"\n\ntype T struct{{ Serve F }}\nfunc hold(F) T {{ return T{{}} }}\nvar _ q.C\n{body}\n");
+        let p = vetted(
+            &[("lib.go", LIB), ("q/q.go", Q), ("use.go", &source)],
+            &[""],
+        );
+        let got = p.graph.go_registrations.len();
+        if got != want || p.graph.go_registration_shadowed_skips != 1 - want {
+            mismatches.push(format!("qualifier in {body}: {got} rows, wanted {want}"));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn an_unknown_binding_preserves_only_legacy_registrations() {
+    let source = "package p\n\nimport \"\\x66mt\"\n\nvar _ = fmt.Sprint\n\n\
+         var newValue = serve\n\n\
+         func oldForms(c C) {\n\
+             _ = C{Run: serve}\n\
+             c.Run = serve\n\
+             hold(serve)\n\
+             _ = map[string]F{Key: serve}\n\
+             _ = C{Any: serve}\n\
+             _ = C{Run: (serve)}\n\
+             _ = []F{serve}\n\
+         }\n\nfunc hold(F) {}\n";
+    let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
+    let records = &p.graph.go_registrations;
+    let lines: Vec<_> = records.iter().map(|row| row.site.line).collect();
+    assert_eq!(lines, [10, 11, 12, 13]);
+    assert_eq!(
+        records.iter().filter(|row| row.field_key.is_some()).count(),
+        2
+    );
+    assert_eq!(p.graph.go_registration_shadowed_skips, 0);
+    assert_eq!(p.graph.go_registration_unknown_owner_recorded, 1);
+}
+
+#[test]
+fn a_shadowed_legacy_registration_stays_absent_with_an_unread_sibling() {
+    let source = "package p\n\ntype Embedded struct{}\n\n\
+         type S struct {\n    field func() /*\n    */ Embedded\n}\n\n\
+         func hidden(serve F) C { return C{Run: serve} }\n\n\
+         func visible() C { return C{Run: serve} }\n";
+    let p = vetted(&[("lib.go", LIB), ("use.go", source)], &[""]);
+    let owners: Vec<_> = p
+        .graph
+        .go_registrations
+        .iter()
+        .map(|row| row.enclosing.name.as_str())
+        .collect();
+    assert_eq!(owners, ["visible"]);
+    assert_eq!(p.graph.go_registration_shadowed_skips, 1);
+}
+
 /// The package that the import binds, not one whose directory has the name, and not the caller's.
 #[test]
 fn a_qualified_name_is_read_by_its_import() {
@@ -284,12 +458,80 @@ fn a_test_and_a_build_have_their_own_function() {
     assert_eq!(rows(&s, "serve", "b.go"), ["var o @ line 7, field Run"]);
 }
 
-/// Known limit: whether a type of another module is a map is not known. An exported constant as its
-/// key is taken for a field.
 #[test]
-fn known_limit_a_map_type_of_another_module() {
+fn an_external_literal_key_can_name_a_binding() {
     let value = "var c = template.FuncMap{Key: serve}\n";
-    assert_eq!(said(value), ["var c field Key"]);
+    assert_eq!(said(value), ["var c"], "constant in another file");
+    for source in [
+        "var ExportedKey = \"k\"\n\nvar c = template.FuncMap{ExportedKey: serve}\n",
+        "func f(ExportedKey string) { _ = template.FuncMap{ExportedKey: serve} }\n",
+        "func f() { type C map[string]F; _ = C{Key: serve} }\n",
+    ] {
+        let registrar = if source.starts_with("var") {
+            "var c"
+        } else {
+            "f"
+        };
+        assert_eq!(said(source), [registrar], "{source}");
+    }
+    assert_eq!(
+        said("func f(Run string) { _ = C{Run: serve} }\n"),
+        ["f field Run"]
+    );
+
+    let cobra = program(&[(
+        "use.go",
+        "package p\n\nimport \"github.com/spf13/cobra\"\n\nfunc serve(*cobra.Command, []string) error { return nil }\n\nvar cmd = cobra.Command{RunE: serve}\n",
+    )]);
+    let row = cobra.graph.go_registrations.iter().next().unwrap();
+    assert_eq!(row.field.as_deref(), Some("RunE"));
+    assert!(row.field_key.is_none());
+}
+
+#[test]
+fn a_nonfunc_field_still_registers_the_value() {
+    let s = used("type A struct{ Run any }\n\nfunc f() A { return A{Run: serve} }\n\nvar a = A{Run: serve}\n");
+    assert_eq!(
+        rows(&s, "serve", "lib.go"),
+        ["f @ line 5, field Run", "var a @ line 7, field Run"]
+    );
+    assert!(s
+        .index
+        .call_graph()
+        .go_registrations
+        .iter()
+        .all(|row| row.field_key.is_none()));
+}
+
+#[test]
+fn parenthesized_registrations_do_not_change_call_records() {
+    let check = |registration: &str| {
+        // Keep call spans identical across the three variants.
+        let register = format!("package p\n\ntype C struct{{ Run func(string) string }}\nfunc register() C {{ return C{{{registration:8}}} }}\nfunc actual(s string) string {{ return s + \"!\" }}\nfunc run() string {{ return invoke(C{{actual}}, \"hello\") }}\n");
+        vetted(&[
+            ("f.go", "package p\nfunc f(x string) string { return x }\n"),
+            ("invoke.go", "package p\nfunc invoke(c C, x string) string {\n    y := c.Run(x)\n    return y\n}\n"),
+            ("register.go", &register),
+        ], &[""])
+    };
+    let absent = queries::call_site_dump(&check("").graph);
+    let plain = check("Run: f");
+    plain.possible("invoke.go", "c.Run(x)", &["? f.go"]);
+    assert_ne!(queries::call_site_dump(&plain.graph), absent);
+    let parens = check("Run: (f)");
+    assert_eq!(queries::call_site_dump(&parens.graph), absent);
+    let row = parens.graph.go_registrations.iter().next().unwrap();
+    assert_eq!(row.target.name, "f");
+    assert_eq!(row.field.as_deref(), Some("Run"));
+    assert!(row.field_key.is_none());
+}
+
+#[test]
+fn a_comment_inside_parentheses_keeps_the_registration() {
+    assert_eq!(
+        said("var c = C{Run: (/* c */ serve)}\n"),
+        ["var c field Run"]
+    );
 }
 
 /// Known limit: `return serve`, a local (`g := serve`), an assignment of a function of another

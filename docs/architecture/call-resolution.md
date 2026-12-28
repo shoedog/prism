@@ -740,17 +740,28 @@ and `package_value_test.rs`: a local that holds a function (`run := serve; run()
 is not followed inside a literal, a function that a value or a literal in it hands on (`D{Run: a}`, `pick(a)`) is no target of the call
 that runs it, and of two `var _ = ..` on one line only the first is a caller.
 
-A Go function that is handed on, not called, has a registration record (`src/call_graph/go/registrations.rs`, `src/ast/go/registration.rs`):
-`nav callers` says "registered by var cmd @ line 33, field RunE" (`callback_registration`, always NameOnly). The places are a value in a
-literal (`C{Run: f}`, `[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or a conversion (`use(f)`), `c.Run = f` with a known owner, and
-the whole value of a package-level `var`; `f` is a function of the package that no local hides, or `pkg.F`, read by the file's imports. The registrar is the declared
-function around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326, CPG v301). A value that only registers is
-no caller of the graph: it has no function node and no edge. The field is named if the literal is of a struct of the repository or a
-struct written in place, or if its type is of another module and the key is exported; a map or list has none. Only `C{Run: f}` and
-`c.Run = f` in a declared function carry a field key, and only a key lets a call through the field name the function: no other record is a target of a
-call. Known limits, pinned in `tests/lang/go/registration_test.rs`: `return f`, `g := f`, `g = f`, `c.Run = pkg.F`, a method value and
-`f[int]` give no record, and neither does a name that two builds declare in a file
-that both compile. An exported constant as a key of another module's map type is shown as a field (`template.FuncMap{Key: f}`).
+A Go function handed on as a value has a registration record (`src/call_graph/go/registrations.rs`,
+`src/ast/go/registration.rs`). `nav callers` says "registered by var cmd @ line 33, field RunE"
+(`callback_registration`, always NameOnly). The places are a value in a literal (`C{Run: f}`,
+`[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or conversion (`use(f)`), `c.Run =
+f` with a known owner, and the whole value of a package-level `var`. Go's lexical scope decides
+whether a local hides the package function `f` or the import in `pkg.F`. In a file whose line ends
+cannot be read exactly only the forms with bare names in declared functions give a record, and the
+older search for a receiver's type looks for the local. The registrar is the declared function
+around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326,
+CPG v301). A value that only registers has no function node or call edge.
+
+A struct literal can name the field in the row. A local type name or a known map or list leaves
+it unnamed. For an external or unread qualified type, the key must be exported and cannot name
+a local or a package-level constant or variable. Only a keyed literal with a written type and
+bare identifiers for the key and value (`C{Run: f}`), or a single assignment `c.Run = f`, can
+carry a field key. This requires a declared function and a proved function field. A literal such
+as `C{Run: (f)}` or one that puts `f` in a field of type `any` still gives a row. Only a field key
+lets a call through the field name the function.
+
+Known limits, pinned in `tests/lang/go/registration_test.rs`, include `return f`, `g := f`,
+`g = f`, `c.Run = pkg.F`, method values, `f[int]`, and a name declared by two builds and used
+in a file that both compile. These give no record.
 
 ## Go Import Specs & Site-Local Binding
 

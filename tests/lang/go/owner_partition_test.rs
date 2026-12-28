@@ -495,7 +495,7 @@ fn p5_compatible_common_and_linux_registrations_are_additive() {
 }
 
 #[test]
-fn p5_func_vs_nonfunc_declarations_conflict_and_nonfunc_registration_is_skipped() {
+fn p5_func_vs_nonfunc_declarations_conflict_and_nonfunc_registration_has_no_key() {
     let files = go_files(&[
         (
             "pkg/a_linux.go",
@@ -503,7 +503,7 @@ fn p5_func_vs_nonfunc_declarations_conflict_and_nonfunc_registration_is_skipped(
         ),
         (
             "pkg/z_windows.go",
-            "//go:build windows\n\npackage foo\ntype Command struct { Run int }\nfunc windowsHandler() {}\nfunc setupWindows() { _ = Command{Run: windowsHandler} }\n",
+            "//go:build windows\n\npackage foo\ntype Command struct { Run any }\nfunc windowsHandler() {}\nfunc setupWindows() { _ = Command{Run: windowsHandler} }\n",
         ),
         (
             "pkg/use.go",
@@ -513,10 +513,12 @@ fn p5_func_vs_nonfunc_declarations_conflict_and_nonfunc_registration_is_skipped(
     let cg = CallGraph::build(&files);
 
     assert!(run_targets(&cg).is_empty());
-    assert!(cg
+    let record = cg
         .go_registrations
         .iter()
-        .all(|record| record.target.name != "windowsHandler"));
+        .find(|record| record.target.name == "windowsHandler")
+        .expect("non-function field still registers the value");
+    assert_eq!(record.field_key, None);
 }
 
 #[test]
@@ -532,7 +534,7 @@ fn p5_clause_partition_is_order_independent_and_qualified_access_targets_ordinar
             ),
             (
                 test_path,
-                "package foo_test\nimport foo \"example/foo\"\ntype Command struct { Run int }\nfunc testHandler() {}\nfunc setupTest() { _ = Command{Run: testHandler} }\nfunc invokeBare(c Command) { c.Run() }\nfunc invokeQualified(c foo.Command) { c.Run() }\n",
+                "package foo_test\nimport foo \"example/foo\"\ntype Command struct { Run any }\nfunc testHandler() {}\nfunc setupTest() { _ = Command{Run: testHandler} }\nfunc invokeBare(c Command) { c.Run() }\nfunc invokeQualified(c foo.Command) { c.Run() }\n",
             ),
         ]);
         let cg = super::test_support::build_parsed_go_with_module(&files, "example");
@@ -546,10 +548,12 @@ fn p5_clause_partition_is_order_independent_and_qualified_access_targets_ordinar
             run_targets_in(&cg, "invokeQualified"),
             BTreeSet::from(["prodHandler".to_string()])
         );
-        assert!(cg
+        let record = cg
             .go_registrations
             .iter()
-            .all(|record| record.target.name != "testHandler"));
+            .find(|record| record.target.name == "testHandler")
+            .expect("non-function field still registers the value");
+        assert_eq!(record.field_key, None);
     }
 }
 

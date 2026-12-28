@@ -9,14 +9,12 @@ use tree_sitter::Node;
 /// The place that a name is handed to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GoRegistrationForm {
-    /// `Command{Run: helper}`: a value with the key `name` in a literal of the type `type_name`
-    /// (`Command` or `pkg.Command`, without type arguments). `None`: a `struct{ .. }`.
+    /// A value with an identifier key in a composite literal.
     LiteralKey {
-        type_name: Option<String>,
         name: String,
-        /// The literal has its type written, and that type has no arguments: the only form with a
-        /// field key.
-        typed: bool,
+        owner: GoLiteralOwner,
+        /// The written type, when both key and value are bare identifiers.
+        written_type: Option<String>,
     },
     /// `x.Run = helper`. The assignment's place says which `x` it is.
     FieldAssignment {
@@ -25,9 +23,17 @@ pub(crate) enum GoRegistrationForm {
         assign_line: usize,
         assign_start_byte: usize,
     },
-    /// A place without a field name: an argument (`Register(helper)`), an element of a list or a
-    /// map (`map[string]F{"help": helper}`), the whole value (`var run = helper`).
+    /// A bare identifier passed directly to a call.
+    BareArgument,
+    /// Other places without a field name, such as `use((helper))` or `var run = helper`.
     Unnamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GoLiteralOwner {
+    Named(String),
+    InlineStruct,
+    Other,
 }
 
 /// A name in a place that hands a value on, not resolved.
@@ -46,9 +52,18 @@ pub(crate) struct GoRegistrationCandidate {
 /// The expression in a `literal_element` or in parentheses.
 fn inner(mut node: Node<'_>) -> Option<Node<'_>> {
     while matches!(node.kind(), "literal_element" | "parenthesized_expression") {
-        node = node.named_child(0)?;
+        node = node
+            .named_children(&mut node.walk())
+            .find(|child| !child.is_extra())?;
     }
     Some(node)
+}
+
+fn bare_literal_identifier(node: Node<'_>) -> bool {
+    node.kind() == "literal_element"
+        && node
+            .named_child(0)
+            .is_some_and(|n| n.kind() == "identifier")
 }
 
 /// The type of a literal, or of an element whose type is not written: `T` for `*T`.
@@ -82,18 +97,19 @@ impl ParsedFile {
                         node.child_by_field_name("type"),
                         node.child_by_field_name("body"),
                     ) {
-                        self.collect_go_literal(body, literal_type(ty), true, &mut out);
+                        self.collect_go_literal(body, literal_type(ty), Some(ty), &mut out);
                     }
                 }
                 "assignment_statement" => self.collect_go_field_assignment(node, &mut out),
                 "call_expression" => {
                     if let Some(arguments) = node.child_by_field_name("arguments") {
                         for argument in arguments.named_children(&mut arguments.walk()) {
-                            self.push_go_registration(
-                                argument,
-                                GoRegistrationForm::Unnamed,
-                                &mut out,
-                            );
+                            let form = if argument.kind() == "identifier" {
+                                GoRegistrationForm::BareArgument
+                            } else {
+                                GoRegistrationForm::Unnamed
+                            };
+                            self.push_go_registration(argument, form, &mut out);
                         }
                     }
                 }
@@ -122,7 +138,7 @@ impl ParsedFile {
         &self,
         body: Node<'_>,
         ty: Option<Node<'_>>,
-        written: bool,
+        written: Option<Node<'_>>,
         out: &mut Vec<GoRegistrationCandidate>,
     ) {
         let element_type = ty.and_then(|ty| match ty.kind() {
@@ -141,36 +157,45 @@ impl ParsedFile {
                 "literal_element" => (None, Some(element)),
                 _ => continue,
             };
-            let Some(value) = value.and_then(inner) else {
+            let Some(value_element) = value else { continue };
+            let Some(value) = inner(value_element) else {
                 continue;
             };
             if value.kind() == "literal_value" {
-                self.collect_go_literal(value, element_type, false, out);
+                self.collect_go_literal(value, element_type, None, out);
                 continue;
             }
-            let key = key.and_then(inner).filter(|key| key.kind() == "identifier");
-            let form = match (key, ty) {
-                (Some(key), Some(ty)) => self.go_literal_key(key, ty, written),
-                _ => GoRegistrationForm::Unnamed,
+            let form = match key.and_then(inner).filter(|key| key.kind() == "identifier") {
+                Some(name) => {
+                    let written = written.filter(|_| {
+                        key.is_some_and(bare_literal_identifier)
+                            && bare_literal_identifier(value_element)
+                    });
+                    GoRegistrationForm::LiteralKey {
+                        name: self.node_text(&name).to_string(),
+                        owner: self.go_literal_owner(ty),
+                        written_type: written.map(|ty| self.node_text(&ty).trim().to_string()),
+                    }
+                }
+                None => GoRegistrationForm::Unnamed,
             };
             self.push_go_registration(value, form, out);
         }
     }
 
-    /// `key` in a literal of the type `ty`: the name of a field, unless `ty` is a list or a map.
-    fn go_literal_key(&self, key: Node<'_>, ty: Node<'_>, written: bool) -> GoRegistrationForm {
-        let generic = ty.kind() == "generic_type";
+    fn go_literal_owner(&self, ty: Option<Node<'_>>) -> GoLiteralOwner {
+        let Some(ty) = ty else {
+            return GoLiteralOwner::Other;
+        };
         let named = match ty.kind() {
-            "struct_type" => None,
+            "struct_type" => return GoLiteralOwner::InlineStruct,
             "generic_type" => ty.child_by_field_name("type"),
             "type_identifier" | "qualified_type" => Some(ty),
-            _ => return GoRegistrationForm::Unnamed,
+            _ => None,
         };
-        GoRegistrationForm::LiteralKey {
-            type_name: named.map(|ty| self.node_text(&ty).trim().to_string()),
-            name: self.node_text(&key).to_string(),
-            typed: written && named.is_some() && !generic,
-        }
+        named.map_or(GoLiteralOwner::Other, |ty| {
+            GoLiteralOwner::Named(self.node_text(&ty).trim().to_string())
+        })
     }
 
     /// `x.Run = helper`, one name on each side.
