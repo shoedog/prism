@@ -7,6 +7,23 @@ fn direct_callers<'a>(
     s.index.direct_callers(target)
 }
 
+/// How `caller` reaches `target` at these bytes; for a registration, the field it names.
+fn resolution_reason(
+    s: &NavigationSession,
+    kind: crate::resolution::ResolutionKind,
+    caller: &FunctionId,
+    target: &FunctionId,
+    span: (usize, usize),
+) -> Reason {
+    let registration = kind == crate::resolution::ResolutionKind::CallbackRegistration;
+    let graph = registration.then(|| s.index.call_graph());
+    let field = graph.and_then(|graph| graph.go_registered_field(caller, target, span));
+    Reason::Resolution {
+        kind: kind.as_str().to_string(),
+        field: field.map(str::to_string),
+    }
+}
+
 /// The other endpoint and byte span of a call, in Evidence item order.
 #[derive(Debug, Clone)]
 pub struct CallSiteContext {
@@ -117,7 +134,13 @@ pub fn callers_with_sites(
                             call_site_line: edge.call_site_line,
                         }]
                         .into_iter()
-                        .chain(std::iter::once(resolution_reason(edge.kind)))
+                        .chain(std::iter::once(resolution_reason(
+                            s,
+                            edge.kind,
+                            caller,
+                            fid,
+                            (edge.start_byte, edge.end_byte),
+                        )))
                         .collect(),
                         snippet: None,
                         resolution_confidence: Some(edge.confidence),
@@ -297,7 +320,13 @@ pub fn callees_with_sites(
                                     call_site_line: site.call_site_line,
                                     qualifier: site.qualifier.clone(),
                                 },
-                                resolution_reason(edge.kind),
+                                resolution_reason(
+                                    s,
+                                    edge.kind,
+                                    fid,
+                                    d,
+                                    (site.start_byte, site.end_byte),
+                                ),
                             ],
                             snippet: None,
                             resolution_confidence: Some(edge.confidence),

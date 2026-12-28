@@ -36,6 +36,7 @@ fn confidence_score(c: ResolutionConfidence) -> f32 {
 fn resolution_kind_reason(kind: &str) -> Reason {
     Reason::Resolution {
         kind: kind.to_string(),
+        field: None,
     }
 }
 

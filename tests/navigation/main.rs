@@ -24,6 +24,7 @@ mod go_package_value_cache_test;
 mod go_package_value_test;
 mod go_promoted_field_cache_test;
 mod go_promoted_result_cache_test;
+mod go_registration_rows_test;
 mod index_test;
 mod inventory_test;
 mod js_constructor_refusal_test;

@@ -8,7 +8,7 @@ mod imports;
 pub(crate) mod package_values;
 pub(crate) mod qualifier_scope;
 mod receiver_scope;
-mod registration;
+pub(crate) mod registration;
 mod returned_field;
 pub(in crate::ast) mod wrapped_value;
 

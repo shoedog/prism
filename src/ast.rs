@@ -377,48 +377,6 @@ impl LexicalArms {
     }
 }
 
-/// P5 S2 (Go func-value callbacks): which syntactic form a raw registration
-/// candidate matched. Raw/unresolved — `call_graph.rs` applies target
-/// resolution, the shadow gate, and per-form owner-identity/field-typing
-/// gates.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GoRegistrationForm {
-    /// `Command{Run: helper}` — `struct_type_text` is the composite literal's
-    /// written type (`Command` or `pkg.Command`, unresolved); `field_name` is
-    /// the keyed field.
-    CompositeLiteralField {
-        struct_type_text: String,
-        field_name: String,
-    },
-    /// `x.Run = helper` — `operand_name`/`field_name` name the LHS selector;
-    /// `assign_line`/`assign_start_byte` anchor the assignment statement
-    /// itself (used to recover the operand's type via the same
-    /// `receiver_type_in_fn` machinery recovered-receiver calls use).
-    FieldAssignment {
-        operand_name: String,
-        field_name: String,
-        assign_line: usize,
-        assign_start_byte: usize,
-    },
-    /// `Register(helper)` — a bare identifier passed as a call argument.
-    /// Carries no field key; a `CallArgument` registration is always nav-only
-    /// (never feeds S3).
-    CallArgument,
-}
-
-/// P5 S2: one raw registration candidate found by `go_registration_candidates`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GoRegistrationCandidate {
-    pub form: GoRegistrationForm,
-    /// The bare identifier being registered (the value referencing a
-    /// function, unresolved).
-    pub value_name: String,
-    /// 1-indexed line of `value_name`'s occurrence.
-    pub line: usize,
-    pub start_byte: usize,
-    pub end_byte: usize,
-}
-
 /// Byte-span identity check between two nodes, used instead of `Node`'s own
 /// `PartialEq` (both are well-defined, but comparing the span explicitly
 /// keeps the identity check obviously robust regardless of `tree_sitter`

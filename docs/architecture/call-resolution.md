@@ -740,6 +740,31 @@ and `package_value_test.rs`: a local that holds a function (`run := serve; run()
 is not followed inside a literal, a function that a value or a literal in it hands on (`D{Run: a}`, `pick(a)`) is no target of the call
 that runs it, and of two `var _ = ..` on one line only the first is a caller.
 
+A Go function handed on as a value has a registration record (`src/call_graph/go/registrations.rs`,
+`src/ast/go/registration.rs`). `nav callers` says "registered by var cmd @ line 33, field RunE"
+(`callback_registration`, always NameOnly). The places are a value in a literal (`C{Run: f}`,
+`[]C{{Run: f}}`, `map[string]F{"a": f}`, `[]F{f}`), an argument or conversion (`use(f)`), `c.Run =
+f` with a known owner, and the whole value of a package-level `var`. Go's lexical scope decides
+whether a local hides the package function `f` or the import in `pkg.F`. In a file whose line ends
+cannot be read exactly only the forms with bare names in declared functions give a record, and the
+older search for a receiver's type looks for the local. The registrar is the declared function
+around the place or, in a package-level value, the outermost literal or the value (`var cmd`, #1326,
+CPG v301). A value that only registers has no function node or call edge.
+
+A struct literal can name the field in the row. A local type name or a known map or list leaves
+it unnamed. For an external or unread qualified type, the key must be exported and cannot name
+a local or a package-level constant or variable. Only a keyed literal with a written type and
+bare identifiers for the key and value (`C{Run: f}`), or a single assignment `c.Run = f`, can
+carry a field key. This requires a declared function and a proved function field. A literal such
+as `C{Run: (f)}` or an assignment to a known field of type `any` still gives a row. Only a field key
+lets a call through the field name the function. A local `var f = C{Run: f}` can register the package
+function `f` for `c.Run()`, while a locally declared `C` hides the package struct from the literal.
+A row without a field key is omitted if a compatible build can bind the value name to a variable.
+
+Known limits, pinned in `tests/lang/go/registration_test.rs`, include `return f`, `g := f`,
+`g = f`, `c.Run = pkg.F`, method values, `f[int]`, and two versions of a function used in a file
+that both builds compile. These give no record.
+
 ## Go Import Specs & Site-Local Binding
 
 Go import specs and site-local binding (#1088, `src/ast/go/import_specs.rs`, `src/ast/go/qualifier_scope.rs`; read by the import-identity facts) assume source the Go compiler accepts: a file Tree-sitter parses without an error that Go rejects can still get an import answer from `binding_at` (a pinned known limit). `binding_at` answers `Unknown` for every query of a file that is not boundary-agreed (`src/ast/go/boundary_cert.rs`; a file whose tree holds any parse error is never agreed, since error recovery can hide a missed separator and the clean declarations beside the damaged one are refused too; the verdict is computed once per `ParsedFile`): at some semicolon Go inserts at a line break (after an identifier, a literal, `)`, `]`, `}`, `break`, `continue`, `fallthrough`, `return`, `++` or `--`, at a newline, a line comment or a general comment holding a newline), Tree-sitter ends no statement, spec, declaration, field or interface element.

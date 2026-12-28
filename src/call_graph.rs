@@ -19,6 +19,7 @@ mod boundary;
 pub mod c;
 pub(crate) mod go;
 use go::import_sites::GoImportInputs;
+pub use go::registrations::{RegistrationRecord, RegistrationSite};
 mod indirect;
 #[path = "call_graph/profile_initializers.rs"]
 mod init_profile;
@@ -399,44 +400,6 @@ pub enum ClassBaseLink {
     },
     /// Cannot resolve confidently: imported, non-simple expression, ambiguous, etc.
     Barrier,
-}
-
-/// P5 S2 (Go func-value callbacks): the source location of a recognized
-/// registration reference (composite-literal keyed field value, field
-/// assignment RHS, or bare call argument). Byte range included so distinct
-/// registrations at the same line still get distinct, deterministic identity
-/// (re-review MINOR-2).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
-pub struct RegistrationSite {
-    pub file: String,
-    pub line: usize,
-    pub start_byte: usize,
-    pub end_byte: usize,
-}
-
-/// P5 S2: one recognized Go function-value registration.
-///
-/// Deliberately NOT a `CallSite` — see the architecture note on
-/// `CallGraph::go_registrations`: minting a synthetic CallSite here would
-/// resolve Exact via `free_single`, a soundness hole. Surfaced as NameOnly
-/// `callback_registration` nav edges at query time
-/// (`NavigationIndex::build_resolved_call_edges`), and consulted by S3
-/// (`resolve_call_site_full`'s Go interface-consult miss path) via
-/// `field_key` only.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
-pub struct RegistrationRecord {
-    /// The function whose body contains the registration reference.
-    pub enclosing: FunctionId,
-    /// The registered (bare-identifier) function value.
-    pub target: FunctionId,
-    pub site: RegistrationSite,
-    /// Package-scoped `(owner_identity, field_name)` key, when knowable —
-    /// forms (a)/(b) with a uniquely-recovered owner. `None` for form (c)
-    /// (bare call-argument registration, which carries no field) and for
-    /// form (a)'s unknown-struct/ambiguous-owner fallback. A `None`-keyed
-    /// registration surfaces in nav but NEVER feeds S3 (spec: "ambiguous-owner
-    /// records likewise never feed S3").
-    pub field_key: Option<(crate::resolution::GoOwnerIdentity, String)>,
 }
 
 /// P7 S2: the source location of a recognized Python read of a property (mirrors `RegistrationSite`, kept as a

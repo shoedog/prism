@@ -1069,7 +1069,7 @@ mod tests {
             )
             .expect("invoke() surfaces as a caller of helper via func_value_field resolution");
         assert!(hit.why.iter().any(|r| matches!(r,
-            Reason::Resolution { kind } if kind == "func_value_field"
+            Reason::Resolution { kind, .. } if kind == "func_value_field"
         )));
     }
 
@@ -1182,7 +1182,7 @@ mod tests {
             .find(|i| matches!(&i.symbol, Some(SymbolRef::Function { name, .. }) if name == "f"))
             .expect("f() surfaces as a caller of text via property_access resolution");
         assert!(hit.why.iter().any(|r| matches!(r,
-            Reason::Resolution { kind } if kind == "property_access"
+            Reason::Resolution { kind, .. } if kind == "property_access"
         )));
     }
 
@@ -1207,7 +1207,7 @@ mod tests {
             .iter()
             .flat_map(|item| item.why.clone())
             .filter_map(|why| match why {
-                Reason::Resolution { kind } => Some(kind),
+                Reason::Resolution { kind, .. } => Some(kind),
                 _ => None,
             })
             .collect();
@@ -1264,7 +1264,7 @@ mod tests {
             )
             .expect("<module> surfaces as a caller of handler via framework_entry resolution");
         assert!(hit.why.iter().any(|r| matches!(r,
-            Reason::Resolution { kind } if kind == "framework_entry"
+            Reason::Resolution { kind, .. } if kind == "framework_entry"
         )));
     }
 
