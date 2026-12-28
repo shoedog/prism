@@ -186,3 +186,49 @@ fn non_go_files_leave_registration_state_empty() {
     assert_eq!(cg.go_registration_ambiguous_owner_skips, 0);
     assert_eq!(cg.go_registration_unknown_owner_recorded, 0);
 }
+
+/// A literal of a type that the repository does not declare: the function is handed on, and no
+/// field key says that a call of `c.Run()` may run it.
+#[test]
+fn a_literal_of_an_unknown_type_is_recorded_without_a_field_key() {
+    let cg = build_go(&[(
+        "main.go",
+        "package main\n\nimport \"example.com/ext\"\n\nfunc helper() {}\n\n\
+         func build() any { return ext.Command{Run: helper} }\n",
+    )]);
+    let records: Vec<_> = cg.go_registrations.iter().collect();
+    assert_eq!(records.len(), 1);
+    assert_eq!(&records[0].target, fid(&cg, "helper"));
+    assert_eq!(&records[0].enclosing, fid(&cg, "build"));
+    assert_eq!(records[0].field_key, None);
+    assert_eq!(cg.go_registration_unknown_owner_recorded, 1);
+}
+
+/// An assignment is recorded only for a function field of a type that the repository declares.
+#[test]
+fn an_assignment_to_a_field_that_is_not_proved_is_skipped_and_counted() {
+    for (package_level, declaration, assignment) in [
+        // A type of another module.
+        (
+            "import \"example.com/ext\"",
+            "c ext.Command",
+            "c.Run = helper",
+        ),
+        // No function field.
+        ("type T struct{ Run any }", "c T", "c.Run = helper"),
+        // The operand has no declaration in the function.
+        (
+            "var c = load()\n\nfunc load() any { return nil }",
+            "",
+            "c.Run = helper",
+        ),
+    ] {
+        let source = format!(
+            "package main\n\n{package_level}\n\nfunc helper() {{}}\n\n\
+             func set({declaration}) {{ {assignment} }}\n"
+        );
+        let cg = build_go(&[("main.go", &source)]);
+        assert!(cg.go_registrations.is_empty(), "{source}");
+        assert_eq!(cg.go_registration_ambiguous_owner_skips, 1, "{source}");
+    }
+}

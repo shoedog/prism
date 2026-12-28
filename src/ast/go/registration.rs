@@ -23,7 +23,7 @@ impl ParsedFile {
     /// `func_node`, restricted to `lines` (the same `_on_lines` gating idiom
     /// `function_calls_with_qualifier_and_spans_on_lines` uses). Raw
     /// extraction only — target resolution, the shadow check, and per-form
-    /// owner recovery/field-typing gates all live in `call_graph.rs`
+    /// owner recovery/field-typing gates all live in `call_graph/go/registrations.rs`
     /// (`CallGraph::apply_go_registration_candidate`), since they need
     /// whole-program CallGraph state (`functions`, `imports`,
     /// `go_func_typed_fields`) this AST layer doesn't have.
