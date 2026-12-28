@@ -1,5 +1,7 @@
 //! Refine certain C and C++ targets only when the syntax proves an argument count (#1331).
 
+pub(crate) mod member_calls;
+
 use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
 use crate::ast::ParsedFile;
 use crate::call_graph::c::macro_census::ArityMacroScopes;
@@ -169,7 +171,11 @@ fn unproved_arguments(list: Node<'_>) -> bool {
     })
 }
 
-pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
+pub(crate) fn compute<'a>(
+    cg: &CallGraph,
+    files: &'a Files,
+    macros: &mut Option<ArityMacroScopes<'a>>,
+) -> CppOverloads {
     let mut out = CppOverloads::default();
     let trees: CppTrees<'_> = files
         .values()
@@ -178,7 +184,6 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
         .filter(|p| p.tree.root_node().has_error())
         .map(|p| (p.path.as_str(), OnceLock::new()))
         .collect();
-    let mut macros = None;
     let mut names = BTreeSet::new();
     let mut wanted = BTreeMap::<&str, BTreeSet<&FunctionId>>::new();
     for (caller, sites) in &cg.calls {
@@ -221,7 +226,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             let macros = scope.get_or_insert_with(|| {
                 macros
                     .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(&caller.file)
+                    .for_file(&parsed.path)
             });
             if !macros.changes_name(name)
                 && !macros.changes_list(parsed.node_text(&list), language == Language::Cpp, false)
@@ -268,7 +273,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppOverloads {
             let macros = scope.get_or_insert_with(|| {
                 macros
                     .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(file)
+                    .for_file(&parsed.path)
             });
             let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
             let arity = (!name_changes)

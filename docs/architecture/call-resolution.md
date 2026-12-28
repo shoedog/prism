@@ -914,6 +914,30 @@ A C or C++ call to a template definition in another file keeps that target as po
 A `.h` file still uses the C grammar and its local function inventory. The candidate
 count and confidence of calls from it can change when the target is a C++ template.
 
+## Bare C++ calls of a method in the same file (#529)
+
+`m(..)` in a class body, or in the body of `TEST_F(F, N) {`, goes to the method that stands with its
+body directly in that class, or in the fixture `F`. `src/resolution/cpp_overloads/member_calls.rs`
+decides (syntax in `src/ast/cpp_classes.rs`), stores the answers in `CppMemberCalls`, and
+`admit_cpp_member_call` puts them in place of the answer of the ladder, before the overloads are
+weighed. The target is certain (`implicit_this`) when all of this is proved; without one of them the
+answer of the ladder stays:
+
+- The class is the only one of its name in the file, no macro has its name, and neither the class nor
+  the method stands in a branch of the preprocessor. The guard around a header is no branch.
+- The fixture stands before the test, in the same namespace, and `TEST_F` is the macro of GoogleTest:
+  the file, or a header of the repository that it includes, includes a `gtest.h` or `gmock.h`, and
+  none of these files defines or undefines `TEST_F`, except `gtest/gtest.h`. An include that the
+  repository does not have decides nothing; with a computed include every file counts.
+- Nothing nearer has the name. Every place of the name in the function and in the class body that is
+  no known use (`m(..)`, `x.m`, `N::m`) counts as a declaration.
+- The number of arguments is proved, the method takes it, and no other method of the name does. A
+  method without a body can get defaults elsewhere, so too few arguments do not rule it out.
+
+If several methods of the class take the arguments, a certain target of the ladder becomes possible.
+Not read: bases, classes of other files, bodies outside of the class, constructors, `this->m()`,
+`TEST_P`, and a method that a macro in the class body declares without its name in the text.
+
 ## Overloads of C++ and the number of arguments in C (#1331)
 
 A name binds a call to a function, and a C++ name can have several. `src/resolution/cpp_overloads.rs`

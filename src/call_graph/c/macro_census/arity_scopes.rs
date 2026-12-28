@@ -147,7 +147,28 @@ impl<'a> ArityMacroScopes<'a> {
         }))
     }
 
-    fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
+    /// The files among `reached`, or among all, that define or undefine the macro `name`.
+    pub(crate) fn names(&self, reached: Option<&BTreeSet<&str>>, name: &str) -> Vec<&'a str> {
+        // The facts of a file do not say which names it takes away.
+        let undefines = |source: &str| {
+            let mut words = source.lines().filter_map(|line| {
+                let line = line.trim_start().strip_prefix('#')?.trim_start();
+                line.strip_prefix("undef")?.split_whitespace().next()
+            });
+            source.contains("undef") && words.any(|word| word == name)
+        };
+        let files = self.files.iter();
+        files
+            .filter(|(path, _)| reached.is_none_or(|reached| reached.contains(*path)))
+            .filter(|(_, file)| {
+                file.facts().definitions.contains_key(name) || undefines(file.source)
+            })
+            .map(|(path, _)| *path)
+            .collect()
+    }
+
+    /// `root` and the files that it includes; `None` if one of the includes is computed.
+    pub(crate) fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
         let mut reached = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(path) = pending.pop() {

@@ -679,7 +679,7 @@ fn cpp_operator_tilde_and_direct_destructor() {
         .functions
         .insert("K".into(), graph.functions["run"].clone());
     sites.insert(direct);
-    let index = super::compute(&graph, &files);
+    let index = super::compute(&graph, &files, &mut None);
     assert_eq!(
         (
             is_operator_destructor,
@@ -839,7 +839,9 @@ fn cpp_synthetic_sites_do_not_request_parameter_counts() {
         graph_targets(&graph, "a.cpp", source, "run(1)"),
         ["a.cpp:1!"]
     );
-    assert!(!super::compute(&graph, &files).definitions.is_empty());
+    assert!(!super::compute(&graph, &files, &mut None)
+        .definitions
+        .is_empty());
     for sites in graph.calls.values_mut() {
         *sites = std::mem::take(sites)
             .into_iter()
@@ -849,7 +851,7 @@ fn cpp_synthetic_sites_do_not_request_parameter_counts() {
             })
             .collect();
     }
-    let index = super::compute(&graph, &files);
+    let index = super::compute(&graph, &files, &mut None);
     assert!(index.definitions.is_empty(), "{:?}", index.definitions);
 }
 

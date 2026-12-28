@@ -1789,6 +1789,11 @@ impl ArityMacros {
         self.replacements.get(name).copied()
     }
 
+    /// A macro has the name, or can have it.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.incomplete || self.replacements.contains_key(name)
+    }
+
     pub(crate) fn changes_name(&self, name: &str) -> bool {
         self.incomplete
             || !matches!(
