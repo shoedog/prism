@@ -720,7 +720,7 @@ function has.
 
 A call inside a function literal belongs to the declared function around it. In the value of a package-level `var` there is none
 (`var cmd = &C{Run: func() { .. }}`, `var _ = Describe("a", func() { .. })`), so the outermost literal is the caller, named
-`<anon@line:column>` as an anonymous JS/TS callable is (`src/ast/go/package_literals.rs`, `src/anon_owner.rs`, CPG v294). The calls of the
+`<anon@line:column>` as an anonymous JS/TS callable is (`src/ast/go/package_literals.rs`, `src/anon_owner.rs`, CPG v296). The calls of the
 literals inside it are its own. Its calls are resolved by the rules of a declared Go function and need no JS/TS binding certificate
 (`needs_binding_certificate`). These literals are callers only: they are not in the function table (`nav functions`, the parent function of a
 diff line), and have no data flow and no control flow. Known limits, pinned in `tests/lang/go/package_literal_test.rs`: a call that stands in the value
