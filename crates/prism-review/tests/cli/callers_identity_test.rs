@@ -255,7 +255,7 @@ fn fold_java_override_keeps_implicit_receiver_caller() {
 }
 
 #[test]
-fn fold_js_super_in_another_file_keeps_caller() {
+fn fold_js_super_in_another_file_is_a_caller() {
     let out = callers(
         &[
             ("base.js", "export class Base {\n  save(x) { return x; }\n}\n"),
@@ -266,12 +266,12 @@ fn fold_js_super_in_another_file_keeps_caller() {
     );
     assert_eq!(
         out["callers"][0]["callers"],
-        json!([name_match("save", "child.js", 3)])
+        json!([{"name": "save", "file": "child.js", "call_line": 3, "depth": 1}])
     );
 }
 
 #[test]
-fn fold_java_super_in_another_file_keeps_caller() {
+fn fold_java_super_in_another_file_is_a_caller() {
     let out = callers(
         &[
             (
@@ -288,7 +288,7 @@ fn fold_java_super_in_another_file_keeps_caller() {
     );
     assert_eq!(
         out["callers"][0]["callers"],
-        json!([name_match("save", "Child.java", 2)])
+        json!([{"name": "save", "file": "Child.java", "call_line": 2, "depth": 1}])
     );
 }
 

@@ -25,6 +25,7 @@ pub mod js_ts;
 
 pub(crate) mod python;
 pub(crate) mod rust;
+pub(crate) mod super_calls;
 
 pub use crate::resolution_disproof::{prune, DisproofCx, DisproofPredicate};
 pub use crate::resolution_identity::{

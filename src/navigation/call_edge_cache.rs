@@ -188,6 +188,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v146: receivers that come from the result of a Go call, elements and fields of it (#1257, CPG v302).
 // v148: the Go methods that are handed on, and the functions and methods that are returned or
 // assigned, are registration edges (CPG v304).
+// v149: `super.m()` in Java, JavaScript and TypeScript (#1331, CPG v305).
 // v151: receivers that are or go through a Go package variable or constant (#1257, CPG v307).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 151;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
