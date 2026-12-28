@@ -509,7 +509,9 @@ mod stream;
 ///   the graph stores the overloads (`CppOverloads`), call edges and their flows change.
 /// - v307: a Go package variable or constant gives a receiver the type that its declaration writes
 ///   or the static type of its value (#1257).
-const CACHE_VERSION: u32 = 307;
+/// - v310: a Go receiver whose written type is an instance of a generic type finds the method that
+///   this type declares (#1257). Same layout.
+const CACHE_VERSION: u32 = 310;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1059,7 +1061,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 307);
+        assert_eq!(super::CACHE_VERSION, 310);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

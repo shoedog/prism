@@ -191,7 +191,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v149: `super.m()` in Java, JavaScript and TypeScript (#1331, CPG v305).
 // v150: C and C++ calls against the number of parameters (#1331, CPG v306).
 // v151: receivers that are or go through a Go package variable or constant (#1257, CPG v307).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 151;
+// v154: receivers whose written type is an instance of a generic type (#1257, CPG v310).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 154;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -829,7 +830,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 151);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 154);
     }
 
     #[test]

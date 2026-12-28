@@ -28,21 +28,28 @@ impl CallGraph {
             _ => return None,
         }
         let caller = &site.caller;
-        // A receiver with type arguments, `P[T]`, keeps the lookup by its spelling.
-        let owner = self
-            .method_owners
-            .get(caller)
-            .filter(|o| !o.contains('['))?;
+        let owner = self.method_owners.get(caller)?;
         let caller_profile = self.go_file_profiles.get(&caller.file)?;
-        let identity = GoOwnerIdentity {
+        let identity = |name: &str| GoOwnerIdentity {
             package_dir: dir_of(&caller.file).to_string(),
             package_clause: caller_profile.package_clause.clone(),
-            name: owner.clone(),
+            name: name.to_owned(),
         };
+        let name = site.callee_name.as_str();
+        // The other methods of `P[T]` can write `P[K]`. Without one proved method the lookup by
+        // the spelling stays.
+        if let Some((base, _)) = owner.split_once('[') {
+            let (_, one) = self.go_generic_method(&identity(base), name, &caller.file)?;
+            let target = std::iter::once(&one.function_id);
+            return Some(ResolutionOutcome::hit(exact(
+                target,
+                ResolutionKind::SelfReceiver,
+            )));
+        }
+        let identity = identity(owner);
         let declared = self.go_method_declarations.get(&identity)?;
         declared.iter().find(|d| d.function_id == *caller)?;
 
-        let name = site.callee_name.as_str();
         let by_bare_name = self.owner_lookup(owner, name);
         let own: Vec<_> = declared
             .iter()

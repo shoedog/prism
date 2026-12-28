@@ -23,9 +23,9 @@
 //! type that declares the name itself, in any build or test file, has no promoted method. Any
 //! line not proved keeps the outcome the site has without this rule, counted by that line.
 
-use super::build_profile::GoBuildProfile;
+use super::build_profile::{build_profile_implies, GoBuildImplication, GoBuildProfile};
 use super::concrete_receiver::{GoConcreteReceiverRoute, GoDeclarationKind};
-use super::owner_partition::exact_declaration_visibility;
+use super::owner_partition::{exact_declaration_visibility, GoMethodDeclaration};
 use super::promoted_route::GoPromotionAsk;
 use super::promoted_snapshot::{GoPromotedSnapshotMethod, GoPromotedSnapshotMethodConsult};
 use super::satisfiers::GoSatisfierMemo;
@@ -39,7 +39,7 @@ use crate::resolution::{
     dir_of, GoFieldTarget, GoOwnerIdentity, GoProvenInterfaceRoute, ReceiverClassification,
     ReceiverRecovery, RecoveredReceiver, ResolutionConfidence,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// What the last selector of a proved call is.
@@ -448,16 +448,54 @@ impl CallGraph {
         method: &str,
         caller_file: &str,
     ) -> Option<&FunctionId> {
-        let mode = self.go_owner_reference_mode(owner, caller_file);
-        let declarations = self.go_method_declarations.get(owner).into_iter().flatten();
+        let declarations = self.go_method_declarations.get_key_value(owner);
+        self.one_seen_method(declarations.into_iter(), method, caller_file)
+            .map(|(_, declaration)| &declaration.function_id)
+    }
+
+    /// The same for the generic type `owner`, whose methods are kept under the receiver types that
+    /// they write: `Set[T]`, `Set[K]`, and every build of the caller compiles the file of the one.
+    /// The one that `method` writes stands beside it.
+    pub(crate) fn go_generic_method(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+    ) -> Option<(&GoOwnerIdentity, &GoMethodDeclaration)> {
+        let of_owner = |written: &GoOwnerIdentity| {
+            let (package, clause) = (&owner.package_dir, &owner.package_clause);
+            (&written.package_dir, &written.package_clause) == (package, clause)
+        };
+        let written = self
+            .go_method_declarations
+            .range(owner..)
+            .take_while(|(written, _)| of_owner(written) && written.name.starts_with(&owner.name))
+            .filter(|(written, _)| {
+                let base = written.name.split_once('[').map(|(base, _)| base.trim());
+                base == Some(owner.name.as_str())
+            });
+        let (written, one) = self.one_seen_method(written, method, caller_file)?;
+        // A build of the caller without the method can take a promoted one.
+        let of = |file| self.go_file_profiles.get(file);
+        let implied = build_profile_implies(of(caller_file)?, of(&one.defining_file)?);
+        (implied == GoBuildImplication::Proven).then_some((written, one))
+    }
+
+    fn one_seen_method<'a>(
+        &'a self,
+        declarations: impl Iterator<Item = (&'a GoOwnerIdentity, &'a BTreeSet<GoMethodDeclaration>)>,
+        method: &str,
+        caller_file: &str,
+    ) -> Option<(&'a GoOwnerIdentity, &'a GoMethodDeclaration)> {
         let mut visible = declarations
-            .filter(|declaration| declaration.method_name == method)
-            .map(|declaration| {
-                let file = &declaration.defining_file;
-                let profiles = &self.go_file_profiles;
+            .flat_map(|(owner, declared)| declared.iter().map(move |one| (owner, one)))
+            .filter(|(_, declaration)| declaration.method_name == method)
+            .map(|(owner, declaration)| {
+                let (file, profiles) = (&declaration.defining_file, &self.go_file_profiles);
+                let mode = self.go_owner_reference_mode(owner, caller_file);
                 let seen = exact_declaration_visibility(owner, caller_file, mode, file, profiles);
                 let exact = seen.1 && self.no_other_build_unread(file);
-                (seen.0, exact, &declaration.function_id)
+                (seen.0, exact, (owner, declaration))
             })
             .filter(|(visible, ..)| *visible);
         match (visible.next(), visible.next()) {

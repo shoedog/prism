@@ -664,13 +664,32 @@ type that its declaration writes, over at most 4 names, and the package of every
 read completely. Such a type can also be the method's receiver, and `(*l)[i]` and `range *l` read
 through a pointer. The last type passes the same admission as a field local, published as
 `FieldTyped`: a concrete type gives its one method, an interface its certain implementers, however
-many there are. This reader skips elements of generic collections, written
+many there are. This reader skips elements that a type argument gives, written
 pointers to collections (`p *[3]T`), and conversions. It reads elements of the built-in `make`
 through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
 of generic functions, methods of generic types, other built-in functions, function values, and
 calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
 parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
-function, channel and generic elements have no name to read.
+function and channel elements have no name to read.
+
+A written type on such a path can be an instance of a generic type of the repository
+(`src/call_graph/go/generic_type.rs`): `s.Add(x)` with a parameter or `var` of the type `q.Set[int]`, a
+field or an element of that type, or inside a method of `*Set[E]`. The method is the one that the
+generic type declares, for every type argument. Methods are kept under the receiver type as each of
+them writes it (`Set[T]`, `Set[K]`), so the lookup goes over all spellings of the one type, by directory,
+package clause and name, and the published receiver is the spelling of the method that was found. The
+caller must see exactly one such method, in a file that every build of the caller compiles. A local, a
+type of the function or a type parameter with the name of the type refuses. An alias of an instance
+(`type Ints = Set[int]`) is followed over at most 4 names. A field of an instance is read if its type is
+not a type parameter of the struct, behind pointers and as an element too. With a type of another
+package on the way, no file of the caller's module may import another module of the repository
+(`GoImportIndex::module_is_closed`), as for package variables below; types of the caller's own package
+need no import and stay certain. Not read: an instance that a value gives (a literal, `new`, `make`, a
+call, a package variable), a type that a type argument gives (`b.val.Run()`), a call on a type
+parameter, a generic interface, a method that is promoted through an instance or into one, a generic
+alias (`type G[E any] = Set[E]`), and a plain type or an interface behind an instance
+(`b.reader.Read()` with `b` a `*Box[int]`): the methods of generic types are missing among the
+implementers of an interface, so the set could be too small.
 
 The first name of such a path can also be a variable or constant of a package
 (`src/call_graph/go/package_variable.rs`): `q.Default.Run()`, `q.Default.f.Run()`, `client.Run()`
@@ -690,8 +709,12 @@ a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
 clause and name (`src/resolution/go/own_receiver.rs`, #1257). The site facts must prove
-that `p` is the receiver and the identity must list the enclosing method; otherwise, and for a receiver
-with type arguments, the lookup by bare name stays. Declarations in files that Go
+that `p` is the receiver and the identity must list the enclosing method; otherwise the lookup by bare
+name stays. A receiver with type arguments (`P[T]`) finds the one method that `P` declares under any
+spelling (`P[K]`) if every build of the caller compiles it; else its lookup by the spelling stays.
+Build tags are read as Go sets them: an operating system or architecture given by hand (`-tags nacl`) is
+not modelled.
+Declarations in files that Go
 ignores by name count only for a caller in such a file, those in a `_test.go` file only for a test
 caller. One declaration of `M` on the identity is `Exact`; if the lookup by name also finds another
 target, the caller's build constraint must imply the declaration's, else it is `NameOnly`.
@@ -811,7 +834,7 @@ A row without a field key is omitted if a compatible build can bind the value na
 
 Known limits include instantiated function values (`f[int]`), declarations with multiple build
 variants, and receiver types the call reader cannot recover. Examples include parenthesized
-field chains, local types, type parameters, instantiated generic types, package variables
+field chains, local types, type parameters, instances of generic types that a value gives, package variables
 without a written type, and qualified package variables and factory results. When one selector
 is a method expression in one build and a bound method value in another, the expression's
 row can be the only one shown.

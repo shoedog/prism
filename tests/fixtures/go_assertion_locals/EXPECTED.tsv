@@ -28,7 +28,7 @@ alias_written	main.go:103 Mark	main.go:7:Mark	main.go:7:Mark [exact]	main.go:7:M
 promoted	main.go:105 Promoted	main.go:21:Promoted	main.go:21:Promoted [name_only]	main.go:21:Promoted
 promoted_written	main.go:107 Promoted	main.go:21:Promoted	main.go:21:Promoted [exact]	main.go:21:Promoted
 generic	main.go:109 Generic	main.go:27:Generic	main.go:27:Generic [name_only]	—
-generic_written	main.go:111 Generic	main.go:27:Generic	—	—
+generic_written	main.go:111 Generic	main.go:27:Generic	—	main.go:27:Generic
 unnamed_iface	main.go:113 Invoke	main.go:14:Invoke	main.go:14:Invoke [name_only]	—
 unnamed_iface_written	main.go:115 Invoke	main.go:14:Invoke	—	—
 unnamed_func	main.go:117 f	—	—	—

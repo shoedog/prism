@@ -8,6 +8,7 @@ pub(crate) mod callback;
 mod collection_receiver;
 pub(crate) mod element_value;
 mod field_local;
+mod generic_type;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;
 pub(crate) mod import_sites;

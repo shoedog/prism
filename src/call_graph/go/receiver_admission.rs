@@ -44,6 +44,21 @@ impl CallGraph {
             .prove_last_selector(named, ctx, facts, site, GoLastSelectorSource::FieldLocal)
             .ok()?;
         let new = typed(named.name.clone(), Some(named.clone()), recovery);
+        self.answers_newly(&new, &selector, today, ctx, facts, site)
+            .then_some(new)
+    }
+
+    /// Whether the site has no certain target `today`, and with the receiver `new` the one that
+    /// was proved.
+    pub(super) fn answers_newly(
+        &self,
+        new: &ReceiverClassification,
+        proved: &GoLastSelector,
+        today: &ReceiverClassification,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> bool {
         let targets = |classification: &ReceiverClassification| {
             let written = site_with_receiver(site, classification, Some((ctx.parsed, ctx.fn_node)));
             facts
@@ -53,11 +68,10 @@ impl CallGraph {
         };
         let before = targets(today);
         if before.iter().any(|hit| certain(hit)) {
-            return None;
+            return false;
         }
-        let after = targets(&new);
         let covers = |file: &str| files_cover_caller(facts, ctx.caller_file, file);
-        answer_is_proved(&selector, &before, &after, covers).then_some(new)
+        answer_is_proved(proved, &before, &targets(new), covers)
     }
 }
 

@@ -1,5 +1,5 @@
-//! Values through a Go call on an element of a collection, on the result of a function or on a
-//! package variable (#1257).
+//! Values through a Go call on an element of a collection, on the result of a function, on a
+//! package variable or on an instance of a generic type (#1257).
 
 use super::trace_frames_tests::Case;
 use super::CodePropertyGraph;
@@ -74,6 +74,14 @@ func keeps() {
     again := client.Give()
     println(again)
 }
+type Box[E any] struct{ v E }
+func (*Box[T]) Take(boxed string) {
+    println(boxed)
+}
+func instance(b *Box[int]) {
+    inside := "tainted"
+    b.Take(inside)
+}
 type Any[E any] []E
 func refused(as Any[*A]) {
     kept := "tainted"
@@ -108,6 +116,14 @@ fn an_argument_reaches_the_method_of_the_element_and_no_other() {
         assert!(trace.in_frontier(taken), "{written}");
         assert!(!trace.in_frontier(other), "{written}");
     }
+}
+
+#[test]
+fn an_argument_reaches_the_method_of_a_generic_type() {
+    let case = case();
+    let trace = case.walk(true, true, &[case.def(SOURCE, "inside :=", 0)]);
+    assert!(trace.in_frontier(case.use_(SOURCE, "println(boxed)", 8)));
+    assert!(!trace.in_frontier(case.use_(SOURCE, "println(taken)", 8)));
 }
 
 /// The element is an interface: every implementer is a target.

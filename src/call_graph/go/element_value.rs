@@ -5,7 +5,8 @@
 //! The value is a path: a first name or a call, then written fields, elements and method calls. A
 //! local is followed to the path that gives it its value, a variable of a package to its
 //! declaration (`package_variable.rs`). At least one element, result or package variable must be
-//! on the way; a path of locals and fields alone belongs to the older readers. An element's type is
+//! on the way, or the type is an instance of a generic one (`generic_type.rs`); every other path of
+//! locals and fields alone belongs to the older readers. An element's type is
 //! read inside the type that writes the collection, in the file that writes it, a result's in the
 //! file of the one declaration of the function, and every type name on the way means the same
 //! declaration in every build (`settle_owner`). A collection with a name of its own
@@ -17,6 +18,7 @@ use super::collection_receiver::{
     element_range, is_plain_name, list_items, range_value_collection,
 };
 use super::field_local::{declared_values, has_written_type, is_named_literal};
+use super::generic_type::is_type_parameter;
 use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::{complete_package, files_cover_caller};
 use super::receiver_declaration::typed;
@@ -70,6 +72,12 @@ pub(super) struct Reader<'r, 'f> {
     pub(super) beyond_fields: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,
+    /// Whether a value gives a type on the way: a literal, `make` or the result of a call.
+    pub(super) inferred: bool,
+    /// Whether an instance of a generic type is on the way.
+    pub(super) generic: bool,
+    /// Whether a type of another package is on the way.
+    pub(super) imported: bool,
     /// Whether the package that writes the type of the value is read completely, as an element
     /// asks: the one of the struct when the value is a field.
     pub(super) whole: bool,
@@ -91,18 +99,24 @@ impl CallGraph {
             left: MAX_ORIGINS,
             beyond_fields: false,
             package_variable: false,
+            inferred: false,
+            generic: false,
+            imported: false,
             whole: true,
         };
-        let value = reader.path(ctx.receiver_expr, None)?;
-        reader.beyond_fields.then_some(())?;
-        match value {
-            Value::Owner(owner) => {
-                let index = &facts.names.import_facts.index;
-                (!reader.package_variable || index.module_is_closed(dir_of(ctx.caller_file)))
-                    .then_some(owner)
-            }
-            Value::Collection(_) => None,
-        }
+        let Value::Owner(owner) = reader.path(ctx.receiver_expr, None)? else {
+            return None;
+        };
+        let index = &facts.names.import_facts.index;
+        let closed = || index.module_is_closed(dir_of(ctx.caller_file));
+        let read = if self.go_is_generic(facts, &owner) {
+            !reader.inferred && !reader.package_variable && (!reader.imported || closed())
+        } else {
+            // Behind an instance a plain type is not read yet, and an interface could miss
+            // implementers: the methods of generic types are not among them.
+            reader.beyond_fields && !reader.generic && (!reader.package_variable || closed())
+        };
+        read.then_some(owner)
     }
 }
 
@@ -182,7 +196,8 @@ impl<'r, 'f> Reader<'r, 'f> {
                         let kind = &facts.declaration_kinds.get(&named)?.kind;
                         matches!(kind, GoDeclarationKind::DefinedNonInterface { .. })
                             .then_some(named)
-                    })?;
+                    })
+                    .or_else(|| self.generic_receiver(base))?;
                 self.settled(owner)
             }
             GoBindingKind::Parameter
@@ -202,7 +217,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The type that the parameter, the result or the `var` at byte `at` writes.
-    fn declared_type(&self, at: usize) -> Option<Value> {
+    fn declared_type(&mut self, at: usize) -> Option<Value> {
         let root = self.ctx.parsed.tree.root_node();
         let declaration = root.descendant_for_byte_range(at, at)?.parent()?;
         let ty = declaration.child_by_field_name("type");
@@ -212,14 +227,18 @@ impl<'r, 'f> Reader<'r, 'f> {
             "parameter_declaration" | "var_spec" => self.local_collection("", ty?),
             _ => None,
         };
-        written.or_else(|| self.declared_owner(at))
+        written.or_else(|| self.declared_owner(at)).or_else(|| {
+            let raw = self.ctx.parsed.node_text(&ty?);
+            self.instance_of(raw, self.ctx.caller_file, ty.map(|ty| ty.start_byte()))
+        })
     }
 
     /// The named type of the declaration at byte `at`, as the older readers take it.
-    fn declared_owner(&self, at: usize) -> Option<Value> {
+    fn declared_owner(&mut self, at: usize) -> Option<Value> {
+        let (ctx, facts) = (self.ctx, self.facts);
         self.graph
-            .go_written_settled_owner(self.ctx, self.facts, self.var_local, at)
-            .map(Value::Owner)
+            .go_written_settled_owner(ctx, facts, self.var_local, at)
+            .map(|owner| self.owner(owner))
     }
 
     /// The value that the `:=` or untyped `var` gives the name at byte `at`.
@@ -241,9 +260,11 @@ impl<'r, 'f> Reader<'r, 'f> {
             return self.package_expression(value);
         }
         if is_named_literal(value) {
+            self.inferred = true;
             return self.declared_owner(at);
         }
         let value = unparenthesized(value)?;
+        self.inferred |= matches!(value.kind(), "composite_literal" | "call_expression");
         match value.kind() {
             "composite_literal" => self.local_collection("", value.child_by_field_name("type")?),
             "call_expression" => match self.builtin_make(value) {
@@ -259,6 +280,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// the function, and one declaration of it is seen in every build of the caller.
     pub(super) fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
         self.left = self.left.checked_sub(1)?;
+        self.inferred = true;
         let (facts, caller) = (self.facts, self.ctx.caller_file);
         let (file, decl) = match self.function(call) {
             Some(function) => function,
@@ -337,7 +359,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The collection that the built-in `make` gives.
-    pub(super) fn builtin_make(&self, call: Node<'_>) -> Option<Value> {
+    pub(super) fn builtin_make(&mut self, call: Node<'_>) -> Option<Value> {
         let parsed = self.ctx.parsed;
         let function = call.child_by_field_name("function")?;
         (parsed.node_text(&function) == "make").then_some(())?;
@@ -391,11 +413,16 @@ impl<'r, 'f> Reader<'r, 'f> {
         }))
     }
 
-    fn settled(&self, owner: GoOwnerIdentity) -> Option<Value> {
+    fn settled(&mut self, owner: GoOwnerIdentity) -> Option<Value> {
         self.graph
             .settle_owner(owner, self.ctx.caller_file, self.facts)
             .ok()
-            .map(Value::Owner)
+            .map(|owner| self.owner(owner))
+    }
+
+    fn owner(&mut self, owner: GoSettledOwner) -> Value {
+        self.note_package(owner.owner());
+        Value::Owner(owner)
     }
 
     fn element(&mut self, collection: Written) -> Option<Value> {
@@ -411,7 +438,7 @@ impl<'r, 'f> Reader<'r, 'f> {
 
     /// The same as `written`, and the package that declares a named type is read completely.
     pub(super) fn written_in_whole_package(
-        &self,
+        &mut self,
         raw: &str,
         file: &str,
         at: Option<usize>,
@@ -425,11 +452,22 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The type `raw` as `file` writes it, in a function when `at` is its byte.
-    fn written(&self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
+    fn written(&mut self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
         if element_range(self.facts, raw).is_some() {
             let (raw, file) = (raw.to_owned(), file.to_owned());
             return Some(Value::Collection(Written { raw, file, at }));
         }
+        self.plain(raw, file, at)
+            .or_else(|| self.instance_of(raw, file, at))
+    }
+
+    /// The instance of a generic type that `raw` is, behind a pointer or not.
+    fn instance_of(&mut self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
+        self.instance(raw.trim_start_matches('*').trim(), file, at)
+    }
+
+    /// The type of the plain name `raw`, behind a pointer or not.
+    fn plain(&mut self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
         let name = raw.trim_start_matches('*').trim();
         is_plain_name(name).then_some(())?;
         let owner = match at {
@@ -447,16 +485,16 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The collection that the declaration of `owner` writes, or that of the type it names.
-    fn named_collection(&self, mut owner: GoSettledOwner) -> Option<Written> {
+    fn named_collection(&mut self, mut owner: GoSettledOwner) -> Option<Written> {
         for _ in 0..MAX_NAMES {
             let kind = self.facts.declaration_kinds.get(owner.owner())?;
             let file = kind.declaring_file.as_deref()?;
             // The package of every name on the way, as `element` asks of the last one.
             complete_package(self.facts, file).then_some(())?;
             let parsed = self.facts.files.get(file)?;
-            // Not a generic type: its uses are written with `[..]`, which is no plain name.
-            let ty = package_type(parsed, &owner.owner().name)?.child_by_field_name("type")?;
-            let raw = parsed.node_text(&ty).trim();
+            let spec = package_type(parsed, &owner.owner().name)?;
+            let raw = parsed.node_text(&spec.child_by_field_name("type")?).trim();
+            (!is_type_parameter(self.facts, parsed, spec, raw)).then_some(())?;
             owner = match self.written(raw, file, None)? {
                 Value::Collection(written) => return Some(written),
                 Value::Owner(next) => next,
@@ -475,34 +513,51 @@ impl<'r, 'f> Reader<'r, 'f> {
             file.is_some_and(|file| complete_package(facts, file))
         };
         self.whole = whole(&owner);
+        if graph.go_is_generic(facts, &owner) && self.written_field(&owner, name).is_some() {
+            return self.special_field(&owner, name);
+        }
         let holder = match graph.settled_field(ctx, facts, &owner, name) {
-            Ok(field) => return Some(Value::Owner(field)),
+            Ok(field) => return Some(self.owner(field)),
             Err("receiver_base_field") => graph.go_embed_with_field(ctx, facts, &owner, name)?,
-            Err(_) => return self.collection_field(&owner, name),
+            Err(_) => return self.special_field(&owner, name),
         };
         self.whole = whole(&holder);
-        self.collection_field(&holder, name).or_else(|| {
+        self.note_package(holder.owner());
+        self.special_field(&holder, name).or_else(|| {
             let field = graph.settled_field(ctx, facts, &holder, name).ok()?;
-            Some(Value::Owner(field))
+            Some(self.owner(field))
         })
     }
 
-    fn collection_field(&self, holder: &GoSettledOwner, name: &str) -> Option<Value> {
-        let kind = self.facts.declaration_kinds.get(holder.owner())?;
+    /// The type that the struct `holder` writes for its field `name`, and its file.
+    fn written_field(&self, holder: &GoSettledOwner, name: &str) -> Option<(&'f str, &'f str)> {
+        let facts: &'r GoReceiverFacts<'f> = self.facts;
+        let kind = facts.declaration_kinds.get(holder.owner())?;
         let file = kind.declaring_file.as_deref()?;
-        let declarations = self.facts.field_types.get(holder.owner())?;
+        let declarations = facts.field_types.get(holder.owner())?;
         let raw = declarations
             .iter()
             .find(|declaration| declaration.defining_file == file)?
             .fields
-            .get(name)?
-            .trim();
-        element_range(self.facts, raw)?;
-        Some(Value::Collection(Written {
-            raw: raw.to_owned(),
-            file: file.to_owned(),
-            at: None,
-        }))
+            .get(name)?;
+        Some((raw.trim(), file))
+    }
+
+    /// The field `name` that `holder` writes, when the readers of plain names do not take it: its
+    /// type is a collection or an instance, or `holder` is generic.
+    fn special_field(&mut self, holder: &GoSettledOwner, name: &str) -> Option<Value> {
+        let (raw, file) = self.written_field(holder, name)?;
+        let (graph, facts) = (self.graph, self.facts);
+        let generic = graph.go_is_generic(facts, holder);
+        if generic {
+            let parsed = facts.files.get(file)?;
+            let spec = package_type(parsed, &holder.owner().name)?;
+            (!is_type_parameter(facts, parsed, spec, raw)).then_some(())?;
+        }
+        match self.written(raw, file, None)? {
+            Value::Owner(owner) if !generic && !graph.go_is_generic(facts, &owner) => None,
+            value => Some(value),
+        }
     }
 }
 

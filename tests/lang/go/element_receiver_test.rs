@@ -442,10 +442,11 @@ fn type_parameters_and_local_types_are_refused() {
                 "xs[0].Run()",
                 KEPT,
             ),
+            // Its type arguments do not matter for the method.
             (
                 "func E(xs []q.Set[int]) { xs[0].Run() }",
                 "xs[0].Run()",
-                KEPT,
+                Is::Direct("Set[K] q/q.go"),
             ),
             (
                 "type GR[T R] struct{ xs []T }\n\nfunc (g *GR[T]) F() { g.xs[0].Run() }",
