@@ -13,6 +13,7 @@ pub(super) mod imports_ssrf;
 pub(super) mod request_aliases;
 pub(super) mod request_targets;
 pub(super) mod sanitizers;
+pub(super) mod sink_index;
 pub(super) mod sink_tables;
 pub(super) mod sinks;
 pub(super) mod source_access;

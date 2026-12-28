@@ -283,7 +283,7 @@ fn hit(rule: &'static str, cwe: &'static str) -> Option<SinkHit> {
     Some(SinkHit::new(rule, cwe))
 }
 
-pub(super) fn classify(p: Src<'_>, id: Node<'_>, text: &str) -> Option<SinkHit> {
+pub(super) fn classify<'t>(p: Src<'t>, id: Node<'t>, text: &str) -> Option<SinkHit> {
     // Import-resolved module identity (#637 A1) is positive evidence and wins over the name rules.
     if let Some(h) = super::js_modules::classify(p, id, text) {
         return Some(h);

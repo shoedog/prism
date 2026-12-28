@@ -21,6 +21,8 @@ pub(crate) struct RunScope<'a> {
     source: Option<&'a BTreeSet<String>>,
     crossing: Option<&'a TaintCrossingPolicy<'a>>,
     united: bool,
+    #[cfg(test)]
+    pub(crate) js_sink_collections: Option<&'a std::cell::Cell<usize>>,
 }
 
 impl<'a> RunScope<'a> {
@@ -29,6 +31,8 @@ impl<'a> RunScope<'a> {
             source: Some(original_files),
             crossing: None,
             united: false,
+            #[cfg(test)]
+            js_sink_collections: None,
         }
     }
 
@@ -50,6 +54,8 @@ impl<'a> RunScope<'a> {
             source: Some(original_files),
             crossing: Some(crossing),
             united: true,
+            #[cfg(test)]
+            js_sink_collections: None,
         }
     }
 

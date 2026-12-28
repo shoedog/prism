@@ -1,7 +1,7 @@
 //! The module-binding lookups against the search of the whole tree, and how often that search runs.
 
 use super::*;
-use crate::algorithms::taint::js_ts::sinks::js_ts_sink_outcome;
+use crate::algorithms::taint::js_ts::sink_index::JsSinkIndex;
 use crate::algorithms::taint::sink_match::SinkMatchOutcome;
 use prism::ast::tree_helpers::collect_calls;
 use prism::languages::Language;
@@ -169,13 +169,9 @@ fn both_lookups_answer_as_the_search_of_the_whole_tree() {
 
 /// Lines with a sink, asked as the taint walk asks without a path: every line of the file.
 fn sink_lines(parsed: &ParsedFile) -> Vec<usize> {
+    let index = JsSinkIndex::new(parsed);
     (1..=parsed.source.lines().count())
-        .filter(|&line| {
-            matches!(
-                js_ts_sink_outcome(parsed, line, None),
-                SinkMatchOutcome::Match(_)
-            )
-        })
+        .filter(|&line| matches!(index.outcome(line, None), SinkMatchOutcome::Match(_)))
         .collect()
 }
 

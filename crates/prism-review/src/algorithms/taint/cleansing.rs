@@ -9,7 +9,6 @@ use crate::algorithms::taint::js_ts::exec_sql::{
 use crate::algorithms::taint::js_ts::sanitizers::{
     js_ts_path_traversal_cleansed_for_sink, js_ts_ssrf_cleansed_for_sink,
 };
-use crate::algorithms::taint::js_ts::sinks::js_ts_safe_structured_sink_call_ranges;
 use crate::algorithms::taint::python::sanitizers::{
     python_safe_structured_sink_call_ranges, python_ssrf_cleansed_for_sink,
     python_xss_cleansed_for_sink,
@@ -184,36 +183,6 @@ pub(super) fn structured_sink_line_cleansed_for_path(
         }
 
         return matched;
-    }
-
-    if is_js_ts_language(parsed.language) {
-        let mut calls = Vec::new();
-        collect_calls_on_line(parsed, line, &mut calls);
-
-        let mut matched = false;
-        for call in &calls {
-            if !node_contains_line(call, line) {
-                continue;
-            }
-            let actual = match call_path_text(parsed, call) {
-                Some(s) => s,
-                None => continue,
-            };
-            if !sink_call_path_matches(parsed, call, &actual, sink_pat)
-                || !call_passes_sink_semantics(parsed, call, sink_pat)
-            {
-                continue;
-            }
-            if !sink_call_has_tainted_arg_in_path(parsed, call, sink_pat, path) {
-                continue;
-            }
-            matched = true;
-            if !flow_path_cleansed_for_sink_call(parsed, walk, path, line, sink_pat, call) {
-                return false;
-            }
-        }
-
-        return matched || path.cleansed_for.contains(&sink_pat.category);
     }
 
     if parsed.language != Language::Go || sink_pat.category != SanitizerCategory::PathTraversal {
@@ -414,9 +383,6 @@ pub(super) fn cleansed_structured_sink_call_ranges(
 ) -> Vec<(usize, usize)> {
     if parsed.language == Language::Python {
         return python_safe_structured_sink_call_ranges(parsed, walk, line, path);
-    }
-    if is_js_ts_language(parsed.language) {
-        return js_ts_safe_structured_sink_call_ranges(parsed, walk, line, path);
     }
     if parsed.language != Language::Go {
         return Vec::new();

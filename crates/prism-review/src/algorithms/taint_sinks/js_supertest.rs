@@ -38,7 +38,7 @@ const SUPERTEST_BUILDER: &[&str] = &[
     "write",
 ];
 
-pub(super) fn is_builder(p: Src<'_>, receiver: Node<'_>) -> bool {
+pub(super) fn is_builder<'t>(p: Src<'t>, receiver: Node<'t>) -> bool {
     let r = peel(receiver);
     if r.kind() == "identifier" {
         return one_hop(p, r, p.node_text(&r)).is_some_and(|init| chain(p, init));
@@ -46,7 +46,7 @@ pub(super) fn is_builder(p: Src<'_>, receiver: Node<'_>) -> bool {
     chain(p, r)
 }
 
-fn chain(p: Src<'_>, node: Node<'_>) -> bool {
+fn chain<'t>(p: Src<'t>, node: Node<'t>) -> bool {
     let mut n = peel(node);
     loop {
         if n.kind() != "call_expression" {
