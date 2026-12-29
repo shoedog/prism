@@ -523,10 +523,10 @@ mod stream;
 /// - v320: operators, and destructors outside of their class, have a name and an owner (#529):
 ///   function nodes, their variables, flows and calls are new. The graph stores the calls in
 ///   them whose target is not proved (`CppRivals`).
-/// - v321: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
+/// - v323: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that other languages see beside them (`CppHeaders`), more calls whose target is not
 ///   proved, and the calls between nested classes of one name (`CppNested`).
-const CACHE_VERSION: u32 = 321;
+const CACHE_VERSION: u32 = 323;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1079,7 +1079,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 321);
+        assert_eq!(super::CACHE_VERSION, 323);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

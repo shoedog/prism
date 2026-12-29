@@ -499,6 +499,8 @@ fn a_signature_calls_nothing() {
         "struct X { int operator()(int a = f()) { BODY } };",
         "struct X { int operator()(int a) noexcept(noexcept(f())) { BODY } };",
         "struct X { template <int N = sizeof(f())> int operator()(int a) { BODY } };",
+        "template <class T> struct X { int operator()(int a) requires (f() > 0) { BODY } };",
+        "struct X { ~X(); };\nX::~X() try { BODY } catch (...) {}",
         "struct X { ~X(); };\nX::~X() noexcept(noexcept(f())) { BODY }",
     ];
     for row in rows {

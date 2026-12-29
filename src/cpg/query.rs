@@ -9,6 +9,7 @@ use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::certain_routes::CertainRoutes;
 use super::flow_evidence::{EvidenceKeeper, FlowWalk, WalkSteps};
 use super::trace_cuts::{CrossingLedger, LegacyCrossingLedger};
 use super::var_index::VarKeyRef;
@@ -776,6 +777,7 @@ impl CodePropertyGraph {
         let mut visited = BTreeSet::new();
         let mut labels = BTreeMap::new();
         let mut parents = BTreeMap::new();
+        let mut routes = CertainRoutes::new(start);
         let mut ledger = ledger.map(|ledger| LegacyCrossingLedger::new(ledger, start));
         let mut queue = VecDeque::new();
         queue.push_back((start, FlowConfidence::Exact, None));
@@ -800,6 +802,9 @@ impl CodePropertyGraph {
             })
         {
             if !visited.insert(node) {
+                if let Some(parent) = parent {
+                    routes.again(node, parent);
+                }
                 continue;
             }
             labels.insert(node, path_confidence);
@@ -814,6 +819,7 @@ impl CodePropertyGraph {
             }
             if let Some(parent) = parent {
                 parents.insert(node, parent);
+                routes.first(node, parent);
                 if let Some(ledger) = &mut ledger {
                     ledger.reached(self, node, parent);
                 }
@@ -831,6 +837,7 @@ impl CodePropertyGraph {
             data_flow_targets.sort_by_key(|(target, _)| target.index());
             for (target, confidence) in data_flow_targets {
                 if visited.contains(&target) {
+                    routes.again(target, (node, Some(confidence)));
                     continue;
                 }
                 let admitted = self.crossing_admitted(policy, node, target, confidence);
@@ -892,10 +899,18 @@ impl CodePropertyGraph {
 
         visited.remove(&start);
         labels.remove(&start);
+        // With context files the run is the second of two, and a finding that only it has counts when
+        // its way passes such a file (`result_union`). So the walk's own way stands there.
+        let certain = if policy.is_some_and(TaintCrossingPolicy::has_context) {
+            BTreeMap::new()
+        } else {
+            routes.finish(self, &constructed)
+        };
         FlowWalk {
             reached: visited,
             labels,
             parents,
+            certain,
             added,
             constructed,
         }

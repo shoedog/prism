@@ -39,6 +39,7 @@ pub(crate) use build::python_constructor_arguments::Bindings as ConstructorArgum
 mod callback_identity_tests;
 #[cfg(test)]
 pub(crate) mod census_label_tests;
+mod certain_routes;
 mod cfg_queries;
 mod closure_reads;
 mod context;
