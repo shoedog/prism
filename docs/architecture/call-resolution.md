@@ -938,6 +938,9 @@ count and confidence of calls from it can change when the target is a C++ templa
 their bodies are recorded. A destructor outside of its class is `~S`; one in the class body keeps
 the name `S`. A definition with several qualifiers (`a::b::f`, `L<K>::I::next`,
 `a::S::operator==`) and a conversion operator stay without a name.
+Only calls that stand in the body are recorded: what the signature names (`decltype(f())`,
+`noexcept(f())`, a default argument) is not called by the function, and a method of a class in the
+body is a function of its own (`in_cpp_body` in `ast/call_membership.rs`).
 
 A call in such a body is answered as in an ordinary method, or with less certainty: a certain target
 becomes a possible one if another declaration of its name is seen that the call can mean
@@ -947,7 +950,8 @@ files; a form that is no known use counts as a declaration. Not seen, here as in
 name, argument-dependent lookup behind a method, constraints, files that prism does not read.
 
 - A declaration with the same scopes, written parameter types, qualifiers and template status is the
-  target itself. If its file has parse errors, one scope may be a shortened form of the other.
+  target itself. If its file has parse errors, one scope may be a shortened form of the other;
+  so the method of `X` stays certain in `B::X` there, as in an ordinary method.
 - The number of arguments excludes a declaration only if it takes fewer; a default can stand
   elsewhere.
 - A local variable, parameter or lambda counts only for a bare call, and only in the block, loop or
