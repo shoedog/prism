@@ -446,6 +446,8 @@ pub struct ParsedFile {
     js_export_facts: std::sync::OnceLock<js_ts::exports::JsExportFacts>,
     /// Per-file JavaScript-family read and receiver-selection facts.
     js_name_reads: std::sync::OnceLock<js_ts::proto_writes::NameReadIndex>,
+    /// Lazily-built: the type arguments of tagged templates, ``tag<T>`x` `` (`references.rs`).
+    js_ts_tag_types: std::sync::OnceLock<Vec<std::ops::Range<usize>>>,
     /// Lazily-computed JS/TS/TSX loop-tree plan (#693, #697): a pure function of the parsed file, asked
     /// by the `do` condition admission and the loop edge rewrite (and read for the per-file counters).
     js_loop_plan: std::sync::OnceLock<crate::cfg::js_loops::LoopPlan>,
@@ -603,6 +605,7 @@ impl ParsedFile {
             cpp_template_header_ranges: std::sync::OnceLock::new(),
             js_export_facts: std::sync::OnceLock::new(),
             js_name_reads: std::sync::OnceLock::new(),
+            js_ts_tag_types: std::sync::OnceLock::new(),
             js_loop_plan: std::sync::OnceLock::new(),
             exit_steps: Default::default(),
             python_hidden_hazard: std::sync::OnceLock::new(),

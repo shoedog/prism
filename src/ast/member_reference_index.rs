@@ -23,7 +23,7 @@ struct Index<'a> {
 fn is_member_reference(parsed: &ParsedFile, node: Node<'_>) -> bool {
     use crate::languages::go::literal_assignment::{plain_selector, write_statement};
 
-    if !ParsedFile::is_field_access_node(node.kind()) {
+    if !ParsedFile::is_field_access_node(node.kind()) || parsed.js_ts_tag_type_context(node) {
         return false;
     }
     if parsed.language == Language::Go

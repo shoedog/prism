@@ -33,6 +33,7 @@ pub(crate) fn legacy_scoped_refs<const COUNT: bool>(
                 if capture.index == ident_idx
                     && !parsed.legacy_go_type_context(capture.node)
                     && !parsed.is_python_non_read_name(capture.node)
+                    && !parsed.js_ts_tag_type_context(capture.node)
                     && parsed.node_text(&capture.node) == var_name
                 {
                     // Bottom-up scope check: walk from the capture node up to the
@@ -94,6 +95,7 @@ impl ParsedFile {
                 if capture.index == ident_idx
                     && !self.legacy_go_type_context(capture.node)
                     && !self.is_python_non_read_name(capture.node)
+                    && !self.js_ts_tag_type_context(capture.node)
                     && self.node_text(&capture.node) == name
                     && !shadow::<COUNT>(self, &capture.node, owner, name, def_line)
                     && !fence::<COUNT>(self, &capture.node, owner, name, def_byte)

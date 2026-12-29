@@ -1,6 +1,6 @@
 //! JS/TS child_process shell options and SQL parametrisation checks.
 
-use super::node_text_without_comments;
+use super::node_text_without_comments_or_tag_types;
 use crate::algorithms::taint::js_ts::bindings::{
     js_ts_assignment_visible_before_context, js_ts_enclosing_function_id,
 };
@@ -173,7 +173,7 @@ fn js_ts_identifier_bound_to_unsafe_shell_options(
         {
             continue;
         }
-        let rhs_text = node_text_without_comments(&rhs, &parsed.source);
+        let rhs_text = node_text_without_comments_or_tag_types(&rhs, &parsed.source);
         if js_ts_object_text_has_unsafe_shell_option(&rhs_text) {
             return true;
         }
@@ -217,7 +217,7 @@ fn js_ts_shell_options_have_unsafe_mutation(
         let Some((lhs, _rhs)) = js_ts_assignment_target_and_value(parsed, &assignment) else {
             continue;
         };
-        let lhs_text = node_text_without_comments(&lhs, &parsed.source);
+        let lhs_text = node_text_without_comments_or_tag_types(&lhs, &parsed.source);
         if receiver_names.iter().any(|name| {
             lhs_text.strip_prefix(name.as_str()).is_some_and(|suffix| {
                 let suffix = suffix.trim_start();
@@ -349,7 +349,7 @@ pub(in crate::algorithms::taint) fn js_ts_sql_call_is_parametrized(
     {
         return false;
     }
-    let text = node_text_without_comments(call, &parsed.source);
+    let text = node_text_without_comments_or_tag_types(call, &parsed.source);
     (text.contains("bind") || text.contains("parameters"))
         && call_literal_arg(parsed, call, 0)
             .as_deref()
@@ -373,6 +373,11 @@ pub(super) fn js_ts_prisma_tagged_template_is_safe(parsed: &ParsedFile, call: &N
     {
         return false;
     }
-    let text = node_text_without_comments(call, &parsed.source);
-    text.contains('`') && !text.contains("Prisma.raw")
+    let Some(template) = call
+        .child_by_field_name("arguments")
+        .filter(|args| args.kind() == "template_string")
+    else {
+        return false;
+    };
+    !node_text_without_comments_or_tag_types(&template, &parsed.source).contains("Prisma.raw")
 }

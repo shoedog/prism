@@ -299,3 +299,42 @@ fn go_level3_callback_surfaces_exactly_in_both_navigation_directions() {
         |reason| matches!(reason, Reason::Resolution { kind, .. } if kind == "parameter_callback")
     ));
 }
+
+#[test]
+fn tagged_type_arguments_keep_imported_calls_exact_and_real_damage_refused() {
+    for path in ["target.ts", "target.tsx"] {
+        let resolve = |types, damage| {
+            let source = format!(
+                "const box = styled.div{types}`display: flex;`;\n{damage}\nexport function consume(x: string) {{\n  return x;\n}}\n"
+            );
+            let s = session(&[
+                (path, &source),
+                ("caller.ts", "import { consume } from './target';\nexport function caller(x: string) {\n  return consume(x);\n}\n"),
+            ]);
+            queries::callees_with_confidence(&s, Some("caller"), Some("caller.ts"), None, 1, true)
+                .unwrap()
+                .items
+                .into_iter()
+                .filter_map(|item| match item.symbol {
+                    Some(SymbolRef::Function { file, name, .. }) if name == "consume" => {
+                        Some((file, item.score))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = resolve("", "");
+        assert_eq!(plain, [(path.into(), 1.0)], "{path}: untyped control");
+        assert_eq!(
+            resolve("<{ isError?: boolean }>", ""),
+            plain,
+            "{path}: typed tag"
+        );
+        let damaged = resolve("", "const broken = ;");
+        assert!(damaged.iter().all(|(_, score)| *score < 1.0), "{damaged:?}");
+        assert_eq!(
+            resolve("<{ isError?: boolean }>", "const broken = ;"),
+            damaged
+        );
+    }
+}

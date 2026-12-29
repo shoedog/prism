@@ -44,6 +44,19 @@ Published baseline parser SHA256s:
   `<`, then applies static call precedence only at the argument list/completion.
   This keeps `await` outside the full call without disturbing ordinary calls,
   constructors, comparisons, instantiations or class heritage.
+- common/define-grammar.js (#1307): let the generic-call alternative complete
+  with a template string as its `arguments` field. Both dialects now expose
+  the tag as `function` and its erased types as `type_arguments`, including
+  under `await`. This gives typed tags the same call shape as untyped tags
+  and removes the parse recovery that blocked exact analysis of the file.
+  Lower dynamic precedence applies only to unions and intersections with a
+  leading separator. When adjacent separator tokens are ambiguous, this keeps
+  `` a < b && c > `x` `` and its `||` twin as logical expressions.
+- Two limits follow the ordinary generic-call grammar. For
+  `` a < typeof f() > `x` `` and `` tag<A & & B>`x` ``, the type argument
+  trees match those of `a < typeof f() > (x)` and `tag<A & & B>(x)`, respectively.
+  The existing grammar accepts the call inside the type query and the doubled
+  intersection separator in the ordinary forms without a parse error.
 - bindings/rust/build.rs: watch both src trees and common headers for native rebuilds.
 - This notice. All other copied non-generated upstream files are unchanged.
 
@@ -53,5 +66,5 @@ cache identities, including same-version modifications and added/removed files.
 Keep bootstrap directories and symlinks outside this tree.
 
 The original regression expectations remain active, not ignored. Focused tests
-and all112 upstream corpus cases pass. Final full gates/review are tracked in
+and the upstream corpus checks pass. Final full gates/review are tracked in
 the repair handoff; this notice is dependency provenance, not merge approval.

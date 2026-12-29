@@ -216,6 +216,9 @@ impl ParsedFile {
     /// The semantic callee expression, flattening a legacy-compatible generic call wrapper.
     /// The source-less Language helpers remain available for raw syntax users.
     pub fn call_function_node<'t>(&self, call: &Node<'t>) -> Option<Node<'t>> {
+        if self.js_ts_tag_type_context(*call) {
+            return None;
+        }
         let function = call.child_by_field_name("function")?;
         Some(self.go_generic_call_operand(function).unwrap_or(function))
     }

@@ -4,7 +4,7 @@ use super::exec_sql::{
     js_ts_exec_file_is_literal_binary, js_ts_prisma_tagged_template_is_safe,
     js_ts_sql_call_is_parametrized, js_ts_yaml_load_uses_safe_schema,
 };
-use super::node_text_without_comments;
+use super::node_text_without_comments_or_tag_types;
 use super::sink_tables::{
     JS_CWE22_SINKS, JS_CWE502_SINKS, JS_CWE78_SINKS, JS_CWE79_SINKS, JS_CWE89_SINKS,
     JS_CWE918_SINKS,
@@ -80,7 +80,7 @@ impl<'a> JsSinkIndex<'a> {
         collect_nodes_of_kind(root, "jsx_attribute", &mut attrs);
         let mut lines = BTreeMap::<usize, Line<'a>>::new();
         for attr in attrs {
-            let text = node_text_without_comments(&attr, &parsed.source);
+            let text = node_text_without_comments_or_tag_types(&attr, &parsed.source);
             if text.contains(HTML_ATTRIBUTE) {
                 for line in spanned_lines(attr) {
                     lines

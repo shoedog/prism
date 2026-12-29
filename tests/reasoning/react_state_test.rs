@@ -784,3 +784,48 @@ fn an_added_ordinary_refusal_wins_in_the_sanitizer_rewalk() {
     assert_eq!(found["reasoning"]["reachability"], "Sanitized");
     check_competing_refusals(&source);
 }
+
+#[test]
+fn tagged_type_arguments_keep_the_react_state_step() {
+    let row = goal();
+    let run = |types| {
+        let source = format!(
+            "{}const Box = styled.div{types}`display: flex;`;\n",
+            row.source
+        );
+        answer_in("a.tsx", &source, &[row.seed_line], Some(row.sink_line))
+    };
+    let plain = run("");
+    assert_eq!(plain["reasoning"]["reachability"], "Reached");
+    assert!(!edges(&plain, "StateUpdate").is_empty());
+    assert_eq!(run("<{ isError?: boolean }>"), plain);
+}
+
+#[test]
+fn tagged_type_arguments_keep_the_imported_jsx_prop_step() {
+    let run = |types, prop| {
+        let component = format!(
+            "export function Panel({{ html }}: {{ html: string }}) {{\n  document.write(html);\n  return null;\n}}\nconst Box = styled.div{types}`display: flex;`;\n"
+        );
+        let caller = format!(
+            "import {{ Panel }} from './panel';\nexport function Page() {{\n  const text = getText();\n  return <Panel html={{{prop}}} />;\n}}"
+        );
+        let fixture = fixture(&[("panel.tsx", &component), ("page.tsx", &caller)]);
+        let evidence = taint_reaches(
+            &fixture.session,
+            &[loc("page.tsx", 3)],
+            Some(&[loc("panel.tsx", 2)]),
+        )
+        .expect("JSX prop witness");
+        serde_json::to_value(evidence).unwrap()
+    };
+    let plain = run("", "text");
+    assert_eq!(plain["reasoning"]["reachability"], "Reached", "{plain}");
+    assert_eq!(run("<{ isError?: boolean }>", "text"), plain);
+    let constant = run("", "'constant'");
+    assert_eq!(
+        constant["reasoning"]["reachability"], "NotReached",
+        "{constant}"
+    );
+    assert_eq!(run("<{ isError?: boolean }>", "'constant'"), constant);
+}

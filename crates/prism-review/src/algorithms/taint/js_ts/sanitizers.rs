@@ -1,6 +1,6 @@
 //! JS/TS URL and path sanitizer bindings.
 
-use super::node_text_without_comments;
+use super::node_text_without_comments_or_tag_types;
 use crate::algorithms::taint::cleansing::{collect_if_statements, GuardControl, SinkWalk};
 use crate::algorithms::taint::js_ts::guards::{
     js_ts_allowlist_receiver_is_trusted, js_ts_guard_safely_controls_sink,
@@ -99,7 +99,7 @@ pub(super) fn call_or_constructor_path_text(
     let constructor = node
         .child_by_field_name("constructor")
         .or_else(|| node.child_by_field_name("function"))?;
-    Some(node_text_without_comments(&constructor, &parsed.source).into_owned())
+    Some(node_text_without_comments_or_tag_types(&constructor, &parsed.source).into_owned())
 }
 
 fn collect_js_ts_url_sanitizer_bindings(
@@ -296,7 +296,7 @@ fn js_ts_single_guard_call<'a>(
     condition: &Node<'a>,
 ) -> Option<(Node<'a>, bool)> {
     let condition = unwrap_parenthesized(*condition);
-    let condition_text = node_text_without_comments(&condition, &parsed.source);
+    let condition_text = node_text_without_comments_or_tag_types(&condition, &parsed.source);
     if condition_text.contains("&&") || condition_text.contains("||") {
         return None;
     }

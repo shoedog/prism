@@ -187,7 +187,10 @@ module.exports = function defineGrammar(dialect) {
           field('function', choice($.primary_expression, $.new_expression)),
           field('type_arguments', $.type_arguments),
           // Restore call precedence at completion (new C<T>() is still new).
-          field('arguments', prec('call', $.arguments)),
+          field('arguments', choice(
+            prec('call', $.arguments),
+            prec('call', $.template_string),
+          )),
         )),
         prec('template_call', seq(
           field('function', choice($.primary_expression, $.new_expression)),
@@ -1074,8 +1077,14 @@ module.exports = function defineGrammar(dialect) {
       ),
       readonly_type: $ => seq('readonly', $.type),
 
-      union_type: $ => prec.left(seq(optional($.type), '|', $.type)),
-      intersection_type: $ => prec.left(seq(optional($.type), '&', $.type)),
+      union_type: $ => choice(
+        prec.left(seq($.type, '|', $.type)),
+        prec.dynamic(-2, prec.left(seq('|', $.type))),
+      ),
+      intersection_type: $ => choice(
+        prec.left(seq($.type, '&', $.type)),
+        prec.dynamic(-2, prec.left(seq('&', $.type))),
+      ),
 
       function_type: $ => prec.left(seq(
         field('type_parameters', optional($.type_parameters)),

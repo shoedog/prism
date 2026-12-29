@@ -102,6 +102,44 @@ impl ParsedFile {
         false
     }
 
+    /// Whether `node` stands in the type arguments of a tagged template. The legacy reference
+    /// searches also see names in erased syntax.
+    pub(crate) fn js_ts_tag_type_context(&self, node: Node<'_>) -> bool {
+        use crate::languages::Language::{Tsx, TypeScript};
+        matches!(self.language, TypeScript | Tsx)
+            && self
+                .js_ts_tag_types
+                .get_or_init(|| self.collect_js_ts_tag_types())
+                .iter()
+                .any(|types| types.start <= node.start_byte() && node.end_byte() <= types.end)
+    }
+
+    fn collect_js_ts_tag_types(&self) -> Vec<std::ops::Range<usize>> {
+        let mut found = Vec::new();
+        if !self.source.contains('`') {
+            return found;
+        }
+        let mut cursor = self.tree.walk();
+        loop {
+            let node = cursor.node();
+            if node.kind() == "template_string" {
+                let types = node
+                    .parent()
+                    .filter(|call| call.kind() == "call_expression");
+                let types = types.and_then(|call| call.child_by_field_name("type_arguments"));
+                found.extend(types.map(|types| types.byte_range()));
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return found;
+                }
+            }
+        }
+    }
+
     /// Find all lines in a function scope where a variable name is referenced.
     pub fn find_variable_references(
         &self,
@@ -124,6 +162,7 @@ impl ParsedFile {
                     if capture.index == ident_idx
                         && self.node_text(&capture.node) == var_name
                         && !self.is_go_legacy_type_context(capture.node)
+                        && !self.js_ts_tag_type_context(capture.node)
                     {
                         lines.insert(capture.node.start_position().row + 1);
                     }

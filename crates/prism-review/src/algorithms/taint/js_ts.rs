@@ -19,15 +19,22 @@ pub(super) mod sinks;
 pub(super) mod source_access;
 pub(super) mod source_ranges;
 
-/// Blank comment bytes while preserving line breaks and byte offsets. The tree
-/// distinguishes comments inside template substitutions from literal text.
-fn node_text_without_comments<'s>(node: &Node<'_>, source: &'s str) -> Cow<'s, str> {
+/// Blank comments and tagged-template type arguments while preserving byte offsets
+/// and line breaks. Leave literal text and runtime substitutions visible.
+fn node_text_without_comments_or_tag_types<'s>(node: &Node<'_>, source: &'s str) -> Cow<'s, str> {
     let original = node.utf8_text(source.as_bytes()).unwrap_or_default();
     let mut masked = None;
     let mut cursor = node.walk();
     loop {
         let child = cursor.node();
-        if Language::is_comment_node(child.kind()) {
+        let tag_types = child.kind() == "type_arguments"
+            && child.parent().is_some_and(|call| {
+                call.kind() == "call_expression"
+                    && call
+                        .child_by_field_name("arguments")
+                        .is_some_and(|args| args.kind() == "template_string")
+            });
+        if Language::is_comment_node(child.kind()) || tag_types {
             let bytes = masked.get_or_insert_with(|| original.as_bytes().to_vec());
             let start = child.start_byte() - node.start_byte();
             let end = child.end_byte() - node.start_byte();
@@ -55,7 +62,8 @@ fn node_text_without_comments<'s>(node: &Node<'_>, source: &'s str) -> Cow<'s, s
 #[cfg(test)]
 mod tests {
     use super::{
-        exec_sql, node_text_without_comments, sinks::collect_nodes_of_kind, source_access,
+        exec_sql, node_text_without_comments_or_tag_types, sinks::collect_nodes_of_kind,
+        source_access,
     };
     use prism::ast::ParsedFile;
     use prism::languages::Language;
@@ -77,7 +85,7 @@ mod tests {
         ] {
             let parsed = ParsedFile::parse("test.ts", source, Language::TypeScript).unwrap();
             assert!(!parsed.tree.root_node().has_error(), "{source}");
-            let text = node_text_without_comments(&parsed.tree.root_node(), source);
+            let text = node_text_without_comments_or_tag_types(&parsed.tree.root_node(), source);
             assert_eq!(text, expected);
             assert_eq!(matches!(text, Cow::Borrowed(_)), borrowed);
         }
@@ -99,6 +107,83 @@ mod tests {
                 exec_sql::js_ts_prisma_tagged_template_is_safe(&parsed, &call),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn prisma_tagged_template_checks_runtime_template_only() {
+        for (method, result_type, safe_method) in [
+            ("$queryRaw", "User[]", true),
+            ("$executeRaw", "number", true),
+            ("$queryRawUnsafe", "User[]", false),
+            ("$executeRawUnsafe", "number", false),
+        ] {
+            for (template, safe_template) in [
+                ("`SELECT ${value}`", true),
+                ("`SELECT ${tag<Prisma.raw>`value`}`", true),
+                ("`SELECT ${Prisma.raw(value)}`", false),
+                ("(`SELECT ${value}`)", false),
+            ] {
+                for types in [
+                    String::new(),
+                    format!("<{result_type}>"),
+                    format!("<{result_type} & Prisma.raw>"),
+                ] {
+                    let source = format!("prisma.{method}{types}{template}");
+                    let parsed =
+                        ParsedFile::parse("test.ts", &source, Language::TypeScript).unwrap();
+                    let root = parsed.tree.root_node();
+                    assert!(!root.has_error(), "{source}: {}", root.to_sexp());
+                    let call = root.named_child(0).unwrap().named_child(0).unwrap();
+                    assert_eq!(call.kind(), "call_expression", "{source}");
+                    assert_eq!(
+                        exec_sql::js_ts_prisma_tagged_template_is_safe(&parsed, &call),
+                        safe_method && safe_template,
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tagged_type_arguments_do_not_supply_sink_semantic_keywords() {
+        use super::sink_tables::{JS_CWE78_SINKS, JS_CWE89_SINKS};
+        use prism::frameworks::CallSite;
+
+        for (method, table, types, template, accepted) in [
+            (
+                "spawn",
+                JS_CWE78_SINKS,
+                "<{ shell: true }>",
+                "`value`",
+                false,
+            ),
+            ("spawn", JS_CWE78_SINKS, "<T>", "`shell true`", true),
+            ("query", JS_CWE89_SINKS, "<{ bind: T }>", "`value`", true),
+            ("query", JS_CWE89_SINKS, "<T>", "`bind value`", false),
+        ] {
+            let check = table
+                .iter()
+                .find(|pattern| pattern.call_path == method)
+                .and_then(|pattern| pattern.semantic_check)
+                .unwrap();
+            for types in ["", types] {
+                let source = format!("{method}{types}{template}");
+                let parsed = ParsedFile::parse("test.ts", &source, Language::TypeScript).unwrap();
+                let root = parsed.tree.root_node();
+                assert!(!root.has_error(), "{source}: {}", root.to_sexp());
+                let call_node = root.named_child(0).unwrap().named_child(0).unwrap();
+                assert_eq!(call_node.kind(), "call_expression", "{source}");
+                assert_eq!(
+                    check(&CallSite {
+                        call_node,
+                        source: &source
+                    }),
+                    accepted,
+                    "{source}"
+                );
+            }
         }
     }
 
