@@ -108,9 +108,9 @@ from the start produces no unbound-argument note.
   Known limits: a place that an ordinary route reaches takes no certain route through a constructor (`Job(s)`), because
   the walk reaches those in a later stage; a run of `--taint-context imports` with context files keeps the first route,
   because a sink that only this run has counts when its route passes such a file; a finding is graded by the one source
-  it names (a source with a certain route before one without; then the nearest one above the sink in its file, else one
-  of another file that reaches it, else another one of its file), and by the best route to the line only if none leads
-  there from that source; evidence belongs to the line
+  it names (the nearest one above the sink in its file, else one of another file that reaches it, else another one
+  of its file; one that comes through a Go container only if there is no other, #1259), and by the best route to the
+  line only if none leads there from that source; evidence belongs to the line
   of a sink and not to its operand (#1115); with `--taint-return-flow` a hop into a call has no label and no route across
   a call is `exact`.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds

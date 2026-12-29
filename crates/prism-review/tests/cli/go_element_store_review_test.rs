@@ -74,9 +74,9 @@ fn a_certain_finding_stays_certain_beside_a_container() {
 }
 
 /// Two sources reach one sink: the farther one is certain, the nearer one goes through a container.
-/// The finding names the certain one. With two uncertain ones it still names the nearest.
+/// The finding names the certain one, as before. If both go through one it is found all the same.
 #[test]
-fn a_certain_source_is_named_before_a_nearer_one_through_a_container() {
+fn a_source_through_a_container_takes_no_finding_from_another_one() {
     let near = "\tother := c.Param(\"other\")\n";
     let store = |name: &str, value: &str| {
         let made = format!("\t{name} := make([]string, 2)\n\t{name}[1] = {value}\n");

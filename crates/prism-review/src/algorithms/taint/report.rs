@@ -123,6 +123,23 @@ impl Ranked for FlowWitness {
     }
 }
 
+/// Whether a hop goes from a store into an element, `m[k] = v`, to a read of `m` in Go (#1259).
+pub(super) fn through_go_container(witness: &FlowWitness) -> bool {
+    let stored = |hop: &EvidenceHop| match hop {
+        EvidenceHop::DataFlow { from, to, .. } => {
+            let (stored, read) = (&from.path, &to.path);
+            from.file.ends_with(".go")
+                && stored.base == read.base
+                && stored
+                    .fields
+                    .split_last()
+                    .is_some_and(|(last, owner)| last == "[]" && owner == read.fields.as_slice())
+        }
+        _ => false,
+    };
+    !(witness.is_labeled() && witness.is_exact()) && witness.path().hops.iter().any(stored)
+}
+
 pub(super) fn keep_best_evidence<K: Ord, E: Ranked>(map: &mut BTreeMap<K, E>, key: K, evidence: E) {
     match map.get(&key) {
         Some(current) if current.rank() >= evidence.rank() => {}

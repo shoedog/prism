@@ -13,7 +13,8 @@ use crate::algorithms::taint::js_ts::source_access::{
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
 use crate::algorithms::taint::report::{
-    build_taint_chain_diagram, keep_best_evidence, source_line_text, write_witness,
+    build_taint_chain_diagram, keep_best_evidence, source_line_text, through_go_container,
+    write_witness,
 };
 use crate::algorithms::taint::seeds::{
     detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
@@ -610,15 +611,17 @@ pub(super) fn slice_attributed_impl(
         // Pick the one nearest to the sink (largest line number that's still <= sink line)
         // to remain consistent with the existing "nearest-in-file" semantics for the
         // reviewer-friendly source description.
-        // A source with a certain way comes first: the finding is graded by the one it names.
-        let certain = |(sf, sl): &(String, usize)| {
-            own.evidence_by_lines
-                .get(&(sf.as_str(), *sl, file.as_str(), *line))
-                .is_some_and(|way| way.is_labeled() && way.is_exact())
+        // One that comes through a Go container only is named if no other reaches the sink: the
+        // finding is graded by the source it names, and that way is never certain.
+        let direct = |(sf, sl): &(String, usize)| {
+            let way = (sf.as_str(), *sl, file.as_str(), *line);
+            !own.evidence_by_lines
+                .get(&way)
+                .is_some_and(through_go_container)
         };
         let path_derived_source: Option<(&str, usize)> = own.sources.get(&sink).and_then(|set| {
-            let nearest = |only_certain: bool| {
-                let mut of_set = set.iter().filter(|source| !only_certain || certain(source));
+            let nearest = |all: bool| {
+                let mut of_set = set.iter().filter(|source| all || direct(source));
                 of_set
                     .clone()
                     .filter(|(sf, sl)| sf == file && *sl <= *line)
@@ -626,8 +629,8 @@ pub(super) fn slice_attributed_impl(
                     // #602: no same-file path source -> name a cross-file one.
                     .or_else(|| of_set.find(|(sf, _)| sf != file))
             };
-            nearest(true)
-                .or_else(|| nearest(false))
+            nearest(false)
+                .or_else(|| nearest(true))
                 .map(|(sf, sl)| (sf.as_str(), *sl))
         });
 
