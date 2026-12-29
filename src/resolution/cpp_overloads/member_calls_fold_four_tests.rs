@@ -35,7 +35,8 @@ fn statement_checks_every_predicate_slot() {
                 ("DROP", "a.cc:2!"),
                 ("ALIAS", "a.cc:2!"),
                 ("GLOBAL", "a.cc:2!"),
-                ("Check", "a.cc:3!"),
+                // The internal helpers count as macros that alter the call.
+                ("Check", if suffix == "_" { "a.cc:2!" } else { "a.cc:3!" }),
             ] {
                 let statement = format!("{name}({predicate}, m(0){rest})");
                 let text = format!("{FIXTURE}\n#define DROP(...) 0\n#define ALIAS DROP\n#define GLOBAL(text, value, ...) ::value\nint Check(const char*{params}) {{ return 0; }}\nTEST_F(F,T) {{ {statement}; }}");
@@ -289,26 +290,33 @@ struct C {
 #[test]
 fn statement_trusts_only_google_test_header_names_in_google_test_directories() {
     let mut failures = Vec::new();
-    for (header, expected) in [
-        ("tests/gtest/helpers.h", "a.cc:2!"),
-        ("tests/gtest/internal/helpers.h", "a.cc:2!"),
-        ("tests/gtest/internal/gtest-port.h", "a.cc:3!"),
-        ("tests/gmock/internal/custom/gmock-port.h", "a.cc:3!"),
-        ("tests/gtest-helper/gtest-port.h", "a.cc:2!"),
+    for (header, trusted) in [
+        ("tests/gtest/helpers.h", false),
+        ("tests/gtest/internal/helpers.h", false),
+        ("tests/gtest/internal/gtest-port.h", true),
+        ("tests/gmock/internal/custom/gmock-port.h", true),
+        ("tests/gtest-helper/gtest-port.h", false),
     ] {
-        let text = format!("{FIXTURE}\n#include \"{header}\"\nTEST_F(F,T) {{ DROP(m(0)); }}");
-        check_statement(
-            &[("a.cc", &text), GTEST, (header, "#define DROP(x) 0")],
-            header,
-            expected,
-            &mut failures,
-        );
+        // Only the public names of GoogleTest are trusted there.
+        for (name, expected) in [
+            ("EXPECT_EVEN", if trusted { "a.cc:3!" } else { "a.cc:2!" }),
+            ("DROP", "a.cc:2!"),
+        ] {
+            let text = format!("{FIXTURE}\n#include \"{header}\"\nTEST_F(F,T) {{ {name}(m(0)); }}");
+            let define = format!("#define {name}(x) 0");
+            check_statement(
+                &[("a.cc", &text), GTEST, (header, &define)],
+                &format!("{header} {name}"),
+                expected,
+                &mut failures,
+            );
+        }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
 #[test]
-fn a_call_that_google_mock_renames_is_no_call_of_the_fixture() {
+fn a_macro_of_google_test_that_alters_the_call_ends_the_proof() {
     let gmock = (
         "gmock/gmock-spec-builders.h",
         "#define EXPECT_CALL(obj, call) ((obj).gmock_##call)\n#define ON_CALL(obj, call) ((obj).gmock_##call)",
@@ -322,6 +330,20 @@ fn a_call_that_google_mock_renames_is_no_call_of_the_fixture() {
         ("MY_EXPECT(mock, m(0))", "a.cc:2!"),
         ("EXPECT_CALL(mock, n(0)); m(0)", "a.cc:3!"),
         ("EXPECT_EQ(1, m(0))", "a.cc:3!"),
+        ("EXPECT_DEBUG_DEATH(stop(), m(0))", "a.cc:2!"),
+        ("ASSERT_DEBUG_DEATH(stop(), m(0))", "a.cc:2!"),
+        ("EXPECT_DEATH(stop(), m(0))", "a.cc:3!"),
+        ("EXPECT_FATAL_FAILURE(m(0), \"a\")", "a.cc:2!"),
+        (
+            "EXPECT_FATAL_FAILURE_ON_ALL_THREADS(m(0), \"a\")",
+            "a.cc:2!",
+        ),
+        ("EXPECT_NONFATAL_FAILURE(m(0), \"a\")", "a.cc:3!"),
+        (
+            "GTEST_CONCAT_TOKEN_(alt_, m)(0); GTEST_LOG_(m(0))",
+            "a.cc:2!",
+        ),
+        ("GTEST_EXECUTE_STATEMENT_(stop(), m(0))", "a.cc:2!"),
     ] {
         let text = format!("{FIXTURE}\n{wrapper}\nTEST_F(F,T) {{ {statement}; }}");
         for files in [
@@ -354,6 +376,48 @@ fn a_string_over_two_lines_ends_at_its_quote() {
                 &mut failures,
             );
         }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// An arm of a conditional inside a group closes the groups for itself only.
+#[test]
+fn an_arm_closes_no_group_for_the_text_behind_it() {
+    let mut failures = Vec::new();
+    for (statement, expected) in [
+        (
+            "DROP(tag(\n#if A\n 1),\n#else\n 2),\n#endif\n [&] { m(0); })",
+            "a.cc:2!",
+        ),
+        ("DROP(\n#if 0\n );\n#endif\n [&] { m(0); })", "a.cc:2!"),
+        (
+            "DROP(\n#if A\n 1);\n#elif B\n 2);\n#endif\n [&] { m(0); })",
+            "a.cc:2!",
+        ),
+        (
+            "DROP(\n#if A\n 1);\n#else\n 2);\n#endif\n ; m(0)",
+            "a.cc:3!",
+        ),
+        (
+            "\n#if A\n tag(a,\n#else\n tag(tag(b),\n#endif\n c); m(0)",
+            "a.cc:3!",
+        ),
+        (
+            "\n#if A\n if (a &&\n#else\n if (b &&\n#endif\n c) {} m(0)",
+            "a.cc:3!",
+        ),
+        (
+            "\n#if A\n if (tag(a) &&\n#else\n if (b &&\n#endif\n DROP(m(0))) {}",
+            "a.cc:2!",
+        ),
+    ] {
+        let text = format!("{FIXTURE}\n#define DROP(x, ...) 0\nTEST_F(F,T) {{ {statement}; }}");
+        check_statement(
+            &[("a.cc", &text), GTEST],
+            statement,
+            expected,
+            &mut failures,
+        );
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

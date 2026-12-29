@@ -1,4 +1,4 @@
-use super::forwarding::{Groups, MemberMacros};
+use super::forwarding::{is_test_macro, Groups, MemberMacros};
 use super::{
     collect, is_c_family, normalize_target, source_includes, text_includes, ArityMacros, Inc,
     MacroReplacement, RawDef,
@@ -147,8 +147,11 @@ impl<'a> ArityMacroScopes<'a> {
             let definitions = self
                 .files
                 .iter()
-                .filter(|(path, _)| !trusted_test_header(path))
-                .flat_map(|(_, file)| &file.facts().definitions)
+                .flat_map(|(path, file)| {
+                    let trusted = trusted_test_header(path);
+                    let definitions = file.facts().definitions.iter();
+                    definitions.filter(move |(name, _)| !(trusted && is_test_macro(name)))
+                })
                 .filter(|(_, def)| def.arity.is_some())
                 .map(|(name, def)| (name.as_str(), def));
             MemberMacros::new(definitions, incomplete)

@@ -936,13 +936,22 @@ overload filtering. A failed proof keeps the ladder's answer.
   parenthesis, through the end of the outermost parenthesis group around the call, or through the
   end of the call when there is no such group. Comments are ignored and an unclosed group runs
   to the end of the file. If a conditional directive starts after the first token, a delimiter
-  in one of its arms cannot establish a new statement boundary for another arm.
+  in one of its arms cannot establish a new statement boundary for another arm. Every arm begins
+  with the groups that were open before the `#if`, and the text behind `#endif` stands in the
+  deepest group that an arm leaves.
 - A directive after the statement's first token defeats the proof. A directive before the
   first token is outside the statement. Every identifier in the statement, including the call
   and its arguments, must be free of repository macro definitions. A `#define` anywhere in the
-  repository counts regardless of includes. Trusted headers are `.h` files whose names start
-  with `gtest` or `gmock` and that are in or below a directory named `gtest` or `gmock`. `EXPECT_CALL` and
-  `ON_CALL` always count as macros, since GoogleMock makes another name of the call in them.
+  repository counts regardless of includes, but for the public names of GoogleTest (`EXPECT_*`,
+  `ASSERT_*`, `TEST*`, `TYPED_TEST*`, `FAIL`, `SUCCEED`, `ADD_FAILURE`, `ADD_FAILURE_AT`,
+  `SCOPED_TRACE`) in a trusted header: a `.h` file whose name starts with `gtest` or `gmock` in or
+  below a directory named `gtest` or `gmock`.
+- Some macros of GoogleTest do more with an argument than evaluate it in the test, so they always
+  count: `EXPECT_CALL` and `ON_CALL` rename the call, `EXPECT_DEBUG_DEATH` and `ASSERT_DEBUG_DEATH`
+  lose the pattern in a release build, `EXPECT_FATAL_FAILURE` and
+  `EXPECT_FATAL_FAILURE_ON_ALL_THREADS` run the statement in a class of their own, and `GTEST_*`
+  and `GMOCK_*` are internal. Every other public macro with arguments that are expressions keeps
+  them, with and without `NDEBUG`, exceptions and death tests (all 149 macros of one copy expanded).
 - The exception is a forwarding macro directly before the opening parenthesis of a group around
   the call, with the call in a forwarded slot. Every definition must be a readable nonvariadic
   function macro with no `#`, `##`, repository macro, brace, or keyword `class`, `struct`,

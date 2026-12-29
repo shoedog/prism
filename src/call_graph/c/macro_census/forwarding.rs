@@ -60,9 +60,35 @@ pub(super) struct MemberMacros {
     pub(super) incomplete: bool,
 }
 
-/// GoogleMock makes another name of the call in these: `EXPECT_CALL(mock, m(0))` calls
-/// `mock.gmock_m(0)`. They count also when the repository has no copy of GoogleMock.
-const RENAMES_CALL: [&str; 2] = ["EXPECT_CALL", "ON_CALL"];
+/// The macros of GoogleTest that do more with an argument than evaluate it in the test. They count
+/// also when the repository has no copy of GoogleTest. `EXPECT_CALL(mock, m(0))` calls
+/// `mock.gmock_m(0)`, a release build drops the pattern of a debug death test, and the statement of
+/// `EXPECT_FATAL_FAILURE` runs in a class of its own. The others with a public name keep every
+/// argument, with and without `NDEBUG`, exceptions and death tests. Internal helpers paste names.
+fn alters_call(name: &str) -> bool {
+    const PUBLIC: [&str; 6] = [
+        "EXPECT_CALL",
+        "ON_CALL",
+        "EXPECT_DEBUG_DEATH",
+        "ASSERT_DEBUG_DEATH",
+        "EXPECT_FATAL_FAILURE",
+        "EXPECT_FATAL_FAILURE_ON_ALL_THREADS",
+    ];
+    PUBLIC.contains(&name) || name.starts_with("GTEST_") || name.starts_with("GMOCK_")
+}
+
+/// Whether `name` is a public one of GoogleTest. Its headers can define others.
+pub(super) fn is_test_macro(name: &str) -> bool {
+    const PREFIXES: [&str; 4] = ["EXPECT_", "ASSERT_", "TEST", "TYPED_TEST"];
+    const NAMES: [&str; 5] = [
+        "ADD_FAILURE",
+        "ADD_FAILURE_AT",
+        "FAIL",
+        "SCOPED_TRACE",
+        "SUCCEED",
+    ];
+    NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
 
 impl MemberMacros {
     pub(super) fn new<'a>(
@@ -92,9 +118,10 @@ impl MemberMacros {
                     }
                     (common.iter().any(|&slot| slot)
                         && definitions.iter().all(|def| {
-                            def.free.iter().map(String::as_str).all(|dep| {
-                                !by_name.contains_key(dep) && !RENAMES_CALL.contains(&dep)
-                            })
+                            def.free
+                                .iter()
+                                .map(String::as_str)
+                                .all(|dep| !by_name.contains_key(dep) && !alters_call(dep))
                         }))
                     .then(|| {
                         macros.slots.push(common);
@@ -102,9 +129,6 @@ impl MemberMacros {
                     })
                 });
             macros.names.insert(name.to_owned(), wrapper);
-        }
-        for name in RENAMES_CALL {
-            macros.names.insert(name.to_owned(), None);
         }
         macros
     }
@@ -126,6 +150,17 @@ struct Hazard {
     wrapper: Option<Invocation>,
 }
 
+/// The open groups, each with its hazard if that is a macro.
+type Open = Vec<Option<usize>>;
+
+/// The arms of a conditional: the groups before it, the most that an arm left open, and whether it
+/// has an `#else`.
+struct Arms {
+    before: Open,
+    deepest: Option<Open>,
+    complete: bool,
+}
+
 /// Byte indexes over the written tokens, including tokens the parser could not place.
 /// Only outermost groups determine the end of a statement. Nested groups still count
 /// for forwarding, and a brace never protects a comma from the preprocessor.
@@ -140,10 +175,11 @@ impl Groups {
     pub(super) fn new(source: &str, macros: &MemberMacros) -> Self {
         let mut index = Self::default();
         let mut tokens = Tokens::default();
-        let mut groups: Vec<Option<usize>> = Vec::new();
+        let mut groups = Open::new();
         let mut previous: Option<(usize, usize)> = None;
         let mut started = false;
         let mut conditionals = 0;
+        let mut arms: Vec<Arms> = Vec::new();
         let mut split_statement = None;
         while let Some((at, token)) = tokens.next(source) {
             if let Written::Directive = token {
@@ -154,9 +190,37 @@ impl Groups {
                 continue;
             }
             if let Written::DirectiveName(name) = token {
+                if let (true, Some(arm)) = (name.starts_with('e'), arms.last_mut()) {
+                    // The next arm goes on where the `#if` stood, and the text behind `#endif`
+                    // in the deepest group: an arm that closes more need not be the live one.
+                    let left = std::mem::replace(&mut groups, arm.before.clone());
+                    if arm
+                        .deepest
+                        .as_ref()
+                        .is_none_or(|most| most.len() < left.len())
+                    {
+                        arm.deepest = Some(left);
+                    }
+                    arm.complete |= name == "else";
+                    if name == "endif" {
+                        let arm = arms.pop().unwrap();
+                        let deepest = arm.deepest.unwrap_or_default();
+                        if arm.complete || deepest.len() > groups.len() {
+                            groups = deepest;
+                        }
+                    }
+                    if let (false, Some(outer)) = (groups.is_empty(), index.outer.last_mut()) {
+                        outer.1 = source.len();
+                    }
+                }
                 match name {
                     "if" | "ifdef" | "ifndef" => {
                         conditionals += 1;
+                        arms.push(Arms {
+                            before: groups.clone(),
+                            deepest: None,
+                            complete: false,
+                        });
                         if started && split_statement.is_none() {
                             split_statement = Some(conditionals);
                         }
@@ -220,7 +284,8 @@ impl Groups {
                     started = false;
                 }
                 Written::Ident(name) => {
-                    if let Some(&slots) = macros.names.get(name) {
+                    let altered = alters_call(name).then_some(&None);
+                    if let Some(&slots) = altered.or_else(|| macros.names.get(name)) {
                         previous = slots.map(|slots| (index.hazards.len(), slots));
                         index.hazards.push(Hazard { at, wrapper: None });
                     }
