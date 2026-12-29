@@ -122,13 +122,20 @@ mod tests {
                 ("`SELECT ${value}`", true),
                 ("`SELECT ${tag<Prisma.raw>`value`}`", true),
                 ("`SELECT ${Prisma.raw(value)}`", false),
-                ("(`SELECT ${value}`)", false),
+                ("(Prisma.sql`SELECT ${value}`)", true),
+                ("(Prisma.sql<Prisma.raw>`SELECT ${value}`)", true),
+                ("(Prisma.sql`SELECT ${Prisma.raw(value)}`)", false),
+                ("(Prisma.raw(value))", false),
             ] {
                 for types in [
                     String::new(),
                     format!("<{result_type}>"),
                     format!("<{result_type} & Prisma.raw>"),
                 ] {
+                    // An ordinary call keeps its type arguments in the text, as before.
+                    if types.contains("Prisma.raw") && template.starts_with('(') {
+                        continue;
+                    }
                     let source = format!("prisma.{method}{types}{template}");
                     let parsed =
                         ParsedFile::parse("test.ts", &source, Language::TypeScript).unwrap();

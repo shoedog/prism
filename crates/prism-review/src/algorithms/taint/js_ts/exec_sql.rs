@@ -373,11 +373,6 @@ pub(super) fn js_ts_prisma_tagged_template_is_safe(parsed: &ParsedFile, call: &N
     {
         return false;
     }
-    let Some(template) = call
-        .child_by_field_name("arguments")
-        .filter(|args| args.kind() == "template_string")
-    else {
-        return false;
-    };
-    !node_text_without_comments_or_tag_types(&template, &parsed.source).contains("Prisma.raw")
+    let text = node_text_without_comments_or_tag_types(call, &parsed.source);
+    text.contains('`') && !text.contains("Prisma.raw")
 }
