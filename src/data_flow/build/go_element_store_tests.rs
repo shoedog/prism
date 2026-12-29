@@ -96,6 +96,15 @@ fn go_element_store_knows_the_header_of_generated_code() {
         1
     );
     assert_eq!(stores(&format!("// {header}\n\n{source}")), 1);
+    // The clause of the file, in any layout, and not a line of a comment that looks like one.
+    assert_eq!(stores(&format!("\u{feff}{header}\n\n{source}")), 0);
+    let quoted = format!("/*\npackage fake\n*/\n{header}\n\n{source}");
+    assert_eq!(stores(&quoted), 0);
+    let tab = source.replacen("package ", "package\t", 1);
+    assert_eq!(
+        stores(&tab.replace("func c", &format!("{header}\nfunc c"))),
+        1
+    );
 }
 
 /// The graph has one node per line and name. Each of these lines would give the flow to another
@@ -116,6 +125,7 @@ fn go_element_store_refuses_a_line_with_several_occurrences() {
         "m[\"a\"] = v; m[\"b\"][w] = w\nf(m)",
         "m, m[\"a\"] = n, v\nf(m)",
         "(m), m[\"a\"] = n, v\nf(m)",
+        "( /* old */ m), m[\"a\"] = n, v\nf(m)",
     ] {
         assert_eq!(edges(statements), [], "{statements}");
     }

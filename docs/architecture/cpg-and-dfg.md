@@ -41,10 +41,12 @@ Go stores into a container (#1259, `src/cpg/reaching/go_element_store.rs`): `C[k
 the target exactly `C[k]` of an assignment (`+=` and several targets too), reaches the whole reads of `C`
 that the field lane reads. The edge is `Def(C.[]) -> Use(C)` and is never certain (`cfg_incomplete`, or
 `same_line`): nothing says which element is read, or that the read takes the elements. The store ends
-nothing and neither does `delete(C, k)` or a second store to `k`; a replacement of `C` ends it on its paths. The graph has one node per line and path, so a line is
+nothing and neither does `delete(C, k)` or a second store to `k`; a replacement of `C` ends it on its paths. A
+replacement inside a call (`m.Reset()`, or a function that assigns a package variable) ends nothing, as for a field
+store. The graph has one node per line and path, so a line is
 refused when it has several stores into one container, or several other occurrences of the name. Refused as
 well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
-writes `C`, arguments of `len`, `cap`, `delete` and `clear` (by spelling), and files with the standard header
+writes `C`, arguments of `len`, `cap`, `delete` and `clear` (by spelling, `len(*a)` too), and files with the standard header
 of generated code. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
 reads `range C` and `C[a:b]`. Fields and containers have a recall budget of
 1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.

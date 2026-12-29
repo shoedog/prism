@@ -73,6 +73,31 @@ fn a_certain_finding_stays_certain_beside_a_container() {
     assert_eq!(sinks(both, &SCOPED), sinks(certain, &SCOPED));
 }
 
+/// Two sources reach one sink: the farther one is certain, the nearer one goes through a container.
+/// The finding names the certain one. With two uncertain ones it still names the nearest.
+#[test]
+fn a_certain_source_is_named_before_a_nearer_one_through_a_container() {
+    let near = "\tother := c.Param(\"other\")\n";
+    let store = |name: &str, value: &str| {
+        let made = format!("\t{name} := make([]string, 2)\n\t{name}[1] = {value}\n");
+        format!("{made}\tof{name} := join({name})\n")
+    };
+    let run = |args: &str| format!("\texec.Command(\"sh\", \"-c\", {args}).Run()\n");
+    let one = format!("{near}{}", run("s"));
+    let two = format!("{near}{}{}", store("parts", "other"), run("s, ofparts"));
+    assert_eq!(sinks(&one, &CERTAIN).len(), 1);
+    assert_eq!(sinks(&two, &CERTAIN), sinks(&one, &CERTAIN));
+    assert_eq!(sinks(&two, &SCOPED), sinks(&one, &SCOPED));
+    let weak = format!(
+        "{near}{}{}{}",
+        store("first", "s"),
+        store("parts", "other"),
+        run("offirst, ofparts")
+    );
+    assert_eq!(sinks(&weak, &CERTAIN), []);
+    assert_eq!(sinks(&weak, &SCOPED).len(), 1);
+}
+
 /// The certain route has three calls, the one through the container has one: the certain one gives
 /// the grade (`src/cpg/certain_routes.rs`), as it does beside a field, a plain name and a literal.
 #[test]

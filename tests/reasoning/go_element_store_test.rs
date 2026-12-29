@@ -734,6 +734,56 @@ row!(
     Reached
 );
 
+row!(
+    /// A call that replaces the container ends nothing. Truth: NotReached. A field store is the same
+    /// on main, and `exact` there. Control: `replaced_after`.
+    known_limit_replaced_by_a_method,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := R{}
+	m[k] = s
+	m.Reset()
+	sink(m) // @K
+"#,
+        r#"type R map[string]string
+
+func (r *R) Reset() { *r = R{} }"#
+    ),
+    Reached
+);
+row!(
+    /// The control of the row above, with a field. Truth: NotReached. Main: Reached.
+    known_limit_field_replaced_by_a_method,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	t := T{}
+	t.Name = s
+	t.Reset()
+	sink(t) // @K
+"#,
+        r#"func (t *T) Reset() { *t = T{} }"#
+    ),
+    Reached
+);
+row!(
+    /// The same for a container of the package. Truth: NotReached.
+    known_limit_replaced_by_a_function,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	held[k] = s
+	reset()
+	sink(held) // @K
+"#,
+        r#"var held = map[string]string{}
+
+func reset() { held = map[string]string{} }"#
+    ),
+    Reached
+);
+
 // ---- Known limits: not reached, though the value is there. Main: the same ----
 
 row!(

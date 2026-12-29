@@ -610,12 +610,24 @@ pub(super) fn slice_attributed_impl(
         // Pick the one nearest to the sink (largest line number that's still <= sink line)
         // to remain consistent with the existing "nearest-in-file" semantics for the
         // reviewer-friendly source description.
+        // A source with a certain way comes first: the finding is graded by the one it names.
+        let certain = |(sf, sl): &(String, usize)| {
+            own.evidence_by_lines
+                .get(&(sf.as_str(), *sl, file.as_str(), *line))
+                .is_some_and(|way| way.is_labeled() && way.is_exact())
+        };
         let path_derived_source: Option<(&str, usize)> = own.sources.get(&sink).and_then(|set| {
-            set.iter()
-                .filter(|(sf, sl)| sf == file && *sl <= *line)
-                .max_by_key(|(_, sl)| *sl)
-                // #602: no same-file path source -> name a cross-file one.
-                .or_else(|| set.iter().find(|(sf, _)| sf != file))
+            let nearest = |only_certain: bool| {
+                let mut of_set = set.iter().filter(|source| !only_certain || certain(source));
+                of_set
+                    .clone()
+                    .filter(|(sf, sl)| sf == file && *sl <= *line)
+                    .max_by_key(|(_, sl)| *sl)
+                    // #602: no same-file path source -> name a cross-file one.
+                    .or_else(|| of_set.find(|(sf, _)| sf != file))
+            };
+            nearest(true)
+                .or_else(|| nearest(false))
                 .map(|(sf, sl)| (sf.as_str(), *sl))
         });
 

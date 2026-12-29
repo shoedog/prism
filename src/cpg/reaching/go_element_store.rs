@@ -63,7 +63,7 @@ pub(super) fn admit(
             names.seen.insert(store.path.base.as_str(), BTreeMap::new());
         }
     }
-    if names.seen.is_empty() || is_generated(&parsed.source) {
+    if names.seen.is_empty() || is_generated(parsed) {
         return None;
     }
     names.visit(parsed, owner, false);
@@ -149,8 +149,16 @@ impl<'a> Names<'a> {
             return;
         }
         *others += 1;
-        let discarded = parent.kind() == "argument_list"
-            && parent
+        // `len(*a)` reads no element either.
+        let mut arguments = parent;
+        while ["unary_expression", "parenthesized_expression"].contains(&arguments.kind()) {
+            match arguments.parent() {
+                Some(up) => arguments = up,
+                None => break,
+            }
+        }
+        let discarded = arguments.kind() == "argument_list"
+            && arguments
                 .parent()
                 .and_then(|call| call.child_by_field_name("function"))
                 .is_some_and(|f| NO_READ.contains(&parsed.node_text(&f)));
@@ -176,20 +184,34 @@ fn is_store(parsed: &ParsedFile, name: Node<'_>, index: Node<'_>) -> bool {
                 .is_some_and(|left| left.id() == targets.id())
     });
     let mut cursor = targets.walk();
-    let replaced = targets.named_children(&mut cursor).any(|target| {
-        parsed
-            .node_text(&target)
-            .trim_matches(|c: char| "() \t".contains(c))
-            == parsed.node_text(&name)
+    let replaced = targets.named_children(&mut cursor).any(|mut target| {
+        while target.kind() == "parenthesized_expression" {
+            let mut inside = target.walk();
+            let inner = target
+                .named_children(&mut inside)
+                .find(|inner| inner.kind() != "comment");
+            match inner {
+                Some(inner) => target = inner,
+                None => break,
+            }
+        }
+        target.kind() == "identifier" && parsed.node_text(&target) == parsed.node_text(&name)
     });
     is_target && !replaced
 }
 
 /// The standard header of generated Go code, before the package clause
 /// (<https://go.dev/s/generatedcode>).
-fn is_generated(source: &str) -> bool {
-    source
-        .lines()
-        .take_while(|line| !line.starts_with("package "))
-        .any(|line| line.starts_with("// Code generated ") && line.ends_with(" DO NOT EDIT."))
+fn is_generated(parsed: &ParsedFile) -> bool {
+    let root = parsed.tree.root_node();
+    let mut cursor = root.walk();
+    let package = root
+        .named_children(&mut cursor)
+        .find(|node| node.kind() == "package_clause")
+        .map_or(0, |node| node.start_position().row);
+    let source = parsed.source.trim_start_matches('\u{feff}');
+    source.lines().take(package).any(|line| {
+        line.strip_prefix("// Code generated ")
+            .is_some_and(|rest| rest.ends_with(" DO NOT EDIT.") || rest == "DO NOT EDIT.")
+    })
 }
