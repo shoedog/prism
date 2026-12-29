@@ -30,7 +30,11 @@ fn a_proved_result_takes_the_place_of_the_guess() {
         type Real2 struct{}\n\nfunc (Real2) Hit() {}\n\n\
         func NewReal2[T any]() *Real[T] { return nil }\n\n\
         type Box2 struct{}\n\nfunc (Box2) Hit() {}\n\n\
-        func NewBox2[T any]() *Real[T] { return nil }\n";
+        func NewBox2[T any]() *Real[T] { return nil }\n\n\
+        type Under struct{ Plain }\n\nfunc MakeTwo[T any](t T) (Real[T], Plain) { panic(0) }\n\n\
+        type Box3 struct{}\n\nfunc (Box3) Hit() {}\n\n\
+        func NewBox3[T any](t T) Under { return Under{} }\n\n\
+        var one, two = MakeTwo[int](1)\n\nvar asserted = any(Real[int]{}).(Real[int])\n";
     let own = format!("{OWN}{new}");
     answers(
         &[("a/own.go", own.as_str())],
@@ -93,6 +97,26 @@ fn a_proved_result_takes_the_place_of_the_guess() {
                 "p.Hit()",
                 PLAIN,
             ),
+            // The proved type promotes the method.
+            (
+                "func N() {\n\td := NewBox3(1)\n\td.Hit()\n}",
+                "d.Hit()",
+                PLAIN,
+            ),
+            // Two results of a call that the grammar takes for a conversion.
+            (
+                "func O() {\n\ta, _ := MakeTwo[int](1)\n\ta.Hit()\n}",
+                "a.Hit()",
+                REAL,
+            ),
+            (
+                "func P() {\n\tvar _, b = MakeTwo[int](1)\n\tb.Hit()\n}",
+                "b.Hit()",
+                PLAIN,
+            ),
+            ("func Q() { one.Hit() }", "one.Hit()", REAL),
+            ("func R() { two.Hit() }", "two.Hit()", PLAIN),
+            ("func S() { asserted.Hit() }", "asserted.Hit()", REAL),
             ("func G() {\n\td := Box{}\n\td.Hit()\n}", "d.Hit()", BOX),
             // The value of `d` is not the call that gave the outer one.
             (

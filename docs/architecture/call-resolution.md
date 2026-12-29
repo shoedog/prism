@@ -703,8 +703,9 @@ guess stays.
 
 Not read: a type that a type argument gives (`b.val.Run()`, `func Keep[T any](v T) T`), a call on a type
 parameter, a generic interface and results of its methods, a method that is promoted through an
-instance or into one, a generic alias (`type G[E any] = Set[E]`), a type assertion, a conversion in
-parentheses (`(*Set[int])(s)`), fields of a struct without a name, and an interface behind an instance or
+instance or into one, a generic alias (`type G[E any] = Set[E]`), a type assertion (but for the value of
+a package variable), a conversion in
+parentheses (`(*Set[int])(s)`), fields of a struct without a name, and an interface, also under another name, behind an instance or
 a generic function (`b.reader.Read()` with `b` a `*Box[int]`): the methods of generic types are missing
 among the implementers of an interface, so the set could be too small.
 

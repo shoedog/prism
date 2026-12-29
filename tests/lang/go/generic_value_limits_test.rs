@@ -214,15 +214,35 @@ fn a_hidden_new_leads_to_no_method_of_the_generic_type() {
     }
 }
 
-/// The methods of `gen` are missing among the implementers of `face`.
+/// The methods of `gen` are missing among the implementers of `face`, whatever its name.
 #[test]
 fn control_an_interface_that_a_generic_step_gives_is_left_open() {
+    for other in [
+        "",
+        "type name = face",
+        "type name = second\n\ntype second = face",
+    ] {
+        an_interface_is_left_open(other);
+    }
+}
+
+fn an_interface_is_left_open(other: &str) {
+    let named = |text: &str| match other {
+        "" => text.to_string(),
+        _ => format!(
+            "{}\n\n{other}\n",
+            text.replace("f face", "f name")
+                .replace(") face {", ") name {")
+                .replace("[]face", "[]name")
+        ),
+    };
     let own = "package a\n\ntype face interface{ Face() }\n\ntype plain struct{}\n\n\
         func (plain) Face() {}\n\ntype gen[E any] struct{ f face }\n\nfunc (gen[E]) Face() {}\n\n\
         func (g gen[K]) face() face { return g }\n\nvar held gen[int]\n\n\
         func last[E any]() face { return gen[E]{} }\n\n\
         func all[E any]() []face { return nil }\n";
-    let shared = [WITH_G[0], WITH_G[1], WITH_G[2], ("a/own.go", own)];
+    let own = named(own);
+    let shared = [WITH_G[0], WITH_G[1], WITH_G[2], ("a/own.go", own.as_str())];
     answers(
         &shared,
         &[""],

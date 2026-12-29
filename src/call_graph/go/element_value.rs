@@ -112,9 +112,14 @@ impl CallGraph {
             !(reader.imported || reader.package_variable) || closed()
         } else if reader.generic {
             // An embed of the plain type can still lead into another package. An interface could
-            // miss implementers: the methods of generic types are not among them.
+            // miss implementers, also under another name: the methods of generic types are not
+            // among them.
+            use GoDeclarationKind::{AliasToConcrete, DefinedNonInterface, Struct};
             let kind = &facts.declaration_kinds.get(owner.owner())?.kind;
-            !matches!(kind, GoDeclarationKind::Interface { .. }) && closed()
+            matches!(
+                kind,
+                Struct { .. } | DefinedNonInterface { .. } | AliasToConcrete { .. }
+            ) && closed()
         } else {
             reader.beyond_fields && (!reader.package_variable || closed())
         };
@@ -254,7 +259,10 @@ impl<'r, 'f> Reader<'r, 'f> {
         if let ([value], 2..) = (&values[..], arity) {
             let value = unparenthesized(*value)?;
             return match (value.kind(), position, arity) {
-                ("call_expression", ..) => self.result(value, (position, arity)),
+                // `a, b := F[int](x)` is a conversion to the grammar.
+                ("call_expression" | "type_conversion_expression", ..) => {
+                    self.result(value, (position, arity))
+                }
                 // `v, ok := m[k]`: only a map gives two values.
                 ("index_expression", 0, 2) => self.path(value, None),
                 _ => None,
@@ -293,6 +301,7 @@ impl<'r, 'f> Reader<'r, 'f> {
         let (file, decl) = match self.function(call) {
             Some(function) => function,
             None if call.kind() == "type_conversion_expression" => {
+                (slot.1 == 1).then_some(())?;
                 return self.instance_node(call.child_by_field_name("type")?);
             }
             None => {
