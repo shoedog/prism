@@ -29,18 +29,18 @@ struct Around<'a> {
     locals: OnceCell<Option<BTreeSet<&'a str>>>,
 }
 
-struct Reader<'a> {
-    cg: &'a CallGraph,
-    macros: ArityMacroScopes<'a>,
+struct Reader<'a, 'm> {
+    cg: &'m CallGraph,
+    macros: &'m mut ArityMacroScopes<'a>,
     classes: BTreeMap<&'a str, BTreeMap<&'a str, Vec<Option<Node<'a>>>>>,
     members: BTreeMap<(&'a str, usize), Option<Rc<CppMembers<'a>>>>,
     googletest: BTreeMap<&'a str, Option<usize>>,
 }
 
 pub(crate) fn compute<'a>(
-    cg: &'a CallGraph,
+    cg: &CallGraph,
     files: &'a Files,
-    macros: Option<ArityMacroScopes<'a>>,
+    macros: Option<&mut ArityMacroScopes<'a>>,
 ) -> CppMemberCalls {
     let Some(macros) = macros else {
         return CppMemberCalls::default();
@@ -55,10 +55,10 @@ pub(crate) fn compute<'a>(
         googletest: BTreeMap::new(),
     };
     for (caller, sites) in &cg.calls {
-        let Some(parsed) = files.get(&caller.file) else {
+        let Some((path, parsed)) = files.get_key_value(&caller.file) else {
             continue;
         };
-        let path = caller.file.as_str();
+        let path = path.as_str();
         let file_counts = overloads.proved_calls.get(path);
         let Some(proved) = file_counts.filter(|_| parsed.language == Language::Cpp) else {
             continue;
@@ -163,7 +163,7 @@ fn derives_from_test(parsed: &ParsedFile, class: Node<'_>) -> bool {
         })
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     fn around(
         &mut self,
         path: &'a str,
@@ -304,4 +304,4 @@ impl CallGraph {
 
 #[cfg(test)]
 #[path = "member_calls_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Sources = BTreeMap<String, String>;
 
 /// Every answer of every call, and every edge between functions and variables.
-fn facts(cpg: &CodePropertyGraph) -> BTreeSet<String> {
+pub(super) fn facts(cpg: &CodePropertyGraph) -> BTreeSet<String> {
     let graph = &cpg.call_graph;
     let mut out = BTreeSet::new();
     for site in graph.calls.values().flatten() {
@@ -41,7 +41,7 @@ fn facts(cpg: &CodePropertyGraph) -> BTreeSet<String> {
 
 /// `path` gets `text`: cold, partial and stored builds agree. Gives back the certain targets in
 /// `a.cc` before and after.
-fn change(files: &[(&str, &str)], path: &str, text: &str) -> (Vec<String>, Vec<String>) {
+pub(super) fn change(files: &[(&str, &str)], path: &str, text: &str) -> (Vec<String>, Vec<String>) {
     let mut original: Sources = files
         .iter()
         .map(|(path, text)| (path.to_string(), text.to_string()))
@@ -124,7 +124,10 @@ fn cpp_member_calls_match_cold_after_a_change() {
     }
 }
 
-fn session(text: &str, cache: Option<&std::path::Path>) -> (tempfile::TempDir, NavigationSession) {
+pub(super) fn session(
+    text: &str,
+    cache: Option<&std::path::Path>,
+) -> (tempfile::TempDir, NavigationSession) {
     let (dir, root) = checkout(&[("a.cc", text)]);
     let options = NavOptions {
         no_cache: cache.is_none(),
@@ -136,7 +139,7 @@ fn session(text: &str, cache: Option<&std::path::Path>) -> (tempfile::TempDir, N
 }
 
 /// Whether the value on the line with `// from` reaches the line with `// to`.
-fn reached(session: &NavigationSession, text: &str) -> Reachability {
+pub(super) fn reached(session: &NavigationSession, text: &str) -> Reachability {
     let at = |mark: &str| SeedSpec::Loc {
         file: "a.cc".into(),
         line: text.lines().position(|l| l.ends_with(mark)).unwrap() + 1,
