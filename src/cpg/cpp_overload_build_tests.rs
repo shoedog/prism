@@ -98,6 +98,19 @@ fn a_cpp_template_in_another_file_matches_cold() {
     check(&[CALL, ("b.cc", TEMPLATE)], "b.cc", PLAIN, template, plain);
 }
 
+/// `Options()` runs a constructor of another file. The class with a macro is no function (#529).
+#[test]
+fn a_class_macro_in_a_header_matches_cold() {
+    const CALLS: (&str, &str) = ("a.cc", "void go() { use(Options()); use(Plain()); }\n");
+    const PLAIN: &str = "struct API Plain {\n  int size;\n};\n";
+    let data = format!("{PLAIN}struct API Options {{\n  int size;\n}};\n");
+    let class = format!("{PLAIN}struct API Options {{\n  Options();\n  int size;\n}};\n");
+    // Control: a class with data only is found by its entry, as before.
+    let (before, after): (&[&str], &[&str]) = (&["b.h:1!", "b.h:4!"], &["b.h:1!"]);
+    check(&[CALLS, ("b.h", &data)], "b.h", &class, before, after);
+    check(&[CALLS, ("b.h", &class)], "b.h", &data, after, before);
+}
+
 #[test]
 fn cpp_overload_edits_in_other_files_match_cold() {
     const CALL: (&str, &str) = ("a.cc", "int go() { return run(1); }\n");

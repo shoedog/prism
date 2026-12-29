@@ -914,6 +914,24 @@ A C or C++ call to a template definition in another file keeps that target as po
 A `.h` file still uses the C grammar and its local function inventory. The candidate
 count and confidence of calls from it can change when the target is a C++ template.
 
+## A macro before the name of a C++ class (#529)
+
+`struct LEVELDB_EXPORT Options {` is a function without a parameter list to the grammar. The parser
+gets the text with the macro blanked, byte for byte (`src/ast/cpp_class_macros.rs`), and
+`ParsedFile::source` keeps it. The tree then has the class with its members, bases and constructors.
+
+- The shape is read from the text: `class`, `struct` or `union`, one or more words without small
+  letters, the name, `final`, the bases, `{`. A function has `(` after its name.
+- The body has to declare a constructor or destructor of that name, and `;` ends the declaration.
+  An object `struct SQL query{..};` and a function have no such member, and neither has
+  `struct URL FINAL {`, whose macro stands behind the name.
+- `= default` and `= delete` are no evidence. A class with nothing else stays as it is: its
+  constructor has no body anywhere, and `X()` finds the entry of the class.
+- The class is then like the same one without the macro. That also holds for what prism does not
+  read in a class, such as the call in `int size = init();`.
+- In a file that is read as C, and that includes every `.h` file, `class X {` is a function with or
+  without a macro, so only `struct` and `union` are read there.
+
 ## Overloads of C++ and the number of arguments in C (#1331)
 
 A name binds a call to a function, and a C++ name can have several. `src/resolution/cpp_overloads.rs`
