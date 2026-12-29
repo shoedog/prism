@@ -939,9 +939,12 @@ their bodies are recorded. A destructor outside of its class is `~S`; one in the
 the name `S`. A definition with several qualifiers (`a::b::f`, `L<K>::I::next`,
 `a::S::operator==`) and a conversion operator stay without a name.
 
-A certain target of a call in such a body stays certain only if nothing else of its name can be
-meant (`cpp_overloads/rivals.rs`). `ast/cpp_places.rs` reads every place of the name in the C and
-C++ files; a form that is no known use counts as a declaration.
+A call in such a body is answered as in an ordinary method, or with less certainty: a certain target
+becomes a possible one if another declaration of its name is seen that the call can mean
+(`cpp_overloads/rivals.rs`). `ast/cpp_places.rs` reads every place of the name in the C and C++
+files; a form that is no known use counts as a declaration. Not seen, here as in every C++ body
+(#1374): a declaration that a macro makes, an alias of the class before `::`, an aggregate of the
+name, argument-dependent lookup behind a method, constraints, files that prism does not read.
 
 - A declaration with the same scopes and the same written parameter types is the target itself.
 - The number of arguments excludes a declaration only if it takes fewer; a default can stand
@@ -971,8 +974,9 @@ the executable owner use it; everything behind them reads `ParsedFile.language`.
 
 The graph resolves without the files, so it stores these headers (`resolution/cpp_headers.rs`).
 
-- **Bare calls.** A certain free function stays certain only without a rival (section above), if such
-  a header holds the call or a function of the name.
+- **Bare calls** are answered as in a `.cc` file, or with less certainty: a certain free function
+  becomes a possible target if a rival is seen (section above, with its gaps), when such a header
+  holds the call or a function of the name.
   A `friend` with a body in the class counts as a free function here.
 - **Other languages** do not see what such a header defines. It is left out before the owners are
   counted, in every rung. A `.cc` file still counts, as before (#840).

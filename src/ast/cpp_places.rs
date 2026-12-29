@@ -56,7 +56,6 @@ fn is_use(parent: Node<'_>, field: Option<&str>) -> bool {
         | "delete_expression"
         | "new_expression"
         | "case_statement"
-        | "for_range_loop"
         | "field_initializer"
         | "namespace_definition"
         | "nested_namespace_specifier"
@@ -70,7 +69,7 @@ fn is_use(parent: Node<'_>, field: Option<&str>) -> bool {
         | "assignment_expression"
         | "expression_statement" => true,
         "init_declarator" => field == Some("value"),
-        "optional_parameter_declaration" => field != Some("declarator"),
+        "optional_parameter_declaration" | "for_range_loop" => field != Some("declarator"),
         _ => field == Some("type") || field == Some("scope"),
     }
 }

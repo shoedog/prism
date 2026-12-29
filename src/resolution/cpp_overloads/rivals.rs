@@ -1,7 +1,9 @@
-//! A certain target stays certain only if nothing else that has its name can be meant (#529). This
-//! holds for calls that a new reading of C++ brings to light: those in the body of an operator or of
-//! a destructor that stands outside of its class, and bare calls of a free function where a `.h`
-//! file that is read as C++ holds the call or a function of the name.
+//! Some calls that a new reading of C++ brings to light are weighed once more (#529): those in the
+//! body of an operator or of a destructor that stands outside of its class, and bare calls of a free
+//! function where a `.h` file that is read as C++ holds the call or a function of the name. They are
+//! answered as in the body of an ordinary method; a certain target becomes a possible one if another
+//! declaration of its name is seen that the call can mean. That is a brake and no proof: what an
+//! ordinary method gets wrong because a declaration is not seen, these calls get wrong too (#1374).
 
 use super::{call_at, cpp_tree, Definition, Files, Fit, Span};
 use crate::ast::cpp_parameters::arity;
