@@ -62,7 +62,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppNested {
             let hides = targets
                 .iter()
                 .any(|(id, t)| id.file == caller.file && t.as_ref().is_some_and(same));
-            if !hides || brings_in(parsed, own[0].0, &site.callee_name) {
+            if !hides || !is_plain(parsed, own[0].0, &site.callee_name) {
                 continue;
             }
             let outer =
@@ -123,16 +123,22 @@ fn classes_around<'a>(parsed: &'a ParsedFile, function: Node<'a>) -> Option<Arou
     Some(out)
 }
 
-/// `using B::name;` in the class: it can bring the method of a namesake in.
-fn brings_in(parsed: &ParsedFile, class: Node<'_>, name: &str) -> bool {
-    let Some(body) = class.child_by_field_name("body") else {
-        return true;
+/// Whether all members of the class are written in it. A `using B::name;`, a condition, a macro or a
+/// file can bring the method of a namesake in, or take the own one away.
+fn is_plain(parsed: &ParsedFile, class: Node<'_>, name: &str) -> bool {
+    let Some(body) = class
+        .child_by_field_name("body")
+        .filter(|body| !body.has_error())
+    else {
+        return false;
     };
     let mut cursor = body.walk();
-    let found = body
-        .named_children(&mut cursor)
-        .any(|n| n.kind() == "using_declaration" && parsed.node_text(&n).contains(name));
-    found
+    let plain = body.named_children(&mut cursor).all(|n| match n.kind() {
+        "using_declaration" => !parsed.node_text(&n).contains(name),
+        "field_declaration" => n.child_by_field_name("declarator").is_some(),
+        kind => !kind.starts_with("preproc_"),
+    });
+    plain
 }
 
 impl CallGraph {

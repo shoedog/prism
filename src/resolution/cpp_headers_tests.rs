@@ -282,7 +282,7 @@ fn other_languages_do_not_see_a_cpp_header() {
 }
 
 #[test]
-fn a_c_call_through_a_field_takes_no_method_of_a_cpp_header() {
+fn a_c_call_takes_nothing_of_a_cpp_header() {
     let c = "struct T { void (*cleanup)(void); };\nvoid drop(struct T *ct) { ct->cleanup(); }\n";
     let header = "class Q { public:\n void cleanup() {}\n};\n";
     let free = "namespace q {\ninline void cleanup() {}\n}\n";
@@ -299,12 +299,40 @@ fn a_c_call_through_a_field_takes_no_method_of_a_cpp_header() {
             "ct->cleanup()",
             &["q.h:2"],
         ),
-        // As before.
         (
             "a free function",
             &[("a.c", c), ("q.h", free)],
             "ct->cleanup()",
-            &["q.h:2"],
+            &[],
+        ),
+        (
+            "a free function beside the one of C",
+            &[
+                ("a.c", c),
+                ("b.c", "void cleanup(void) {}\n"),
+                ("q.h", free),
+            ],
+            "ct->cleanup()",
+            &["b.c:1"],
+        ),
+        (
+            "a bare call beside the one of C",
+            &[
+                ("a.c", "void cleanup(void);\nvoid g(void) { cleanup(); }\n"),
+                ("b.c", "void cleanup(void) {}\n"),
+                ("q.h", free),
+            ],
+            "cleanup()",
+            &["b.c:1!"],
+        ),
+        (
+            "a variable with the name of a class, in a header of C",
+            &[
+                ("a.h", "struct ops { void (*cleanup)(int); };\nstatic inline void g(struct ops *ops) { ops->cleanup(1); }\n"),
+                ("q.h", "struct ops { static void cleanup(int a) {} };\n"),
+            ],
+            "ops->cleanup(1)",
+            &[],
         ),
         (
             "a method of a .cc file",
@@ -447,4 +475,87 @@ fn known_losses_of_a_cpp_header() {
     // `new P(1)` has no call record at all.
     let header = "class P {\n public:\n  explicit P(int k) : n(k) {}\n  int n;\n};\ninline P* go(void* m) { return new (m) P(1); }\n";
     assert_eq!(written_targets(&[("x.h", header)], "P(1)"), None);
+}
+
+/// Each program stands beside the same one without the header.
+#[test]
+fn a_cpp_header_takes_no_target_of_another_language_away() {
+    let callback = "typedef void (*handler_t)(void);\nstruct ctx { handler_t run; };\nvoid real_cb(void) {}\nvoid init(struct ctx *c) { c->run = real_cb; }\nvoid go(struct ctx *c) { c->run(); }\n";
+    let rust = "mod inner {\n    pub struct Real;\n    impl Real {\n        pub fn make() -> i32 { 1 }\n    }\n}\nuse inner::Real as Alias;\nfn main() { Alias::make(); }\n";
+    let widget = "class Widget { public:\n void run() {}\n};\nstruct Alias {\n static int make() { return 2; }\n};\n";
+    let sites = |files: Files<'_>, name: &str| {
+        let parsed: std::collections::BTreeMap<_, _> = files
+            .iter()
+            .map(|(path, text)| {
+                let language = crate::languages::Language::detect(path, text).unwrap();
+                let parsed = crate::ast::ParsedFile::parse(path, text, language).unwrap();
+                (path.to_string(), parsed)
+            })
+            .collect();
+        let graph = crate::call_graph::CallGraph::build(&parsed);
+        let all = graph.calls.values().flatten();
+        all.filter(|site| site.callee_name == name).count()
+    };
+    let alone = [("cb.c", callback)];
+    let beside = [("cb.c", callback), ("widget.h", widget)];
+    assert_eq!(sites(&alone, "real_cb"), 1);
+    assert_eq!(sites(&beside, "real_cb"), 1);
+    check(&[
+        (
+            "Rust",
+            &[("src/main.rs", rust)],
+            "Alias::make()",
+            &["src/main.rs:4!"],
+        ),
+        (
+            "Rust beside a header",
+            &[("src/main.rs", rust), ("widget.h", widget)],
+            "Alias::make()",
+            &["src/main.rs:4!"],
+        ),
+    ]);
+}
+
+/// In a header a macro of any file can change the count of the arguments. It then proves nothing,
+/// but what the header itself reads still speaks against a target. Clang takes the other `f`.
+#[test]
+fn a_count_that_does_not_fit_is_not_certain_in_a_header() {
+    let header = "struct S {\n static int f(int x) { return 1; }\n static int f(int x, int y);\n};\ninline int run() { const int ARG = 1; return S::f(ARG, 2); }\n";
+    let fits = header.replace("S::f(ARG, 2)", "S::f(ARG)");
+    let taken = header
+        .replace("int f(int x) {", "int f(int ARG) {")
+        .replace("S::f(ARG, 2)", "S::f(1, 2)");
+    let other = ("other.h", "#define ARG 1, 2\n");
+    check(&[
+        (
+            "a source file",
+            &[("u.cc", header), other],
+            "S::f(ARG, 2)",
+            &["u.cc:2"],
+        ),
+        (
+            "a header",
+            &[("u.h", header), other],
+            "S::f(ARG, 2)",
+            &["u.h:2"],
+        ),
+        (
+            "without the macro",
+            &[("u.h", header)],
+            "S::f(ARG, 2)",
+            &["u.h:2"],
+        ),
+        (
+            "it fits",
+            &[("u.h", &fits), other],
+            "S::f(ARG)",
+            &["u.h:2!"],
+        ),
+        (
+            "the parameters",
+            &[("u.h", &taken), other],
+            "S::f(1, 2)",
+            &["u.h:2"],
+        ),
+    ]);
 }

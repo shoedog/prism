@@ -42,9 +42,9 @@ impl CallGraph {
         } else {
             None
         };
-        let has_bare_pool = owner_method.as_ref().is_some_and(|(owner, method)| {
-            self.methods.contains_key(&(owner.clone(), method.clone()))
-        });
+        let has_bare_pool = owner_method
+            .as_ref()
+            .is_some_and(|(owner, method)| self.methods_for(&site.caller, owner, method).is_some());
 
         if has_bare_pool
             && name.contains("::")

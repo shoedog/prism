@@ -42,6 +42,37 @@ fn a_bare_call_stays_in_its_own_nested_class() {
             &["a.h:3", "a.h:9"],
         ),
         (
+            "brought in under a condition",
+            plain.replace(
+                "  void Next",
+                "\n#ifdef USE\n  using B::Iterator::AtEnd;\n#endif\n  void Next",
+            ),
+            "AtEnd()",
+            &["a.h:13", "a.h:3"],
+        ),
+        (
+            "brought in by a macro",
+            plain.replace("  void Next", "  IMPORT;\n  void Next"),
+            "AtEnd()",
+            &["a.h:10", "a.h:3"],
+        ),
+        (
+            "brought in by a file",
+            plain.replace("  void Next", "\n#include \"more.inc\"\n  void Next"),
+            "AtEnd()",
+            &["a.h:11", "a.h:3"],
+        ),
+        (
+            "the own one under a condition",
+            plain.replacen(
+                "  bool AtEnd() const { return true; }",
+                "#if X\n  bool AtEnd() const { return true; }\n#endif",
+                1,
+            ),
+            "AtEnd()",
+            &["a.h:11", "a.h:4"],
+        ),
+        (
             "not in the own class",
             plain.replacen("AtEnd() const", "End() const", 1),
             "AtEnd()",

@@ -120,7 +120,7 @@ impl CallGraph {
                         continue;
                     }
                 }
-                if bracket || self.functions.contains_key(&site.callee_name) {
+                if bracket || self.functions_for(caller_id, &site.callee_name).is_some() {
                     continue;
                 }
 
@@ -159,7 +159,7 @@ impl CallGraph {
             .filter(|(id, _)| crate::anon_owner::permits_legacy_indirect(id))
         {
             for site in sites {
-                if self.functions.contains_key(&site.callee_name) {
+                if self.functions_for(caller_id, &site.callee_name).is_some() {
                     continue;
                 }
                 if site.qualifier.is_none() {

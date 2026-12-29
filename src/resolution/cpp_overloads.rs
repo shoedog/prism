@@ -6,7 +6,7 @@ pub(crate) mod rivals;
 
 use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
 use crate::ast::ParsedFile;
-use crate::call_graph::c::macro_census::ArityMacroScopes;
+use crate::call_graph::c::macro_census::{ArityMacroScopes, ArityMacros};
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionOutcome};
@@ -60,10 +60,19 @@ pub(crate) struct CppOverloads {
     definitions: BTreeMap<FunctionId, Definition>,
     templates: BTreeSet<FunctionId>,
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
+    /// In a C++ header: the counts that only a macro of another file can change. They prove nothing for
+    /// a target, only against it.
+    likely_calls: BTreeMap<String, BTreeMap<Span, usize>>,
+    likely_definitions: BTreeMap<FunctionId, Definition>,
 }
 
 fn is_c_family(language: Language) -> bool {
     matches!(language, Language::C | Language::Cpp)
+}
+
+/// Without a known includer. A header of C keeps what is certain in it.
+fn is_cpp_header(path: &str, parsed: &ParsedFile) -> bool {
+    parsed.language == Language::Cpp && !ArityMacroScopes::is_source(path)
 }
 
 fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
@@ -232,20 +241,28 @@ pub(crate) fn compute<'a>(
             if list.has_error() || unproved_arguments(list) {
                 continue;
             }
-            let macros = scope.get_or_insert_with(|| {
-                macros
-                    .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(file)
+            let (macros, own_macros) = scope.get_or_insert_with(|| {
+                let all = macros.get_or_insert_with(|| ArityMacroScopes::new(files));
+                let own = is_cpp_header(file, parsed).then(|| all.of_includes(file));
+                (all.for_file(file), own)
             });
-            if !macros.changes_name(name)
-                && !macros.changes_list(parsed.node_text(&list), language == Language::Cpp, false)
-            {
+            let text = parsed.node_text(&list);
+            let counts = |macros: &ArityMacros| {
+                !macros.changes_name(name)
+                    && !macros.changes_list(text, language == Language::Cpp, false)
+            };
+            let proved = counts(macros);
+            if proved || own_macros.as_ref().is_some_and(|own| counts(own)) {
+                let calls = match proved {
+                    true => &mut out.proved_calls,
+                    false => &mut out.likely_calls,
+                };
                 let mut cursor = list.walk();
                 let arguments = list
                     .children(&mut cursor)
                     .filter(Language::is_positional_list_child)
                     .count();
-                out.proved_calls
+                calls
                     .entry(caller.file.clone())
                     .or_default()
                     .insert(span, arguments);
@@ -258,6 +275,7 @@ pub(crate) fn compute<'a>(
             continue;
         }
         let mut definitions = BTreeMap::new();
+        let mut likely_definitions = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut scope = None;
         for node in parsed.all_functions() {
@@ -279,35 +297,30 @@ pub(crate) fn compute<'a>(
             let Some(definition) = definition_for_arity(parsed, &trees, node, &id.name) else {
                 continue;
             };
-            let macros = scope.get_or_insert_with(|| {
-                macros
-                    .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(file)
+            let (macros, own_macros) = scope.get_or_insert_with(|| {
+                let all = macros.get_or_insert_with(|| ArityMacroScopes::new(files));
+                let own = is_cpp_header(file, parsed).then(|| all.of_includes(file));
+                (all.for_file(file), own)
             });
             let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
-            let arity = (!name_changes)
-                .then(|| {
-                    arity(
-                        definition.parameters,
-                        &parsed.source,
-                        file.ends_with(".c"),
-                        macros,
-                    )
-                })
-                .flatten();
-            definitions.insert(
-                id,
-                Definition {
-                    arity,
-                    destructor: definition.destructor && !name_changes,
-                },
-            );
+            let takes = |macros: &ArityMacros| {
+                let c_source = file.ends_with(".c");
+                arity(definition.parameters, &parsed.source, c_source, macros)
+            };
+            let arity = (!name_changes).then(|| takes(macros)).flatten();
+            let destructor = definition.destructor && !name_changes;
+            let likely = own_macros.as_ref().filter(|_| arity.is_none());
+            if let Some(arity) = likely.and_then(|own| takes(own)) {
+                let arity = Some(arity);
+                likely_definitions.insert(id.clone(), Definition { arity, destructor });
+            }
+            definitions.insert(id, Definition { arity, destructor });
         }
-        out.definitions.extend(
-            definitions
-                .into_iter()
-                .filter(|(id, _)| places[&(id.name.clone(), id.start_line)] == 1),
-        );
+        let one = |id: &FunctionId| places[&(id.name.clone(), id.start_line)] == 1;
+        let definitions = definitions.into_iter().filter(|(id, _)| one(id));
+        out.definitions.extend(definitions);
+        let likely = likely_definitions.into_iter().filter(|(id, _)| one(id));
+        out.likely_definitions.extend(likely);
     }
     out
 }
@@ -348,11 +361,13 @@ impl CallGraph {
             return outcome;
         };
         let index = &self.js_anonymous.cpp_overloads;
-        let arguments = index
-            .proved_calls
-            .get(&site.caller.file)
-            .and_then(|spans| spans.get(&(site.start_byte, site.end_byte)))
-            .copied();
+        let count = |calls: &BTreeMap<String, BTreeMap<Span, usize>>| {
+            let spans = calls.get(&site.caller.file)?;
+            spans.get(&(site.start_byte, site.end_byte)).copied()
+        };
+        let arguments = count(&index.proved_calls);
+        let likely = arguments.or_else(|| count(&index.likely_calls));
+        let mut unlikely = false;
         let (mut unique, mut takes) = (0, 0);
         let (mut unknown, mut misfit) = (false, false);
         let mut winner = None;
@@ -374,11 +389,20 @@ impl CallGraph {
                     winner = Some(target);
                 }
                 Fit::DoesNotTake => misfit = true,
-                Fit::Unknown => unknown = true,
+                Fit::Unknown => {
+                    unknown = true;
+                    let definition = index.likely_definitions.get(target);
+                    let definition = definition.or_else(|| index.definitions.get(target));
+                    unlikely |= definition.zip(likely).is_some_and(|(d, n)| {
+                        matches!(d.fit(n, target.file.ends_with(".c")), Fit::DoesNotTake)
+                    });
+                }
             }
         }
         let cpp = language == Language::Cpp;
-        let keep = if cpp && unique > 1 {
+        let keep = if unlikely {
+            false
+        } else if cpp && unique > 1 {
             takes == 1 && !unknown
         } else {
             !misfit

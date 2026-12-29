@@ -1,5 +1,6 @@
 //! The `.h` files that are read as C++ (#529). The graph resolves without the files, so it keeps
-//! their paths. What such a header defines is C++, so a call in another language does not see it.
+//! their paths. What such a header defines is C++, so a call in another language, C too, does not
+//! see it.
 
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, FunctionId};
@@ -70,10 +71,7 @@ impl CallGraph {
 
     fn sees_cpp_headers(&self, caller: &FunctionId) -> bool {
         self.js_anonymous.cpp_headers.files.is_empty()
-            || matches!(
-                Language::from_path(&caller.file),
-                Some(Language::C | Language::Cpp)
-            )
+            || self.file_language(&caller.file) == Some(Language::Cpp)
     }
 
     /// The functions `name` that a call in `caller` can mean.
@@ -90,13 +88,10 @@ impl CallGraph {
         Some(kept.unwrap_or(all)).filter(|ids| !ids.is_empty())
     }
 
-    /// The methods `name` that `x.name()` in `caller` can mean. In C it calls through a field,
-    /// never a method of such a header.
+    /// The methods `name` that `x.name()` in `caller` can mean.
     pub(crate) fn receiver_methods_for(&self, caller: &FunctionId, name: &str) -> Vec<&FunctionId> {
-        let c = self.file_language(&caller.file) == Some(Language::C);
         let all = self.functions_for(caller, name).into_iter().flatten();
         all.filter(|id| self.method_owners.contains_key(*id))
-            .filter(|id| !c || !self.js_anonymous.cpp_headers.contains(&id.file))
             .collect()
     }
 
@@ -109,7 +104,7 @@ impl CallGraph {
     ) -> Option<&Vec<FunctionId>> {
         let key = (owner.to_string(), name.to_string());
         let all = self.methods.get(&key)?;
-        if self.sees_cpp_headers(caller) && !caller.file.ends_with(".c") {
+        if self.sees_cpp_headers(caller) {
             return Some(all);
         }
         let kept = self.js_anonymous.cpp_headers.methods.get(&key);

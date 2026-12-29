@@ -276,15 +276,14 @@ impl Place<'_> {
                     *class == searched(self.name) && outer == path.as_slice()
                 });
         }
-        // Behind an error a namespace can end too early: `internal` or `testing` is
-        // `testing::internal`.
+        // Behind an error a namespace can end too early: `internal` is `testing::internal`.
         let one_place = path == target
             || ((self.damaged || other.damaged)
                 && !path.is_empty()
                 && !target.is_empty()
                 && [(path, target), (target, path)]
                     .iter()
-                    .any(|(long, short)| long.ends_with(short) || long.starts_with(short)));
+                    .any(|(long, short)| long.ends_with(short)));
         !self.declared.definition
             && self.signature.is_some()
             && self.signature == other.signature

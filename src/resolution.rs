@@ -1557,7 +1557,7 @@ impl CallGraph {
         name: &str,
         caller: &FunctionId,
     ) -> Option<Vec<ResolvedCallee<'_>>> {
-        let ids = self.methods.get(&(owner.to_string(), name.to_string()))?;
+        let ids = self.methods_for(caller, owner, name)?;
         if self.method_class_span_ambiguous.contains(caller)
             || ids
                 .iter()
@@ -2586,7 +2586,7 @@ impl CallGraph {
                     // method-only rule, since there `x.m()` is syntactically a
                     // method call.
                     if self.file_language(&caller.file) == Some(crate::languages::Language::C) {
-                        if let Some(ids) = self.functions.get(name) {
+                        if let Some(ids) = self.functions_for(caller, name) {
                             let free: Vec<&FunctionId> = ids
                                 .iter()
                                 .filter(|fid| !self.method_owners.contains_key(*fid))

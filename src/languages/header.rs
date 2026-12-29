@@ -25,6 +25,10 @@ enum Kind {
     Other,
     /// A string, a character or a number.
     Literal,
+    /// `#if`, `#else` and `#endif`, without text.
+    Open,
+    Else,
+    End,
 }
 
 struct Token {
@@ -47,8 +51,19 @@ struct Branches {
 
 /// The tokens that no condition on the language hides; `None` if the text does not add up.
 fn visible(source: &str) -> Option<Vec<Token>> {
-    let mut out = Vec::new();
     let mut derived = BTreeSet::from(["__cplusplus".to_string()]);
+    loop {
+        // A macro can stand for one that is defined further down.
+        let known = derived.len();
+        let out = visible_with(source, &mut derived)?;
+        if derived.len() == known {
+            return Some(out);
+        }
+    }
+}
+
+fn visible_with(source: &str, derived: &mut BTreeSet<String>) -> Option<Vec<Token>> {
+    let mut out = Vec::new();
     let mut open: Vec<Branches> = Vec::new();
     let mut scan = Scanner::new(source);
     while let Some(piece) = scan.next()? {
@@ -67,17 +82,23 @@ fn visible(source: &str) -> Option<Vec<Token>> {
             .map(|t| unspliced(&source[t.at.clone()]));
         let hidden = open.iter().any(|b| b.language);
         match words.next().as_deref() {
-            Some("if" | "ifdef" | "ifndef") => open.push(Branches {
-                language: words.any(|w| derived.contains(&w)),
-            }),
+            Some("if" | "ifdef" | "ifndef") => {
+                open.push(Branches {
+                    language: words.any(|w| derived.contains(&w)),
+                });
+                out.push(mark(Kind::Open));
+            }
             Some("elif" | "elifdef" | "elifndef") => {
                 open.last_mut()?.language |= words.any(|w| derived.contains(&w));
+                out.push(mark(Kind::Else));
             }
             Some("else") => {
                 open.last_mut()?;
+                out.push(mark(Kind::Else));
             }
             Some("endif") => {
                 open.pop()?;
+                out.push(mark(Kind::End));
             }
             Some("define") => {
                 if let Some(name) = words.next() {
@@ -90,6 +111,10 @@ fn visible(source: &str) -> Option<Vec<Token>> {
         }
     }
     open.is_empty().then_some(out)
+}
+
+fn mark(kind: Kind) -> Token {
+    Token { kind, at: 0..0 }
 }
 
 fn unspliced(text: &str) -> String {
@@ -271,18 +296,33 @@ impl<'a> Scanner<'a> {
 struct Reader<'a> {
     text: Vec<&'a str>,
     kinds: Vec<Kind>,
+    /// The conditions, each with the token that follows it.
+    marks: Vec<(usize, Kind)>,
 }
 
 impl<'a> Reader<'a> {
     /// Without attributes: `[[..]]`, `__attribute__((..))`, `__declspec(..)`, `alignas(..)`.
     fn new(source: &'a str, tokens: &[Token]) -> Self {
-        let all: Vec<_> = tokens.iter().map(|t| &source[t.at.clone()]).collect();
+        let mut marks = Vec::new();
+        let mut written = Vec::new();
+        for token in tokens {
+            match token.kind {
+                Kind::Open | Kind::Else | Kind::End => marks.push((written.len(), token.kind)),
+                _ => written.push(token),
+            }
+        }
+        let all: Vec<_> = written.iter().map(|t| &source[t.at.clone()]).collect();
         let mut out = Self {
             text: Vec::new(),
             kinds: Vec::new(),
+            marks: Vec::new(),
         };
+        let mut marks = marks.into_iter().peekable();
         let mut i = 0;
         while i < all.len() {
+            while let Some((_, kind)) = marks.next_if(|(at, _)| *at <= i) {
+                out.marks.push((out.text.len(), kind));
+            }
             let attribute = matches!(all[i], "__attribute__" | "__declspec" | "alignas")
                 && all.get(i + 1) == Some(&"(");
             if attribute || (all[i] == "[" && all.get(i + 1) == Some(&"[")) {
@@ -290,9 +330,11 @@ impl<'a> Reader<'a> {
                 continue;
             }
             out.text.push(all[i]);
-            out.kinds.push(tokens[i].kind);
+            out.kinds.push(written[i].kind);
             i += 1;
         }
+        let end = out.text.len();
+        out.marks.extend(marks.map(|(_, kind)| (end, kind)));
         out
     }
 
@@ -312,7 +354,24 @@ impl<'a> Reader<'a> {
         // For each open `{` the name of the struct or union whose body it is.
         let mut bodies: Vec<Option<&str>> = Vec::new();
         let mut statement = 0;
+        // Each branch of a condition starts with the bodies that were open before it.
+        let mut before = Vec::new();
+        let mut marks = self.marks.iter().peekable();
         for i in 0..self.text.len() {
+            while let Some((_, kind)) = marks.next_if(|(at, _)| *at == i) {
+                match kind {
+                    Kind::Open => before.push(bodies.clone()),
+                    Kind::Else => {
+                        if let Some(open) = before.last() {
+                            bodies.clone_from(open);
+                        }
+                        statement = i;
+                    }
+                    _ => {
+                        before.pop();
+                    }
+                }
+            }
             match self.at(i) {
                 "namespace" if self.namespace(i) => return true,
                 "class" if self.class(i) => return true,
@@ -346,10 +405,16 @@ impl<'a> Reader<'a> {
             return false;
         }
         let mut next = i + 1;
-        while self.name(next) || self.at(next) == "::" {
-            next += 1;
+        loop {
+            if self.name(next) || self.at(next) == "::" {
+                next += 1;
+            } else if self.at(next) == "(" && self.name(next - 1) && next > i + 1 {
+                // `namespace a VISIBILITY(x) {`.
+                next = closing(&self.text, next) + 1;
+            } else {
+                return self.at(next) == "{";
+            }
         }
-        self.at(next) == "{"
     }
 
     /// `class X {`, `class EXPORT(x) X final : public B<int> {`.
@@ -357,17 +422,18 @@ impl<'a> Reader<'a> {
         !matches!(
             self.before(i),
             "struct" | "union" | "enum" | "." | "->" | "@"
-        ) && self.body(i, true).is_some()
+        ) && (self.body(i, true).is_some()
+            || (self.before(i) == "typedef" && self.at(i + 1) == "{"))
     }
 
     /// The `{` of the class, struct or union whose keyword is `i`, and its name. A struct with a
-    /// `(` in its head is taken for the result of a function.
+    /// `(` in its head is taken for the result of a function, but for `struct EXPORT(x) S {`.
     fn body(&self, i: usize, calls: bool) -> Option<(usize, &'a str)> {
         let mut next = i + 1;
         let mut name = "";
         loop {
             match self.at(next) {
-                "(" if calls && !name.is_empty() => {
+                "(" if (calls || next == i + 2) && !name.is_empty() => {
                     next = closing(&self.text, next) + 1;
                     name = "";
                 }
@@ -408,13 +474,17 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `template <typename T`, `template <>`, `template <int N`. C can compare a variable with this
-    /// name, but it never has two words side by side then.
+    /// `template <typename T`, `template <>`, `template <int N`, `template <std::size_t N> struct`.
+    /// C can compare a variable with this name, but not at the start of a declaration.
     fn template(&self, i: usize) -> bool {
-        !matches!(self.before(i), "." | "->" | "::")
+        let before = self.before(i);
+        let starts = matches!(before, "" | ";" | "{" | "}" | ">" | ")" | ":")
+            || (self.name(i - 1) && before != "return");
+        starts
             && self.at(i + 1) == "<"
             && (matches!(self.at(i + 2), "typename" | "class" | "template" | ">")
-                || (self.name(i + 2) && self.name(i + 3)))
+                || (self.name(i + 2) && self.name(i + 3))
+                || self.angles(i + 1).is_some_and(|end| self.name(end)))
     }
 
     /// The name of the struct or union whose body `open` opens; empty without a name.
@@ -428,15 +498,27 @@ impl<'a> Reader<'a> {
     /// Whether the member of `class` from `statement` to the `{` is a function: `int f(..) const {`,
     /// `S(..) : a(1) {`. `MACRO(x) {` is none.
     fn function(&self, statement: usize, open: usize, class: &str) -> bool {
-        let Some(list) = (statement..open).find(|i| self.at(*i) == "(") else {
-            return false;
-        };
+        let mut list = statement;
+        while self.at(list) != "(" {
+            // `decltype(x) f() {`, `explicit(false) S() {`.
+            let skips =
+                matches!(self.at(list), "decltype" | "explicit") && self.at(list + 1) == "(";
+            list = match skips {
+                true => closing(&self.text, list + 1) + 1,
+                false => list + 1,
+            };
+            if list >= open {
+                return false;
+            }
+        }
         let head = statement..list;
         if head.clone().any(|i| self.at(i) == "operator") {
             return true;
         }
-        let words = ["=", "struct", "union", "enum", "typedef"];
-        !head.clone().any(|i| words.contains(&self.at(i)))
+        // `struct T EXPORT(x) {` is a type, `struct T *f() {` a function.
+        let tag = |i| matches!(self.at(i), "struct" | "union" | "enum");
+        let result = matches!(self.before(list - 1), "*" | "&");
+        !head.clone().any(|i| matches!(self.at(i), "=" | "typedef") || (tag(i) && !result))
             && !head.is_empty()
             && self.name(list - 1)
             && (head.len() > 1 || self.at(list - 1) == class)

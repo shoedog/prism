@@ -235,13 +235,13 @@ fn a_declaration_of_the_target_is_no_rival() {
             &["a.cc:1!"],
         ),
         (
-            "an inner namespace that ended",
+            "a namespace around it",
             &[
                 ("a.cc", &broken),
                 ("h.hpp", "namespace M { namespace N { int f(int a); } }\n"),
             ],
             "f(1)",
-            &["a.cc:1!"],
+            &["a.cc:1"],
         ),
     ]);
 }
