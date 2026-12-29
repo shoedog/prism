@@ -299,7 +299,8 @@ fn control_an_embed_name_hides_the_promoted_name_even_with_comments() {
         ("", local_gen, "*Gen /* element type */ [int]", fallback),
         ("", local_gen, "* /* c */ Gen[int]", fallback),
         ("", local_gen, "Gen /* a.b [ */ [int]", fallback),
-        (import_q, "", "q.Gen[int]", fallback),
+        // An instance whose generic type declares the method.
+        (import_q, "", "q.Gen[int]", "Gen[T] q/q.go exact"),
         (import_q, "", "q./* after dot */Gen[int]", fallback),
         (import_q, "", "q.Gen /* element type */ [int]", fallback),
         (import_q, "", "q /* c */ .Gen[int]", fallback),

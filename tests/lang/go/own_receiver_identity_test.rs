@@ -549,18 +549,18 @@ fn control_generic_receiver() {
     assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/a.go:5 exact"]);
 }
 
-/// Type arguments keep the lookup by spelling, which a second generic `P[T]` shares.
+/// A second generic `P[T]`, and a method that names the type parameter another way.
 #[test]
-fn control_generic_receiver_beside_a_generic_namesake() {
+fn a_generic_receiver_beside_a_generic_namesake() {
     let generic = |package: &str| {
         format!("package {package}\n\ntype P[T any] struct{{ n T }}\n\nfunc (p *P[T]) Get() {{}}\n")
     };
     let a = format!("{}\nfunc (p *P[T]) Own() {{ p.Get() }}\n", generic("a"));
     let cg = build_go(&[("a/a.go", &a), ("b/b.go", &generic("b"))]);
-    assert_eq!(
-        answer(&cg, "a/a.go", "Get"),
-        ["a/a.go:5 nameonly", "b/b.go:5 nameonly"]
-    );
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/a.go:5 exact"]);
+    let renamed = a.replace("func (p *P[T]) Own", "func (p *P[K]) Own");
+    let cg = build_go(&[("a/a.go", &renamed), ("b/b.go", &generic("b"))]);
+    assert_eq!(answer(&cg, "a/a.go", "Get"), ["a/a.go:5 exact"]);
 }
 
 #[test]

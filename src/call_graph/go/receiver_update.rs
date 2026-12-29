@@ -122,7 +122,13 @@ impl CallGraph {
             // gives.
             if let Some(admitted) = settled_method_result(ctx, facts, var_local)
                 .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
-                .or_else(|| self.go_element_owner(ctx, facts, var_local).and_then(field))
+                .or_else(|| {
+                    let owner = self.go_element_owner(ctx, facts, var_local)?;
+                    if self.go_is_generic(facts, &owner) {
+                        return self.admit_instance(&owner, &classification, ctx, facts, site);
+                    }
+                    field(owner)
+                })
             {
                 return Some((admitted, Default::default(), None));
             }
