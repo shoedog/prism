@@ -56,9 +56,16 @@ pub(crate) fn location_in_range(source: &str, line: usize) -> bool {
 
 /// The shared boundary list also includes wrappers around non-callable declarations.
 /// Class wrappers are not enclosures themselves; the walk still visits their methods.
-fn is_callable_enclosure_node(node: tree_sitter::Node<'_>, kinds: &[&str]) -> bool {
+fn is_callable_enclosure_node(
+    parsed: &crate::ast::ParsedFile,
+    node: tree_sitter::Node<'_>,
+    kinds: &[&str],
+) -> bool {
     match node.kind() {
-        "decorated_definition" | "template_declaration" => node
+        "template_declaration" | "friend_declaration" => {
+            parsed.cpp_wrapped_function(node).is_some()
+        }
+        "decorated_definition" => node
             .named_children(&mut node.walk())
             .any(|child| child.kind() == "function_definition"),
         kind => kinds.contains(&kind),
@@ -76,7 +83,7 @@ pub(crate) fn has_syntax_callable_enclosure(parsed: &crate::ast::ParsedFile, lin
         if line < start || line > end {
             continue;
         }
-        if is_callable_enclosure_node(node, &kinds) {
+        if is_callable_enclosure_node(parsed, node, &kinds) {
             return true;
         }
         pending.extend(node.named_children(&mut node.walk()));

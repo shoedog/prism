@@ -35,7 +35,7 @@ fn resolve_call<'a>(
 }
 
 #[test]
-fn cpp_template_wrapper_inner_capture_is_unchanged() {
+fn cpp_template_is_one_function() {
     let source =
         "template <typename T>\nT id(T value) { return value; }\n\nint run() {\n    return id(1);\n}\n";
     let parsed = ParsedFile::parse("tmpl.cpp", source, Language::Cpp).unwrap();
@@ -51,21 +51,12 @@ fn cpp_template_wrapper_inner_capture_is_unchanged() {
         })
         .collect();
 
-    assert_eq!(
-        id_functions.len(),
-        2,
-        "C++ template_declaration/function_definition double capture is out of scope"
-    );
-    assert!(id_functions
-        .iter()
-        .any(|node| node.kind() == "template_declaration"));
-    assert!(id_functions
-        .iter()
-        .any(|node| node.kind() == "function_definition"));
+    let kinds: Vec<_> = id_functions.iter().map(|node| node.kind()).collect();
+    assert_eq!(kinds, ["function_definition"]);
 
     let cg = CallGraph::build(&files(&[("tmpl.cpp", source)]));
     let out = resolve_call(&cg, "tmpl.cpp", "run", "id");
-    assert_eq!(out.resolved.len(), 2);
+    assert_eq!(out.resolved.len(), 1);
     assert!(out
         .resolved
         .iter()

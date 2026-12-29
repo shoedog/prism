@@ -194,7 +194,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
                             let other_name = other_parsed.node_text(&name_node);
                             if other_name.to_lowercase() == *candidate {
                                 _counterpart_found = true;
-                                let (start, end) = other_parsed.node_line_range(&func_node);
+                                let (start, end) = other_parsed.function_extent_lines(&func_node);
 
                                 // Check if the counterpart is also in the diff
                                 let is_also_changed = diff.files.iter().any(|d| {
@@ -216,7 +216,7 @@ pub fn slice(files: &BTreeMap<String, ParsedFile>, diff: &DiffInput) -> Result<S
                                 // Include the changed function
                                 if let Some(changed_node) = parsed.find_function_by_name(func_name)
                                 {
-                                    let (cs, ce) = parsed.node_line_range(&changed_node);
+                                    let (cs, ce) = parsed.function_extent_lines(&changed_node);
                                     for line in cs..=ce {
                                         let is_diff = diff_info.diff_lines.contains(&line);
                                         block.add_line(&diff_info.file_path, line, is_diff);

@@ -52,7 +52,7 @@ pub fn slice(
             if let Some(func_node) = parsed.enclosing_function(line) {
                 if let Some(name_node) = parsed.language.function_name(&func_node) {
                     let name = parsed.node_text(&name_node).to_string();
-                    let (start, end) = parsed.node_line_range(&func_node);
+                    let (start, end) = parsed.function_extent_lines(&func_node);
                     if !changed_funcs.iter().any(|(n, _, _)| n == &name) {
                         changed_funcs.push((name, start, end));
                     }
@@ -78,7 +78,7 @@ pub fn slice(
                             continue; // Skip the changed function itself
                         }
 
-                        let (start, end) = file_parsed.node_line_range(&func_node);
+                        let (start, end) = file_parsed.function_extent_lines(&func_node);
 
                         if matches_pattern(file_parsed, &func_node, &effective_pattern) {
                             peers.push((file_path.clone(), name, start, end));

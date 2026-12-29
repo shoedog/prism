@@ -135,11 +135,7 @@ pub(super) fn owner_nodes<'t>(parsed: &'t ParsedFile) -> Vec<(String, Node<'t>)>
                         .into_iter()
                         .rev()
                         .collect();
-                    let owner = match n.parent() {
-                        Some(p) if p.kind() == "template_declaration" => p,
-                        _ => n,
-                    };
-                    out.push((name, owner));
+                    out.push((name, n));
                 }
             }
         }

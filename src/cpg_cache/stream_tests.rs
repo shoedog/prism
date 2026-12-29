@@ -78,6 +78,7 @@ pub(in crate::cpg_cache) fn owned_encoding(
             direct_results: cpg.direct_results.clone(),
             later_reads: cpg.later_reads.clone(),
             dfg_label_stats: cpg.dfg_label_stats.clone(),
+            function_header_starts: cpg.function_header_starts.clone(),
         },
     };
     bincode::serialize(&owned).unwrap()

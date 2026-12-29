@@ -69,6 +69,7 @@ mod callable_entry;
 mod calls;
 mod control_flow;
 pub(crate) mod cpp_parameters;
+mod cpp_templates;
 mod fptr_text;
 pub(crate) mod go;
 mod imports;
@@ -439,6 +440,7 @@ pub struct ParsedFile {
     /// AST-only consumers, and callers with no resolved-call args pay nothing; the
     /// cold CPG/nav build that runs Step 5b builds it on demand.
     call_args: std::sync::OnceLock<CallArgsIndex>,
+    cpp_template_header_ranges: std::sync::OnceLock<cpp_templates::HeaderRanges>,
     /// Lazily-extracted JS/TS export facts: a pure function of the parsed
     /// file, shared by the P1 loader priming and the call-graph build.
     js_export_facts: std::sync::OnceLock<js_ts::exports::JsExportFacts>,
@@ -598,6 +600,7 @@ impl ParsedFile {
             functions: Vec::new(),
             go_compat: go_compat_types::Cache::default(),
             call_args: std::sync::OnceLock::new(),
+            cpp_template_header_ranges: std::sync::OnceLock::new(),
             js_export_facts: std::sync::OnceLock::new(),
             js_name_reads: std::sync::OnceLock::new(),
             js_loop_plan: std::sync::OnceLock::new(),

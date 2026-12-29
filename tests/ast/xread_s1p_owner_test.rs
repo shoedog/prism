@@ -52,7 +52,7 @@ fn xread_positions_s1p_all_frozen_owner_observations_match_production() {
         );
         assert_eq!(snapshot["regions"], frozen["regions"], "{fixture}");
         let mut seen = BTreeSet::new();
-        for node in std::iter::once(parsed.tree.root_node()).chain(parsed.all_functions()) {
+        for node in std::iter::once(parsed.tree.root_node()).chain(frozen_owners(&parsed)) {
             let root = node == parsed.tree.root_node();
             let id = if root {
                 roots += 1;

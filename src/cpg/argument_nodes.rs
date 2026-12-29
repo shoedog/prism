@@ -48,9 +48,8 @@ impl CodePropertyGraph {
     }
 
     /// Select the caller variable occurrence for one call argument. JavaScript,
-    /// TypeScript, and TSX use byte-distinct occurrences; other languages retain
-    /// the legacy first-wins line key. A zero or multi-match is ambiguous and
-    /// fails closed.
+    /// TypeScript, and TSX use byte-distinct occurrences. C++ template headers
+    /// supplement the first-wins line key with byte-distinct Uses.
     #[cfg(test)]
     pub(in crate::cpg) fn argument_var_node_in_span(
         caller_id: &FunctionId,
@@ -129,7 +128,10 @@ impl CodePropertyGraph {
             return (defs.len() == 1).then(|| *defs.first().unwrap());
         }
 
+        let cpp_header =
+            caller_parsed.cpp_template_header_at(&caller_id.name, caller_id.start_line, arg_span);
         let mut candidates = Vec::new();
+        let mut header_reads = BTreeSet::new();
         for line in first_line..=last_line {
             let key = |access| {
                 (
@@ -141,8 +143,32 @@ impl CodePropertyGraph {
                     access,
                 )
             };
-            let candidate = var_index
-                .get(graph, &key(VarAccess::Use))
+            let use_key = key(VarAccess::Use);
+            let mut first_use = var_index.get(graph, &use_key);
+            if let Some(header) = cpp_header {
+                // The old wrapper inserted reads in byte order, before synthetic line anchors.
+                // Find its first Use on this row before testing argument containment.
+                let exact = Self::validated_exact_nodes(exact_var_index, &use_key, graph);
+                let reads = first_use.into_iter().chain(exact.iter().copied());
+                header_reads.extend(reads.clone().filter(|&idx| contains_arg_occurrence(idx)));
+                let Some(wrapper) = &header.legacy_wrapper else {
+                    continue;
+                };
+                first_use = reads
+                    .filter_map(|idx| match graph[idx] {
+                        CpgNode::Variable {
+                            start_byte,
+                            end_byte,
+                            ..
+                        } if wrapper.start <= start_byte && end_byte <= wrapper.end => {
+                            Some((start_byte, end_byte, idx))
+                        }
+                        _ => None,
+                    })
+                    .min()
+                    .map(|(_, _, idx)| idx);
+            }
+            let candidate = first_use
                 .filter(|&idx| contains_arg_occurrence(idx))
                 .or_else(|| {
                     var_index
@@ -153,10 +179,10 @@ impl CodePropertyGraph {
                 candidates.push(idx);
             }
         }
-        if candidates.len() == 1 {
-            Some(candidates[0])
-        } else {
-            None
+        match candidates.as_slice() {
+            [only] => Some(*only),
+            [] if header_reads.len() == 1 => header_reads.pop_first(),
+            _ => None,
         }
     }
 }

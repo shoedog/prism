@@ -20,7 +20,7 @@ impl ParsedFile {
                 .capture_index_for_name("call")
                 .expect("Calls query must have @call capture");
             let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
+            cursor.set_byte_range(self.function_extent(*func_node).byte_range());
             let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
             let mut calls = Vec::new();
             while let Some(m) = matches.next() {
@@ -69,7 +69,7 @@ impl ParsedFile {
                 .capture_index_for_name("call")
                 .expect("Calls query must have @call capture");
             let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
+            cursor.set_byte_range(self.function_extent(*func_node).byte_range());
             let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
             let mut calls = Vec::new();
             while let Some(m) = matches.next() {
@@ -137,7 +137,7 @@ impl ParsedFile {
                 .capture_index_for_name("call")
                 .expect("Calls query must have @call capture");
             let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
+            cursor.set_byte_range(self.function_extent(*func_node).byte_range());
             let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
             let mut calls = Vec::new();
             while let Some(m) = matches.next() {
@@ -200,7 +200,7 @@ impl ParsedFile {
                 .capture_index_for_name("call")
                 .expect("Calls query must have @call capture");
             let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
+            cursor.set_byte_range(self.function_extent(*func_node).byte_range());
             let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
             let mut calls = Vec::new();
             while let Some(m) = matches.next() {
@@ -471,7 +471,7 @@ impl ParsedFile {
         None
     }
 
-    /// Find all call expression names inside a function body.
+    /// Find all call expression names in a function extent.
     /// Returns deduplicated list of callee names.
     pub fn callees_in_function(&self, func_node: &Node<'_>) -> Vec<String> {
         use crate::queries::{get_query, QueryKind};
@@ -482,7 +482,7 @@ impl ParsedFile {
                 .capture_index_for_name("call")
                 .expect("Calls query must have @call capture");
             let mut cursor = tree_sitter::QueryCursor::new();
-            cursor.set_byte_range(func_node.byte_range());
+            cursor.set_byte_range(self.function_extent(*func_node).byte_range());
             let mut matches = cursor.matches(query, self.tree.root_node(), self.source.as_bytes());
             let mut names = BTreeSet::new();
             while let Some(m) = matches.next() {

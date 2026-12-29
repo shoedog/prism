@@ -127,13 +127,7 @@ fn function_query(lang: Language) -> Option<&'static str> {
                 (constructor_declaration) @func
             ]"#
         }
-        Language::C => "(function_definition) @func",
-        Language::Cpp => {
-            r#"[
-                (function_definition) @func
-                (template_declaration) @func
-            ]"#
-        }
+        Language::C | Language::Cpp => "(function_definition) @func",
         Language::Rust => "(function_item) @func",
         Language::Lua => "(function_declaration) @func",
         Language::Terraform => "(block) @func",

@@ -31,7 +31,7 @@ pub(super) type Site = (String, usize);
 /// source known by its line only.
 pub(super) type Sources = BTreeMap<Site, BTreeSet<(usize, usize)>>;
 
-/// First and last line of a function, its decorators included.
+/// First and last line of a function and its attached headers.
 type Extent = (usize, usize);
 
 pub(super) struct DiffTouch<'a> {
@@ -125,7 +125,7 @@ impl<'a> DiffTouch<'a> {
             let extents: BTreeSet<Extent> = lines
                 .iter()
                 .flat_map(|line| innermost_functions(parsed, *line))
-                .map(|function| extent(&function))
+                .map(|function| extent(parsed, &function))
                 .collect();
             sites.iter().any(|(site_file, line)| {
                 site_file == file && extents.iter().any(|(a, b)| (*a..=*b).contains(line))
@@ -154,8 +154,8 @@ impl<'a> DiffTouch<'a> {
             return !parsed.tree.root_node().has_error();
         }
         holding.iter().all(|function| {
-            let (first, last) = extent(function);
-            !has_error(function)
+            let (first, last) = extent(parsed, function);
+            !has_error(parsed, function)
                 && touched.range(first..=last).next().is_none()
                 && !touches_surroundings(parsed, *function, touched)
                 && !self.mentions_one_of(&mentions::names(parsed, *function))
@@ -237,7 +237,7 @@ fn touches_surroundings(
         }
         true
     };
-    let (first, last) = extent(&statement);
+    let (first, last) = extent(parsed, &statement);
     let mut lines = touched.range(first..=last);
     if lines.any(|line| on_row(parsed, *line).iter().any(outside_bodies)) {
         return true;
@@ -245,8 +245,8 @@ fn touches_surroundings(
     let mut node = function;
     while let Some(parent) = node.parent() {
         node = parent;
-        let own = |leaf| owning_class(leaf, &callables) == Some(node.id());
-        let (first, last) = extent(&node);
+        let own = |leaf| owning_class(parsed, leaf, &callables) == Some(node.id());
+        let (first, last) = extent(parsed, &node);
         if is_class(&node)
             && touched
                 .range(first..=last)
@@ -275,7 +275,7 @@ fn is_class(node: &Node<'_>) -> bool {
 
 /// The class `leaf` is a part of, its decorators and heading included; `None` for a part of a
 /// method or of a method's decorators.
-fn owning_class(leaf: Node<'_>, callables: &[&str]) -> Option<usize> {
+fn owning_class(parsed: &ParsedFile, leaf: Node<'_>, callables: &[&str]) -> Option<usize> {
     let mut node = leaf;
     loop {
         let decorated = match node.kind() {
@@ -293,7 +293,10 @@ fn owning_class(leaf: Node<'_>, callables: &[&str]) -> Option<usize> {
             && node
                 .parent()
                 .is_some_and(|parent| parent.kind() == "class_body");
-        if of_method || callables.contains(&node.kind()) {
+        if of_method
+            || callables.contains(&node.kind())
+            || parsed.cpp_wrapped_function(node).is_some()
+        {
             return None;
         }
         node = node.parent()?;
@@ -351,7 +354,7 @@ fn first_definition(parsed: &ParsedFile, line: usize) -> Option<usize> {
 
 /// The function that owns `node`, itself included: the innermost one around it. Handlers are
 /// often callbacks inside one long setup function, so an outer function is not counted.
-fn owner<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
+fn owner<'t>(parsed: &ParsedFile, node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
     let mut at = Some(node);
     while let Some(node) = at {
         let class = node.kind() == "decorated_definition"
@@ -360,6 +363,9 @@ fn owner<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
                 .is_some_and(|inner| is_class(&inner));
         if kinds.contains(&node.kind()) && !class {
             return Some(node);
+        }
+        if let Some(definition) = parsed.cpp_wrapped_function(node) {
+            return Some(definition);
         }
         at = node.parent();
     }
@@ -389,29 +395,40 @@ fn holding_functions<'t>(
     let mut seen = BTreeSet::new();
     nodes
         .into_iter()
-        .filter_map(|node| owner(node, &kinds))
+        .filter_map(|node| owner(parsed, node, &kinds))
         .filter(|function| seen.insert(function.id()))
         .collect()
 }
 
 /// The functions around `line` that hold no smaller one there.
 fn innermost_functions(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
-    fn collect<'t>(node: Node<'t>, row: usize, kinds: &[&str], found: &mut Vec<Node<'t>>) {
+    fn collect<'t>(
+        parsed: &ParsedFile,
+        node: Node<'t>,
+        row: usize,
+        kinds: &[&str],
+        found: &mut Vec<Node<'t>>,
+    ) {
         if !(node.start_position().row..=node.end_position().row).contains(&row) {
             return;
         }
         let before = found.len();
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            collect(child, row, kinds, found);
+            collect(parsed, child, row, kinds, found);
         }
-        if found.len() == before && kinds.contains(&node.kind()) {
-            found.push(node);
+        if found.len() == before {
+            found.extend(if kinds.contains(&node.kind()) {
+                Some(node)
+            } else {
+                parsed.cpp_wrapped_function(node)
+            });
         }
     }
     let mut found = Vec::new();
     let kinds = parsed.language.function_node_types();
     collect(
+        parsed,
         parsed.tree.root_node(),
         line.saturating_sub(1),
         &kinds,
@@ -422,11 +439,12 @@ fn innermost_functions(parsed: &ParsedFile, line: usize) -> Vec<Node<'_>> {
 
 /// The node of a definition with everything attached to it, and the decorators and attributes
 /// before it (TypeScript and Rust keep them as siblings, comments between them included).
-fn attached<'t>(definition: &Node<'t>) -> (Node<'t>, Vec<Node<'t>>) {
-    let whole = definition
+fn attached<'t>(parsed: &ParsedFile, definition: &Node<'t>) -> (Node<'t>, Vec<Node<'t>>) {
+    let whole = parsed.function_extent(*definition);
+    let whole = whole
         .parent()
         .filter(|parent| matches!(parent.kind(), "decorated_definition" | "export_statement"))
-        .unwrap_or(*definition);
+        .unwrap_or(whole);
     let mut before = Vec::new();
     let mut at = whole.prev_sibling();
     while let Some(node) = at {
@@ -440,14 +458,14 @@ fn attached<'t>(definition: &Node<'t>) -> (Node<'t>, Vec<Node<'t>>) {
     (whole, before)
 }
 
-fn extent(definition: &Node<'_>) -> Extent {
-    let (whole, before) = attached(definition);
+fn extent(parsed: &ParsedFile, definition: &Node<'_>) -> Extent {
+    let (whole, before) = attached(parsed, definition);
     let first = before.last().unwrap_or(&whole);
     (first.start_position().row + 1, whole.end_position().row + 1)
 }
 
-fn has_error(definition: &Node<'_>) -> bool {
-    let (whole, before) = attached(definition);
+fn has_error(parsed: &ParsedFile, definition: &Node<'_>) -> bool {
+    let (whole, before) = attached(parsed, definition);
     whole.has_error() || before.iter().any(Node::has_error)
 }
 

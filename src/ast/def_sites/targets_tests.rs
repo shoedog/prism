@@ -3,6 +3,8 @@ use super::*;
 use std::collections::BTreeMap;
 use AssignmentSpanRoute::{Manual, Query};
 
+include!("../../../tests/common/frozen_owners.rs");
+
 fn parse(text: &str) -> ParsedFile {
     ParsedFile::parse("test.cpp", text, Language::Cpp).unwrap()
 }
@@ -354,7 +356,7 @@ fn xread_s7_live_owners() {
         let file = &files[&name];
         let census = CMacroCensus::from_files(&files);
         let mut names = Vec::new();
-        for owner in std::iter::once(file.tree.root_node()).chain(file.all_functions()) {
+        for owner in std::iter::once(file.tree.root_node()).chain(frozen_owners(file)) {
             names.push(format!("{}..{}", owner.start_byte(), owner.end_byte()));
             let (lo, hi) = file.node_line_range(&owner);
             let lines = (lo..=hi).collect();

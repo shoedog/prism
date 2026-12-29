@@ -66,14 +66,13 @@ pub fn slice(ctx: &CpgContext, diff: &DiffInput, config: &GradientConfig) -> Res
             }
             // Also seed from the enclosing function node for call graph traversal
             for &func_idx in ctx.cpg.function_nodes().iter() {
-                if let CpgNode::Function {
-                    file,
-                    start_line,
-                    end_line,
-                    ..
-                } = ctx.cpg.node(func_idx)
-                {
-                    if file == &diff_info.file_path && line >= *start_line && line <= *end_line {
+                if let CpgNode::Function { file, .. } = ctx.cpg.node(func_idx) {
+                    if file == &diff_info.file_path
+                        && ctx
+                            .cpg
+                            .function_extent(func_idx)
+                            .is_some_and(|r| r.contains(&line))
+                    {
                         queue.push_back((func_idx, 0));
                     }
                 }

@@ -15,7 +15,7 @@ pub fn observe(path: &std::path::Path) -> Value {
     let root = parsed.tree.root_node();
     let mut observations = serde_json::Map::new();
     for (id, node) in std::iter::once(("root".to_string(), root)).chain(
-        parsed.all_functions().into_iter().map(|n| {
+        super::frozen_owners(&parsed).into_iter().map(|n| {
             (
                 format!("{}:{}:{}", n.kind(), n.start_byte(), n.end_byte()),
                 n,

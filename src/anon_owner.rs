@@ -253,7 +253,11 @@ pub(crate) fn source_bytes(parsed: &ParsedFile, id: &FunctionId) -> Option<(usiz
         parsed
             .functions()
             .iter()
-            .find(|f| f.name.as_deref() == Some(id.name.as_str()) && f.start_line == id.start_line)
+            .find(|f| {
+                f.name.as_deref() == Some(id.name.as_str())
+                    && f.start_line == id.start_line
+                    && (parsed.language != Language::Cpp || f.end_line == id.end_line)
+            })
             .map(|f| (f.start_byte, f.end_byte))
     }
 }

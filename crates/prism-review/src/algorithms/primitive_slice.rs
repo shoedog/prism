@@ -146,7 +146,7 @@ fn dirty_function_ranges(parsed: &ParsedFile, diff_info: &DiffInfo) -> Vec<(usiz
     let mut ranges = BTreeSet::new();
     for &line in &diff_info.diff_lines {
         if let Some(func) = parsed.enclosing_function(line) {
-            let (s, e) = parsed.node_line_range(&func);
+            let (s, e) = parsed.function_extent_lines(&func);
             ranges.insert((s, e));
         }
     }

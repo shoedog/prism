@@ -67,9 +67,8 @@ pub(super) struct LexicalFacts<'a> {
     rust_refused: BTreeSet<String>,
     /// C owner facts (`c_prune`), present when the owner passes G1-G5.
     c: Option<super::c_prune::COwner>,
-    /// C++ `template_declaration` owner: its own inner `function_definition` (F6); a Python
-    /// `decorated_definition` owner: its own definition.
-    template_inner: Option<usize>,
+    /// Python `decorated_definition` owner: its own definition.
+    decorated_inner: Option<usize>,
     /// Python `decorated_definition` owner (#1085): only the loop-body and comprehension windows
     /// apply (no write is recorded, so U and the ordinary D stay off as before).
     loop_windows_only: bool,
@@ -135,7 +134,7 @@ impl<'a> LexicalFacts<'a> {
             rust_mut_borrowed: BTreeSet::new(),
             rust_refused: BTreeSet::new(),
             c: c_owner,
-            template_inner: None,
+            decorated_inner: None,
             loop_windows_only: parsed.language == Language::Python
                 && owner.kind() == "decorated_definition",
             py_scopes: parsed.language == Language::Python && !owner.has_error(),
@@ -181,15 +180,7 @@ impl<'a> LexicalFacts<'a> {
             boundaries.extend(super::rust_prune::NESTED_ITEMS);
         }
         if facts.loop_windows_only {
-            facts.template_inner = owner.child_by_field_name("definition").map(|d| d.id());
-        }
-        // F6: a `template_declaration` owner's own inner function is not a boundary for it.
-        if parsed.language == Language::Cpp && owner.kind() == "template_declaration" {
-            let mut cursor = owner.walk();
-            facts.template_inner = owner
-                .named_children(&mut cursor)
-                .find(|c| c.kind() == "function_definition")
-                .map(|c| c.id());
+            facts.decorated_inner = owner.child_by_field_name("definition").map(|d| d.id());
         }
         facts.collect(owner, owner.id(), &boundaries);
         for span in rvalues {
@@ -216,7 +207,7 @@ impl<'a> LexicalFacts<'a> {
 
     fn collect(&mut self, node: Node<'a>, owner_id: usize, boundaries: &[&str]) {
         if node.id() != owner_id
-            && Some(node.id()) != self.template_inner
+            && Some(node.id()) != self.decorated_inner
             && boundaries.contains(&node.kind())
         {
             self.nested.push((node.start_byte(), node.end_byte()));

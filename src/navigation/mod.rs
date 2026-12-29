@@ -209,17 +209,11 @@ impl NavigationIndex {
             BTreeMap::<(String, String), Vec<NodeIndex>>::new(),
         );
         for idx in ctx.cpg.node_indices() {
-            if let CpgNode::Function {
-                name,
-                file,
-                start_line,
-                end_line,
-                ..
-            } = ctx.cpg.node(idx)
-            {
+            if let CpgNode::Function { file, name, .. } = ctx.cpg.node(idx) {
+                let range = ctx.cpg.function_extent(idx).unwrap();
                 line_range_index.entry(file.clone()).or_default().push((
-                    *start_line,
-                    *end_line,
+                    *range.start(),
+                    *range.end(),
                     idx,
                 ));
                 name_index
@@ -228,8 +222,8 @@ impl NavigationIndex {
                     .push(idx);
             }
         }
-        for v in line_range_index.values_mut() {
-            v.sort_by_key(|&(s, _, _)| s);
+        for ranges in line_range_index.values_mut() {
+            ranges.sort_by_key(|&(start, _, _)| start);
         }
         NavigationIndex {
             cpg: ctx.cpg,

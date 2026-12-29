@@ -416,6 +416,23 @@ impl CodePropertyGraph {
         self.function_at_filtered(file, line, true)
     }
 
+    /// The inclusive source extent of a function, including its own headers.
+    pub fn function_extent(&self, idx: NodeIndex) -> Option<std::ops::RangeInclusive<usize>> {
+        let CpgNode::Function {
+            start_line,
+            end_line,
+            ..
+        } = self.graph.node_weight(idx)?
+        else {
+            return None;
+        };
+        let first = self
+            .function_header_starts
+            .get(&idx.index())
+            .unwrap_or(start_line);
+        Some(*first..=*end_line)
+    }
+
     fn function_at_filtered(
         &self,
         file: &str,
@@ -423,23 +440,25 @@ impl CodePropertyGraph {
         include_anonymous: bool,
     ) -> Option<(NodeIndex, FunctionId)> {
         let mut best: Option<(NodeIndex, usize)> = None;
-        for (&(ref f, ref _name, ref _sl), &idx) in &self.func_index {
-            if f == file {
-                if let CpgNode::Function {
-                    name,
-                    start_line,
-                    end_line,
-                    ..
-                } = &self.graph[idx]
-                {
+        // Same-line overloads share a func_index key, but their header extents can differ.
+        let header_nodes = self
+            .function_header_starts
+            .iter()
+            .filter(|(_, first)| **first <= line)
+            .map(|(&idx, _)| NodeIndex::new(idx))
+            .filter(|&idx| matches!(&self.graph[idx], CpgNode::Function { start_line, .. } if line < *start_line));
+        let of_file = self.func_index.iter().filter(|((f, ..), _)| f == file);
+        for idx in of_file.map(|(_, &idx)| idx).chain(header_nodes) {
+            if let CpgNode::Function { file: f, name, .. } = &self.graph[idx] {
+                if f == file {
                     if crate::anon_owner::is_package_value_owner_name(name)
                         || (!include_anonymous && crate::anon_owner::is_anonymous_owner_name(name))
                     {
                         continue;
                     }
-                    let (start_line, end_line) = (*start_line, *end_line);
-                    if line >= start_line && line <= end_line {
-                        let range_len = end_line.saturating_sub(start_line);
+                    let extent = self.function_extent(idx).unwrap();
+                    if extent.contains(&line) {
+                        let range_len = extent.end().saturating_sub(*extent.start());
                         if best
                             .map(|(_, best_range_len)| range_len < best_range_len)
                             .unwrap_or(true)

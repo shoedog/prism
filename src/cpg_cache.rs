@@ -511,7 +511,9 @@ mod stream;
 ///   or the static type of its value (#1257).
 /// - v310: a Go receiver whose written type is an instance of a generic type finds the method that
 ///   this type declares (#1257). Same layout.
-const CACHE_VERSION: u32 = 310;
+/// - v311: a C++ template function is one function, the definition inside its `template <..>`
+///   (#529): function nodes, their variables, flows and calls of the header entry are gone.
+const CACHE_VERSION: u32 = 311;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -570,6 +572,7 @@ struct SerializedCpg {
     later_reads: BTreeMap<usize, crate::cpg::later_reads::Read>,
     /// DFG label counters survive cold/cache-hit parity.
     dfg_label_stats: DfgLabelStats,
+    function_header_starts: BTreeMap<usize, usize>,
 }
 
 /// Human-readable metadata written alongside the binary cache for debugging.
@@ -715,6 +718,7 @@ pub fn save_cache_with_topology(
             direct_results: &cpg.direct_results,
             later_reads: &cpg.later_reads,
             dfg_label_stats: &cpg.dfg_label_stats,
+            function_header_starts: &cpg.function_header_starts,
         },
     };
 
@@ -1007,6 +1011,7 @@ fn reconstruct_cpg(ser: SerializedCpg) -> CodePropertyGraph {
     cpg.later_reads = ser.later_reads;
     cpg.prepare_go_return_index();
     cpg.dfg_label_stats = ser.dfg_label_stats;
+    cpg.function_header_starts = ser.function_header_starts;
     cpg
 }
 
@@ -1061,7 +1066,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 310);
+        assert_eq!(super::CACHE_VERSION, 311);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
@@ -1994,6 +1999,7 @@ mod tests {
                 direct_results: Default::default(),
                 later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
+                function_header_starts: BTreeMap::new(),
             },
         };
         std::fs::write(
@@ -2033,6 +2039,7 @@ mod tests {
                 direct_results: Default::default(),
                 later_reads: Default::default(),
                 dfg_label_stats: DfgLabelStats::default(),
+                function_header_starts: BTreeMap::new(),
             },
         };
         std::fs::write(

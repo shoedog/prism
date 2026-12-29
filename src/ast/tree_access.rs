@@ -38,7 +38,7 @@ impl ParsedFile {
         if types.contains(&node.kind()) {
             Some(node)
         } else {
-            None
+            self.cpp_wrapped_function(node)
         }
     }
 
@@ -254,7 +254,7 @@ impl ParsedFile {
         self.all_functions()
             .into_iter()
             .filter(|node| {
-                let (start, end) = self.node_line_range(node);
+                let (start, end) = self.function_extent_lines(node);
                 start <= line && line <= end
             })
             .min_by_key(|node| node.end_byte().saturating_sub(node.start_byte()))

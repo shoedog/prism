@@ -68,7 +68,7 @@ fn check(group: &str) {
     {
         let (p, census) = load(fixture);
         let owners: Vec<_> = std::iter::once(p.tree.root_node())
-            .chain(p.all_functions())
+            .chain(frozen_owners(&p))
             .collect();
         let names: Vec<_> = owners
             .iter()
@@ -250,7 +250,7 @@ fn xread_s7_controls() {
         let (file, census) = load(key);
         let mut checked = 0;
         for owner in std::iter::once(file.tree.root_node())
-            .chain(file.all_functions())
+            .chain(frozen_owners(&file))
             .filter(|owner| owner.byte_range().contains(&at))
         {
             for route in [Route::Manual, Route::Query] {
@@ -287,7 +287,7 @@ fn xread_s7_refusal_trace() {
             .keys()
         {
             let (file, census) = load(key);
-            for owner in std::iter::once(file.tree.root_node()).chain(file.all_functions()) {
+            for owner in std::iter::once(file.tree.root_node()).chain(frozen_owners(&file)) {
                 let (lo, hi) = file.node_line_range(&owner);
                 for lines in [BTreeSet::new(), (lo..=hi).collect()] {
                     eprintln!(

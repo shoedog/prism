@@ -20,7 +20,6 @@ use prism::slice::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
-use tree_sitter::Node;
 
 // --- Review output types ---
 
@@ -491,34 +490,13 @@ impl<'a> CallerSites<'a> {
     }
 }
 
-/// The function that `node` defines. A C++ template header leads to its definition, through
-/// further headers and `friend`.
-fn definition(node: Node<'_>) -> Option<Node<'_>> {
-    if !matches!(node.kind(), "template_declaration" | "friend_declaration") {
-        return Some(node);
-    }
-    let mut cursor = node.walk();
-    let inner = node.children(&mut cursor).find(|child| {
-        matches!(
-            child.kind(),
-            "function_definition" | "template_declaration" | "friend_declaration"
-        )
-    })?;
-    definition(inner)
-}
-
 /// The function on a changed line, with the identity that the call graph gives it.
 fn touched_function(ctx: &CpgContext<'_>, file: &str, line: usize) -> Option<FunctionId> {
     let parsed = ctx.files.get(file)?;
     // An anonymous function has no callers by name, so a line in one has no entry.
-    let node = definition(parsed.enclosing_function(line)?)?;
+    let node = parsed.enclosing_function(line)?;
     let name = parsed.language.function_name(&node)?;
-    // The graph counts the nearest template header to the definition.
-    let whole = node
-        .parent()
-        .filter(|parent| parent.kind() == "template_declaration")
-        .unwrap_or(node);
-    let (start_line, end_line) = parsed.node_line_range(&whole);
+    let (start_line, end_line) = parsed.node_line_range(&node);
     let name = parsed.node_text(&name);
     // The graph may count decorators to the function, so its range can be a little wider.
     let same_name = ctx.cpg.call_graph.functions.get(name);
