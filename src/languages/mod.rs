@@ -1,4 +1,5 @@
 use tree_sitter::Node;
+pub(crate) mod cpp;
 mod family;
 pub(crate) mod js_inferred_name;
 
@@ -1108,7 +1109,11 @@ impl Language {
 
         // C/C++ function definitions have the name nested in a declarator chain
         if matches!(self, Self::C | Self::Cpp) && node.kind() == "function_definition" {
-            return find_identifier_in_c_function_def(node);
+            return find_identifier_in_c_function_def(node).or_else(|| {
+                (*self == Self::Cpp)
+                    .then(|| cpp::operator_or_destructor(node))
+                    .flatten()
+            });
         }
 
         // Rust impl blocks: extract the type name
@@ -1270,6 +1275,9 @@ impl Language {
                     anc = n.parent();
                 }
 
+                if let Some(owner) = cpp::written_owner(func_node) {
+                    return Some(owner);
+                }
                 // Out-of-line definition: declarator chain contains Foo::bar.
                 let mut d = func_node.child_by_field_name("declarator")?;
                 loop {

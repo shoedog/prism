@@ -71,6 +71,7 @@ mod control_flow;
 mod cpp_class_macros;
 pub(crate) mod cpp_classes;
 pub(crate) mod cpp_parameters;
+pub(crate) mod cpp_places;
 mod cpp_templates;
 mod fptr_text;
 pub(crate) mod go;

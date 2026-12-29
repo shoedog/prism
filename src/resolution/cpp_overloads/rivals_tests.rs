@@ -1,0 +1,294 @@
+//! Bodies of operators and of destructors outside of their class (#529): what the calls in them
+//! give. The first file of a case holds the call; `!` marks a certain target.
+
+use super::super::member_calls::tests::{targets, written_targets};
+use crate::ast::ParsedFile;
+use crate::languages::Language;
+
+type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a [&'a str]);
+
+fn check(cases: &[Case<'_>]) {
+    let failures: Vec<_> = cases
+        .iter()
+        .filter_map(|(name, files, call, expected)| {
+            let found = targets(files, call);
+            (found != *expected).then(|| format!("{name}: {found:?} != {expected:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Name and owner of every function of `text`.
+fn functions(path: &str, text: &str) -> Vec<(Option<String>, Option<String>)> {
+    let language = Language::from_path(path).unwrap();
+    let parsed = ParsedFile::parse(path, text, language).unwrap();
+    let written = |node: Option<tree_sitter::Node<'_>>| node.map(|n| parsed.node_text(&n).into());
+    let all = parsed.all_functions().into_iter();
+    all.map(|f| {
+        let owner = parsed.language.method_owner(&f);
+        (written(parsed.language.function_name(&f)), written(owner))
+    })
+    .collect()
+}
+
+#[test]
+fn operators_and_destructors_have_names() {
+    let failures: Vec<_> = [
+        (
+            "bool S::operator==(const S& r) const { return true; }",
+            Some("operator=="),
+            Some("S"),
+        ),
+        (
+            "struct S { int operator()() { return 1; } };",
+            Some("operator()"),
+            Some("S"),
+        ),
+        (
+            "struct S { char& operator[](int i) { return d[i]; } };",
+            Some("operator[]"),
+            Some("S"),
+        ),
+        (
+            "S& S::operator=(const S& r) { return *this; }",
+            Some("operator="),
+            Some("S"),
+        ),
+        (
+            "S* S::operator->() { return this; }",
+            Some("operator->"),
+            Some("S"),
+        ),
+        (
+            "bool operator<(S a, S b) { return true; }",
+            Some("operator<"),
+            None,
+        ),
+        (
+            "void* operator new(size_t n) { return 0; }",
+            Some("operator new"),
+            None,
+        ),
+        (
+            "template <class T> bool V<T>::operator!() { return true; }",
+            Some("operator!"),
+            Some("V<T>"),
+        ),
+        ("S::~S() { f(); }", Some("~S"), Some("S")),
+        ("inline S::~S() { f(); }", Some("~S"), Some("S")),
+        // As before.
+        ("S::S() { f(); }", Some("S"), Some("S")),
+        ("struct S { ~S() { f(); } };", Some("S"), Some("S")),
+        ("int S::f(int a) { return a; }", Some("f"), Some("S")),
+        (
+            "int operators(int a) { return a; }",
+            Some("operators"),
+            None,
+        ),
+        // A conversion operator, and names with several qualifiers.
+        ("S::operator bool() const { return true; }", None, Some("S")),
+        (
+            "struct S { operator int() { return 1; } };",
+            None,
+            Some("S"),
+        ),
+        ("int a::b::f() { return 1; }", None, Some("a")),
+        ("void L<K>::I::next() { f(); }", None, Some("L<K>")),
+        ("a::S::~S() { f(); }", None, Some("a")),
+        (
+            "bool a::S::operator==(const S& r) { return true; }",
+            None,
+            Some("a"),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(text, name, owner)| {
+        let found = functions("a.cc", text);
+        let expected = vec![(name.map(String::from), owner.map(String::from))];
+        (found != expected).then(|| format!("{text}: {found:?}"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    // C has neither; `operator` is an ordinary name.
+    assert_eq!(
+        functions("a.c", "int operator(int a) { return a; }"),
+        [(Some("operator".into()), None)]
+    );
+}
+
+#[test]
+fn a_call_in_a_new_body_is_certain_only_without_a_rival() {
+    const X: &str = "struct X { int operator()() { return f(1); } };\n";
+    let with = |head: &str| format!("{head}{X}");
+    let plain = with("int f(int a) { return a; }\n");
+    let double = with("int f(int);\nint f(double) { return 1; }\n");
+    let declared = with("int f(int);\nint f(int a) { return a; }\n");
+    let two = with("int f(int a) { return a; }\nint f(int, int);\n");
+    let hidden = "int f(int a) { return a; }\nstruct X { int operator()() { auto f = [](int) { return 2; }; return f(1); } };\n";
+    let elsewhere =
+        with("int f(int a) { return a; }\nint g() { int f = 1; return f; }\nint h(int f);\n");
+    let space = with("int f(int a) { return a; }\nnamespace N { int f(int a) { return a; } }\n");
+    let macros = with("int f(int a) { return a; }\n#define f g\n");
+    check(&[
+        ("the only one", &[("a.cc", &plain)], "f(1)", &["a.cc:1!"]),
+        (
+            "the definition of the other overload stands in another file",
+            &[("a.cc", &double), ("b.cc", "int f(int) { return 2; }\n")],
+            "f(1)",
+            &["a.cc:2", "b.cc:1"],
+        ),
+        ("only declared", &[("a.cc", &double)], "f(1)", &["a.cc:2"]),
+        (
+            "its own declaration",
+            &[("a.cc", &declared)],
+            "f(1)",
+            &["a.cc:2!"],
+        ),
+        (
+            "too few arguments are no proof",
+            &[("a.cc", &two)],
+            "f(1)",
+            &["a.cc:1"],
+        ),
+        (
+            "a lambda of the name",
+            &[("a.cc", hidden)],
+            "f(1)",
+            &["a.cc:1"],
+        ),
+        (
+            "locals of other functions",
+            &[("a.cc", &elsewhere)],
+            "f(1)",
+            &["a.cc:1!"],
+        ),
+        (
+            "another namespace",
+            &[("a.cc", &space)],
+            "f(1)",
+            &["a.cc:1", "a.cc:2"],
+        ),
+        ("a macro", &[("a.cc", &macros)], "f(1)", &["a.cc:1"]),
+        (
+            "a header read as C",
+            &[
+                ("a.cc", &plain),
+                (
+                    "h.h",
+                    "class C { public: int f(double d) { return 1; } };\n",
+                ),
+            ],
+            "f(1)",
+            &["a.cc:1"],
+        ),
+    ]);
+}
+
+/// What declares the target once more, brings it in or names a class is no rival.
+#[test]
+fn a_declaration_of_the_target_is_no_rival() {
+    let failures: Vec<_> = [
+        ("template <class T> int f(T a);\ntemplate <class T> int f(T a) { return 1; }", "a.cc:2!"),
+        ("template <class T> int f(T* a);\ntemplate <class T> int f(T a) { return 1; }", "a.cc:2"),
+        ("using N::f;\nnamespace N { int f(int a) { return a; } }", "a.cc:2!"),
+        ("using M::f;\nnamespace N { int f(int a) { return a; } }", "a.cc:2"),
+        ("struct f;\nint f(int a) { return a; }", "a.cc:2!"),
+        ("namespace N { struct f; }\nint f(int a) { return a; }", "a.cc:2"),
+        ("EXPORT T f(int a);\nT f(int a) { return a; }", "a.cc:2!"),
+        ("EXPORT T f(long a);\nT f(int a) { return a; }", "a.cc:2"),
+        ("EXPORT n::T f(int a);\nn::T f(int a) { return a; }", "a.cc:2!"),
+        ("int f(const char *);\nint f(const char* a) { return 1; }", "a.cc:2!"),
+        ("int f(unsigned int);\nint f(int a) { return 1; }", "a.cc:2"),
+        // A definition that has no name in the graph.
+        ("namespace N { namespace M { int f(int a); } } int N::M::f(int a) { return 2; }\nnamespace M { int f(int a) { return a; } }", "a.cc:2"),
+    ]
+    .into_iter()
+    .filter_map(|(head, expected)| {
+        let text = format!("{head}\nstruct X {{ int operator()() {{ return f(1); }} }};\n");
+        let found = targets(&[("a.cc", &text)], "f(1)");
+        (found != [expected]).then(|| format!("{head}: {found:?} != {expected}"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    let empty = "int f() UNUSED;\ninline int f() { return 1; }\nstruct X { int operator()() { return f(); } };\n";
+    let text = "namespace M { int f(int a) { return a; } }\nstruct X { int operator()() { return f(1); } };\n";
+    let broken = format!("{text})\n");
+    let outer = ("h.hpp", "namespace N { namespace M { int f(int a); } }\n");
+    check(&[
+        ("a macro behind it", &[("a.cc", empty)], "f()", &["a.cc:2!"]),
+        (
+            "another namespace",
+            &[("a.cc", text), outer],
+            "f(1)",
+            &["a.cc:1"],
+        ),
+        (
+            "a file with errors",
+            &[("a.cc", &broken), outer],
+            "f(1)",
+            &["a.cc:1!"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_method_of_the_own_class_hides_the_others() {
+    const HEAD: &str = "struct S { ~S(); void close(); };\nstruct T { void close() {} };\n";
+    let same = format!("{HEAD}void S::close() {{}}\nS::~S() {{ close(); }}\n");
+    let overload = same.replace("void close(); };", "void close(); void close(int); };");
+    let fits = same.replace("void close(); };", "void close(); void close(int = 0); };");
+    let more = "struct S { ~S(); void close(int a) {} void close(); };\nS::~S() { close(1); }\n";
+    let free = format!("{same}void close(int a, int b) {{}}\n");
+    let qualified = "struct S { static int get() { return 1; } };\nstruct T { static int get() { return 2; } };\nbool operator<(T a, T b) { return S::get(); }\n";
+    let field = "struct S { ~S(); int close; };\nvoid close() {}\nS::~S() { close(); }\n";
+    check(&[
+        ("a method", &[("a.cc", &same)], "close()", &["a.cc:3!"]),
+        (
+            "a default could come",
+            &[("a.cc", &overload)],
+            "close()",
+            &["a.cc:3"],
+        ),
+        ("a default", &[("a.cc", &fits)], "close()", &["a.cc:3"]),
+        (
+            "the arguments leave one",
+            &[("a.cc", more)],
+            "close(1)",
+            &["a.cc:1!"],
+        ),
+        (
+            "today the free function comes first",
+            &[("a.cc", &free)],
+            "close()",
+            &["a.cc:2", "a.cc:3", "a.cc:5"],
+        ),
+        ("a field", &[("a.cc", field)], "close()", &["a.cc:2"]),
+        (
+            "a qualified call",
+            &[("a.cc", qualified)],
+            "S::get()",
+            &["a.cc:1!"],
+        ),
+    ]);
+}
+
+/// Two programs of the review; both came with a wrong certain target.
+#[test]
+fn several_qualifiers_give_no_target() {
+    let text = "namespace a { namespace b { int f() { return 1; } } }\nnamespace c { namespace b { int f(); } }\nint c::b::f() { return 2; }\nint main() { return a::b::f(); }\n";
+    assert_eq!(targets(&[("a.cc", text)], "a::b::f()"), [""; 0]);
+    let body = "int f(int a) { return a; }\nint a::b::g() { return f(1); }\n";
+    assert_eq!(written_targets(&[("a.cc", body)], "f(1)"), None);
+}
+
+/// The destructor is `~S`: a call of the class cannot mean it.
+#[test]
+fn a_destructor_is_no_constructor() {
+    let text = "struct S {\n  S(int a) {}\n  ~S();\n  S copy() { return S(1); }\n};\nS::~S() {}\nS make() { return S(2); }\n";
+    let before = text.replace("S::~S() {}", "");
+    assert_eq!(targets(&[("a.cc", text)], "S(1)"), ["a.cc:2!"]);
+    for call in ["S(1)", "S(2)"] {
+        let expected = targets(&[("a.cc", &before)], call);
+        assert_eq!(targets(&[("a.cc", text)], call), expected, "{call}");
+    }
+}

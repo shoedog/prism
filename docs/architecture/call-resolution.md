@@ -932,6 +932,28 @@ A C or C++ call to a template definition in another file keeps that target as po
 A `.h` file still uses the C grammar and its local function inventory. The candidate
 count and confidence of calls from it can change when the target is a C++ template.
 
+## C++ operators and destructors outside of their class (#529)
+
+`operator==`, `S::operator()` and `S::~S` have a name and an owner (`languages/cpp.rs`), so calls in
+their bodies are recorded. A destructor outside of its class is `~S`; one in the class body keeps
+the name `S`. A definition with several qualifiers (`a::b::f`, `L<K>::I::next`,
+`a::S::operator==`) and a conversion operator stay without a name.
+
+A certain target of a call in such a body stays certain only if nothing else of its name can be
+meant (`cpp_overloads/rivals.rs`). `ast/cpp_places.rs` reads every place of the name in the C and
+C++ files; a form that is no known use counts as a declaration.
+
+- A declaration with the same scopes and the same written parameter types is the target itself.
+- The number of arguments excludes a declaration only if it takes fewer; a default can stand
+  elsewhere.
+- Variables, parameters and lambdas count only in the function around the call.
+- If the target is a method of the class around the call, only that class counts. A call
+  `N::f(..)` of a method counts only scopes named `N`. A caller outside of any class cannot mean
+  a method.
+- A macro of the name, or a target whose declaration is not found, is a rival.
+
+With a rival all targets are possible, and the rivals with a body are added.
+
 ## Bare C++ calls of a method in the same file (#529)
 
 `m(..)` in a method body or a `TEST_F(F, N)` body can resolve to a method defined directly
