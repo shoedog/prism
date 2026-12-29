@@ -187,6 +187,14 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
             ReviewImportHint::Unresolvable { .. } => BoundaryKind::Unresolved,
             _ => continue,
         };
+        let constructor_only = !values
+            .iter()
+            .any(|(&(_, _, value), &ordinary)| ordinary && matches(representative, value));
+        // A value that only a Go element store brings here asks for no file: it would spend the
+        // limits that the flows without it need.
+        if constructor_only && language == Language::Go {
+            continue;
+        }
         records.push(BoundaryRecord {
             site,
             line: representative.line,
@@ -194,9 +202,7 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
             language,
             hint,
             kind,
-            constructor_only: !values
-                .iter()
-                .any(|(&(_, _, value), &ordinary)| ordinary && matches(representative, value)),
+            constructor_only,
         });
     }
     BoundaryCollection {

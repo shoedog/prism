@@ -101,7 +101,12 @@ fn go_element_store_knows_the_header_of_generated_code() {
     let quoted = format!("/*\npackage fake\n*/\n{header}\n\n{source}");
     assert_eq!(stores(&quoted), 0);
     assert_eq!(stores(&format!("\t{header}\n{source}")), 0);
-    assert_eq!(stores(&format!("/*\n{header}\n*/\n{source}")), 1);
+    assert_eq!(stores(&format!("/*\n{header}\n*/\n{source}")), 0);
+    assert_eq!(stores(&format!("/*\n {header}\n*/\n{source}")), 1);
+    assert_eq!(
+        stores(&format!("// Code gener\rated by x. DO NOT EDIT.\n{source}")),
+        0
+    );
     assert_eq!(
         stores(&format!("// Code generated DO NOT EDIT.\n{source}")),
         1

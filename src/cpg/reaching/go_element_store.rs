@@ -214,7 +214,7 @@ fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
-/// The standard line comment before the package clause, as in `go/ast.IsGenerated`.
+/// A line of a comment before the package clause says so, as `go/ast.IsGenerated` reads it.
 fn is_generated(parsed: &ParsedFile) -> bool {
     let root = parsed.tree.root_node();
     let mut cursor = root.walk();
@@ -223,10 +223,11 @@ fn is_generated(parsed: &ParsedFile) -> bool {
         .take_while(|node| node.kind() != "package_clause")
         .filter(|node| node.kind() == "comment")
         .any(|node| {
-            parsed
-                .node_text(&node)
-                .strip_prefix("// Code generated ")
-                .is_some_and(|rest| rest.trim_end_matches('\r').ends_with(" DO NOT EDIT."))
+            let text = parsed.node_text(&node).replace('\r', "");
+            text.split('\n').any(|line| {
+                line.strip_prefix("// Code generated ")
+                    .is_some_and(|rest| rest.ends_with(" DO NOT EDIT."))
+            })
         });
     found
 }

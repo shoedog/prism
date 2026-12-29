@@ -47,14 +47,17 @@ store. The graph has one node per line and path, so a line is
 refused when it has several stores into one container, or several other occurrences of the name. Refused as
 well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
 writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` and `clear`
-(by spelling, with parenthesized callees and arguments allowed), and generated files. A generated header is a
-line comment before the package clause with prefix `// Code generated ` and suffix ` DO NOT EDIT.`. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
+(by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
+package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
 reads `range C` and `C[a:b]`. Fields and containers have a recall budget of
 1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.
 Steps 5b and 5c ask whether a whole read `takes a field`: a store into an element is none for them.
 The taint walks defer these edges to the final stage shared with Python class calls. The index uses
 the indexed Def's retained span, the Go owner, and the whole-name Use. An ordinary pair keeps its
 original label and stage. The index is derived after graph assembly and after a cache load.
+With `--taint-context imports` a call that only an element store reaches asks for no context file: it would
+spend the limits that other flows need. The union of the two runs keeps three parts apart (ordinary walks, Go
+interface returns, the final stage), and a later part takes no line and no source from an earlier one.
 
 Go recall S2 (#639) adds three consumer shapes to the same lane, still `Def(p.f…) → Use(strict prefix)`, counted in the same per-owner
 1,000,000 budget (one survivor iterator). Receiver: `R.M(..)` with a static path `R` (`p`, `p.a`, `*p`,

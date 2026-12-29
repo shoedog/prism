@@ -52,8 +52,14 @@ fn is_preexisting(finding: &SliceFinding) -> bool {
     finding.category.as_deref() == Some(diff_dependence::CATEGORY)
 }
 
-fn is_additive(path: &EvidencePath) -> bool {
-    path.constructor || !path.go_return_notes.is_empty()
+/// The part of a run that gave the evidence: the ordinary walks, Go interface returns, or the final
+/// stage (Python class calls, Go element stores). A later part takes nothing from an earlier one.
+const PARTS: usize = 3;
+fn part(path: &EvidencePath) -> usize {
+    match path.constructor {
+        true => 2,
+        false => usize::from(!path.go_return_notes.is_empty()),
+    }
 }
 
 /// Inputs are the producer's matching, index-aligned RAW result and attribution.
@@ -63,40 +69,31 @@ fn is_additive(path: &EvidencePath) -> bool {
 pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, UnionError> {
     let mut result = input.baseline.clone();
     let mut stats = UnionStats::default();
-    let additive = |result: &SliceResult, index| {
-        result
-            .evidence
-            .get(index)
-            .and_then(Option::as_ref)
-            .is_some_and(is_additive)
+    let part_of = |result: &SliceResult, index| {
+        let evidence = result.evidence.get(index).and_then(Option::as_ref);
+        evidence.map_or(0, part)
     };
-    let mut additive_baseline = BTreeSet::new();
-    let mut baseline_keys = BTreeSet::new();
+    let mut baseline_keys = [(); PARTS].map(|_| BTreeSet::new());
     let mut upgradable = BTreeSet::new();
     for (index, finding) in input.baseline.findings.iter().enumerate() {
-        if additive(input.baseline, index) {
-            additive_baseline.insert(key(finding));
-        } else {
-            baseline_keys.insert(key(finding));
-            if is_preexisting(finding) {
-                upgradable.insert(key(finding));
-            }
+        let part = part_of(input.baseline, index);
+        baseline_keys[part].insert(key(finding));
+        if part == 0 && is_preexisting(finding) {
+            upgradable.insert(key(finding));
         }
     }
     let mut included = BTreeSet::new();
     let mut superseded = BTreeSet::new();
-    let mut occupied = baseline_keys.clone();
-    // Finish the ordinary union before a Go return or a final-stage flow can take a key.
-    for added in [false, true] {
-        if added {
-            occupied.extend(additive_baseline.iter().cloned());
-        }
+    let mut occupied = BTreeSet::new();
+    // Finish the union of one part before the next can take a key.
+    for at in 0..PARTS {
+        occupied.extend(baseline_keys[at].iter().cloned());
         for (index, finding) in input.expanded.findings.iter().enumerate() {
-            if added != additive(input.expanded, index) {
+            if at != part_of(input.expanded, index) {
                 continue;
             }
             let key = key(finding);
-            let upgrade = !added && upgradable.contains(&key) && !is_preexisting(finding);
+            let upgrade = at == 0 && upgradable.contains(&key) && !is_preexisting(finding);
             if occupied.contains(&key) && !upgrade {
                 continue;
             }
@@ -117,27 +114,38 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
                 stats.dropped_sinks += 1;
                 continue;
             }
-            if !added && additive_baseline.remove(&key) {
+            if baseline_keys[at + 1..]
+                .iter_mut()
+                .any(|keys| keys.remove(&key))
+            {
                 superseded.insert(key.clone());
             }
             occupied.insert(key);
             included.insert(index);
         }
     }
-    let [legacy_sources, additive_sources] = sources::relations(
+    let sources = sources::relations(
         input.attribution,
         &included,
         input.original_files,
         input.context_files,
     );
-    for (file, line) in legacy_sources.evidence.keys() {
-        let key = (Some("taint_source".into()), file.clone(), *line);
-        if additive_baseline.remove(&key) {
-            superseded.insert(key);
+    for (at, relations) in sources.iter().enumerate() {
+        for (file, line) in relations.evidence.keys() {
+            let key = (Some("taint_source".into()), file.clone(), *line);
+            if baseline_keys[..=at].iter().any(|keys| keys.contains(&key)) {
+                continue;
+            }
+            if baseline_keys[at + 1..]
+                .iter_mut()
+                .any(|keys| keys.remove(&key))
+            {
+                superseded.insert(key);
+            }
         }
     }
+    let mut baseline_keys: BTreeSet<_> = baseline_keys.into_iter().flatten().collect();
     baseline_keys.retain(|key| !superseded.contains(key));
-    baseline_keys.extend(additive_baseline);
     if !superseded.is_empty() {
         let baseline = &input.baseline.findings;
         let kept: Vec<bool> = baseline
@@ -181,12 +189,9 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
                 .find(|s| s.finding_index == index)
                 .expect("matching producer source attribution");
             let at = (source.file.clone(), source.line);
-            let relations = if legacy_sources.evidence.contains_key(&at) {
-                &legacy_sources
-            } else {
-                &additive_sources
-            };
-            let Some(evidence) = relations.evidence.get(&at) else {
+            let mut found = sources.iter();
+            let found = found.find_map(|r| Some((r, r.evidence.get(&at)?)));
+            let Some((relations, evidence)) = found else {
                 stats.dropped_sources += 1;
                 continue;
             };
