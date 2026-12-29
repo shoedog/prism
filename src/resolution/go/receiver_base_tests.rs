@@ -75,7 +75,7 @@ fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     assert_eq!(actual, expected);
 }
 
-/// Shadowed receivers, promoted fields, aliases, generic receivers, three hops, types declared
+/// Shadowed receivers, promoted fields, aliases, fields of a type parameter, three hops, types declared
 /// per platform, chains on the name of a type switch and everything else that is no field chain on
 /// the receiver.
 #[test]
@@ -89,6 +89,14 @@ fn control_every_other_call_keeps_its_outcome() {
 fn a_field_chain_on_an_element_has_the_concrete_type() {
     let (expected, actual) = table("ELEMENT-RED");
     assert_eq!(expected.len(), 3);
+    assert_eq!(actual, expected);
+}
+
+/// A field with a type of its own in a generic struct.
+#[test]
+fn rb23_field_of_a_generic_receiver_has_its_written_type() {
+    let (expected, actual) = table("GENERIC-RED");
+    assert_eq!(expected.len(), 1);
     assert_eq!(actual, expected);
 }
 

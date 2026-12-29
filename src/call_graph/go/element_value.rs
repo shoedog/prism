@@ -18,14 +18,14 @@ use super::collection_receiver::{
     element_range, is_plain_name, list_items, range_value_collection,
 };
 use super::field_local::{declared_values, has_written_type, is_named_literal};
-use super::generic_type::is_type_parameter;
+use super::generic_type::{is_type_parameter, named_callee};
 use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::{complete_package, files_cover_caller};
 use super::receiver_declaration::typed;
 use super::receiver_index::{
     screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
 };
-use super::receiver_results::{function_result_declarations, written_result};
+use super::receiver_results::{function_result_declarations, result_type};
 use crate::ast::go::declared_local::GoCallRhs;
 use crate::ast::go::qualifier_scope::GoBindingKind;
 use crate::ast::ParsedFile;
@@ -34,6 +34,7 @@ use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::{exact_declaration_visibility, GoOwnerReferenceMode};
 use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
 use crate::resolution::{resolve_go_receiver_owner_identity, GoOwnerIdentity, ReceiverRecovery};
+use crate::type_providers::go::GoTypeProvider;
 use tree_sitter::Node;
 
 pub(super) enum Step<'t> {
@@ -72,11 +73,9 @@ pub(super) struct Reader<'r, 'f> {
     pub(super) beyond_fields: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,
-    /// Whether a value gives a type on the way: a literal, `make` or the result of a call.
-    pub(super) inferred: bool,
-    /// Whether an instance of a generic type is on the way.
+    /// Whether an instance of a generic type or a generic function is on the way.
     pub(super) generic: bool,
-    /// Whether a type of another package is on the way.
+    /// Whether a type or a function of another package is on the way.
     pub(super) imported: bool,
     /// Whether the package that writes the type of the value is read completely, as an element
     /// asks: the one of the struct when the value is a field.
@@ -84,13 +83,14 @@ pub(super) struct Reader<'r, 'f> {
 }
 
 impl CallGraph {
-    /// The type of the receiver when its value comes out of an element or a result.
+    /// The type of the receiver when its value comes out of an element, a result or an instance of
+    /// a generic type, and whether anything generic is on the way.
     pub(super) fn go_element_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
         var_local: bool,
-    ) -> Option<GoSettledOwner> {
+    ) -> Option<(GoSettledOwner, bool)> {
         let mut reader = Reader {
             graph: self,
             ctx,
@@ -99,7 +99,6 @@ impl CallGraph {
             left: MAX_ORIGINS,
             beyond_fields: false,
             package_variable: false,
-            inferred: false,
             generic: false,
             imported: false,
             whole: true,
@@ -110,13 +109,21 @@ impl CallGraph {
         let index = &facts.names.import_facts.index;
         let closed = || index.module_is_closed(dir_of(ctx.caller_file));
         let read = if self.go_is_generic(facts, &owner) {
-            !reader.inferred && !reader.package_variable && (!reader.imported || closed())
+            !(reader.imported || reader.package_variable) || closed()
+        } else if reader.generic {
+            // An embed of the plain type can still lead into another package. An interface could
+            // miss implementers, also under another name: the methods of generic types are not
+            // among them.
+            use GoDeclarationKind::{AliasToConcrete, DefinedNonInterface, Struct};
+            let kind = &facts.declaration_kinds.get(owner.owner())?.kind;
+            matches!(
+                kind,
+                Struct { .. } | DefinedNonInterface { .. } | AliasToConcrete { .. }
+            ) && closed()
         } else {
-            // Behind an instance a plain type is not read yet, and an interface could miss
-            // implementers: the methods of generic types are not among them.
-            reader.beyond_fields && !reader.generic && (!reader.package_variable || closed())
+            reader.beyond_fields && (!reader.package_variable || closed())
         };
-        read.then_some(owner)
+        read.then_some((owner, reader.generic))
     }
 }
 
@@ -125,7 +132,10 @@ impl<'r, 'f> Reader<'r, 'f> {
     pub(super) fn path(&mut self, node: Node<'r>, last: Option<Step<'r>>) -> Option<Value> {
         let mut steps: Vec<_> = last.into_iter().collect();
         let mut at = unparenthesized(node)?;
-        while !matches!(at.kind(), "identifier" | "call_expression") {
+        while !matches!(
+            at.kind(),
+            "identifier" | "call_expression" | "type_conversion_expression" | "composite_literal"
+        ) {
             let below = match at.kind() {
                 "selector_expression" => {
                     let field = at.child_by_field_name("field")?;
@@ -162,6 +172,7 @@ impl<'r, 'f> Reader<'r, 'f> {
                     None => self.name(at)?,
                 }
             }
+            "composite_literal" => self.instance_node(at.child_by_field_name("type")?)?,
             _ => self.result(at, (0, 1))?,
         };
         while let Some(step) = steps.pop() {
@@ -248,7 +259,10 @@ impl<'r, 'f> Reader<'r, 'f> {
         if let ([value], 2..) = (&values[..], arity) {
             let value = unparenthesized(*value)?;
             return match (value.kind(), position, arity) {
-                ("call_expression", ..) => self.result(value, (position, arity)),
+                // `a, b := F[int](x)` is a conversion to the grammar.
+                ("call_expression" | "type_conversion_expression", ..) => {
+                    self.result(value, (position, arity))
+                }
                 // `v, ok := m[k]`: only a map gives two values.
                 ("index_expression", 0, 2) => self.path(value, None),
                 _ => None,
@@ -260,13 +274,15 @@ impl<'r, 'f> Reader<'r, 'f> {
             return self.package_expression(value);
         }
         if is_named_literal(value) {
-            self.inferred = true;
-            return self.declared_owner(at);
+            return self.declared_owner(at).or_else(|| self.path(value, None));
         }
         let value = unparenthesized(value)?;
-        self.inferred |= matches!(value.kind(), "composite_literal" | "call_expression");
         match value.kind() {
-            "composite_literal" => self.local_collection("", value.child_by_field_name("type")?),
+            "composite_literal" => {
+                let ty = value.child_by_field_name("type")?;
+                self.local_collection("", ty)
+                    .or_else(|| self.instance_node(ty))
+            }
             "call_expression" => match self.builtin_make(value) {
                 None => self.result(value, (0, 1)),
                 made => made,
@@ -277,15 +293,22 @@ impl<'r, 'f> Reader<'r, 'f> {
 
     /// The value of the result at `position` of the `arity` results of `call`: of a function of a
     /// package, or of a method of the value of a path. The type is read in the file that declares
-    /// the function, and one declaration of it is seen in every build of the caller.
+    /// the function, and one declaration of it is seen in every build of the caller. A conversion
+    /// to an instance and `new` of one stand here too.
     pub(super) fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
         self.left = self.left.checked_sub(1)?;
-        self.inferred = true;
         let (facts, caller) = (self.facts, self.ctx.caller_file);
         let (file, decl) = match self.function(call) {
             Some(function) => function,
+            None if call.kind() == "type_conversion_expression" => {
+                (slot.1 == 1).then_some(())?;
+                return self.instance_node(call.child_by_field_name("type")?);
+            }
             None => {
                 let callee = call.child_by_field_name("function")?;
+                if let Some(made) = self.builtin_new(call) {
+                    return Some(made);
+                }
                 (callee.kind() == "selector_expression").then_some(())?;
                 let method = callee.child_by_field_name("field")?;
                 let method = self.ctx.parsed.node_text(&method);
@@ -295,16 +318,27 @@ impl<'r, 'f> Reader<'r, 'f> {
                     return None;
                 };
                 let graph = facts.satisfiers.graph();
-                let found = graph.go_settled_signatures(facts, caller, &owner, method)?;
-                let [one] = found.as_slice() else {
-                    return None;
-                };
-                (one.file, one.decl)
+                if graph.go_is_generic(facts, &owner) {
+                    let (_, declared) = graph.go_generic_method(owner.owner(), method, caller)?;
+                    let id = &declared.function_id;
+                    let (file, parsed) = facts.files.get_key_value(&id.file)?;
+                    (file.as_str(), crate::anon_owner::node_for_id(parsed, id)?)
+                } else {
+                    let found = graph.go_settled_signatures(facts, caller, &owner, method)?;
+                    let [one] = found.as_slice() else {
+                        return None;
+                    };
+                    (one.file, one.decl)
+                }
             }
         };
         (complete_package(facts, file) && files_cover_caller(facts, caller, file)).then_some(())?;
-        let ty = written_result(decl, slot)?;
-        let raw = facts.files.get(file)?.node_text(&ty);
+        let ty = result_type(decl, slot)?;
+        let parsed = facts.files.get(file)?;
+        let raw = parsed.node_text(&ty);
+        (!is_type_parameter(facts, parsed, decl, raw)).then_some(())?;
+        self.note_file(file);
+        self.generic |= GoTypeProvider::signature_has_generic_syntax(&decl);
         self.beyond_fields = true;
         self.whole = true;
         self.written_in_whole_package(raw, file, None)
@@ -313,28 +347,19 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// The one declaration, and its file, of the function of a package that `call` names.
     fn function(&self, call: Node<'_>) -> Option<(&'f str, Node<'f>)> {
         let (ctx, facts) = (self.ctx, self.facts);
-        let callee = call.child_by_field_name("function")?;
-        let qualified = callee.kind() == "selector_expression";
-        let base = if qualified {
-            callee.child_by_field_name("operand")?
-        } else {
-            callee
-        };
-        (base.kind() == "identifier").then_some(())?;
-        let rhs = GoCallRhs {
-            callee: ctx.parsed.node_text(&callee).to_owned(),
-            span: (call.start_byte(), call.end_byte()),
-        };
-        let (owner, mode, declarations) = if qualified {
-            let names = facts.names;
-            names
-                .callee_is_package_level(&rhs.callee, ctx.caller_file, rhs.span)
-                .then_some(())?;
-            let owner = names.owner(&rhs.callee, ctx.caller_file).flatten()?;
+        let callee = named_callee(call)?;
+        self.arguments_are_types(call).then_some(())?;
+        let qualified = callee.package.is_some();
+        let (owner, mode, declarations) = if let Some(package) = callee.package {
+            let owner = self.imported(package, callee.name)?;
             let declarations = facts.return_types.get(&owner)?;
             (owner, GoOwnerReferenceMode::Qualified, declarations)
         } else {
-            let binding = ctx.binding_of(base);
+            let rhs = GoCallRhs {
+                callee: ctx.parsed.node_text(&callee.name).to_owned(),
+                span: (call.start_byte(), call.end_byte()),
+            };
+            let binding = ctx.binding_of(callee.name);
             (!binding.is_local() && !matches!(binding.kind, GoBindingKind::Unknown(_)))
                 .then_some(())?;
             function_result_declarations(&rhs, ctx.caller_file, facts)?

@@ -123,7 +123,7 @@ impl CallGraph {
             if let Some(admitted) = settled_method_result(ctx, facts, var_local)
                 .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
                 .or_else(|| {
-                    let owner = self.go_element_owner(ctx, facts, var_local)?;
+                    let (owner, _) = self.go_element_owner(ctx, facts, var_local)?;
                     if self.go_is_generic(facts, &owner) {
                         return self.admit_instance(&owner, &classification, ctx, facts, site);
                     }
@@ -131,6 +131,13 @@ impl CallGraph {
                 })
             {
                 return Some((admitted, Default::default(), None));
+            }
+        }
+        if !same_scope_reuse && !classification.proof_shadowed {
+            if let Some(replaced) =
+                self.go_replaced_guess(&classification, ctx, facts, site, var_local)
+            {
+                return Some((replaced, Default::default(), None));
             }
         }
         if prereq_drop.is_none() && same_scope_reuse && !classification.proof_shadowed {

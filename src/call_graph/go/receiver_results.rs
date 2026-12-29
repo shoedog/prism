@@ -121,14 +121,15 @@ pub(super) fn function_results(
 
 /// The type of the result at `position` of the `arity` that `decl` writes. A generic function or
 /// method has none.
-pub(super) fn written_result(
-    decl: Node<'_>,
-    (position, arity): (usize, usize),
-) -> Option<Node<'_>> {
+pub(super) fn written_result(decl: Node<'_>, slot: (usize, usize)) -> Option<Node<'_>> {
+    (!GoTypeProvider::signature_has_generic_syntax(&decl)).then_some(())?;
+    result_type(decl, slot)
+}
+
+/// The same, and the type can name type parameters of `decl`.
+pub(super) fn result_type(decl: Node<'_>, (position, arity): (usize, usize)) -> Option<Node<'_>> {
     let result = decl.child_by_field_name("result")?;
-    if result.has_error() || GoTypeProvider::signature_has_generic_syntax(&decl) {
-        return None;
-    }
+    (!result.has_error()).then_some(())?;
     let types = match result.kind() {
         "parameter_list" => expand_go_result_list(result),
         _ => vec![result],

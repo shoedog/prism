@@ -176,7 +176,7 @@ func unknown(a Base, g Generic[int], f func() Result) {
 	value := a.One
 	value().Mark()                  // STAY method-value
 	f().Mark()                      // STAY function-value
-	g.One().Mark()                  // STAY generic-owner
+	g.One().Mark()                  // RED generic-owner
 	a.Unnamed().Mark()              // STAY unnamed-result
 	typedPackageVar.One().Mark()    // RED typed-package-var
 	inferredPackageVar.One().Mark() // RED: the variable has the type of its value.

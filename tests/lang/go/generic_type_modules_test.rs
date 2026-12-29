@@ -22,8 +22,13 @@ const HOST: &str = "package host\n\nimport \"example.test/dep\"\n\ntype Other st
     func (*Mine[E]) Hit(s string) {\n\tprintln(s)\n}\n\n\
     type Alias = dep.Box[int]\n\ntype OwnAlias = Mine[int]\n\n\
     type Held struct {\n\tbox  dep.Box[int]\n\tlist []*dep.Box[int]\n}\n\n\
-    type Outer struct{ dep.Hold }\n\ntype Same = dep.Hold\n\nfunc use(...any) {}\n";
-/// The receiver, its type, and whether something on the way is imported.
+    type Outer struct{ dep.Hold }\n\ntype Same = dep.Hold\n\nfunc use(...any) {}\n\n\
+    func give[E any](e E) *Mine[E] { return nil }\n\nfunc foreign() *dep.Box[int] { return nil }\n\n\
+    func (m *Mine[E]) Self() *Mine[E] { return m }\n\nvar held3 = give(1)\n\n\
+    type Flat struct{ n int }\n\nfunc (*Flat) Hit(s string) {\n\tprintln(s)\n}\n\n\
+    func flat[E any](e E) *Flat { return nil }\n";
+/// The receiver, its type, and whether something on the way is imported. A package variable and a
+/// plain type that a generic step gives need the closed module too.
 const CALLS: &[(&str, &str, bool)] = &[
     ("param", "param *dep.Box[int]", true),
     ("alias", "alias Alias", true),
@@ -43,6 +48,24 @@ const CALLS: &[(&str, &str, bool)] = &[
     ("own2.next", "own2 Mine[string]", false),
     ("own3", "own3 OwnAlias", false),
     ("own4[0]", "own4 []Mine[int]", false),
+    // Values.
+    ("dep.Of(1)", "", true),
+    ("dep.Of[int](1)", "", true),
+    ("dep.Get()", "", true),
+    ("(&dep.Box[int]{})", "", true),
+    ("new(dep.Box[int])", "", true),
+    ("dep.Var", "", true),
+    ("param2.Self()", "param2 *dep.Box[int]", true),
+    ("foreign()", "", true),
+    ("dep.Bare()", "", true),
+    ("held3", "", true),
+    ("flat(1)", "", true),
+    ("give(1)", "", false),
+    ("give[int](1)", "", false),
+    ("give[*dep.Hold](nil)", "", false),
+    ("(&Mine[int]{})", "", false),
+    ("new(Mine[int])", "", false),
+    ("own5.Self()", "own5 *Mine[int]", false),
 ];
 
 /// Known limit: no reader goes through an alias of a plain struct, or through a dot import.
@@ -69,7 +92,10 @@ fn dep(own: Option<&str>) -> String {
     format!(
         "package dep\n\n{import}type Box[E any] struct{{ v E }}\n\nfunc (*Box[E]) Hit(s string) {{\n\t\
          println(s)\n}}\n\ntype Hold struct {{\n\tF   Box[int]\n\tOwn *{mine}\n}}\n\n\
-         type Gen[E any] struct{{ Own *{mine} }}\n\ntype Back = *{mine}\n"
+         type Gen[E any] struct{{ Own *{mine} }}\n\ntype Back = *{mine}\n\n\
+         func Of[E any](e E) *Box[E] {{ return nil }}\n\nfunc Get() *Box[int] {{ return nil }}\n\n\
+         func (b *Box[E]) Self() *Box[E] {{ return b }}\n\nvar Var = Of(1)\n\n\
+         func Bare() *{mine} {{ return nil }}\n"
     )
 }
 
@@ -236,10 +262,11 @@ fn a_package_of_the_own_module_gives_certain_instances() {
 /// the package beside them, whatever the module imports.
 #[test]
 fn an_outside_test_of_the_own_package_goes_through_an_import() {
-    let host = "package host\n\ntype Mine[E any] struct{ v E }\n\nfunc (*Mine[E]) Hit() {}\n";
+    let host = "package host\n\ntype Mine[E any] struct{ v E }\n\nfunc (*Mine[E]) Hit() {}\n\n\
+        func Give() *Mine[int] { return nil }\n";
     let inside = "package host\n\nfunc inner(m *Mine[int]) { m.Hit() }\n";
     let outside = "package host_test\n\nimport \"example.test/app\"\n\n\
-        type Mine struct{}\n\nfunc (Mine) Hit() {}\n\nfunc outer(m *host.Mine[int]) { m.Hit() }\n";
+        type Mine struct{}\n\nfunc (Mine) Hit() {}\n\nfunc outer(m *host.Mine[int]) {\n\tm.Hit()\n\thost.Give().Hit()\n}\n";
     let away = "package away\n\nimport _ \"example.test/dep\"\n";
     for (away, certain) in [("package away\n", true), (away, false)] {
         let root = tempfile::tempdir().unwrap();
@@ -255,8 +282,10 @@ fn an_outside_test_of_the_own_package_goes_through_an_import() {
         let graph = load_graph(root.path());
         let run = ["Mine[E] host.go exact"];
         assert_eq!(answer(&graph, inside, "in_test.go", "m.Hit()").0, run);
-        let targets = answer(&graph, outside, "out_test.go", "m.Hit()").0;
-        assert_eq!(targets == run, certain, "{targets:?}");
+        for call in ["m.Hit()", "host.Give().Hit()"] {
+            let targets = answer(&graph, outside, "out_test.go", call).0;
+            assert_eq!(targets == run, certain, "{call}: {targets:?}");
+        }
     }
 }
 
@@ -265,8 +294,10 @@ fn an_outside_test_of_the_own_package_goes_through_an_import() {
 fn a_package_of_the_same_name_is_another_package() {
     let host = "package host\n\nimport dep \"example.test/dep\"\n\ntype Other struct{}\n\n\
         func (Other) Hit() {}\n\ntype Mine[E any] struct{}\n\nfunc (Mine[E]) Hit() {}\n\n\
-        func f(theirs dep.Box[int], mine Mine[int]) {\n\ttheirs.Hit()\n\tmine.Hit()\n}\n";
-    let dep = "package host\n\ntype Box[E any] struct{}\n\nfunc (Box[E]) Hit() {}\n";
+        func f(theirs dep.Box[int], mine Mine[int]) {\n\ttheirs.Hit()\n\tmine.Hit()\n\tdep.Give().Hit()\n}\n";
+    // Of the copy that Go takes, `Give` can have another result.
+    let dep = "package host\n\nimport app \"example.test/app\"\n\ntype Box[E any] struct{}\n\n\
+        func (Box[E]) Hit() {}\n\nfunc Give() app.Mine[int] { return app.Mine[int]{} }\n";
     let root = tempfile::tempdir().unwrap();
     let files = [
         ("host.go", host),
@@ -275,8 +306,10 @@ fn a_package_of_the_same_name_is_another_package() {
     ];
     write(root.path(), APP, &files);
     let graph = load_graph(root.path());
-    let theirs = answer(&graph, host, "host.go", "theirs.Hit()").0;
-    assert!(theirs.iter().all(|t| !t.ends_with(" exact")), "{theirs:?}");
+    for call in ["theirs.Hit()", "dep.Give().Hit()"] {
+        let theirs = answer(&graph, host, "host.go", call).0;
+        assert!(theirs.iter().all(|t| !t.ends_with(" exact")), "{theirs:?}");
+    }
     let mine = answer(&graph, host, "host.go", "mine.Hit()").0;
     assert_eq!(mine, ["Mine[E] host.go exact"]);
 }
@@ -326,14 +359,17 @@ fn a_review_of_a_part_of_the_repository_sees_the_imports_on_the_way() {
     }
 }
 
-/// What a file says that neither call names: an import that leads out, a `go.mod`, the build
-/// constraint of a method, the declarations themselves. Without a cache, scoped or not, after a
+/// What a file says that none of the calls names: an import that leads out, a `go.mod`, the build
+/// constraint of a method or a function, the result, the declarations themselves. Without a cache, scoped or not, after a
 /// partial rebuild and from what it stored the answers are the same.
 #[test]
 fn a_change_elsewhere_is_the_same_cold_stored_and_partial() {
     let caller = "package a\n\nimport \"example/v\"\n\ntype own[E any] struct{ next *own[E] }\n\n\
         func (*own[E]) Run() {}\n\ntype decoy struct{}\n\nfunc (decoy) Run() {}\n\n\
-        func f(b *v.Box[int], o own[int]) {\n\tb.Run()\n\to.next.Run()\n}\n";
+        func f(b *v.Box[int], o own[int]) {\n\tb.Run()\n\to.next.Run()\n\tv.Of(1).Run()\n}\n";
+    let of = "package v\n\nfunc Of[E any](e E) *Box[E] { return nil }\n";
+    let given = of.replace("*Box[E]", "E");
+    let twice = format!("//go:build special\n\n{of}");
     let run = "package v\n\nfunc (*Box[K]) Run() {}\n";
     let renamed = run.replace("Run", "Ran");
     let tagged = format!("//go:build special\n\n{run}");
@@ -343,37 +379,53 @@ fn a_change_elsewhere_is_the_same_cold_stored_and_partial() {
         ("a/a.go", caller),
         ("v/v.go", "package v\n\ntype Box[E any] struct{ v E }\n"),
         ("v/run.go", run),
+        ("v/of.go", of),
         ("away/away.go", "package away\n"),
         ("dep/go.mod", DEV_MOD),
         ("dep/dep.go", "package dep\n"),
     ];
-    let reviewed = ["a/a.go", "v/v.go", "v/run.go", "away/away.go", "dep/dep.go"];
+    let reviewed = [
+        "a/a.go",
+        "v/v.go",
+        "v/run.go",
+        "v/of.go",
+        "away/away.go",
+        "dep/dep.go",
+    ];
     let (root, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     write(root.path(), "module example\n\ngo 1.22\n", &files);
     let both = |scoped, cache: Option<&Path>| {
-        ["b.Run", "o.next.Run"].map(|call| {
+        ["b.Run", "o.next.Run", "v.Of(1).Run"].map(|call| {
             let targets = review(root.path(), &reviewed, scoped, cache, ("f", call));
             targets.iter().any(|target| target.ends_with(" exact"))
         })
     };
-    assert_eq!(both(false, Some(cache.path())), [true, true]);
-    for (file, text, imported) in [
-        ("away/away.go", away, false),
-        ("dep/go.mod", other_mod, true),
-        ("dep/go.mod", DEV_MOD, false),
-        ("away/away.go", "package away\n", true),
-        ("v/run.go", tagged.as_str(), false),
-        ("v/run.go", run, true),
-        ("v/run.go", renamed.as_str(), false),
-        ("v/run.go", run, true),
+    assert_eq!(both(false, Some(cache.path())), [true, true, true]);
+    for (file, text, [imported, made]) in [
+        ("away/away.go", away, [false, false]),
+        ("dep/go.mod", other_mod, [true, true]),
+        ("dep/go.mod", DEV_MOD, [false, false]),
+        ("away/away.go", "package away\n", [true, true]),
+        ("v/run.go", tagged.as_str(), [false, false]),
+        ("v/run.go", run, [true, true]),
+        ("v/run.go", renamed.as_str(), [false, false]),
+        ("v/run.go", run, [true, true]),
+        ("v/of.go", given.as_str(), [true, false]),
+        ("v/of.go", of, [true, true]),
+        ("v/of.go", twice.as_str(), [true, false]),
+        ("v/of.go", of, [true, true]),
     ] {
         std::fs::write(root.path().join(file), text).unwrap();
         for scoped in [false, true] {
-            assert_eq!(both(scoped, None), [imported, true], "cold {file} {text}");
+            assert_eq!(
+                both(scoped, None),
+                [imported, true, made],
+                "cold {file} {text}"
+            );
         }
         for from in ["a rebuild", "the cache"] {
             let stored = both(false, Some(cache.path()));
-            assert_eq!(stored, [imported, true], "{from} {file} {text}");
+            assert_eq!(stored, [imported, true, made], "{from} {file} {text}");
         }
     }
 }

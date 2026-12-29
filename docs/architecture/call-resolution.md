@@ -667,14 +667,14 @@ through a pointer. The last type passes the same admission as a field local, pub
 many there are. This reader skips elements that a type argument gives, written
 pointers to collections (`p *[3]T`), and conversions. It reads elements of the built-in `make`
 through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
-of generic functions, methods of generic types, other built-in functions, function values, and
-calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
+of other built-in functions, function values, and calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
 parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
 function and channel elements have no name to read.
 
-A written type on such a path can be an instance of a generic type of the repository
+A type on such a path can be an instance of a generic type of the repository
 (`src/call_graph/go/generic_type.rs`): `s.Add(x)` with a parameter or `var` of the type `q.Set[int]`, a
-field or an element of that type, or inside a method of `*Set[E]`. The method is the one that the
+field or an element of that type, inside a method of `*Set[E]`, or after `s := q.New[int]()`,
+`s := &q.Set[int]{}`, `s := new(q.Set[int])` and other values of that type. The method is the one that the
 generic type declares, for every type argument. Methods are kept under the receiver type as each of
 them writes it (`Set[T]`, `Set[K]`), so the lookup goes over all spellings of the one type, by directory,
 package clause and name, and the published receiver is the spelling of the method that was found. The
@@ -683,13 +683,31 @@ type of the function or a type parameter with the name of the type refuses. An a
 (`type Ints = Set[int]`) is followed over at most 4 names. A field of an instance is read if its type is
 not a type parameter of the struct, behind pointers and as an element too. With a type of another
 package on the way, no file of the caller's module may import another module of the repository
-(`GoImportIndex::module_is_closed`), as for package variables below; types of the caller's own package
-need no import and stay certain. Not read: an instance that a value gives (a literal, `new`, `make`, a
-call, a package variable), a type that a type argument gives (`b.val.Run()`), a call on a type
-parameter, a generic interface, a method that is promoted through an instance or into one, a generic
-alias (`type G[E any] = Set[E]`), and a plain type or an interface behind an instance
-(`b.reader.Read()` with `b` a `*Box[int]`): the methods of generic types are missing among the
-implementers of an interface, so the set could be too small.
+(`GoImportIndex::module_is_closed`), as for package variables below; types and functions of the
+caller's own package need no import and stay certain. A plain type that an instance or a generic
+function gives (`b.log.Run()`) needs that closed module always.
+
+The result of a generic function, or of a method of an instance, is read in the file of its one
+declaration if its type is not a type parameter there; inferred type arguments make no difference.
+`F[A](x)`, `F[A]()` and `new(Set[A])` are written like an element of a list, and the grammar takes them
+for a conversion, an indexed call or a type. So the name must be bound to a function or a type of a
+package, no name between the brackets may be a local value, and `new` must be the built-in one: no
+local and no declaration of the package in any build has the name.
+
+An older reader takes the type of `b := NewBox(1)` from the name of the function when it cannot read
+the result (`ConstructorLocal`). If the function has something generic and its result is proved as above,
+that result takes the place of the guess (`CallGraph::go_replaced_guess`). This is the only case in
+which another certain target of today gives way; a guess with the right target keeps its record, and
+without the proof (a declaration per build, a package read in part, an open module, an interface) the
+guess stays.
+
+Not read: a type that a type argument gives (`b.val.Run()`, `func Keep[T any](v T) T`), a call on a type
+parameter, a generic interface and results of its methods, a method that is promoted through an
+instance or into one, a generic alias (`type G[E any] = Set[E]`), a type assertion (but for the value of
+a package variable), a conversion in
+parentheses (`(*Set[int])(s)`), fields of a struct without a name, and an interface, also under another name, behind an instance or
+a generic function (`b.reader.Read()` with `b` a `*Box[int]`): the methods of generic types are missing
+among the implementers of an interface, so the set could be too small.
 
 The first name of such a path can also be a variable or constant of a package
 (`src/call_graph/go/package_variable.rs`): `q.Default.Run()`, `q.Default.f.Run()`, `client.Run()`
@@ -703,8 +721,8 @@ result, a function literal called at once, a call, or a path to another value. A
 without a value has the type of the spec that Go repeats. An assignment elsewhere never changes the
 type, and a variable of an interface type gives the implementers, not the type of its value. Each
 declaration counts among the 8 of the path, which also ends a cycle. Not read: variables of an
-anonymous struct, of a generic type or call, of a type outside the repository, a value received from
-a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook()`) is no receiver. A bare name beside a dot import stays open. "Every build" means the builds of the directory: a file list given to `go build` or `go run` by hand can combine files that no such build combines. No file of the caller's module may import another module of the repository
+anonymous struct, of a generic type or call beyond what is said above, of a type outside the
+repository, a value received from a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook()`) is no receiver. A bare name beside a dot import stays open. "Every build" means the builds of the directory: a file list given to `go build` or `go run` by hand can combine files that no such build combines. No file of the caller's module may import another module of the repository
 (`GoDirFacts::module_leads_out`): Go may take another copy of that one than the directory with its path (`replace`, `vendor`, a workspace), and an alias, an embed, a field or a result on the way could come from it. This holds for the declarations on the way and for a concrete type. A variable of an interface type gets the implementers of the whole repository, as a parameter of that type does, also one in a copy of a module that Go does not take. "The caller's module" is that of an ordinary build; `-modfile` and `GO111MODULE=off` are not modelled.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
@@ -834,7 +852,7 @@ A row without a field key is omitted if a compatible build can bind the value na
 
 Known limits include instantiated function values (`f[int]`), declarations with multiple build
 variants, and receiver types the call reader cannot recover. Examples include parenthesized
-field chains, local types, type parameters, instances of generic types that a value gives, package variables
+field chains, local types, type parameters, package variables
 without a written type, and qualified package variables and factory results. When one selector
 is a method expression in one build and a bound method value in another, the expression's
 row can be the only one shown.

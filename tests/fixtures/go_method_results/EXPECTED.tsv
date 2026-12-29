@@ -40,7 +40,7 @@ captured-and-reassigned-receiver	RED	main.go:160 Mark	main.go:9:Mark	—	—	Mul
 loop-assignment	RED	main.go:164 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 method-value	STAY	main.go:177 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 function-value	STAY	main.go:178 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
-generic-owner	STAY	main.go:179 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+generic-owner	RED	main.go:179 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 unnamed-result	STAY	main.go:180 Mark	—	—	—	MultiOwnerCollision
 typed-package-var	RED	main.go:181 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 inferred-package-var	RED	main.go:182 Mark	main.go:8:Mark	—	—	MultiOwnerCollision

@@ -1,4 +1,4 @@
-//! Which results of Go calls are not read, and why (#1257): generic functions, built-in ones,
+//! Which results of Go calls are not read, and why (#1257): type parameters, built-in functions,
 //! functions of one build, packages that a review loaded only in part. What is read stands in
 //! `element_result_test.rs`; the programs are those of `element_receiver_test.rs`.
 
@@ -8,7 +8,7 @@ use super::promoted_result_test::{all, vetted, Is};
 use super::test_support::load_graph;
 
 #[test]
-fn generic_functions_and_methods_give_no_answer() {
+fn a_result_that_the_type_arguments_give_is_not_read() {
     let gen = "package a\n\nimport \"example/q\"\n\ntype T struct{}\n\nfunc (*T) Run() {}\n\n\
                type R interface{ Run() }\n\nfunc all[T R](x T) []T { return []T{x} }\n\n\
                func same[T any](x T) []*q.T { return nil }\n\n\
@@ -31,7 +31,8 @@ fn generic_functions_and_methods_give_no_answer() {
                 "xs[0].Run()",
                 KEPT,
             ),
-            ("func C() { same(1)[0].Run() }", "same(1)[0].Run()", KEPT),
+            // These results do not depend on the type arguments.
+            ("func C() { same(1)[0].Run() }", "same(1)[0].Run()", T_RUN),
             (
                 "func D(b *Box[*Other]) { b.All()[0].Run() }",
                 "b.All()[0].Run()",
@@ -46,9 +47,13 @@ fn generic_functions_and_methods_give_no_answer() {
             (
                 "func G() { ob().Ts()[0].Run() }",
                 "ob().Ts()[0].Run()",
-                KEPT,
+                T_RUN,
             ),
-            ("func H() { sets()[0].Run() }", "sets()[0].Run()", KEPT),
+            (
+                "func H() { sets()[0].Run() }",
+                "sets()[0].Run()",
+                Is::Direct("Set[K] q/q.go"),
+            ),
             (
                 "func I[T R](x T) {\n\txs := all(x)\n\txs[0].Run()\n}",
                 "xs[0].Run()",

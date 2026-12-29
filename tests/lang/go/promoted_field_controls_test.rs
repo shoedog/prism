@@ -142,8 +142,9 @@ fn control_local_and_generic_types_and_a_struct_literal_type() {
         &[
             ("a.store.Get()", &[DROP_EXTERNAL]),
             ("b.store.Get()", &[DROP_EXTERNAL]),
-            ("g.store.Get()", &[DROP_COLLISION]),
-            ("c.store.Get()", &[DROP_EXTERNAL]),
+            // The receiver of a generic type, whose embed is a plain one.
+            ("g.store.Get()", &["Store p/types.go exact"]),
+            ("c.store.Get()", &["Store p/types.go exact"]),
             ("d.store.Get()", &[DROP_EXTERNAL]),
         ],
     );
