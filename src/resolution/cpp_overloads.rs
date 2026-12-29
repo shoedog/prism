@@ -1,6 +1,7 @@
 //! Refine certain C and C++ targets only when the syntax proves an argument count (#1331).
 
 pub(crate) mod member_calls;
+pub(crate) mod rivals;
 
 use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
 use crate::ast::ParsedFile;
@@ -90,6 +91,16 @@ fn cpp_tree<'a>(trees: &'a CppTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree
         .as_ref()
 }
 
+fn recovered_trees(files: &Files) -> CppTrees<'_> {
+    files
+        .values()
+        // Only a header can be C++ that was read as C.
+        .filter(|p| p.path.ends_with(".h") && p.language == Language::C)
+        .filter(|p| p.tree.root_node().has_error())
+        .map(|p| (p.path.as_str(), OnceLock::new()))
+        .collect()
+}
+
 fn recovered_call_context(node: Node<'_>) -> bool {
     std::iter::successors(Some(node), Node::parent).any(|ancestor| {
         ancestor.is_error() || (ancestor.kind() == "function_declarator" && ancestor.has_error())
@@ -177,13 +188,7 @@ pub(crate) fn compute<'a>(
     macros: &mut Option<ArityMacroScopes<'a>>,
 ) -> CppOverloads {
     let mut out = CppOverloads::default();
-    let trees: CppTrees<'_> = files
-        .values()
-        // Only a header can be C++ that was read as C.
-        .filter(|p| p.path.ends_with(".h") && p.language == Language::C)
-        .filter(|p| p.tree.root_node().has_error())
-        .map(|p| (p.path.as_str(), OnceLock::new()))
-        .collect();
+    let trees = recovered_trees(files);
     let mut names = BTreeSet::new();
     let mut wanted = BTreeMap::<&str, BTreeSet<&FunctionId>>::new();
     for (caller, sites) in &cg.calls {

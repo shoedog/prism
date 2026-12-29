@@ -8,11 +8,11 @@ use crate::resolution::ResolutionConfidence;
 use std::collections::BTreeMap;
 
 /// The targets of the calls written `call` in the first file, as `file:line`, `!` if certain.
-fn targets(files: &[(&str, &str)], call: &str) -> Vec<String> {
+pub(crate) fn targets(files: &[(&str, &str)], call: &str) -> Vec<String> {
     written_targets(files, call).unwrap_or_else(|| panic!("no call `{call}` in {}", files[0].0))
 }
 
-fn written_targets(files: &[(&str, &str)], call: &str) -> Option<Vec<String>> {
+pub(crate) fn written_targets(files: &[(&str, &str)], call: &str) -> Option<Vec<String>> {
     let parsed: BTreeMap<String, ParsedFile> = files
         .iter()
         .map(|(path, text)| {

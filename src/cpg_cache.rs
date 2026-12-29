@@ -520,6 +520,9 @@ mod stream;
 ///   flows change.
 /// - v318: the same for an instance that a value gives: the result of a function or method, a
 ///   literal, `new`, a package variable (#1257). Same layout.
+/// - v320: operators, and destructors outside of their class, have a name and an owner (#529):
+///   function nodes, their variables, flows and calls are new. The graph stores the calls in
+///   them whose target is not proved (`CppRivals`).
 /// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
 ///   in its function (#1259), and the recall statistics have a third part, its counters.
 const CACHE_VERSION: u32 = 322;
