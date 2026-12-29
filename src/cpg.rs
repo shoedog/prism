@@ -39,6 +39,7 @@ pub(crate) use build::python_constructor_arguments::Bindings as ConstructorArgum
 mod callback_identity_tests;
 #[cfg(test)]
 pub(crate) mod census_label_tests;
+mod certain_routes;
 mod cfg_queries;
 mod closure_reads;
 mod context;
@@ -178,6 +179,8 @@ mod review_reach;
 pub use crate::cfg::exits::ExitWalk;
 #[cfg(test)]
 mod cpp_member_call_tests;
+#[cfg(test)]
+mod cpp_operator_body_tests;
 #[cfg(test)]
 mod cpp_overload_build_tests;
 pub(crate) mod go_returns;

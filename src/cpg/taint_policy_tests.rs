@@ -279,9 +279,11 @@ fn ordinary_policy_keeps_allowed_route_after_denied_short_route() {
     for reversed in [false, true] {
         let (cpg, n) = detour(true, reversed);
         let (s, m, t, k) = (n[0], n[1], n[2], n[3]);
-        // Precondition: with no policy the short route through the denied edge discovers T.
+        // Precondition: with no policy the short route through the denied edge discovers T (the
+        // label is that of the route that did), and the certain one beside it is shown.
         let legacy = walk(&cpg, s, None);
-        assert_path(&cpg, &legacy.2, t, &[(s, t, WEAK)], false);
+        assert_eq!(legacy.1[&t], WEAK);
+        assert_path(&cpg, &legacy.2, t, &[(s, m, EXACT), (m, t, EXACT)], false);
         let w = walk(&cpg, s, Some(&strict));
         assert!(
             reached(&cpg, &w, t) && reached(&cpg, &w, k),

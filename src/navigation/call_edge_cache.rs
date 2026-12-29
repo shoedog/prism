@@ -196,8 +196,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v157: a class with a macro before its name is no function (#529, CPG v313).
 // v160: bare C++ calls of a method of the class or of the fixture (#529, CPG v316).
 // v162: receivers whose type is an instance that a value gives (#1257, CPG v318).
-// v163: calls that run through an interface which the struct of a Go receiver embeds (#1257, CPG v319).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 163;
+// v164: calls in C++ operators and in destructors outside of their class (#529, CPG v320).
+// v165: calls that run through an interface which the struct of a Go receiver embeds (#1257, CPG v321).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 165;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -835,7 +836,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 163);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 165);
     }
 
     #[test]

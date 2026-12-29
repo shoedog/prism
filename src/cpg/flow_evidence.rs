@@ -80,6 +80,8 @@ struct Marks {
     has_notes: bool,
     added: bool,
     constructor: bool,
+    /// The way is one of [`FlowWalk::certain`].
+    longer: bool,
 }
 
 #[derive(Clone)]
@@ -99,6 +101,9 @@ pub(super) struct FlowWalk {
     pub(super) labels: BTreeMap<NodeIndex, FlowConfidence>,
     /// The node before each reached one, and the label of the edge if it is a data-flow edge.
     pub(super) parents: BTreeMap<NodeIndex, (NodeIndex, Option<FlowConfidence>)>,
+    /// The node before each one that only a longer way than that of `parents` reaches with
+    /// certainty (`certain_routes`): the way that counts for that node, and for no other.
+    pub(super) certain: BTreeMap<NodeIndex, NodeIndex>,
     /// Reached only once the cross-line hops of wrapped assignments count.
     pub(super) added: BTreeSet<NodeIndex>,
     /// Reached only by constructor continuation.
@@ -162,6 +167,11 @@ impl FlowWitness {
         !self.marks.weak
     }
 
+    /// Whether a certain way stands here for a shorter one that is not.
+    pub fn is_longer_way(&self) -> bool {
+        self.marks.longer
+    }
+
     /// The witness written out.
     pub fn path(&self) -> EvidencePath {
         let mut path = EvidencePath::default();
@@ -217,6 +227,7 @@ impl From<EvidencePath> for FlowWitness {
             has_notes: !path.go_return_notes.is_empty(),
             added: path.added,
             constructor: path.constructor,
+            longer: false,
         };
         Self {
             steps: None,
@@ -317,9 +328,10 @@ pub(super) struct EvidenceKeeper {
     pairs: BTreeMap<(u32, u32), Pair>,
 }
 
-/// The steps kept of one walk so far, by the place they lead to.
+/// The steps kept of one walk so far, by the place they lead to, and whether the step is one of
+/// [`FlowWalk::certain`].
 #[derive(Default)]
-pub(super) struct WalkSteps(BTreeMap<NodeIndex, u32>);
+pub(super) struct WalkSteps(BTreeMap<(NodeIndex, bool), u32>);
 
 /// The steps kept of one root of a trace so far.
 #[derive(Default)]
@@ -352,6 +364,7 @@ impl EvidenceKeeper {
             }
             marks.added = walk.added.contains(&node);
             marks.constructor = walk.constructed.contains(&node);
+            marks.longer = walk.certain.contains_key(&node);
             edges.push(self.insert(from, to, way.map_or(Way::None, Way::Last), marks));
         }
         edges
@@ -366,20 +379,26 @@ impl EvidenceKeeper {
         steps: &mut WalkSteps,
     ) -> Option<u32> {
         let (mut way, mut at) = (Vec::new(), node);
-        // Each parent was reached before its child, so the way ends at the source.
+        let certain = walk.certain.contains_key(&node);
+        // Each parent was reached before its child, so the way ends at the source. A certain way
+        // goes back to a node whose way in `parents` is certain.
         let mut before = loop {
-            if let Some(&step) = steps.0.get(&at) {
+            let (key, entry) = match walk.certain.get(&at).filter(|_| certain) {
+                Some(&parent) => ((at, true), Some((parent, Some(FlowConfidence::Exact)))),
+                None => ((at, false), walk.parents.get(&at).copied()),
+            };
+            if let Some(&step) = steps.0.get(&key) {
                 break Some(step);
             }
-            let Some(&(parent, confidence)) = walk.parents.get(&at) else {
+            let Some((parent, confidence)) = entry else {
                 break None;
             };
-            way.push((parent, at, confidence));
+            way.push((parent, key, confidence));
             at = parent;
         };
-        for (parent, node, confidence) in way.into_iter().rev() {
-            let step = self.keep_step(cpg, before, (parent, node), confidence, None);
-            steps.0.insert(node, step);
+        for (parent, key, confidence) in way.into_iter().rev() {
+            let step = self.keep_step(cpg, before, (parent, key.0), confidence, None);
+            steps.0.insert(key, step);
             before = Some(step);
         }
         before

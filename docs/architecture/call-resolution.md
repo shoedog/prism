@@ -974,6 +974,41 @@ A C or C++ call to a template definition in another file keeps that target as po
 A `.h` file still uses the C grammar and its local function inventory. The candidate
 count and confidence of calls from it can change when the target is a C++ template.
 
+## C++ operators and destructors outside of their class (#529)
+
+`operator==`, `S::operator()` and `S::~S` have a name and an owner (`languages/cpp.rs`), so calls in
+their bodies are recorded. A destructor outside of its class is `~S`; one in the class body keeps
+the name `S`. A definition with several qualifiers (`a::b::f`, `L<K>::I::next`,
+`a::S::operator==`) and a conversion operator stay without a name.
+Only calls that stand in the body are recorded: what the signature names (`decltype(f())`,
+`noexcept(f())`, a default argument) is not called by the function, and a method of a class in the
+body is a function of its own (`in_cpp_body` in `ast/call_membership.rs`).
+
+A call in such a body is answered as in an ordinary method, or with less certainty: a certain target
+becomes a possible one if another declaration of its name is seen that the call can mean
+(`cpp_overloads/rivals.rs`). `ast/cpp_places.rs` reads every place of the name in the C and C++
+files; a form that is no known use counts as a declaration. Not seen, here as in every C++ body
+(#1374): a declaration that a macro makes, an alias of the class before `::`, an aggregate of the
+name, argument-dependent lookup behind a method, constraints, files that prism does not read.
+
+- A declaration with the same scopes, written parameter types, qualifiers and template status is the
+  target itself. If its file has parse errors, one scope may be a shortened form of the other;
+  so the method of `X` stays certain in `B::X` there, as in an ordinary method.
+- The number of arguments excludes a declaration only if it takes fewer; a default can stand
+  elsewhere.
+- A local variable, parameter or lambda counts only for a bare call, and only in the block, loop or
+  function that it reaches; in a function with parse errors, in all of it.
+- For a bare call or `this->f()`: if the target is a method of the class around the call, only that
+  class counts. Owners are known by their last name, so a method of `A::X` is not certain in `B::X`.
+- For `N::f(..)`: a method counts only if its scope is named `N`.
+- A bare call outside of any class cannot mean a method.
+- A macro of the name, or a target whose declaration is not found, is a rival.
+
+With a rival all targets are possible, and the rivals with a body are added.
+Visibility is not proved: a method of an unrelated class, or a function of another file, can be among
+them. An explicit call `p->~S()` or `a.operator+(b)` has no target, as before: the name alone does not
+say of which class it is.
+
 ## Bare C++ calls of a method in the same file (#529)
 
 `m(..)` in a method body or a `TEST_F(F, N)` body can resolve to a method defined directly
