@@ -8,9 +8,9 @@
 //! the certain ways go on from there.
 //!
 //! A later step is certain when every data-flow edge between its two ends is exact, as the walks with
-//! returns read parallel edges. In the way of the walk itself the edge counts that the walk took. Constructor continuation gives no way to a place that an
-//! earlier stage reached. An assignment on one line and a cross-line hop have no label and are
-//! never certain.
+//! returns read parallel edges. In the way of the walk itself the edge counts that the walk took.
+//! Constructor continuation gives no way to a place that an earlier stage reached. An assignment on
+//! one line and a cross-line hop have no label and are never certain.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -21,8 +21,8 @@ use super::{CodePropertyGraph, CpgEdge, FlowConfidence};
 
 /// What the walk tells while it runs.
 pub(super) struct CertainRoutes {
-    /// The places whose way in the walk is certain.
-    shown: BTreeSet<NodeIndex>,
+    /// The places whose way in the walk is certain, with its number of steps.
+    shown: BTreeMap<NodeIndex, usize>,
     /// Exact steps out of them to places that the walk had already reached by a doubtful way.
     late: Vec<(NodeIndex, NodeIndex)>,
 }
@@ -33,25 +33,25 @@ type Entry = (NodeIndex, Option<FlowConfidence>);
 impl CertainRoutes {
     pub(super) fn new(start: NodeIndex) -> Self {
         Self {
-            shown: BTreeSet::from([start]),
+            shown: BTreeMap::from([(start, 0)]),
             late: Vec::new(),
         }
     }
 
     fn certain(&self, (parent, label): Entry) -> bool {
-        label.is_some_and(FlowConfidence::is_exact) && self.shown.contains(&parent)
+        label.is_some_and(FlowConfidence::is_exact) && self.shown.contains_key(&parent)
     }
 
     /// The walk reached `node` for the first time.
     pub(super) fn first(&mut self, node: NodeIndex, entry: Entry) {
         if self.certain(entry) {
-            self.shown.insert(node);
+            self.shown.insert(node, self.shown[&entry.0] + 1);
         }
     }
 
     /// The walk came to `node` once more.
     pub(super) fn again(&mut self, node: NodeIndex, entry: Entry) {
-        if self.certain(entry) && !self.shown.contains(&node) {
+        if self.certain(entry) && !self.shown.contains_key(&node) {
             self.late.push((entry.0, node));
         }
     }
@@ -66,9 +66,19 @@ impl CertainRoutes {
     ) -> BTreeMap<NodeIndex, NodeIndex> {
         let mut routes = BTreeMap::new();
         let mut exact = BTreeMap::new();
-        let mut queue = VecDeque::from(self.late);
-        while let Some((from, node)) = queue.pop_front() {
-            if self.shown.contains(&node) || routes.contains_key(&node) {
+        // By the number of steps from the source, so that the shortest certain way is shown.
+        let mut queue = BTreeMap::<usize, VecDeque<_>>::new();
+        for (from, node) in self.late {
+            let step = self.shown[&from] + 1;
+            queue.entry(step).or_default().push_back((from, node));
+        }
+        while let Some(mut first) = queue.first_entry() {
+            let step = *first.key();
+            let Some((from, node)) = first.get_mut().pop_front() else {
+                first.remove();
+                continue;
+            };
+            if self.shown.contains_key(&node) || routes.contains_key(&node) {
                 continue;
             }
             let steps = exact.entry(from).or_insert_with(|| exact_steps(cpg, from));
@@ -82,7 +92,8 @@ impl CertainRoutes {
             }
             routes.insert(node, from);
             let next = exact.entry(node).or_insert_with(|| exact_steps(cpg, node));
-            queue.extend(next.iter().map(|to| (node, *to)));
+            let further = queue.entry(step + 1).or_default();
+            further.extend(next.iter().map(|to| (node, *to)));
         }
         routes
     }
