@@ -34,23 +34,15 @@ fn the_macro_before_a_class_name_is_blanked() {
         (Cpp, OPTIONS, "API_EXPORT"),
         (C, OPTIONS, "API_EXPORT"),
         (Cpp, STATUS, "API_EXPORT"),
-        (
-            Cpp,
-            "class LOCKABLE API Mutex { void Lock(); };",
-            "LOCKABLE API",
-        ),
-        (
-            Cpp,
-            "class CAPABILITY(m) Mutex { void Lock(); };",
-            "CAPABILITY(m)",
-        ),
-        (Cpp, "class API\n  Mutex\n{ void Lock(); };", "API"),
-        (Cpp, "class API ns::Mutex { void Lock(); };", "API"),
-        (
-            Cpp,
-            "template <> struct API Hash<int> { int get(int a); };",
-            "API",
-        ),
+        (Cpp, "class LOCKABLE API Mutex { ~Mutex(); };", "LOCKABLE API"),
+        (Cpp, "class CAPABILITY(m) Mutex { Mutex() {} };", "CAPABILITY(m)"),
+        (Cpp, "class API\n  Mutex\n{ Mutex(); };", "API"),
+        (Cpp, "class API ns::Mutex { Mutex(); };", ""),
+        (Cpp, "template <> struct API Hash<int> { Hash(int a); };", "API"),
+        (Cpp, "class API M { public: explicit M(int a = f(1), char b = ')') : a(a) {} int a; } UNUSED;", "API"),
+        (Cpp, "class API M { M() = default; int f() { return 1; } virtual ~M() {} };", "API"),
+        (Cpp, "struct API M { int a = 0xFF'FF; M(); };", "API"),
+        (Cpp, "struct API M {\n  int a;  // M\n  API_INLINE M() noexcept;\n};", "API"),
         // A constructor with the look of a macro.
         (Cpp, "class API URL { URL(int port); };", "API"),
         // Controls: an ordinary class and functions.
@@ -68,6 +60,17 @@ fn the_macro_before_a_class_name_is_blanked() {
         (Cpp, "struct POINT p{1, f(2)};", ""),
         (Cpp, "struct POINT p = {f(2)};", ""),
         (Cpp, "enum class API Color { Red, Blue };", ""),
+        (Cpp, "struct SQL query{R\"sql(\n query(1);\n)sql\"};", ""),
+        (Cpp, "struct RGB color{0xFF'FF};\nvoid go() { color(1); f(); };", ""),
+        (Cpp, "struct HOOK h{[]<%\n h(1); %>};", ""),
+        (Cpp, "struct HOOK h{1, // \\\n };\n h(1); };", ""),
+        (Cpp, "struct HOOK h{[](int a) { h(a); }};", ""),
+        // The macro stands behind the name.
+        (Cpp, "struct URL FINAL { URL(); int value(); };", ""),
+        (Cpp, "struct API URL FINAL { ~URL(); int value(); };", ""),
+        (C, "typedef struct API OTHER { int a; } Data;", ""),
+        // A function whose macro supplies the parameters.
+        (Cpp, "struct RESULT OPEN ARGS { use(1); OPEN(2); }\nint a;", ""),
         // Data only: the entry of the class stands for its constructor.
         (
             Cpp,
@@ -75,18 +78,22 @@ fn the_macro_before_a_class_name_is_blanked() {
             "",
         ),
         (Cpp, "struct API Range { Range() = default; int a; };", ""),
+        (Cpp, "struct API R { constexpr R() noexcept(true) /* x */ = default; ~R() = default; };", ""),
+        (Cpp, "struct API R { R(const R&) = delete; int a = init(); };", ""),
+        (Cpp, "struct API R { int a = init(); static_assert(sizeof(int) == 4); };", ""),
+        (Cpp, "struct API R { friend void use(R r); using F = void(R); R* next(R r); };", ""),
         // In a C file `class` is a type like any other.
-        (C, "class API Mutex { void Lock(); };", ""),
+        (C, "class API Mutex { Mutex(); };", ""),
         // The grammar knows these.
-        (Cpp, "struct __attribute__((packed)) P { void f(); };", ""),
-        (Cpp, "struct alignas(8) P { void f(); };", ""),
+        (Cpp, "struct __attribute__((packed)) P { P(); };", ""),
+        (Cpp, "struct alignas(8) P { P(); };", ""),
         // No code.
-        (Cpp, "// struct API P { void f(); };\n", ""),
-        (Cpp, "/* struct API P { void f(); }; */\n", ""),
-        (Cpp, "auto s = \"struct API P { void f(); };\";", ""),
-        (Cpp, "#define ONE struct API P { \\\n  void f(); };\n", ""),
-        (Cpp, "struct API P { void f();", ""),
-        (Language::Java, "class API P { void f(); }", ""),
+        (Cpp, "// struct API P { P(); };\n", ""),
+        (Cpp, "/* struct API P { P(); }; */\n", ""),
+        (Cpp, "auto s = \"struct API P { P(); };\";", ""),
+        (Cpp, "#define ONE struct API P { \\\n  P(); };\n", ""),
+        (Cpp, "struct API P { P();", ""),
+        (Language::Java, "class API P { P(); }", ""),
     ];
     for (language, source, expected) in blanked {
         let given = without_class_macros(source, language);

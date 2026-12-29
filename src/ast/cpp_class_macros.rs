@@ -10,10 +10,8 @@ use std::borrow::Cow;
 
 /// What the compiler itself reads between the keyword and the name. The grammars know it.
 const NO_MACRO: &[&str] = &["__attribute__", "__declspec", "alignas", "_Alignas"];
-/// A word that a function body starts a statement with, and a class body no member.
-const STATEMENTS: &[&str] = &[
-    "return", "if", "for", "while", "do", "switch", "goto", "break", "continue", "case",
-];
+/// What can stand before the name in the declaration of a constructor or destructor.
+const SPECIFIERS: &[&str] = &["explicit", "constexpr", "inline", "virtual"];
 
 /// The text for the parser.
 pub(super) fn without_class_macros(source: &str, language: Language) -> Cow<'_, str> {
@@ -42,7 +40,7 @@ pub(super) fn without_class_macros(source: &str, language: Language) -> Cow<'_, 
         let end = word(text, at);
         let keyword = keywords.iter().find(|k| k.as_bytes() == &text[at..end]);
         if let Some(header) = keyword.and_then(|keyword| header(text, at, keyword)) {
-            if declares_functions(text, &text[header.name.0..header.name.1], header.body) {
+            if is_class_body(text, &text[header.name.0..header.name.1], header.body) {
                 for byte in &mut out[header.macros.0..header.macros.1] {
                     if !byte.is_ascii_whitespace() {
                         *byte = b' ';
@@ -116,51 +114,99 @@ fn is_macro(word: &[u8]) -> bool {
     word.iter().any(u8::is_ascii_uppercase) && !word.iter().any(u8::is_ascii_lowercase)
 }
 
-/// Whether the braces that open before `at` hold members of which one is a function. `struct S x {1,
-/// f(2)};` is an object. A class with data and at most `X() = default;` stays as it is: its
-/// constructor has no body anywhere, and `X()` finds the entry of the class.
-fn declares_functions(text: &[u8], class: &[u8], mut at: usize) -> bool {
-    let (mut depth, mut end, mut function) = (0usize, false, false);
-    // The word before `(`, if it can name a function.
-    let mut named = false;
+/// Whether the braces that open before `at` are the body of the class `class`: a member of its own
+/// name is a constructor or destructor, and the declaration ends after them, `};` or `} UNUSED;`.
+/// An object `struct SQL query{..};` and a function have no such member. `Name() = default;` alone is
+/// no evidence: that constructor has no body anywhere, and `Name()` finds the entry of the class.
+fn is_class_body(text: &[u8], class: &[u8], mut at: usize) -> bool {
+    let (mut depth, mut constructor) = (0usize, false);
+    // The next token begins a member, but for specifiers and macros.
+    let mut begins = true;
     while at < text.len() {
         if let Some(next) = skipped(text, at) {
+            if unclear(&text[at..next]) {
+                return false;
+            }
             at = next;
             continue;
         }
         let to = word(text, at);
         if to > at {
-            if depth == 0 && STATEMENTS.iter().any(|s| s.as_bytes() == &text[at..to]) {
+            let word = &text[at..to];
+            // `R"(..)"` can hold anything.
+            if word.ends_with(b"R") && text.get(to) == Some(&b'"') {
                 return false;
             }
-            let word = &text[at..to];
-            (named, at) = (word == class || !is_macro(word), to);
+            if depth == 0 && begins && word == class && text.get(blank(text, to)) == Some(&b'(') {
+                constructor |= has_own_body(text, blank(text, to));
+            }
+            begins &= SPECIFIERS.iter().any(|s| s.as_bytes() == word) || is_macro(word);
+            at = to;
+            // `0xFF'FF` is one number.
+            if word[0].is_ascii_digit() {
+                while text.get(at) == Some(&b'\'') && text.get(at + 1).copied().is_some_and(is_word)
+                {
+                    at = self::word(text, at + 1);
+                }
+            }
             continue;
         }
         match text[at] {
-            b'}' if depth == 0 => return end && function,
-            b'}' | b')' => depth = depth.saturating_sub(1),
-            b'(' if depth == 0 => {
-                function |= named && !data_or_default(text, at);
-                depth += 1;
+            b'}' if depth == 0 => {
+                let mut end = blank(text, at + 1);
+                let last = word(text, end);
+                if is_macro(&text[end..last]) {
+                    end = blank(text, last);
+                }
+                return constructor && text.get(end) == Some(&b';');
+            }
+            b'}' | b')' => {
+                depth = depth.saturating_sub(1);
+                begins = depth == 0 && text[at] == b'}';
             }
             b'{' | b'(' => depth += 1,
-            b';' => end |= depth == 0,
-            _ => {}
+            b';' => begins = true,
+            // After `public:`.
+            b':' => begins = text.get(at + 1) != Some(&b':') && text[at - 1] != b':',
+            b'~' => {}
+            byte if byte.is_ascii_whitespace() => {}
+            // A line that goes on, `<%`, `%>`, `%:`: another reading of the text.
+            b'\\' => return false,
+            b'%' if matches!(text.get(at + 1), Some(b'>' | b':')) => return false,
+            b'<' if text.get(at + 1) == Some(&b'%') => return false,
+            _ => begins = false,
         }
-        named &= text[at].is_ascii_whitespace();
         at += 1;
     }
     false
 }
 
-/// `(` at `at` belongs to `int (*callback)(void);` or to `X() = default;`.
-fn data_or_default(text: &[u8], at: usize) -> bool {
-    if matches!(text.get(blank(text, at + 1)), Some(b'*' | b'&')) {
-        return true;
+/// The parameter list at `at` is one of a constructor that is neither `= default` nor `= delete`.
+fn has_own_body(text: &[u8], at: usize) -> bool {
+    let (mut depth, mut next, mut assigned) = (0usize, at, false);
+    while next < text.len() {
+        if let Some(end) = skipped(text, next) {
+            next = end;
+            continue;
+        }
+        match text[next] {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return false,
+            b')' => depth -= 1,
+            b'{' | b';' | b':' if depth == 0 => return !assigned,
+            b'}' if depth == 0 => return false,
+            b'=' => assigned |= depth == 0,
+            _ => {}
+        }
+        next += 1;
     }
-    let after = closed(text, at).map_or(at, |end| blank(text, end));
-    text.get(after) == Some(&b'=') && text[blank(text, after + 1)..].starts_with(b"default")
+    false
+}
+
+/// A comment whose line goes on in the next one.
+fn unclear(skipped: &[u8]) -> bool {
+    let line = skipped.strip_suffix(b"\n").unwrap_or(skipped);
+    skipped.starts_with(b"//") && line.strip_suffix(b"\r").unwrap_or(line).ends_with(b"\\")
 }
 
 /// The byte after a comment, a literal or a directive that starts at `at`.
