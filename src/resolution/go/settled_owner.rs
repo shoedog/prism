@@ -27,7 +27,7 @@ impl GoSettledOwner {
 }
 
 /// The type that the name of `kind` stands for, itself or another.
-fn pointed_at(kind: &GoDeclarationKind) -> Option<&GoOwnerIdentity> {
+pub(super) fn pointed_at(kind: &GoDeclarationKind) -> Option<&GoOwnerIdentity> {
     match kind {
         GoDeclarationKind::Struct { target }
         | GoDeclarationKind::DefinedNonInterface { target }

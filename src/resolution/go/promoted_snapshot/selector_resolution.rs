@@ -370,6 +370,7 @@ fn select(
                                 alias_array_length,
                             } => {
                                 declared.insert(GoEmbeddedInterfaceMethod {
+                                    interface: shape.target_owner.clone(),
                                     defining_file: defining_file.clone(),
                                     signature: signature.clone(),
                                     required_profiles: candidate.required_profiles.clone(),

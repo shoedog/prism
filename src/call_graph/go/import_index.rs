@@ -163,6 +163,8 @@ pub(crate) struct GoDirFacts {
     pub(crate) import_path: Option<String>,
     /// T(d), the path below the unknown module root, set only when `import_path` is `None`.
     pub(crate) tail: Option<String>,
+    /// The directory of the module, or the root of the repository without one.
+    pub(crate) module_root: String,
     /// Whether some file of the module imports a package of another module of the repository.
     pub(crate) module_leads_out: bool,
     /// Loaded Go files directly in the directory, by base name.
@@ -355,6 +357,7 @@ impl GoImportIndex {
             }
             let facts = index.dirs.get_mut(&dir).expect("listed above");
             facts.import_path = import_path;
+            facts.module_root = modules.root_of(&dir).to_string();
             facts.tail = tail;
         }
         let loaded = all_files.iter();
@@ -458,6 +461,18 @@ impl GoImportIndex {
             .is_some_and(|facts| !facts.module_leads_out)
     }
 
+    /// Whether the directories are all of one module of the repository, so that Go takes each
+    /// import among them from here.
+    pub(crate) fn one_module<'a>(&self, dirs: impl IntoIterator<Item = &'a str>) -> bool {
+        let mut roots = dirs
+            .into_iter()
+            .map(|dir| self.dirs.get(dir).map(|facts| &facts.module_root));
+        roots
+            .next()
+            .flatten()
+            .is_some_and(|first| roots.all(|root| root == Some(first)))
+    }
+
     /// Whether every Go file of `dir` is in its inventory, but for the losses.
     pub(crate) fn directory_is_read(&self, dir: &str) -> bool {
         match &self.coverage {
@@ -465,6 +480,41 @@ impl GoImportIndex {
             GoCoverage::Full => true,
             GoCoverage::Review(read) => read.contains(dir),
         }
+    }
+
+    /// A standard library path has no dotted first segment and belongs to no
+    /// module whose package identities were read in this repository.
+    pub(crate) fn is_standard_library_path(&self, path: &str) -> bool {
+        path.split('/')
+            .next()
+            .is_some_and(|first| !first.contains('.'))
+            && !self
+                .module_paths()
+                .any(|module| below(path, module).is_some())
+    }
+
+    /// Module paths represented by the repository's package inventories.
+    pub(crate) fn module_paths(&self) -> impl Iterator<Item = &str> {
+        self.dirs
+            .iter()
+            .filter_map(|(dir, facts)| {
+                let import = facts.import_path.as_deref()?;
+                let relative = below(dir, &facts.module_root)?;
+                if relative.is_empty() {
+                    Some(import)
+                } else {
+                    import.strip_suffix(relative)?.strip_suffix('/')
+                }
+            })
+            .filter(|path| !path.is_empty())
+    }
+
+    pub(crate) fn has_unique_package_path(&self, dir: &str) -> bool {
+        self.dirs
+            .get(dir)
+            .and_then(|facts| facts.import_path.as_ref())
+            .and_then(|path| self.by_path.get(path))
+            .is_some_and(|dirs| matches!(dirs.as_slice(), [only] if only == dir))
     }
 
     /// Whether the whole package was read and every file parses and agrees with Go's boundaries.

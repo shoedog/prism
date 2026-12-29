@@ -523,7 +523,10 @@ mod stream;
 /// - v320: operators, and destructors outside of their class, have a name and an owner (#529):
 ///   function nodes, their variables, flows and calls are new. The graph stores the calls in
 ///   them whose target is not proved (`CppRivals`).
-const CACHE_VERSION: u32 = 320;
+/// - v321: a Go method that a struct has from an embedded interface, on a method's receiver and on
+///   one or two written fields of it (#1257). The promotion snapshot keeps that interface, and the
+///   import index the module of each directory.
+const CACHE_VERSION: u32 = 321;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1076,7 +1079,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 320);
+        assert_eq!(super::CACHE_VERSION, 321);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
