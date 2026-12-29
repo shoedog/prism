@@ -1,6 +1,6 @@
-//! A `.h` newly read as C++ can add methods, templates, operators and namespace functions to
-//! name lookup. Keep those definitions out of C lookup while preserving C linkage, file-scope
-//! free functions and uncertain parses. Callers outside C and C++ cannot see these headers.
+//! A `.h` newly read as C++ can add methods, templates and operators to name lookup. Keep those
+//! definitions out of C lookup. Every other function stays, in a namespace too: it can have C
+//! linkage from another declaration, and the grammar of C showed it before. Callers outside C and C++ cannot see these headers.
 //! Store these views in the graph so direct and indirect lookup can use them without the AST.
 
 use crate::ast::ParsedFile;
@@ -68,8 +68,7 @@ fn hidden_from_c(parsed: &ParsedFile, function: Node<'_>) -> bool {
     {
         return false;
     }
-    let mut ancestors = std::iter::successors(function.parent(), Node::parent);
-    if ancestors.clone().any(|n| n.is_error()) {
+    if std::iter::successors(function.parent(), Node::parent).any(|n| n.is_error()) {
         return false;
     }
     let name = parsed.language.function_name(&function);
@@ -79,22 +78,10 @@ fn hidden_from_c(parsed: &ParsedFile, function: Node<'_>) -> bool {
             "qualified_identifier" | "template_function" | "template_method"
         )
     });
-    if parsed.cpp_class_around(function).is_some()
+    parsed.cpp_class_around(function).is_some()
         || parsed.cpp_template_definition(function)
         || qualified
         || name.is_some_and(|n| matches!(n.kind(), "operator_name" | "operator_cast"))
-    {
-        return true;
-    }
-    let namespace = ancestors
-        .clone()
-        .any(|n| n.kind() == "namespace_definition");
-    let linkage = ancestors.find(|n| n.kind() == "linkage_specification");
-    namespace
-        && linkage.is_none_or(|n| {
-            n.child_by_field_name("value")
-                .is_some_and(|value| !value.has_error() && parsed.node_text(&value) != "\"C\"")
-        })
 }
 
 impl Visible {

@@ -107,9 +107,10 @@ fn a_function_in_a_header_is_reached() {
 fn cpp_header_c_linkage_keeps_the_argument_edge_and_taint() {
     let caller = "int api(int);\nint invoke(int data) { return api(data); }\n";
     let implementation = "struct S {\n static int value(int x) { return x + 1; }\n};\nextern \"C\" {\nint api(int x) { return S::value(x); }\n}\n";
-    let namespace = implementation.replace("extern \"C\"", "namespace n");
+    let prior = "namespace n {\nextern \"C\" int api(int);\nstruct S { static int value(int x) { return x + 1; } };\n\nint api(int x) { return S::value(x); }\n}\n";
+    let template = "struct S {\n static int value(int x) { return x + 1; }\n};\ntemplate <class T>\nint api(T x) { return S::value(x); }\n";
     let mut results = Vec::new();
-    for header in [implementation, &namespace] {
+    for header in [implementation, prior, template] {
         let (_dir, root) = checkout(&[("use.c", caller), ("impl.h", header)]);
         let session = nav_session(
             &root,
@@ -139,6 +140,7 @@ fn cpp_header_c_linkage_keeps_the_argument_edge_and_taint() {
     assert_eq!(
         results,
         [
+            (true, Some(Reachability::Reached)),
             (true, Some(Reachability::Reached)),
             (false, Some(Reachability::NotReached))
         ]

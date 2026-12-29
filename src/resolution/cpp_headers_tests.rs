@@ -281,8 +281,9 @@ fn other_languages_do_not_see_a_cpp_header() {
     assert_eq!(owner, ["x.py:2"]);
 }
 
+/// A free function in a namespace counts for C as it did when the header was read as C.
 #[test]
-fn a_c_call_takes_nothing_of_a_cpp_header() {
+fn a_c_call_takes_no_method_of_a_cpp_header() {
     let c = "struct T { void (*cleanup)(void); };\nvoid drop(struct T *ct) { ct->cleanup(); }\n";
     let header = "class Q { public:\n void cleanup() {}\n};\n";
     let free = "namespace q {\ninline void cleanup() {}\n}\n";
@@ -309,7 +310,7 @@ fn a_c_call_takes_nothing_of_a_cpp_header() {
             "a free function",
             &[("a.c", c), ("q.h", free)],
             "ct->cleanup()",
-            &[],
+            &["q.h:2"],
         ),
         (
             "a free function beside the one of C",
@@ -319,7 +320,7 @@ fn a_c_call_takes_nothing_of_a_cpp_header() {
                 ("q.h", free),
             ],
             "ct->cleanup()",
-            &["b.c:1"],
+            &[],
         ),
         (
             "a bare call beside the one of C",
@@ -329,7 +330,7 @@ fn a_c_call_takes_nothing_of_a_cpp_header() {
                 ("q.h", free),
             ],
             "cleanup()",
-            &["b.c:1!"],
+            &["b.c:1", "q.h:2"],
         ),
         (
             "a variable with the name of a class, in a header of C",
@@ -391,7 +392,17 @@ fn cpp_header_keeps_c_callable_definitions() {
         (
             "namespace",
             "namespace n { int api(int x) { return x; } }",
-            false,
+            true,
+        ),
+        (
+            "linkage of an earlier declaration",
+            "namespace n { extern \"C\" int api(int); int api(int x) { return x; } }",
+            true,
+        ),
+        (
+            "linkage of an earlier block",
+            "namespace n { extern \"C\" { int api(int); } int api(int x) { return x; } }",
+            true,
         ),
         (
             "template",
@@ -445,7 +456,7 @@ fn cpp_header_keeps_c_callbacks_and_c_functions_in_misread_headers() {
                 ),
             ],
             "ct->cleanup()",
-            &[],
+            &["impl.h:2"],
         ),
         (
             "field assignment",
@@ -460,13 +471,13 @@ fn cpp_header_keeps_c_callbacks_and_c_functions_in_misread_headers() {
             &["impl.h:2!"],
         ),
         (
-            "hidden field assignment",
+            "namespaced field assignment",
             &[
                 ("use.c", assignment),
                 ("impl.h", "namespace n {\nint api(int x) { return x; }\n}\n"),
             ],
             "ct->run(1)",
-            &[],
+            &["impl.h:2!"],
         ),
         (
             "disabled example",
