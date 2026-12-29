@@ -974,6 +974,74 @@ type Again Box[int]"
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// A base that is not read can hold every body of the repository, whatever hides it: the call
+/// stays open. A type of the package over such a base is a known limit.
+#[test]
+fn a_type_of_a_function_body_over_an_unread_type() {
+    let shared = format!(
+        "{SPLIT}{BASE}
+type Companion struct{{}}
+func (Companion) N() {{}}
+type Outer struct{{ Base }}
+type Both struct{{ Base; Companion }}
+func (Both) Do() {{}}
+type Box[E any] struct{{ Base }}
+type Boxed = Box[int]"
+    );
+    let nine = (1..9).fold("type B0[E any] struct{ Base }".to_string(), |text, n| {
+        format!("{text}\ntype B{n}[E any] B{}[E]", n - 1)
+    }) + "\ntype B9[E any] B8[E]";
+    let versioned = "import \"example/types/v2\"\ntype Alias = types.Shape";
+    let types = "package types\n\ntype Base struct{}\nfunc (Base) Do(s string) string { return s }
+type Shape struct{ Base }\n";
+    let holder = "struct{ Inner; Companion }";
+    for (more, base, holder) in [
+        ("type Wrapped Boxed", "Wrapped", holder),
+        ("type Wrapped = Boxed", "Wrapped", holder),
+        ("type Shape = (Outer)", "Shape", holder),
+        ("type Shape (Outer)", "Shape", holder),
+        (nine.as_str(), "B9[int]", holder),
+        (versioned, "Alias", holder),
+        ("import \"example/types/v2\"", "types . Shape", holder),
+    ] {
+        let decl = format!(
+            "{shared}\n{more}\nfunc get() Two {{ type Inner {base}; type H {holder}; return H{{}} }}"
+        );
+        // Imports stand before the other declarations.
+        let (imports, decl) = match decl.contains("import ") {
+            true => (
+                &["example/types/v2"][..],
+                decl.replace("import \"example/types/v2\"\n", ""),
+            ),
+            false => (&[][..], decl),
+        };
+        let program = asked(imports, &decl, "Two", &[("types/v2/types.go", types)]);
+        let (calls, named) = targets(&program);
+        assert_eq!(named, PLAIN, "{more}");
+        for (call, actual) in CALLS.iter().zip(calls) {
+            assert!(!exact(&actual), "{more}: {call}: {actual:?}");
+        }
+    }
+    // A file whose names have no reading: a comment with a line end stands in a list.
+    let hidden = "package hidden\n\nimport \"example/app\"\n
+const (\n\ta = 1\n\tb /*\n*/ c = 2\n)\n
+type Base struct{}\nfunc (Base) Do(s string) string { return s }
+type Companion struct{}\nfunc (Companion) N() {}
+type Both struct{ Base; Companion }\nfunc (Both) Do() {}
+func Get() app.Two { type Inner Both; return Inner{} }\n";
+    for (from, to) in [("/*", "/*"), ("b /*\n*/ c", "c")] {
+        let hidden = hidden.replace(from, to);
+        let program = asked(&[], &shared, "Two", &[("hidden/hidden.go", &hidden)]);
+        no_certain_target(&program, "a file without a reading");
+    }
+    // The limit: the same base below a type of the package. The named field has the same answer.
+    let limit = "type Wrapped Boxed\ntype H struct{ Wrapped; Companion }\nvar _ Two = H{}";
+    let program = asked(&[], &format!("{shared}\n{limit}"), "Two", &[]);
+    let (calls, named) = targets(&program);
+    assert_eq!(named, PLAIN);
+    assert_eq!(calls, [(); 3].map(|()| named.clone()));
+}
+
 /// `type Inner error` keeps the method of `error`, as a type over any other interface does.
 #[test]
 fn a_type_of_a_function_body_over_an_interface() {

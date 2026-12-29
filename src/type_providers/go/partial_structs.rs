@@ -60,8 +60,10 @@ impl GoTypeProvider {
                     let ty = node
                         .child_by_field_name("type")
                         .and_then(inside_parentheses);
-                    let over = ty.filter(|ty| is_name(*ty)).and_then(|ty| {
+                    let over = ty.filter(|ty| is_name(*ty)).map(|ty| {
                         lexical_type(file, parsed, ty, true, &mut bindings, &mut descent)
+                            // Over a type that is not read: no name, so the readers refuse it.
+                            .unwrap_or_else(|| DEFINED_OVER.to_string())
                     });
                     if let Some(over) = over.filter(|over| over.starts_with(DEFINED_OVER)) {
                         structs

@@ -40,6 +40,8 @@ impl Eq for PartlyReadTypes {}
 struct MethodSets {
     types: Vec<(GoOwnerIdentity, KnownMethods)>,
     by_method: BTreeMap<MethodName, Vec<usize>>,
+    /// The local and anonymous types with a part that is not read: a body can be missing.
+    unread: Vec<usize>,
 }
 
 /// Depth and shadowing are only meaningful within one Go method identity.
@@ -138,6 +140,29 @@ impl CallGraph {
             if missing && self.go_may_implement(owner, known, required, caller) {
                 return true;
             }
+        }
+        // The part that is not read can hold any body of the repository.
+        let mut bodies = sets
+            .by_method
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .flat_map(|&at| {
+                let declared = sets.types[at].1.declared[&key].iter();
+                declared.filter_map(|one| one.body.as_ref())
+            });
+        let unlisted = bodies.any(|body| {
+            !answered.contains(&body.function_id)
+                && self.go_body_visible(caller, &body.function_id.file)
+                && self.go_method_may_supply(body, needed)
+        });
+        if unlisted
+            && sets.unread.iter().any(|&index| {
+                let (owner, known) = &sets.types[index];
+                self.go_may_implement(owner, known, required, caller)
+            })
+        {
+            return true;
         }
         // A body that the walk could not identify has no proof of exclusion.
         !old.is_subset(&checked)
@@ -251,6 +276,9 @@ impl CallGraph {
                         .or_default()
                         .push(position);
                 }
+            }
+            if known.unread && owner.name.starts_with(SHAPE) {
+                sets.unread.push(position);
             }
             sets.types.push((owner, known));
         }

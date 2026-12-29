@@ -786,7 +786,12 @@ one answer. It is given when
 - no receiver alias writes a required name, and no possible implementer has a body the answer
   lacks. The same walk reads embeds in local and anonymous structs with two or more embeds,
   and in structs defined by generic instances. A type of a function body over a type of the package
-  (`type plain Config`) has its fields and what they promote, but not its methods. It keeps private method names by package.
+  (`type plain Config`) has its fields and what they promote, but not its methods. If a part of a
+  local or anonymous type is not read, whatever the reason, it can hold every body of the repository
+  that fits, and the call stays open. For a type of the package only the bodies that were found count:
+  one over a base that is not read (`type Wrapped Boxed` over an alias of an instance) can hide a body,
+  as for the named field. The strict rule for those too would lose 133 of 238 answers in the corpora.
+  Private method names are kept by package.
 - an unread embed may supply a missing method. An outside embed or a type defined over an outside
   generic instance may supply exported methods whose signatures name no repository types.
   A same-origin dependency may also name repository types or forward a private method by
