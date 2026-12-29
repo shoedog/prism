@@ -11,7 +11,7 @@ use crate::ast::cpp_places::{base_name, CppDeclared};
 use crate::call_graph::c::macro_census::ArityMacroScopes;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::{cpp::is_operator_or_destructor, Language};
-use crate::resolution::{ResolutionConfidence, ResolutionOutcome, ResolvedCallee};
+use crate::resolution::{DropReason, ResolutionConfidence, ResolutionOutcome, ResolvedCallee};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -49,6 +49,9 @@ struct Doubt<'a> {
     site: &'a CallSite,
     targets: Vec<&'a FunctionId>,
     form: Form<'a>,
+    /// The scopes around the function that calls.
+    scope: Vec<&'a str>,
+    damaged: bool,
 }
 
 pub(crate) fn compute<'a>(
@@ -85,6 +88,7 @@ pub(crate) fn compute<'a>(
                 sure = false;
                 continue;
             };
+            sure &= !own.is_in_a_namesake(&doubt);
             for place in all {
                 if place.id.as_ref() != Some(*target)
                     && !place.same(own)
@@ -156,6 +160,8 @@ fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
                     site,
                     targets,
                     form,
+                    scope: parsed.cpp_function_scope(parsed.tree.root_node(), site.start_byte),
+                    damaged: parsed.tree.root_node().has_error(),
                 });
             }
         }
@@ -288,6 +294,18 @@ impl Place<'_> {
             && self.declared.inside.is_none()
     }
 
+    /// A method of `A::X` for a call in `B::X`: owners are known by their last name only.
+    fn is_in_a_namesake(&self, doubt: &Doubt<'_>) -> bool {
+        let (own, scope) = (&self.declared.path, &doubt.scope);
+        // Behind an error a namespace can end too early.
+        let cut = doubt.damaged || self.damaged;
+        self.member
+            && !matches!(doubt.form, Form::Qualified(_))
+            && own.last() == scope.last()
+            && own != scope
+            && !(cut && (own.ends_with(scope) || scope.ends_with(own)))
+    }
+
     /// Whether the call can mean this declaration although `target` was found.
     fn can_be_meant(
         &self,
@@ -331,6 +349,14 @@ impl CallGraph {
         outcome: &mut ResolutionOutcome<'a>,
     ) {
         if site.origin != CallSiteOrigin::Source {
+            return;
+        }
+        // `p->~S()`, `a.operator+(b)`: the name alone does not say whose it is.
+        if Language::from_path(&site.caller.file).is_some_and(super::is_c_family)
+            && is_operator_or_destructor(site.callee_name.rsplit("::").next().unwrap_or(""))
+        {
+            outcome.resolved.clear();
+            outcome.drop = Some(DropReason::UnknownName);
             return;
         }
         let sites = &self.js_anonymous.cpp_rivals.sites;

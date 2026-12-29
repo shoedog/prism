@@ -946,16 +946,22 @@ files; a form that is no known use counts as a declaration. Not seen, here as in
 (#1374): a declaration that a macro makes, an alias of the class before `::`, an aggregate of the
 name, argument-dependent lookup behind a method, constraints, files that prism does not read.
 
-- A declaration with the same scopes and the same written parameter types is the target itself.
+- A declaration with the same scopes, written parameter types, qualifiers and template status is the
+  target itself. If its file has parse errors, one scope may be a shortened form of the other.
 - The number of arguments excludes a declaration only if it takes fewer; a default can stand
   elsewhere.
-- Variables, parameters and lambdas count only in the function around the call.
-- If the target is a method of the class around the call, only that class counts. A call
-  `N::f(..)` of a method counts only scopes named `N`. A caller outside of any class cannot mean
-  a method.
+- A local variable, parameter or lambda counts only for a bare call, and only in the block, loop or
+  function that it reaches; in a function with parse errors, in all of it.
+- For a bare call or `this->f()`: if the target is a method of the class around the call, only that
+  class counts. Owners are known by their last name, so a method of `A::X` is not certain in `B::X`.
+- For `N::f(..)`: a method counts only if its scope is named `N`.
+- A bare call outside of any class cannot mean a method.
 - A macro of the name, or a target whose declaration is not found, is a rival.
 
 With a rival all targets are possible, and the rivals with a body are added.
+Visibility is not proved: a method of an unrelated class, or a function of another file, can be among
+them. An explicit call `p->~S()` or `a.operator+(b)` has no target, as before: the name alone does not
+say of which class it is.
 
 ## `.h` files that are C++ (#529)
 
