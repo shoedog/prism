@@ -66,7 +66,8 @@ impl CertainRoutes {
     ) -> BTreeMap<NodeIndex, NodeIndex> {
         let mut routes = BTreeMap::new();
         let mut exact = BTreeMap::new();
-        // By the number of steps from the source, so that the shortest certain way is shown.
+        // By the number of steps, on from the ways of the walk. Those of the constructor stage need
+        // not be the shortest, so neither is what follows from them.
         let mut queue = BTreeMap::<usize, VecDeque<_>>::new();
         for (from, node) in self.late {
             let step = self.shown[&from] + 1;

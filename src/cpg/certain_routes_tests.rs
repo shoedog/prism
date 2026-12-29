@@ -60,7 +60,7 @@ fn a_longer_certain_way_is_shown_instead_of_a_shorter_doubtful_one() {
     assert_eq!(lines(&path), [2, 3, 4]);
 }
 
-/// Of several certain ways the one with the fewest steps, although a step into the longer one is
+/// Without constructors: of several certain ways the one with the fewest steps, although a step into the longer one is
 /// seen first: 1 -> 2 leads over 3, 4 and 5 to 6; 1 -> 7 leads over 8 to 6.
 #[test]
 fn the_shortest_certain_way_is_shown() {
