@@ -360,27 +360,93 @@ fn a_method_is_compared_as_a_whole() {
     ]);
 }
 
+/// A local name hides the function where it reaches, and nowhere else.
 #[test]
-fn a_loop_variable_hides_the_function() {
+fn a_local_name_hides_the_function_in_its_block() {
     const HEAD: &str = "struct F { int operator()(int a); };\nint f(int a) { return a; }\n";
-    let body = |head: &str| {
+    let bodies = [
+        ("for (auto f : all) return f(1);", false),
+        ("for (F f : all) return f(1);", false),
+        ("for (auto& f : all) return f(1);", false),
+        ("for (auto [f, g] : all) return f(1);", false),
+        ("for (auto g : all) return f(1);", true),
+        ("for (auto f : all) { (void)f; } return f(1);", true),
+        (
+            "int n = f(1); for (auto f : all) { (void)f; } return n;",
+            true,
+        ),
+        ("for (auto f : make(f(1))) { (void)f; }", true),
+        ("for (F f; f.ok(); ) return f(1);", false),
+        ("for (F f; f.ok(); ) {} return f(1);", true),
+        ("if (F f = get()) return f(1);", false),
+        ("if (F f = get()) {} return f(1);", true),
+        ("{ F f; } return f(1);", true),
+        ("F f; { return f(1); }", false),
+        ("F f; return [&] { return f(1); }();", false),
+        // Behind an error the whole function counts.
+        ("{ F f; } return f(1); = ;", false),
+    ];
+    let mut failures = Vec::new();
+    for (body, certain) in bodies {
+        for (class, head) in [("", "int operator()()"), ("struct X { ~X(); };", "X::~X()")] {
+            let function = format!("{head} {{ {body} return 0; }}");
+            let text = match class {
+                "" => format!("{HEAD}struct X {{ F all[2]; {function} }};\n"),
+                class => format!("{HEAD}{class} {function}\n"),
+            };
+            let expected = if certain { "a.cc:2!" } else { "a.cc:2" };
+            let found = targets(&[("a.cc", &text)], "f(1)");
+            if found != [expected] {
+                failures.push(format!("{head}: {body}: {found:?} != {expected}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Owners are known by their last name: `f` of `A::X` is no certain target in `B::X`.
+#[test]
+fn a_class_of_the_same_name_is_another_class() {
+    let of = |class: &str, scope: &str| {
         format!(
-            "{HEAD}struct X {{ F all[2]; int operator()() {{ {head} return f(1); return 0; }} }};\n"
+            "struct Base {{ int f(int a) {{ return 2; }} }};\n\
+             namespace {class} {{ struct X {{ int f(int a) {{ return 1; }} }}; }}\n\
+             namespace {scope} {{ struct Y; struct X : Base {{ X& operator=(const X& o); }}; }}\n\
+             namespace {scope} {{ X& X::operator=(const X& o) {{ CALL; return *this; }} }}\n"
         )
     };
-    let failures: Vec<_> = [
-        ("for (auto f : all)", "a.cc:2"),
-        ("for (F f : all)", "a.cc:2"),
-        ("for (auto& f : all)", "a.cc:2"),
-        ("for (auto g : all)", "a.cc:2!"),
-    ]
-    .into_iter()
-    .filter_map(|(head, expected)| {
-        let found = targets(&[("a.cc", &body(head))], "f(1)");
-        (found != [expected]).then(|| format!("{head}: {found:?} != {expected}"))
-    })
-    .collect();
+    let same = "namespace A { struct X { int f(int a); X& operator=(const X& o); };\n\
+                int X::f(int a) { return 1; }\n\
+                X& X::operator=(const X& o) { CALL; return *this; } }\n";
+    let mut failures = Vec::new();
+    for call in ["f(1)", "this->f(1)"] {
+        // The parser finds an error in the explicit call.
+        let damaged = of("A", "B") + "void go(B::X& x) { x.operator=(x); }\n";
+        for (text, certain) in [
+            (of("A", "B"), false),
+            (damaged, false),
+            (same.to_string(), true),
+        ] {
+            let found = targets(&[("a.cc", &text.replace("CALL", call))], call);
+            if found.iter().any(|t| t.ends_with('!')) != certain {
+                failures.push(format!("{call}: {found:?}: {text}"));
+            }
+        }
+    }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Such calls have no target, as before: the name alone does not say of which class it is.
+#[test]
+fn an_explicit_call_of_an_operator_or_destructor_has_no_target() {
+    let text = "namespace N { struct A { ~A() {} }; }\n\
+                namespace M { struct A { ~A(); int operator+(int n) { return n; } }; A::~A() {} }\n\
+                void run(N::A* p, M::A& m) { p->~A(); p->A::~A(); m.operator+(1); done(); }\n\
+                void done() {}\n";
+    for call in ["p->~A()", "p->A::~A()", "m.operator+(1)"] {
+        assert_eq!(targets(&[("a.cc", text)], call), [""; 0], "{call}");
+    }
+    assert_eq!(targets(&[("a.cc", text)], "done()"), ["a.cc:4!"]);
 }
 
 /// The contract: as in an ordinary method, or less certain. In each program C++ takes another

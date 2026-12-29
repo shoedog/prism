@@ -149,6 +149,8 @@ impl ParsedFile {
     /// Fills in what the nodes around a declarator say.
     fn cpp_around<'a>(&'a self, declarator: Node<'a>, found: &mut CppDeclared<'a>) {
         let (mut child, mut friend, mut own) = (declarator, false, true);
+        // The part of a function body that a local name reaches.
+        let mut reach = None;
         for node in std::iter::successors(declarator.parent(), Node::parent) {
             let field = field_of(node, child);
             match node.kind() {
@@ -157,12 +159,27 @@ impl ParsedFile {
                         found.definition = true;
                     } else {
                         own = false;
-                        found
-                            .inside
-                            .get_or_insert_with(|| self.function_extent(node).byte_range());
+                        // Behind an error a block can end too early.
+                        let reach = reach.take().filter(|_| !node.has_error());
+                        found.inside.get_or_insert_with(|| {
+                            reach.unwrap_or_else(|| self.function_extent(node).byte_range())
+                        });
                     }
                 }
-                "compound_statement" | "field_declaration_list" | "declaration_list" => own = false,
+                // The range in front of the body does not see the variable.
+                "for_range_loop" if field == Some("declarator") => {
+                    let body = node.child_by_field_name("body").unwrap_or(node);
+                    reach.get_or_insert(body.byte_range());
+                }
+                "for_statement" | "for_range_loop" | "if_statement" | "while_statement"
+                | "switch_statement" => {
+                    reach.get_or_insert(node.byte_range());
+                }
+                "compound_statement" => {
+                    own = false;
+                    reach.get_or_insert(node.byte_range());
+                }
+                "field_declaration_list" | "declaration_list" => own = false,
                 "parameter_list" | "template_parameter_list" => {
                     own = false;
                     // The names of the parameters of a declaration are seen nowhere else.
@@ -203,6 +220,46 @@ impl ParsedFile {
             child = node;
         }
         found.path.reverse();
+    }
+
+    /// The class or namespace of the function around `at`, from the outside in.
+    pub(crate) fn cpp_function_scope<'a>(&'a self, root: Node<'a>, at: usize) -> Vec<&'a str> {
+        let leaf = root.descendant_for_byte_range(at, at);
+        let function = std::iter::successors(leaf, Node::parent)
+            .find(|node| node.kind() == "function_definition");
+        let Some(mut name) = function else {
+            return Vec::new();
+        };
+        while let Some(inner) = name.child_by_field_name("declarator").or_else(|| {
+            let mut cursor = name.walk();
+            let inner = name
+                .named_children(&mut cursor)
+                .find(|n| n.kind().ends_with("_declarator"));
+            inner
+        }) {
+            name = inner;
+        }
+        let mut path = Vec::new();
+        let mut next = Some(name);
+        while let Some(node) = next.filter(|n| n.kind() == "qualified_identifier") {
+            path.extend(node.child_by_field_name("scope").map(|n| self.cpp_text(n)));
+            next = node.child_by_field_name("name");
+        }
+        path.reverse();
+        let mut found = CppDeclared {
+            path,
+            member: false,
+            inside: None,
+            parameters: None,
+            destructor: false,
+            template: false,
+            definition: false,
+            class: false,
+            using: None,
+            line: 0,
+        };
+        self.cpp_around(name, &mut found);
+        found.path
     }
 
     /// The types of a parameter list, without names and defaults, and what stands behind it.
