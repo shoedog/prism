@@ -793,6 +793,8 @@ one answer. It is given when
   embedding a type of another repository package. The origin is the first path segment, with
   the account or organization segment included on shared hosts such as `github.com`.
   A dependency from another origin that imports this repository remains a known limit.
+  So does a dependency of the same origin that embeds a repository type whose body the answer lacks
+  in a type of its own: leaving every such call open would lose 70 of 238 answers in the corpora.
 - the call had no certain target. A possible target goes only if its type and the types that embed
   it cannot implement the interface. An own method hides deeper bodies when its declarations
   cover every build of the type. Under that coverage a different own signature excludes the

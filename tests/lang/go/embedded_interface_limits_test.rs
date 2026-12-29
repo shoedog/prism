@@ -866,7 +866,11 @@ type Outer struct{{ Base }}
 type Both struct{{ Base; Companion }}
 func (Both) Do() {{}}
 type Text string
-func (Text) N() {{}}"
+func (Text) N() {{}}
+type Alias = Outer
+type Box[E any] struct{{ Base }}
+type Boxed = Box[int]
+type Again Box[int]"
     );
     // The declarations of a function body, the type it returns, and whether that is a `Two`.
     let bodies = [
@@ -925,6 +929,33 @@ func (Text) N() {{}}"
         ("type H Outer", "H", false),
         ("type Inner Two; type H struct{ Inner }", "H", false),
         ("type H string", "H(\"\")", false),
+        // An alias, an instance or parentheses stand between.
+        (
+            "type Inner Alias; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        ("type Inner Alias; type H struct{ Inner }", "H", false),
+        (
+            "type Inner (Outer); type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Box[int]; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Boxed; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Again; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
     ];
     let mut failures = Vec::new();
     for (types, value, open) in bodies {
@@ -941,4 +972,61 @@ func (Text) N() {{}}"
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// `type Inner error` keeps the method of `error`, as a type over any other interface does.
+#[test]
+fn a_type_of_a_function_body_over_an_interface() {
+    let shared = format!(
+        "type Two interface{{ Do(string) string; Error() string }}
+type T struct{{ Two }}
+type Plain struct{{}}
+func (Plain) Do(s string) string {{ return s }}
+func (Plain) Error() string {{ return \"\" }}
+{BASE}
+type Fails interface{{ Error() string }}
+type Other interface{{ Name() string }}"
+    );
+    for (over, open) in [("error", true), ("Fails", true), ("Other", false)] {
+        let result = if open { "Two" } else { "any" };
+        let types = format!("type Inner {over}; type H struct{{ Base; Inner }}");
+        let decl = format!("{shared}\nfunc get() {result} {{ {types}; return H{{}} }}");
+        let (calls, named) = targets(&asked(&[], &decl, "Two", &[]));
+        assert_eq!(named, PLAIN, "{over}");
+        for (call, actual) in CALLS.iter().zip(calls) {
+            assert_eq!(exact(&actual), !open, "{over}: {call}: {actual:?}");
+        }
+    }
+}
+
+/// `Arg` in `func (Hidden[Arg]) Do(Arg)` is the parameter of the receiver, not the alias.
+#[test]
+fn a_type_parameter_of_the_receiver_hides_an_alias() {
+    for (alias, imports) in [("[]byte", &[][..]), ("time.Time", &["time"][..])] {
+        for (written, open) in [("Arg", true), ("[]Arg", false), ("Second", false)] {
+            let decl = format!(
+                "{SPLIT}
+type Arg = {alias}
+type Second = {alias}
+type Hidden[A any] struct{{}}
+func (*Hidden[Arg]) Do({written}) string {{ return \"\" }}
+func (*Hidden[A]) N() {{}}
+{}",
+                if open {
+                    "var _ Two = &Hidden[string]{}"
+                } else {
+                    ""
+                }
+            );
+            let (calls, named) = targets(&asked(imports, &decl, "Two", &[]));
+            assert_eq!(named, PLAIN, "{alias} {written}");
+            for (call, actual) in CALLS.iter().zip(calls) {
+                assert_eq!(
+                    exact(&actual),
+                    !open,
+                    "{alias} {written}: {call}: {actual:?}"
+                );
+            }
+        }
+    }
 }

@@ -422,10 +422,54 @@ impl CallGraph {
         embeds: &mut Vec<GoOwnerIdentity>,
         known: &mut KnownMethods,
     ) {
-        let target = self.go_named_type(owner, base, file).flatten();
-        let entry = target
+        self.go_read_defined_over((owner, base, file), embeds, known, 8);
+    }
+
+    /// `hops`: so many instances of generic types may stand between; a cycle is no Go.
+    fn go_read_defined_over(
+        &self,
+        (owner, base, file): (&GoOwnerIdentity, &str, &str),
+        embeds: &mut Vec<GoOwnerIdentity>,
+        known: &mut KnownMethods,
+        hops: usize,
+    ) {
+        let mut target = self.go_named_type(owner, base, file).flatten();
+        let mut entry = target
             .as_ref()
             .and_then(|target| self.go_declaration_kind_index.get(target));
+        match entry.map(|one| &one.kind) {
+            Some(GoDeclarationKind::AliasToConcrete { target: named }) => {
+                entry = self.go_declaration_kind_index.get(&named.owner);
+                target = Some(named.owner.clone());
+            }
+            // A type over an interface keeps its methods.
+            Some(
+                GoDeclarationKind::AliasToInterface { target: named }
+                | GoDeclarationKind::Interface {
+                    interface_of: named,
+                },
+            ) => return embeds.push(named.owner.clone()),
+            _ => {}
+        }
+        if let Some(instances) = target
+            .as_ref()
+            .map(GoTypeProvider::instance_shape_key)
+            .and_then(|key| self.go_field_types.get(&key))
+        {
+            let owner = target.as_ref().unwrap_or(owner);
+            known.generic = true;
+            for one in instances {
+                let base = &one.embedded_fields;
+                match base.get("alias").or_else(|| base.get("defined")) {
+                    Some(base) if hops > 0 => {
+                        let at = (owner, base.as_str(), one.defining_file.as_str());
+                        self.go_read_defined_over(at, embeds, known, hops - 1);
+                    }
+                    _ => known.unread = true,
+                }
+            }
+            return;
+        }
         let shape = match (
             entry.and_then(|one| one.underlying_struct.as_ref()),
             &target,
@@ -439,6 +483,10 @@ impl CallGraph {
                 .index
                 .one_module([dir_of(file), shape.package_dir.as_str()]);
             return self.go_struct_embeds(shape, embeds, known);
+        }
+        if target.as_ref().is_some_and(|target| target.name == "error") && entry.is_none() {
+            known.outside = true;
+            return;
         }
         let bare = target
             .as_ref()

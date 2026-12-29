@@ -57,7 +57,9 @@ impl GoTypeProvider {
                         });
                 }
                 if node.kind() == "type_spec" && !package_type(node) {
-                    let ty = node.child_by_field_name("type");
+                    let ty = node
+                        .child_by_field_name("type")
+                        .and_then(inside_parentheses);
                     let over = ty.filter(|ty| is_name(*ty)).and_then(|ty| {
                         lexical_type(file, parsed, ty, true, &mut bindings, &mut descent)
                     });
@@ -182,6 +184,15 @@ fn package_type(node: Node<'_>) -> bool {
         .is_some_and(|scope| scope.kind() == "source_file")
 }
 
+fn inside_parentheses(mut ty: Node<'_>) -> Option<Node<'_>> {
+    while ty.kind() == "parenthesized_type" {
+        let mut cursor = ty.walk();
+        let inner = ty.named_children(&mut cursor).find(|n| !n.is_extra())?;
+        ty = inner;
+    }
+    Some(ty)
+}
+
 /// A type that is written as the name of another one.
 fn is_name(ty: Node<'_>) -> bool {
     matches!(
@@ -224,6 +235,9 @@ fn lexical_type<'tree>(
         };
         let at = ty.start_byte();
         let binding = bindings.binding(parsed.node_text(&qualifier), at, descent.path(at));
+        if matches!(binding.kind, GoBindingKind::Unknown(_)) {
+            return None;
+        }
         if !binding.is_local() {
             let text = parsed.node_text(&base);
             let over = if defined { DEFINED_OVER } else { "" };

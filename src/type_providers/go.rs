@@ -1467,6 +1467,7 @@ impl GoTypeProvider {
         signature_imports: &FileSignatureImports<'_>,
         alias_resolver: &type_alias::GoAliasResolver,
     ) -> (Result<String, GoDispatchGap>, bool) {
+        alias_resolver.bind_receiver(node, parsed);
         let sig = Self::canon_sig(
             node.child_by_field_name("parameters").as_ref(),
             node.child_by_field_name("result").as_ref(),
