@@ -93,6 +93,15 @@ from the start produces no unbound-argument note.
   a file of 3,000 changed lines has 760,000 of them. The edges of a `FlowPath` share their locations (`Arc`).
   Boundary and context round traces retain the reached locations and constructor marks. The public
   `slice_with_trace` also retains the witnesses.
+  The walk without return flow (`flow_walk` in `src/cpg/query.rs`) keeps the first route to each place, the one with
+  the fewest steps. When that route is doubtful and another one of `Exact` data-flow edges alone leads to the place, the
+  place gets the certain route (`src/cpg/certain_routes.rs`), so its finding is graded `exact`. What the walk reaches, its
+  stages, its ledger and the route of every other place stay the same, also of a place behind one with a certain route.
+  Of parallel edges the worst admitted one counts; an assignment on one line and a cross-line hop are never certain.
+  Known limits: the second run of `--taint-context imports` keeps the first route, because a sink that only this run
+  has counts when its route passes a context file; a finding is graded by the one source it names, the nearest above
+  the sink, so a certain route from another source does not count; with `--taint-return-flow` a hop into a call has no
+  label and no route across a call is `exact`.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds
   and analyses each round. `source_scope/` restricts seeds to original files. `result_union/`
   combines baseline findings with additional sinks supported by context and their sources.

@@ -12,6 +12,7 @@ mod call_stats_module_routes_test;
 mod call_stats_test;
 mod call_stats_wrapped_export_test;
 mod callers_identity_test;
+mod certain_route_review_test;
 mod confidence_test;
 mod cpp_template_header_test;
 mod diagram_e2e_test;
