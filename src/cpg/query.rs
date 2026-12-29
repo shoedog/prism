@@ -845,12 +845,12 @@ impl CodePropertyGraph {
                     ledger.attempt(self, node, target, confidence, admitted);
                 }
                 if admitted {
-                    let pending =
-                        if !constructing && self.constructor_argument(node, target).is_some() {
-                            &mut constructors
-                        } else {
-                            &mut queue
-                        };
+                    let pending = if !constructing && self.last_stage_edge(node, target, confidence)
+                    {
+                        &mut constructors
+                    } else {
+                        &mut queue
+                    };
                     pending.push_back((
                         target,
                         path_confidence.worst(confidence),

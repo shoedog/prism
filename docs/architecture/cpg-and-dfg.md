@@ -39,19 +39,22 @@ The lane ignores Go return/break to defer dispatch. Range, select-receive and ty
 
 Go stores into a container (#1259, `src/cpg/reaching/go_element_store.rs`): `C[k] = v`, `C` a plain name and
 the target exactly `C[k]` of an assignment (`+=` and several targets too), reaches the whole reads of `C`
-that the field lane reads. The edge is `Def(C.[]) -> Use(C)` and is never certain (`cfg_incomplete`, or
-`same_line`): nothing says which element is read, or that the read takes the elements. The store ends
+admitted by the element-store lane. The edge is `Def(C.[]) -> Use(C)` with `nameonly/cfg_incomplete`,
+including on the store line. The edge does not identify which element a use takes. The store ends
 nothing and neither does `delete(C, k)` or a second store to `k`; a replacement of `C` ends it on its paths. A
 replacement inside a call (`m.Reset()`, or a function that assigns a package variable) ends nothing, as for a field
 store. The graph has one node per line and path, so a line is
 refused when it has several stores into one container, or several other occurrences of the name. Refused as
 well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
-writes `C`, arguments of `len`, `cap`, `delete` and `clear` (by spelling, `len(*a)` too), and files with the standard header
-of generated code. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
+writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` and `clear`
+(by spelling, with parenthesized callees and arguments allowed), and generated files. A generated header is a
+line comment before the package clause with prefix `// Code generated ` and suffix ` DO NOT EDIT.`. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
 reads `range C` and `C[a:b]`. Fields and containers have a recall budget of
 1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.
 Steps 5b and 5c ask whether a whole read `takes a field`: a store into an element is none for them.
-A certain route to the same place keeps the finding certain (`src/cpg/certain_routes.rs`).
+The taint walks defer these edges to the final stage shared with Python class calls. The index uses
+the indexed Def's retained span, the Go owner, and the whole-name Use. An ordinary pair keeps its
+original label and stage. The index is derived after graph assembly and after a cache load.
 
 Go recall S2 (#639) adds three consumer shapes to the same lane, still `Def(p.f…) → Use(strict prefix)`, counted in the same per-owner
 1,000,000 budget (one survivor iterator). Receiver: `R.M(..)` with a static path `R` (`p`, `p.a`, `*p`,

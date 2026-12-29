@@ -283,7 +283,7 @@ pub struct EvidencePath {
     /// The target was added by an additive walk.
     /// Says how it was reached, never how good the evidence is.
     pub added: bool,
-    /// The target was first reached during Python constructor continuation.
+    /// The target was first reached in the final stage, through a Python class call or a Go element store.
     pub constructor: bool,
 }
 

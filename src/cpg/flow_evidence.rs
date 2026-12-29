@@ -79,9 +79,10 @@ struct Marks {
     weak: bool,
     has_notes: bool,
     added: bool,
+    /// The last stage: Python constructor arguments or Go element stores.
     constructor: bool,
     /// The way is one of [`FlowWalk::certain`].
-    replacement: bool,
+    longer: bool,
 }
 
 #[derive(Clone)]
@@ -101,12 +102,12 @@ pub(super) struct FlowWalk {
     pub(super) labels: BTreeMap<NodeIndex, FlowConfidence>,
     /// The node before each reached one, and the label of the edge if it is a data-flow edge.
     pub(super) parents: BTreeMap<NodeIndex, (NodeIndex, Option<FlowConfidence>)>,
-    /// The node before each one that only another way than that of `parents` reaches with
+    /// The node before each one that only a longer way than that of `parents` reaches with
     /// certainty (`certain_routes`): the way that counts for that node, and for no other.
     pub(super) certain: BTreeMap<NodeIndex, NodeIndex>,
     /// Reached only once the cross-line hops of wrapped assignments count.
     pub(super) added: BTreeSet<NodeIndex>,
-    /// Reached only by constructor continuation.
+    /// Reached only in the final stage (Python constructors or Go element stores).
     pub(super) constructed: BTreeSet<NodeIndex>,
 }
 
@@ -134,7 +135,7 @@ impl FlowWitness {
         }
     }
 
-    /// The same without a witness for a target that only constructor continuation reaches.
+    /// The same without a witness for a target only the final stage reaches.
     pub fn unlabeled_constructor() -> Self {
         let mut witness = Self::unlabeled();
         witness.marks.added = true;
@@ -167,9 +168,9 @@ impl FlowWitness {
         !self.marks.weak
     }
 
-    /// Whether a certain way stands here for the first one of the walk, which is not.
-    pub fn is_replacement(&self) -> bool {
-        self.marks.replacement
+    /// Whether a certain way stands here for a shorter one that is not.
+    pub fn is_longer_way(&self) -> bool {
+        self.marks.longer
     }
 
     /// The witness written out.
@@ -227,7 +228,7 @@ impl From<EvidencePath> for FlowWitness {
             has_notes: !path.go_return_notes.is_empty(),
             added: path.added,
             constructor: path.constructor,
-            replacement: false,
+            longer: false,
         };
         Self {
             steps: None,
@@ -253,7 +254,7 @@ impl FlowEvidence {
         self.steps.steps.len()
     }
 
-    /// Whether a pair was reached by constructor continuation.
+    /// Whether a pair was reached in the final stage.
     pub fn has_constructors(&self) -> bool {
         self.pairs.values().any(|pair| pair.marks.constructor)
     }
@@ -364,7 +365,7 @@ impl EvidenceKeeper {
             }
             marks.added = walk.added.contains(&node);
             marks.constructor = walk.constructed.contains(&node);
-            marks.replacement = walk.certain.contains_key(&node);
+            marks.longer = walk.certain.contains_key(&node);
             edges.push(self.insert(from, to, way.map_or(Way::None, Way::Last), marks));
         }
         edges

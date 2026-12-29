@@ -100,7 +100,7 @@ impl RecallResult {
         name: &str,
     ) {
         let (mut added, mut refused) = (0, 0);
-        for (edge, label, _) in self.edges {
+        for (edge, _, _) in self.edges {
             let to = &edge.to;
             let key = (
                 to.file.clone(),
@@ -123,12 +123,14 @@ impl RecallResult {
                 refused += 1;
                 continue;
             }
-            added += 1;
-            labels
-                .entry((edge.from.clone(), edge.to.clone()))
-                .and_modify(|old| *old = old.worst(label))
-                .or_insert(label);
-            edges.push(edge);
+            // A line-keyed pair already published by an earlier producer keeps its label.
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                labels.entry((edge.from.clone(), edge.to.clone()))
+            {
+                slot.insert(CFG_INCOMPLETE);
+                edges.push(edge);
+                added += 1;
+            }
         }
         let status = match self.status {
             Status::Admitted(_) => Status::Admitted(added),

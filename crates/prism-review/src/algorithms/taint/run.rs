@@ -13,8 +13,7 @@ use crate::algorithms::taint::js_ts::source_access::{
 };
 use crate::algorithms::taint::js_ts::source_ranges::js_ts_framework_source_target_ranges_by_line;
 use crate::algorithms::taint::report::{
-    build_taint_chain_diagram, keep_best_evidence, source_line_text, through_go_container,
-    write_witness,
+    build_taint_chain_diagram, keep_best_evidence, source_line_text, write_witness,
 };
 use crate::algorithms::taint::seeds::{
     detect_framework_sources, synthesize_exit_seed_paths, synthesize_target_seed_paths,
@@ -565,10 +564,15 @@ pub(super) fn slice_attributed_impl(
     // The sinks that the first stage does not have, each with the first of the later ones that has it.
     let mut later_sinks: BTreeMap<(String, usize), usize> = BTreeMap::new();
     for (at, own) in later.iter().enumerate() {
-        let new = own
-            .sinks
-            .iter()
-            .filter(|line| at + 1 != go_return_stage || !exits.judged(line));
+        let new = own.sinks.iter().filter(|line| {
+            let defers = at + 1 == go_return_stage
+                || (at + 1 == constructor_stage
+                    && ctx
+                        .files
+                        .get(&line.0)
+                        .is_some_and(|p| p.language == Language::Go));
+            !defers || !exits.judged(line)
+        });
         let new = new.filter(|sink| sink_lines.insert((*sink).clone()));
         later_sinks.extend(new.map(|sink| (sink.clone(), at)));
     }
@@ -611,26 +615,12 @@ pub(super) fn slice_attributed_impl(
         // Pick the one nearest to the sink (largest line number that's still <= sink line)
         // to remain consistent with the existing "nearest-in-file" semantics for the
         // reviewer-friendly source description.
-        // One that comes through a Go container only is named if no other reaches the sink: the
-        // finding is graded by the source it names, and that way is never certain.
-        let direct = |(sf, sl): &(String, usize)| {
-            let way = (sf.as_str(), *sl, file.as_str(), *line);
-            !own.evidence_by_lines
-                .get(&way)
-                .is_some_and(through_go_container)
-        };
         let path_derived_source: Option<(&str, usize)> = own.sources.get(&sink).and_then(|set| {
-            let nearest = |all: bool| {
-                let mut of_set = set.iter().filter(|source| all || direct(source));
-                of_set
-                    .clone()
-                    .filter(|(sf, sl)| sf == file && *sl <= *line)
-                    .max_by_key(|(_, sl)| *sl)
-                    // #602: no same-file path source -> name a cross-file one.
-                    .or_else(|| of_set.find(|(sf, _)| sf != file))
-            };
-            nearest(false)
-                .or_else(|| nearest(true))
+            set.iter()
+                .filter(|(sf, sl)| sf == file && *sl <= *line)
+                .max_by_key(|(_, sl)| *sl)
+                // #602: no same-file path source -> name a cross-file one.
+                .or_else(|| set.iter().find(|(sf, _)| sf != file))
                 .map(|(sf, sl)| (sf.as_str(), *sl))
         });
 
@@ -795,7 +785,18 @@ pub(super) fn slice_attributed_impl(
             }
             let additive_route = [
                 ("a wrapped assignment", wrapped),
-                ("a class call", &later_stages[constructor_stage - 1]),
+                (
+                    if ctx
+                        .files
+                        .get(file)
+                        .is_some_and(|p| p.language == Language::Go)
+                    {
+                        "a store into a container"
+                    } else {
+                        "a class call"
+                    },
+                    &later_stages[constructor_stage - 1],
+                ),
             ]
             .into_iter()
             .find(|(_, stage)| stage.touches_a_source(&sink, touch));

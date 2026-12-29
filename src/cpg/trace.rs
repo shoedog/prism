@@ -54,19 +54,31 @@ macro_rules! walk_and_add_go_returns {
         if vetoes.track_go_entries {
             $cpg.add_go_returns(
                 $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
-                &vetoes, $descent, $proof,
+                &vetoes, $descent, $proof, false,
             );
         }
-        $cpg.add_feed_reach(
-            super::trace_feeds::FeedKind::Constructor,
-            $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof), $descent,
-            $excluded, $mode, $policy, $ledger, &mut vetoes,
-        );
-        if $framed && $mode == ReturnFlowMode::On {
-            $cpg.add_feed_reach(
-                super::trace_feeds::FeedKind::DirectResult,
-                $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof), $descent,
-                $excluded, $mode, $policy, $ledger, &mut vetoes,
+        // Go direct results are an earlier route for an element store. Preserve the
+        // existing ordering of Python constructor continuation and direct results.
+        let go = !$cpg.element_store_edges.is_empty()
+            && crate::languages::Language::from_path($file) == Some(crate::languages::Language::Go);
+        let direct = $framed && $mode == ReturnFlowMode::On;
+        use super::trace_feeds::FeedKind;
+        for kind in if go {
+            [FeedKind::DirectResult, FeedKind::Final]
+        } else {
+            [FeedKind::Final, FeedKind::DirectResult]
+        } {
+            if kind != FeedKind::DirectResult || direct {
+                $cpg.add_feed_reach(
+                    kind, $trace, $root, $file, $line, $scope, $cfg, $order, ($view, $proof),
+                    $descent, $excluded, $mode, $policy, $ledger, &mut vetoes,
+                );
+            }
+        }
+        if go && vetoes.track_go_entries && $trace.added.has_final($root) {
+            $cpg.add_go_returns(
+                $trace, $root, $file, $line, $scope, $cfg, $order, $view, $excluded, $mode, $policy,
+                &vetoes, $descent, $proof, true,
             );
         }
     };
@@ -722,7 +734,9 @@ impl CodePropertyGraph {
                 .filter(|&&node| node != *root && !self.is_later_argument_read(node))
                 .filter_map(|&node| {
                     let location = self.to_var_location(node)?;
-                    if trace.added.go_return(*root, node).is_some() {
+                    if trace.added.go_return(*root, node).is_some()
+                        && !trace.added.constructor(*root, node)
+                    {
                         go_returns.entry(*root).or_default().push((location, node));
                         None
                     } else {
@@ -825,13 +839,49 @@ impl CodePropertyGraph {
         order: Option<&dyn SameLineOrderView>,
         ordering_warnings: &mut Vec<OrderingWarning>,
     ) -> BTreeSet<NodeIndex> {
-        let fed = |node: NodeIndex| self.value_feed_targets(node, ReturnFlowMode::Off);
+        let fed = |node| {
+            self.value_feed_targets(node, ReturnFlowMode::Off)
+                .into_iter()
+                .map(|(target, _)| target)
+        };
+        self.forward_reachable_with_feeds(start, reached, order, ordering_warnings, fed)
+    }
+
+    /// Final continuation for classifying a hypothetical path after a refused call.
+    pub(crate) fn forward_reachable_through_element_stores(
+        &self,
+        start: NodeIndex,
+        reached: &BTreeSet<NodeIndex>,
+        order: Option<&dyn SameLineOrderView>,
+        ordering_warnings: &mut Vec<OrderingWarning>,
+    ) -> BTreeSet<NodeIndex> {
+        let fed = |node| {
+            self.element_store_edges
+                .targets(node)
+                .map(|(target, _)| target)
+                .chain(
+                    self.value_feed_targets(node, ReturnFlowMode::Off)
+                        .into_iter()
+                        .map(|(target, _)| target),
+                )
+        };
+        self.forward_reachable_with_feeds(start, reached, order, ordering_warnings, fed)
+    }
+
+    fn forward_reachable_with_feeds<I: Iterator<Item = NodeIndex>>(
+        &self,
+        start: NodeIndex,
+        reached: &BTreeSet<NodeIndex>,
+        order: Option<&dyn SameLineOrderView>,
+        ordering_warnings: &mut Vec<OrderingWarning>,
+        fed: impl Fn(NodeIndex) -> I,
+    ) -> BTreeSet<NodeIndex> {
         let mut queue: VecDeque<_> = std::iter::once(start)
             .chain(reached.iter().copied())
-            .flat_map(fed)
+            .flat_map(&fed)
             .collect();
         let mut added = BTreeSet::new();
-        while let Some((node, _)) = queue.pop_front() {
+        while let Some(node) = queue.pop_front() {
             if node == start || reached.contains(&node) || !added.insert(node) {
                 continue;
             }

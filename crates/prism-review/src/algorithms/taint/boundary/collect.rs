@@ -98,7 +98,7 @@ fn collect_with<F: FnMut(&CallSite) -> Option<ReviewImportHint>>(
         })
         .collect();
     // Most roots of a file reach the same places. Each place counts once, by its bytes too, with
-    // whether a root reaches it without constructor continuation.
+    // whether a root reaches it before the final stage (Python class calls and Go element stores).
     let mut values: BTreeMap<&str, BTreeMap<(usize, usize, &VarLocation), bool>> = BTreeMap::new();
     for (root, prepared) in trace.roots.iter().zip(&prepared) {
         let reached = root

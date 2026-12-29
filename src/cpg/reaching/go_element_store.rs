@@ -161,7 +161,7 @@ impl<'a> Names<'a> {
             && arguments
                 .parent()
                 .and_then(|call| call.child_by_field_name("function"))
-                .is_some_and(|f| NO_READ.contains(&parsed.node_text(&f)));
+                .is_some_and(|f| NO_READ.contains(&parsed.node_text(&unparenthesized(f))));
         if discarded {
             self.unread.insert(name.start_byte());
         }
@@ -184,15 +184,15 @@ fn is_store(parsed: &ParsedFile, name: Node<'_>, index: Node<'_>) -> bool {
                 .is_some_and(|left| left.id() == targets.id())
     });
     let mut cursor = targets.walk();
-    let replaced = targets.named_children(&mut cursor).any(|mut target| {
-        while target.kind() == "parenthesized_expression" {
-            let mut inside = target.walk();
-            let inner = target
-                .named_children(&mut inside)
-                .find(|inner| inner.kind() != "comment");
-            match inner {
-                Some(inner) => target = inner,
-                None => break,
+    let replaced = targets.named_children(&mut cursor).any(|target| {
+        let mut target = unparenthesized(target);
+        if target.kind() == "unary_expression"
+            && target
+                .child_by_field_name("operator")
+                .is_some_and(|op| op.kind() == "*")
+        {
+            if let Some(operand) = target.child_by_field_name("operand") {
+                target = unparenthesized(operand);
             }
         }
         target.kind() == "identifier" && parsed.node_text(&target) == parsed.node_text(&name)
@@ -200,18 +200,33 @@ fn is_store(parsed: &ParsedFile, name: Node<'_>, index: Node<'_>) -> bool {
     is_target && !replaced
 }
 
-/// The standard header of generated Go code, before the package clause
-/// (<https://go.dev/s/generatedcode>).
+fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "parenthesized_expression" {
+        let mut cursor = node.walk();
+        let Some(inner) = node
+            .named_children(&mut cursor)
+            .find(|n| n.kind() != "comment")
+        else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+/// The standard line comment before the package clause, as in `go/ast.IsGenerated`.
 fn is_generated(parsed: &ParsedFile) -> bool {
     let root = parsed.tree.root_node();
     let mut cursor = root.walk();
-    let package = root
+    let found = root
         .named_children(&mut cursor)
-        .find(|node| node.kind() == "package_clause")
-        .map_or(0, |node| node.start_position().row);
-    let source = parsed.source.trim_start_matches('\u{feff}');
-    source.lines().take(package).any(|line| {
-        line.strip_prefix("// Code generated ")
-            .is_some_and(|rest| rest.ends_with(" DO NOT EDIT.") || rest == "DO NOT EDIT.")
-    })
+        .take_while(|node| node.kind() != "package_clause")
+        .filter(|node| node.kind() == "comment")
+        .any(|node| {
+            parsed
+                .node_text(&node)
+                .strip_prefix("// Code generated ")
+                .is_some_and(|rest| rest.trim_end_matches('\r').ends_with(" DO NOT EDIT."))
+        });
+    found
 }

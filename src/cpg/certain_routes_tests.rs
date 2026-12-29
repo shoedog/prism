@@ -202,8 +202,8 @@ fn is_a_way(cpg: &CodePropertyGraph, walk: &FlowWalk, start: NodeIndex, node: No
     steps
 }
 
-/// Over many small graphs with cycles, parallel edges and assignments, without constructors: exactly
-/// the places that exact steps alone reach have a certain way, it is a way of the graph, none is
+/// Over many small graphs with cycles, parallel edges and assignments: exactly the places that exact
+/// steps alone reach have a certain way, it is a way of the graph, none is
 /// shorter, and nothing else changes.
 #[test]
 fn certain_ways_are_those_of_a_search_over_exact_steps_alone() {

@@ -93,7 +93,7 @@ pub(super) struct CaptureSources<'a> {
     pub(super) ipc: &'a BTreeSet<(String, usize)>,
     pub(super) framework: &'a [TaintSeed],
     pub(super) scope: RunScope<'a>,
-    /// Receives the target-seed hops added by wrapped assignments or constructors.
+    /// Receives the target-seed hops added by wrapped assignments or the final stage.
     pub(super) added: &'a mut super::stages::TargetSeedHops,
 }
 

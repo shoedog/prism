@@ -8,8 +8,8 @@
 //! through ([`ParsedFile::go_returned_field_base`]) and the call passes no field-to-whole value.
 
 use super::*;
-use crate::access_path::ARRAY_FIELD;
 use crate::ast::{ReturnInfo, ReturnValueInfo};
+use crate::cpg::element_store_edges::is_element_store;
 use crate::languages::Language;
 use petgraph::Direction;
 
@@ -187,7 +187,7 @@ pub(in crate::cpg) fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: Nod
     graph
         .edges_directed(read, Direction::Incoming)
         .filter(|edge| matches!(edge.weight(), CpgEdge::DataFlow(_)))
-        .filter(|edge| !is_element_store(graph, edge.source(), read))
+        .filter(|edge| !is_element_store(graph, edge.source(), read, edge.weight()))
         .any(|edge| {
             matches!(
                 &graph[edge.source()],
@@ -195,39 +195,4 @@ pub(in crate::cpg) fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: Nod
                     if path.base == used.base && path.fields.len() > used.fields.len()
             )
         })
-}
-
-/// Whether `def` is a store into an element of exactly the container that `read` reads, in the
-/// same owner: `m[k] = v` and a whole `m` (`reaching/go_element_store.rs`).
-pub(in crate::cpg) fn is_element_store(
-    graph: &DiGraph<CpgNode, CpgEdge>,
-    def: NodeIndex,
-    read: NodeIndex,
-) -> bool {
-    let (
-        CpgNode::Variable {
-            path: stored,
-            access: VarAccess::Def,
-            file,
-            function,
-            function_start_line,
-            ..
-        },
-        CpgNode::Variable {
-            path: used,
-            file: used_file,
-            function: used_function,
-            function_start_line: used_line,
-            ..
-        },
-    ) = (&graph[def], &graph[read])
-    else {
-        return false;
-    };
-    (file, function, function_start_line) == (used_file, used_function, used_line)
-        && stored.base == used.base
-        && stored
-            .fields
-            .split_last()
-            .is_some_and(|(last, rest)| last == ARRAY_FIELD && rest == used.fields)
 }

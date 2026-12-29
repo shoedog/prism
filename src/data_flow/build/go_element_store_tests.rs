@@ -75,7 +75,7 @@ fn go_element_store_joins_the_one_read_of_a_line() {
     // On one line with the store: the read after it, never the one before it.
     assert_eq!(
         edges("m[w] = v; f(m)"),
-        [row("m[w] = v; f(m)", "m)", "SameLine")]
+        [row("m[w] = v; f(m)", "m)", "CfgIncomplete")]
     );
     assert_eq!(edges("f(m); m[w] = v"), []);
     assert_eq!(edges("m[w] = f(m)"), []);
@@ -100,11 +100,39 @@ fn go_element_store_knows_the_header_of_generated_code() {
     assert_eq!(stores(&format!("\u{feff}{header}\n\n{source}")), 0);
     let quoted = format!("/*\npackage fake\n*/\n{header}\n\n{source}");
     assert_eq!(stores(&quoted), 0);
+    assert_eq!(stores(&format!("\t{header}\n{source}")), 0);
+    assert_eq!(stores(&format!("/*\n{header}\n*/\n{source}")), 1);
+    assert_eq!(
+        stores(&format!("// Code generated DO NOT EDIT.\n{source}")),
+        1
+    );
+    assert_eq!(
+        stores(&format!("// Code generated  DO NOT EDIT.\n{source}")),
+        0
+    );
     let tab = source.replacen("package ", "package\t", 1);
     assert_eq!(
         stores(&tab.replace("func c", &format!("{header}\nfunc c"))),
         1
     );
+}
+
+#[test]
+fn go_element_store_parenthesized_builtin_callees_discard_elements() {
+    for (stored, bare, wrapped, read) in [
+        ("m[w] = v", "len(m)", "(len)(m)", "f(m)"),
+        ("xs[0] = v", "cap(xs)", "((cap))(xs)", "f(xs)"),
+        ("m[w] = v", "delete(m, w)", "(delete)(m, w)", "f(m)"),
+        ("m[w] = v", "clear(m)", "(clear)(m)", "f(m)"),
+    ] {
+        assert!(edges(&format!("{stored}\n{bare}")).is_empty(), "{bare}");
+        assert!(
+            edges(&format!("{stored}\n{wrapped}")).is_empty(),
+            "{wrapped}"
+        );
+        assert!(edges(wrapped).is_empty(), "{wrapped} without a store");
+        assert_eq!(edges(&format!("{stored}\n{read}")).len(), 1, "{read}");
+    }
 }
 
 /// The graph has one node per line and name. Each of these lines would give the flow to another
@@ -294,5 +322,19 @@ fn go_element_store_is_the_same_from_a_partial_build() {
         assert!(matches!(load(), CacheResult::Hit(_)));
         let warm = build_context(&updated, &cached).unwrap();
         assert_eq!(graph_of(&warm.ctx.cpg), graph_of(&fresh.ctx.cpg));
+        let staged = |cpg: &CodePropertyGraph| {
+            let root = cpg.all_defs_of("a.go", "v").into_iter().next().unwrap();
+            let stages = cpg.dfg_forward_reachable_by_stage(&root, None);
+            assert_eq!(
+                stages[2].iter().any(|value| value.file == "a.go"
+                    && value.path.is_simple()
+                    && value.path.base == "m"),
+                edges != 0,
+            );
+            stages
+        };
+        let expected = staged(&fresh.ctx.cpg);
+        assert_eq!(staged(&partial.ctx.cpg), expected);
+        assert_eq!(staged(&warm.ctx.cpg), expected);
     }
 }

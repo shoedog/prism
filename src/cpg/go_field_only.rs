@@ -7,10 +7,11 @@
 //! names it is computed from takes a field. The rest refuses; the edge is then missing, as it was.
 
 use super::object_literal_args::SiteInputs;
-use super::step5c::field_return::{is_element_store, takes_a_field};
+use super::step5c::field_return::takes_a_field;
 use super::{CpgEdge, CpgNode, VarAccess};
 use crate::access_path::AccessPath;
 use crate::ast::go::field_only_formal::GoDefinition;
+use crate::cpg::element_store_edges::is_element_store;
 use crate::cpg::later_reads::Candidates;
 use crate::cpg::var_index::VarKeyRef;
 use petgraph::graph::NodeIndex;
@@ -148,7 +149,7 @@ impl Walk<'_, '_> {
         for edge in graph
             .edges_directed(read, Incoming)
             .filter(|edge| matches!(edge.weight(), CpgEdge::DataFlow(_)))
-            .filter(|edge| !is_element_store(graph, edge.source(), read))
+            .filter(|edge| !is_element_store(graph, edge.source(), read, edge.weight()))
         {
             let CpgNode::Variable {
                 file,

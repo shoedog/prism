@@ -86,7 +86,7 @@ pub(crate) fn union_results(input: UnionInput<'_>) -> Result<UnionOutcome, Union
     let mut included = BTreeSet::new();
     let mut superseded = BTreeSet::new();
     let mut occupied = baseline_keys.clone();
-    // Finish the ordinary union before a Go return or constructor can take a key.
+    // Finish the ordinary union before a Go return or a final-stage flow can take a key.
     for added in [false, true] {
         if added {
             occupied.extend(additive_baseline.iter().cloned());
