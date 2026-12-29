@@ -1,6 +1,6 @@
 use crate::common::*;
 
-fn run_taint_js_ts_single(
+pub(super) fn run_taint_js_ts_single(
     source: &str,
     path: &str,
     language: Language,
@@ -25,7 +25,7 @@ fn run_taint_js_ts_single(
     .unwrap()
 }
 
-fn has_taint_sink_on(result: &prism::slice::SliceResult, line: usize) -> bool {
+pub(super) fn has_taint_sink_on(result: &prism::slice::SliceResult, line: usize) -> bool {
     result
         .findings
         .iter()

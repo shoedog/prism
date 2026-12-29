@@ -41,6 +41,7 @@ impl<'a> Index<'a> {
                 if capture.index == ident
                     && !parsed.is_go_legacy_type_context(capture.node)
                     && !parsed.is_python_non_read_name(capture.node)
+                    && !parsed.js_ts_tag_type_context(capture.node)
                 {
                     index
                         .by_name
@@ -227,6 +228,7 @@ pub(super) fn one_shot_fenced(
             if c.index == ident
                 && !parsed.is_go_legacy_type_context(c.node)
                 && !parsed.is_python_non_read_name(c.node)
+                && !parsed.js_ts_tag_type_context(c.node)
                 && parsed.node_text(&c.node) == name
                 && !shadow::<false>(parsed, &c.node, owner, name, def_line)
                 && !fence::<false>(parsed, &c.node, owner, name, def_byte)

@@ -115,7 +115,7 @@ impl ParsedFile {
         out: &mut BTreeMap<usize, (usize, usize)>,
     ) {
         let line = node.start_position().row + 1;
-        if Self::is_field_access_node(node.kind()) {
+        if Self::is_field_access_node(node.kind()) && !self.js_ts_tag_type_context(node) {
             #[cfg(test)]
             super::count_normalization();
             let node_path = self
