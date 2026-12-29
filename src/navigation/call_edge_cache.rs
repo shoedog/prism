@@ -193,6 +193,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v151: receivers that are or go through a Go package variable or constant (#1257, CPG v307).
 // v154: receivers whose written type is an instance of a generic type (#1257, CPG v310).
 // v155: a C++ template function is one function (#529, CPG v311).
+// v157: a class with a macro before its name is no function (#529, CPG v313).
 // v158: receivers whose type is an instance that a value gives (#1257, CPG v314).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 158;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

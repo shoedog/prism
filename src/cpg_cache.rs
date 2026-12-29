@@ -513,6 +513,8 @@ mod stream;
 ///   this type declares (#1257). Same layout.
 /// - v311: a C++ template function is one function, the definition inside its `template <..>`
 ///   (#529): function nodes, their variables, flows and calls of the header entry are gone.
+/// - v313: `struct EXPORT Options {` is a class and no function (#529): its members and their
+///   owners, and the calls that named it.
 /// - v314: the same for an instance that a value gives: the result of a function or method, a
 ///   literal, `new`, a package variable (#1257). Same layout.
 const CACHE_VERSION: u32 = 314;
