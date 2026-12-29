@@ -97,10 +97,13 @@ from the start produces no unbound-argument note.
   the fewest steps. When that route is doubtful and another one of `Exact` data-flow edges alone leads to the place, the
   place gets the certain route (`src/cpg/certain_routes.rs`), so its finding is graded `exact`. What the walk reaches, its
   stages, its ledger and the route of every other place stay the same, also of a place behind one with a certain route.
-  Of parallel edges the worst admitted one counts; an assignment on one line and a cross-line hop are never certain.
+  Of parallel edges the worst one counts in the steps that are added; an assignment on one line and a cross-line hop
+  are never certain. A finding that has a certain route of the walk keeps it: a route put in the place of a doubtful one
+  ranks below (`keep_best_evidence`), so the files on it, and with them the tier, stay the same.
   Known limits: the second run of `--taint-context imports` keeps the first route, because a sink that only this run
   has counts when its route passes a context file; a finding is graded by the one source it names, the nearest above
-  the sink, so a certain route from another source does not count; with `--taint-return-flow` a hop into a call has no
+  the sink, so a certain route from another source does not
+  count; evidence belongs to the line of a sink and not to its operand (#1115); with `--taint-return-flow` a hop into a call has no
   label and no route across a call is `exact`.
   `frontier/` selects import targets, `context_budget.rs` limits admission and `rounds/` builds
   and analyses each round. `source_scope/` restricts seeds to original files. `result_union/`

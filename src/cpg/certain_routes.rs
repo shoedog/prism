@@ -7,8 +7,8 @@
 //! notes each exact step from a place with a certain way to a place without one, and when it is over
 //! the certain ways go on from there.
 //!
-//! A step is certain when every data-flow edge between its two ends is exact, as the walks with
-//! returns read parallel edges. Constructor continuation gives no way to a place that an
+//! A later step is certain when every data-flow edge between its two ends is exact, as the walks with
+//! returns read parallel edges. In the way of the walk itself the edge counts that the walk took. Constructor continuation gives no way to a place that an
 //! earlier stage reached. An assignment on one line and a cross-line hop have no label and are
 //! never certain.
 
@@ -65,9 +65,14 @@ impl CertainRoutes {
         constructed: &BTreeSet<NodeIndex>,
     ) -> BTreeMap<NodeIndex, NodeIndex> {
         let mut routes = BTreeMap::new();
+        let mut exact = BTreeMap::new();
         let mut queue = VecDeque::from(self.late);
         while let Some((from, node)) = queue.pop_front() {
             if self.shown.contains(&node) || routes.contains_key(&node) {
+                continue;
+            }
+            let steps = exact.entry(from).or_insert_with(|| exact_steps(cpg, from));
+            if !steps.contains(&node) {
                 continue;
             }
             let constructor = cpg.constructor_argument(from, node).is_some();
@@ -75,19 +80,25 @@ impl CertainRoutes {
             if earlier_stage && (constructor || constructed.contains(&from)) {
                 continue;
             }
-            let label = cpg.admitted_data_flow_label(None, from, node);
-            if !label.is_some_and(FlowConfidence::is_exact) {
-                continue;
-            }
             routes.insert(node, from);
-            let exact = |edge: &CpgEdge| matches!(edge, CpgEdge::DataFlow(l) if l.is_exact());
-            let edges = cpg.graph.edges(node).filter(|edge| exact(edge.weight()));
-            let mut next: Vec<_> = edges.map(|edge| edge.target()).collect();
-            next.sort();
-            queue.extend(next.into_iter().map(|to| (node, to)));
+            let next = exact.entry(node).or_insert_with(|| exact_steps(cpg, node));
+            queue.extend(next.iter().map(|to| (node, *to)));
         }
         routes
     }
+}
+
+/// Where the data-flow edges out of `from` lead if all of them to that place are exact. One pass
+/// over the edges, however many places there are.
+fn exact_steps(cpg: &CodePropertyGraph, from: NodeIndex) -> BTreeSet<NodeIndex> {
+    let mut steps = BTreeMap::new();
+    for edge in cpg.graph.edges(from) {
+        if let CpgEdge::DataFlow(label) = edge.weight() {
+            *steps.entry(edge.target()).or_insert(true) &= label.is_exact();
+        }
+    }
+    let exact = steps.into_iter().filter(|(_, exact)| *exact);
+    exact.map(|(to, _)| to).collect()
 }
 
 #[cfg(test)]

@@ -110,7 +110,11 @@ fn sinks_in(
         .map(|r| {
             let at = &r["locations"][0]["physicalLocation"]["region"]["startLine"];
             let grade = r["properties"]["confidence"].as_str().unwrap();
-            (at.as_u64().unwrap(), grade.to_string())
+            let grade = match r["properties"]["parse_quality"].as_str() {
+                Some("clean") | None => grade.to_string(),
+                Some(quality) => format!("{grade}, {quality}"),
+            };
+            (at.as_u64().unwrap(), grade)
         })
         .collect()
 }
@@ -194,4 +198,52 @@ fn known_limit_a_nearer_source_with_a_doubtful_route_gives_the_grade() {
     let near = text("    r = request.args.get(\"b\")\n    t = r\n");
     let near = sinks("a.py", &near, "s = ", &["--taint-source", "a.py:7"]);
     assert_eq!(near, [(9, "unlabeled".to_string())]);
+}
+
+/// A certain route that was there before keeps its place: the files on it decide the tier. Here
+/// the longer one comes through a file that prism reads in part.
+#[test]
+fn a_finding_that_was_certain_keeps_its_route() {
+    let last = "import os\n\ndef last(x, y):\n    print(1)\n    os.system(x + y)\n    print(2)\n";
+    let relay =
+        "from sink import last\n\ndef two(x):\n    print(1)\n    last(x, \"\")\n    print(2)\n\n\
+                 def one(x):\n    print(1)\n    two(x)\n    print(2)\n\ntext = t\"value {1}\"\n";
+    let of = |calls: &str| {
+        let text = format!(
+            "from sink import last\nfrom z import one\n\ndef handler():\n    s = input()\n{calls}"
+        );
+        let changed = [("a.py", text.as_str()), ("sink.py", last), ("z.py", relay)];
+        sinks_in(&changed, &[], "s = ", &[])
+    };
+    let clean = [(5, "exact".to_string())];
+    assert_eq!(of("    last(\"\", s)\n"), clean);
+    assert_eq!(of("    one(s)\n    t = s\n    last(t, s)\n"), clean);
+    // Through that file alone it is certain, and the file is named.
+    let alone = [(5, "exact, degraded".to_string())];
+    assert_eq!(of("    one(s)\n"), alone);
+    assert_eq!(of("    one(s)\n    t = s\n    last(t, \"\")\n"), alone);
+}
+
+/// OPEN, another cause (#1115): evidence belongs to the line of the sink and not to its operand, and
+/// a sink names the nearest source above it although another one reaches it. The program without the
+/// copy has these grades too; the copy does not change them any more.
+#[test]
+fn known_limit_the_line_gives_the_grade_and_not_the_operand() {
+    let calls = "def two(x):\n    print(1)\n    last(x, \"true\")\n    print(2)\n\n\
+                 def one(x):\n    print(1)\n    two(x)\n    print(2)\n\n";
+    let of = |sink: &str, copy: &str| {
+        let text = format!(
+            "import os\nnoise = input()\n\ndef last(x, y):\n    print(1)\n    {sink}\n    print(2)\n\n\
+             {calls}def handler():\n    s = input()\n    one(s)\n{copy}"
+        );
+        sinks("a.py", &text, "s = ", &["--taint-source", "a.py:2"])
+    };
+    let exact = [(6, "exact".to_string())];
+    // `y` has the value by a copy only; the certain route leads to `x` on the same line.
+    let beside = "print(os.system(y), x)";
+    assert_eq!(of(beside, "    u = s\n    last(\"safe\", u)\n"), exact);
+    assert_eq!(of(beside, "    t = s\n    u = s\n    last(t, u)\n"), exact);
+    // The finding names line 2, which reaches nothing.
+    assert_eq!(of("os.system(x)", ""), exact);
+    assert_eq!(of("os.system(x)", "    t = s\n    last(t, \"\")\n"), exact);
 }

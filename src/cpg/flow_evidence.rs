@@ -80,6 +80,8 @@ struct Marks {
     has_notes: bool,
     added: bool,
     constructor: bool,
+    /// The way is one of [`FlowWalk::certain`].
+    longer: bool,
 }
 
 #[derive(Clone)]
@@ -165,6 +167,11 @@ impl FlowWitness {
         !self.marks.weak
     }
 
+    /// Whether a certain way stands here for a shorter one that is not.
+    pub fn is_longer_way(&self) -> bool {
+        self.marks.longer
+    }
+
     /// The witness written out.
     pub fn path(&self) -> EvidencePath {
         let mut path = EvidencePath::default();
@@ -220,6 +227,7 @@ impl From<EvidencePath> for FlowWitness {
             has_notes: !path.go_return_notes.is_empty(),
             added: path.added,
             constructor: path.constructor,
+            longer: false,
         };
         Self {
             steps: None,
@@ -356,6 +364,7 @@ impl EvidenceKeeper {
             }
             marks.added = walk.added.contains(&node);
             marks.constructor = walk.constructed.contains(&node);
+            marks.longer = walk.certain.contains_key(&node);
             edges.push(self.insert(from, to, way.map_or(Way::None, Way::Last), marks));
         }
         edges
