@@ -173,6 +173,18 @@ fn go_element_store_has_its_own_budget_and_counters() {
 }
 
 #[test]
+fn go_element_store_counts_no_read_that_the_syntax_refuses() {
+    let count = |statements: &str| {
+        let recall = refs(&body(statements), usize::MAX).rd_function_stats.recall;
+        (recall.elements(), recall.elements_refused())
+    };
+    assert_eq!(count("m[w] = v\nf(m)"), (1, 0));
+    // Two reads on a line are no candidates; the counter is for edges that the graph's Uses refuse.
+    assert_eq!(count("m[w] = v\nf(m, m)"), (0, 0));
+    assert_eq!(count("m[w] = v\nf(m, m)\ng(m)"), (1, 0));
+}
+
+#[test]
 fn go_element_store_counts_owners_it_cannot_follow() {
     let mut long = String::from("m[w] = v\nf(m)\n");
     for i in 0..2_050 {

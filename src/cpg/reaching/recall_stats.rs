@@ -130,7 +130,8 @@ impl RecallStats {
             })
             .sum()
     }
-    /// Such edges left out because the read is not alone on its line.
+    /// Such edges left out because the graph has no Use of the read that is alone on its line. A read
+    /// that the syntax refuses before (`f(m, m)`) is no candidate and is not counted.
     pub fn elements_refused(&self) -> usize {
         self.2.values().map(|(_, refused)| refused).sum()
     }
