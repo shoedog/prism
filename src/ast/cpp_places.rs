@@ -204,15 +204,23 @@ impl ParsedFile {
                     own = false;
                     // The names of the parameters of a declaration are seen nowhere else.
                     let list = node.parent().unwrap_or(node).byte_range();
-                    let function = std::iter::successors(node.parent(), Node::parent)
-                        .find(|n| n.kind() == "function_definition");
-                    let head = function.filter(|f| {
-                        f.child_by_field_name("body")
-                            .is_none_or(|b| node.end_byte() <= b.start_byte())
+                    let function = std::iter::successors(node.parent(), Node::parent).find(|n| {
+                        matches!(
+                            n.kind(),
+                            "function_definition" | "lambda_expression" | "catch_clause"
+                        )
                     });
-                    found
-                        .inside
-                        .get_or_insert(head.map_or(list, |f| self.function_extent(f).byte_range()));
+                    let body = function.and_then(|f| f.child_by_field_name("body"));
+                    let reach = match function {
+                        Some(f) if body.is_none_or(|b| node.end_byte() <= b.start_byte()) => {
+                            match f.kind() {
+                                "function_definition" => self.function_extent(f).byte_range(),
+                                _ => body.unwrap_or(f).byte_range(),
+                            }
+                        }
+                        _ => list,
+                    };
+                    found.inside.get_or_insert(reach);
                 }
                 "lambda_expression" => {
                     found.inside.get_or_insert(node.byte_range());
