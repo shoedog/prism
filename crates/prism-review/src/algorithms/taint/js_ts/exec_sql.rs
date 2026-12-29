@@ -373,6 +373,8 @@ pub(super) fn js_ts_prisma_tagged_template_is_safe(parsed: &ParsedFile, call: &N
     {
         return false;
     }
+    // Comments are blank here, so `Prisma /* .. */ .raw` reads like `Prisma.raw`.
     let text = node_text_without_comments_or_tag_types(call, &parsed.source);
+    let text: String = text.split_whitespace().collect();
     text.contains('`') && !text.contains("Prisma.raw")
 }

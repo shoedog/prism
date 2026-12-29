@@ -270,7 +270,7 @@ impl<'a> JsSinkIndex<'a> {
                 }
             }
             if facts.safe {
-                ranges.push((call.start_byte(), call.end_byte()));
+                ranges.extend(ranges_beside_substituted_calls(self.parsed, *call));
             }
         }
         if path.cleansed_for.contains(&SanitizerCategory::Xss) {
@@ -284,4 +284,26 @@ impl<'a> JsSinkIndex<'a> {
         ranges.dedup();
         ranges
     }
+}
+
+/// The range of `call` without the calls in `${..}` of its templates: they run before `call`, and
+/// what makes `call` safe says nothing about them.
+fn ranges_beside_substituted_calls(parsed: &ParsedFile, call: Node<'_>) -> Vec<(usize, usize)> {
+    let mut substitutions = Vec::new();
+    collect_nodes_of_kind(call, "template_substitution", &mut substitutions);
+    let mut calls = Vec::new();
+    for substitution in substitutions {
+        collect_calls(parsed, substitution, &mut calls);
+    }
+    calls.sort_unstable_by_key(|inner| (inner.start_byte(), std::cmp::Reverse(inner.end_byte())));
+    let mut start = call.start_byte();
+    let mut ranges = Vec::new();
+    for inner in calls {
+        if inner.start_byte() >= start {
+            ranges.push((start, inner.start_byte()));
+            start = inner.end_byte();
+        }
+    }
+    ranges.push((start, call.end_byte()));
+    ranges
 }

@@ -1,5 +1,6 @@
 //! #622 S1 variant matrix, JS/TS: review sinks match by call position and receiver.
 
+use super::taint_sink_js_ts_test::{has_taint_sink_on, run_taint_js_ts_single};
 use super::taint_sink_rules_support::*;
 use crate::common::*;
 
@@ -140,4 +141,56 @@ fn js_name_fragments_are_not_sinks() {
         Language::TypeScript,
         NEG_NAME_FRAGMENTS,
     );
+}
+
+/// A parameterized query says nothing about the calls in its `${..}`: they run on their own.
+#[test]
+fn test_calls_substituted_into_a_prisma_query_are_judged_on_their_own() {
+    let rows = [
+        (
+            r#"(await legacy("users").orderByRaw(sort).first("id")).id"#,
+            true,
+        ),
+        (r#"(await legacy("users").whereRaw(sort)).id"#, true),
+        ("Prisma.raw(sort)", true),
+        ("Prisma . raw(sort)", true),
+        ("Prisma. /* a fragment */ raw(sort)", true),
+        ("sort", false),
+        ("Prisma.join([sort])", false),
+        ("Number(sort)", false),
+        (r#"legacy("users").where({ sort }).query.id"#, false),
+    ];
+    for types in ["", "<Rows>"] {
+        for (value, fires) in rows {
+            for query in [
+                format!("prisma.$queryRaw{types}`SELECT id FROM users WHERE id = ${{{value}}}`"),
+                format!(
+                    "prisma.$executeRaw{types}`DELETE FROM users WHERE id = ${{{value}}} AND 1`"
+                ),
+                format!("prisma.$queryRaw(Prisma.sql{types}`SELECT ${{{value}}}`)"),
+            ] {
+                let source = format!(
+                    r#"import express from "express";
+import knex from "knex";
+import {{ Prisma, PrismaClient }} from "@prisma/client";
+const app = express();
+const legacy = knex({{ client: "pg" }});
+const prisma = new PrismaClient();
+app.get("/users", async (req, res) => {{
+  const sort = String(req.query.sort);
+  const rows = await {query};
+  res.json(rows);
+}});
+"#
+                );
+                let result = run_taint_js_ts_single(
+                    &source,
+                    "app.ts",
+                    Language::TypeScript,
+                    BTreeSet::from([1]),
+                );
+                assert_eq!(has_taint_sink_on(&result, 9), fires, "{query}");
+            }
+        }
+    }
 }
