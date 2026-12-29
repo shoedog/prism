@@ -35,7 +35,8 @@ fn edge_paths(paths: &[FlowPath]) -> EdgePaths {
 }
 
 impl CodePropertyGraph {
-    /// The forward walk as it was before: a whole witness for every reached node.
+    /// The forward walk as it was before: a whole witness for every reached node. A node with a
+    /// certain way has that one.
     pub(crate) fn dfg_forward_reachable_with_evidence_policy(
         &self,
         from: &VarLocation,
@@ -50,7 +51,12 @@ impl CodePropertyGraph {
         for &target in &walk.reached {
             let mut path = EvidencePath::default();
             let (mut at, mut seen) = (target, BTreeSet::new());
-            while let Some(&(parent, confidence)) = walk.parents.get(&at) {
+            let certain = walk.certain.contains_key(&target);
+            let before = |at| match walk.certain.get(&at).filter(|_| certain) {
+                Some(&parent) => Some((parent, Some(FlowConfidence::Exact))),
+                None => walk.parents.get(&at).copied(),
+            };
+            while let Some((parent, confidence)) = before(at) {
                 assert!(seen.insert(at), "a way does not come back");
                 match confidence {
                     Some(confidence) => path.hops.push(EvidenceHop::DataFlow {

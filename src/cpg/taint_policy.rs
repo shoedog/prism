@@ -46,6 +46,11 @@ impl<'a> TaintCrossingPolicy<'a> {
         }
     }
 
+    /// Whether there is a context file at all; without one the policy admits every edge.
+    pub(crate) fn has_context(&self) -> bool {
+        !self.context_files.is_empty()
+    }
+
     /// Whether the edge `from_file -> to_file` carrying `edge` may be followed. An edge is refused
     /// exactly when it leaves its file, lands in a context file, the ceiling is `Exact` and THIS
     /// edge's own label is not `Exact` (never the accumulated path label). The files the walk

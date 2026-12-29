@@ -95,7 +95,8 @@ pub(super) fn source_line_text(source: &str, line: usize) -> String {
 
 /// Evidence that [`keep_best_evidence`] can compare.
 pub(super) trait Ranked {
-    /// 2 with exact hops only, 1 with a weaker one, 0 without a labeled way.
+    /// 3 with exact hops only, 2 if that way stands for a shorter one that is not exact, 1 with a
+    /// weaker hop, 0 without a labeled way. So a finding that was exact keeps its way and its files.
     fn rank(&self) -> u8;
 }
 
@@ -104,7 +105,7 @@ impl Ranked for EvidencePath {
         if self.crossed_unlabeled || self.hops.is_empty() {
             0
         } else if self.hops.iter().all(EvidenceHop::is_exact) {
-            2
+            3
         } else {
             1
         }
@@ -116,7 +117,8 @@ impl Ranked for FlowWitness {
         match (self.is_labeled(), self.is_exact()) {
             (false, _) => 0,
             (true, false) => 1,
-            (true, true) => 2,
+            (true, true) if self.is_longer_way() => 2,
+            (true, true) => 3,
         }
     }
 }
@@ -174,7 +176,7 @@ mod tests {
             (crossed, 0),
             (EvidencePath::from_hops(vec![exact(), weak()]), 1),
             (EvidencePath::from_hops(vec![weak(), exact()]), 1),
-            (EvidencePath::from_hops(vec![exact(), exact()]), 2),
+            (EvidencePath::from_hops(vec![exact(), exact()]), 3),
         ] {
             assert_eq!(path.rank(), rank, "{path:?}");
             assert_eq!(FlowWitness::from(path).rank(), rank);
