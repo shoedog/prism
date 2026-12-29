@@ -97,6 +97,8 @@ mod giant_owner_tests;
 #[cfg(test)]
 mod go_blank_tests;
 #[cfg(test)]
+mod go_element_store_tests;
+#[cfg(test)]
 mod go_field_only_limit_tests;
 mod go_header_init;
 #[cfg(test)]

@@ -1,0 +1,975 @@
+//! Go: a store into a container (`m[k] = v`) reaches the reads of the whole container (#1259).
+//!
+//! `src/cpg/reaching/go_element_store.rs` says which stores and reads take part. Rows as in
+//! `keyed_common.rs`: seed `@S`, sink `@K`, default walk. What Go itself does was checked by running
+//! the programs; a `known_limit_` row states a wrong answer that is accepted, and its control.
+
+use super::keyed_common::{row, verdict_at, Verdict::*};
+
+const DECLS: &str = r#"type T struct {
+	Name, Other string
+	L           []string
+	M           map[string]string
+	X           any
+}
+
+func sink(v ...any) {}
+
+func use(v ...any) {}
+
+func f(s string) string { return s }
+
+"#;
+
+fn go(code: &str) -> String {
+    format!("package main\n\n{DECLS}{code}\n")
+}
+
+/// The body of the caller, and what else the file holds.
+fn c(body: &str, more: &str) -> String {
+    let parameters = "v, w, k string, ok bool, z T, xs []string";
+    go(&format!("func c({parameters}) {{\n{body}}}\n\n{more}"))
+}
+
+// ---- Lost on main, reached now. Main: NotReached for each row of this part ----
+
+row!(
+    map_argument,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m["a"] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    map_variable_key,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    slice_argument,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := make([]string, 3)
+	m[0] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    array_argument,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	var m [3]string
+	m[0] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    container_is_a_parameter,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	xs[0] = s
+	sink(xs) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    returned,
+    "m.go",
+    &go(r#"func mk(v string) map[string]string {
+	m := map[string]string{}
+	m["a"] = v
+	return m
+}
+
+func g(v string) {
+	s := v // @S
+	r := mk(s)
+	sink(r) // @K
+}"#),
+    Reached
+);
+row!(
+    callee_whole,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	get(m)
+"#,
+        r#"func get(p map[string]string) {
+	sink(p) // @K
+}"#
+    ),
+    Reached
+);
+row!(
+    callee_ranges,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	get(m)
+"#,
+        r#"func get(p map[string]string) {
+	for _, x := range p {
+		sink(x) // @K
+	}
+}"#
+    ),
+    Reached
+);
+row!(
+    callee_reads_the_key,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m["a"] = s
+	get(m)
+"#,
+        r#"func get(p map[string]string) {
+	x := p["a"]
+	sink(x) // @K
+}"#
+    ),
+    Reached
+);
+row!(
+    result_of_a_callee,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	a := first(m)
+	sink(a) // @K
+"#,
+        r#"func first(p map[string]string) string {
+	return p["a"]
+}"#
+    ),
+    Reached
+);
+row!(
+    /// Another key ends nothing.
+    two_stores_first,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m["a"] = s
+	m["b"] = w
+	sink(m) // @K
+"#, ""),
+    Reached
+);
+row!(
+    two_stores_in_a_loop,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	for range xs {
+		m["a"] = s
+		m["b"] = w
+	}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    store_in_a_branch,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	if ok {
+		m[k] = s
+	}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    /// The read stands above the store and runs again.
+    next_round_of_a_loop,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	for range xs {
+		sink(m) // @K
+		m[k] = s
+	}
+"#, ""),
+    Reached
+);
+row!(
+    replaced_in_one_arm,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	if ok {
+		m = nil
+	}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    stored_in_a_field,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	z.X = m
+	sink(z.X) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    in_a_literal,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	sink([]any{m}) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    sent,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	ch := make(chan any, 1)
+	m[k] = s
+	ch <- m // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    copied,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	n := m
+	sink(n) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    appended,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := make([]string, 3)
+	m[0] = s
+	n := append(m, w)
+	sink(n) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    key_enters_the_map,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[s] = w
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    pair_assignment,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	var n string
+	m[k], n = s, w
+	use(n)
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+row!(
+    added_to,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] += s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    Reached
+);
+
+// ---- Never reached: true, and main says so too ----
+
+row!(
+    replaced_after,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	m = map[string]string{}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    replaced_in_both_arms,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	if ok {
+		m = nil
+	} else {
+		m = map[string]string{}
+	}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    renewed_in_the_loop,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	var m map[string]string
+	for range xs {
+		m = map[string]string{}
+		sink(m) // @K
+		m[k] = s
+	}
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    renewed_by_a_range_header,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	var m map[string]string
+	var ms []map[string]string
+	for _, m = range ms {
+		sink(m) // @K
+		m[k] = s
+	}
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    read_before,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	sink(m) // @K
+	m[k] = s
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    other_arm,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	if ok {
+		m[k] = s
+	} else {
+		sink(m) // @K
+	}
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    shadowed,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	if ok {
+		m := map[string]string{}
+		m[k] = s
+	}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    replaced_by_a_function_literal,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	renew := func() { m = map[string]string{} }
+	m[k] = s
+	renew()
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    replaced_through_a_pointer,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	p := &m
+	m[k] = s
+	*p = map[string]string{}
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    length,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	n := len(m)
+	sink(n) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    constant_result,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	a := count(m)
+	sink(a) // @K
+"#,
+        r#"func count(p map[string]string) int {
+	use(p)
+	return 7
+}"#
+    ),
+    NotReached
+);
+row!(
+    sibling_of_the_container,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	z.M[k] = s
+	sink(z.L) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    other_field_in_the_callee,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	d := z
+	d.M[k] = s
+	get(d)
+"#,
+        r#"func get(p T) {
+	use(p)
+	sink(p.Name) // @K
+}"#
+    ),
+    NotReached
+);
+
+// ---- Reached before and after: a store into a container refuses no argument (#1301) ----
+
+row!(
+    field_only_formal_keeps_the_argument,
+    "m.go",
+    &c(
+        r#"	d := z // @S
+	d.M[k] = w
+	get(d)
+"#,
+        r#"func get(p T) {
+	sink(p.Name) // @K
+}"#
+    ),
+    Reached
+);
+row!(
+    element_copied_out,
+    "m.go",
+    &c(
+        r#"	ys := []T{z} // @S
+	ys[0] = z
+	d := ys[0]
+	get(d)
+"#,
+        r#"func get(p T) {
+	sink(p.Name) // @K
+}"#
+    ),
+    Reached
+);
+row!(
+    returned_field_beside_a_map,
+    "m.go",
+    &c(
+        r#"	d := z // @S
+	m := map[string]string{}
+	m[k] = w
+	a := name(d, m)
+	sink(a) // @K
+"#,
+        r#"func name(p T, q map[string]string) string {
+	return p.Name
+}"#
+    ),
+    Reached
+);
+row!(
+    /// Main: Boundary too. NotReached when a store into `m` counts as a field.
+    computed_from_the_map,
+    "m.go",
+    &c(r#"	m := map[string]T{"a": z} // @S
+	m[k] = T{}
+	d := build(m)
+	get(d)
+"#, r#"func build(m map[string]T) T { return m["a"] }
+
+func get(p T) {
+	sink(p.Name) // @K
+}"#),
+    Boundary
+);
+row!(
+    /// The callee reads the container only through a selector; a store to a field would refuse the call. Main: Reached too.
+    method_value_of_the_container,
+    "m.go",
+    &c(r#"	m := made(v) // @S
+	m["k"] = "w"
+	get(m)
+"#, r#"type L map[string]string
+
+func (l L) Keys() string { return l["a"] }
+
+func made(x string) L { return L{"a": x} }
+
+func get(p L) {
+	f := p.Keys
+	sink(f) // @K
+}"#),
+    Reached
+);
+
+// ---- Known limits: reached, though the value is not there ----
+
+row!(
+    /// The container holds the value; no key is kept. Truth: NotReached.
+    known_limit_callee_reads_another_key,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m["a"] = s
+	get(m)
+"#, r#"func get(p map[string]string) {
+	x := p["b"]
+	sink(x) // @K
+}"#),
+    Reached
+);
+row!(
+    /// Truth: NotReached. Control: `two_stores_first`.
+    known_limit_same_key_again,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m["a"] = s
+	m["a"] = w
+	sink(m) // @K
+"#, ""),
+    Reached
+);
+row!(
+    /// Truth: NotReached. Control: `replaced_after`.
+    known_limit_deleted,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	delete(m, k)
+	sink(m) // @K
+"#, ""),
+    Reached
+);
+row!(
+    /// Truth: NotReached. Control: `replaced_after`.
+    known_limit_cleared,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	clear(m)
+	sink(m) // @K
+"#, ""),
+    Reached
+);
+row!(
+    /// The position is taken for a part of the slice, as for a Python list. Truth: NotReached.
+    known_limit_index_of_a_slice,
+    "m.go",
+    &c(r#"	i := len(v) // @S
+	m := make([]string, 3)
+	m[i] = w
+	sink(m) // @K
+"#, ""),
+    Reached
+);
+
+// ---- Known limits: not reached, though the value is there. Main: the same ----
+
+row!(
+    /// Control: `map_variable_key`.
+    known_limit_container_in_a_field,
+    "m.go",
+    &c(r#"	s := v // @S
+	z.M[k] = s
+	sink(z.M) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    known_limit_owner_of_the_container,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	z.M[k] = s
+	sink(z) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_field_of_an_element,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := make([]T, 3)
+	m[0].Name = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_nested_index,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]map[string]string{}
+	m[k][w] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_parentheses,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	(m)[k] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_through_a_pointer,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	p := &m
+	(*p)[k] = s
+	sink(*p) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    /// The name stands twice on its line. Truth: Reached.
+    known_limit_replaced_from_itself,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	m = clone(m)
+	sink(m) // @K
+"#, r#"func clone(p map[string]string) map[string]string {
+	use(p)
+	return p
+}"#),
+    NotReached
+);
+row!(
+    /// The value does not come to the store: `src/ast/go/wrapped_value.rs` takes no element. Control: `map_variable_key`.
+    known_limit_value_over_lines,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = f(
+		s,
+	)
+	sink(m) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    known_limit_counted,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]int{}
+	m[s]++
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    /// Refused: a pointer may replace the container. Control: `map_variable_key`.
+    known_limit_address_taken,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	use(&m)
+	m[k] = s
+	sink(m) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    /// Refused: the literal may replace the container.
+    known_limit_named_in_a_function_literal,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	show := func() { use(m) }
+	m[k] = s
+	show()
+	sink(m) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    known_limit_store_in_a_function_literal,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	fill := func() { m[k] = s }
+	fill()
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_second_name,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := map[string]string{}
+	n := m
+	n[k] = s
+	sink(m) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    /// Control: `callee_ranges`.
+    known_limit_ranged_here,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	for _, x := range m {
+		sink(x) // @K
+	}
+"#, ""),
+    NotReached
+);
+row!(
+    known_limit_part_of_the_slice,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := make([]string, 3)
+	m[0] = s
+	sink(m[:1]) // @K
+"#,
+        ""
+    ),
+    NotReached
+);
+row!(
+    known_limit_receiver,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	m := H{}
+	m["a"] = s
+	x := m.all()
+	sink(x) // @K
+"#,
+        r#"type H map[string]string
+
+func (h H) all() string {
+	return h["a"]
+}"#
+    ),
+    NotReached
+);
+row!(
+    /// The graph has one node for both definitions.
+    known_limit_two_stores_on_a_line,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m["a"], m["b"] = s, w
+	sink(m) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    /// The graph has one node for both reads. Control: `map_variable_key`.
+    known_limit_two_reads_on_a_line,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	m[k] = s
+	sink(m, m) // @K
+"#, ""),
+    NotReached
+);
+row!(
+    /// A function that hides `len`: only the spelling is read.
+    known_limit_own_len,
+    "m.go",
+    &c(r#"	s := v // @S
+	m := map[string]string{}
+	len := func(p map[string]string) string { return p[k] }
+	m[k] = s
+	n := len(m)
+	sink(n) // @K
+"#, ""),
+    NotReached
+);
+
+/// A file with the standard header of generated code takes no part. Control: `map_argument`.
+#[test]
+fn known_limit_generated_file() {
+    let code = "func c(v string) {\n\ts := v // @S\n\tm := map[string]string{}\n\tm[\"a\"] = s\n\tsink(m) // @K\n}\n";
+    let verdict = |header: &str| verdict_at("m.go", &format!("{header}{}", go(code)), "@K", None);
+    assert_eq!(verdict(""), Reached);
+    assert_eq!(
+        verdict("// Code generated by x. DO NOT EDIT.\n\n"),
+        NotReached
+    );
+    assert_eq!(
+        verdict("// Code generated by x. Edit at will.\n\n"),
+        Reached
+    );
+}

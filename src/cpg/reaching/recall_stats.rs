@@ -42,6 +42,9 @@ pub(crate) enum Status {
 pub struct RecallStats(
     BTreeMap<FallbackFunctionKey, Status>,
     BTreeMap<ReceiverKey, ReceiverEdge>,
+    /// Stores into containers (`go_element_store`), apart from the owner's field status: what
+    /// became of them, and the edges left out because their read is not alone on its line.
+    BTreeMap<FallbackFunctionKey, (Status, usize)>,
 );
 
 impl Serialize for RecallStats {
@@ -53,34 +56,40 @@ impl Serialize for RecallStats {
                 s.collect_seq(self.0)
             }
         }
-        let mut t = s.serialize_tuple(2)?;
+        let mut t = s.serialize_tuple(3)?;
         t.serialize_element(&Rows(&self.0))?;
         t.serialize_element(&Rows(&self.1))?;
+        t.serialize_element(&Rows(&self.2))?;
         t.end()
     }
 }
 impl<'de> Deserialize<'de> for RecallStats {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (rows, receivers) = <(
+        let (rows, receivers, elements) = <(
             Vec<(FallbackFunctionKey, Status)>,
             Vec<(ReceiverKey, ReceiverEdge)>,
+            Vec<(FallbackFunctionKey, (Status, usize))>,
         )>::deserialize(d)?;
         if rows.windows(2).any(|w| w[0].0 >= w[1].0)
             || receivers.windows(2).any(|w| w[0].0 >= w[1].0)
+            || elements.windows(2).any(|w| w[0].0 >= w[1].0)
         {
             return Err(serde::de::Error::custom("DFG recall map order/duplicate"));
         }
-        rows.iter()
-            .try_fold(0usize, |sum, (_, status)| {
-                sum.checked_add(match status {
-                    Status::Admitted(n) | Status::AdditionCap(n) => *n,
-                    _ => 0,
-                })
-            })
-            .ok_or_else(|| serde::de::Error::custom("DFG recall count overflow"))?;
+        let count = |status: &Status| match status {
+            Status::Admitted(n) | Status::AdditionCap(n) => *n,
+            _ => 0,
+        };
+        let total =
+            |counts: Vec<usize>| counts.iter().try_fold(0usize, |sum, n| sum.checked_add(*n));
+        let (joined, refused) = elements.iter().map(|(_, (s, n))| (count(s), *n)).unzip();
+        for counts in [rows.iter().map(|r| count(&r.1)).collect(), joined, refused] {
+            total(counts).ok_or_else(|| serde::de::Error::custom("DFG recall count overflow"))?;
+        }
         Ok(Self(
             rows.into_iter().collect(),
             receivers.into_iter().collect(),
+            elements.into_iter().collect(),
         ))
     }
 }
@@ -96,6 +105,51 @@ impl RecallStats {
             self.record(key, status);
         }
         self.1.extend(other.1);
+        for (key, (status, refused)) in other.2 {
+            self.record_elements(key, status, refused);
+        }
+    }
+    pub(crate) fn record_elements(
+        &mut self,
+        key: FallbackFunctionKey,
+        status: Status,
+        refused: usize,
+    ) {
+        self.2
+            .entry(key)
+            .and_modify(|old| *old = (*old).max((status, refused)))
+            .or_insert((status, refused));
+    }
+    /// Edges from a store into a container to a read of the whole container.
+    pub fn elements(&self) -> usize {
+        self.2
+            .values()
+            .map(|(status, _)| match status {
+                Status::Admitted(n) => *n,
+                _ => 0,
+            })
+            .sum()
+    }
+    /// Such edges left out because the read is not alone on its line.
+    pub fn elements_refused(&self) -> usize {
+        self.2.values().map(|(_, refused)| refused).sum()
+    }
+    /// Such edges left out because the owner has too many of them.
+    pub fn elements_capped(&self) -> usize {
+        self.2
+            .values()
+            .map(|(status, _)| match status {
+                Status::AdditionCap(n) => *n,
+                _ => 0,
+            })
+            .sum()
+    }
+    /// Owners with such stores that have no usable control flow, or are over the RD limits.
+    pub fn elements_skipped(&self) -> usize {
+        self.2
+            .values()
+            .filter(|(s, _)| matches!(s, Status::NoCfg | Status::DefinitionsOrStatementsCap))
+            .count()
     }
     pub(crate) fn record_receiver(&mut self, key: ReceiverKey, edge: ReceiverEdge) {
         self.1.entry(key).or_insert(edge);

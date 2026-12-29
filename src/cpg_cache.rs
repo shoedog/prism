@@ -520,7 +520,9 @@ mod stream;
 ///   flows change.
 /// - v318: the same for an instance that a value gives: the result of a function or method, a
 ///   literal, `new`, a package variable (#1257). Same layout.
-const CACHE_VERSION: u32 = 318;
+/// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
+///   in its function (#1259), and the recall statistics have a third part, its counters.
+const CACHE_VERSION: u32 = 322;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1073,7 +1075,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 318);
+        assert_eq!(super::CACHE_VERSION, 322);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

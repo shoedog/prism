@@ -67,7 +67,7 @@ fn stored(label: FlowConfidence) -> RdOutcome {
         exact_labels: BTreeMap::new(),
         loop_carried_edges: BTreeSet::new(),
         reaching_edges: BTreeSet::new(),
-        recall: None,
+        recall: Default::default(),
     })
 }
 

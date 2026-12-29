@@ -37,6 +37,20 @@ cannot be counted, so they contribute only to their owner skip counter.
 These counters appear in dfg-stats and call-stats.dfg_labels and persist through cache hits.
 The lane ignores Go return/break to defer dispatch. Range, select-receive and type-switch rebinding, including selector and dereference header targets, kill the comparable contributions of the root (range on iteration entry only). Package-level roots apply overwrite kills. A use before its def is emitted only with an Exact cyclic route; uncertain backward pairs are dropped (a recall loss, e.g. loop-carried flow of package-level roots). Other uncertain routes carry cfg_incomplete.
 
+Go stores into a container (#1259, `src/cpg/reaching/go_element_store.rs`): `C[k] = v`, `C` a plain name and
+the target exactly `C[k]` of an assignment (`+=` and several targets too), reaches the whole reads of `C`
+that the field lane reads. The edge is `Def(C.[]) -> Use(C)` and is never certain (`cfg_incomplete`, or
+`same_line`): nothing says which element is read, or that the read takes the elements. The store ends
+nothing and neither does `delete(C, k)` or a second store to `k`; a replacement of `C` ends it on its paths. The graph has one node per line and path, so a line is
+refused when it has several stores into one container, or several other occurrences of the name. Refused as
+well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
+writes `C`, arguments of `len`, `cap`, `delete` and `clear` (by spelling), and files with the standard header
+of generated code. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
+reads `range C` and `C[a:b]`. Fields and containers have a recall budget of
+1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.
+Steps 5b and 5c ask whether a whole read `takes a field`: a store into an element is none for them.
+A certain route to the same place keeps the finding certain (`src/cpg/certain_routes.rs`).
+
 Go recall S2 (#639) adds three consumer shapes to the same lane, still `Def(p.f…) → Use(strict prefix)`, counted in the same per-owner
 1,000,000 budget (one survivor iterator). Receiver: `R.M(..)` with a static path `R` (`p`, `p.a`, `*p`,
 parenthesized) is a consumer of `R`, a real Use is created at the receiver span only when an edge is admitted into it; in
@@ -187,7 +201,7 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v318) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v322) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
