@@ -770,7 +770,8 @@ The interface manifest shares the field-proof decision and the typed promotion d
 
 A call `x.M()` on a struct that has `M` from an embedded interface `I` runs `x.I.M()`. On the method's
 own receiver, and on one or two written fields of it, it has the targets of a call through a named
-field of the type `I` (`src/resolution/go/embedded_interface.rs`, #1257). For a field the receiver of the
+field of the type `I` (`src/resolution/go/embedded_interface.rs`, #1257), also where the named field
+itself is not answered: behind a local type spelled like `I`, or as a third written field. For a field the receiver of the
 site is published as `I`, so the resolver, the manifest and the registrations of method values read
 one answer. It is given when
 
@@ -792,7 +793,10 @@ one answer. It is given when
   unless the caller's build does not read the file (`_x.go`, a test file). This is on the open side: a
   field that hides the method, or a base without methods in an unusual spelling, is not looked for.
   A local type over an interface keeps the methods of the interface. A local struct with one embed has
-  the answer of that embed. For a type of the package only the bodies that were found count:
+  the answer of that embed. A body that comes in through an embedded interface or an embedded type
+  from outside (`struct{ io.Reader; Other }`) is not looked for: the certain answer lacks it, as that of
+  the named field does. Build tags are not compared here, and a `p_test` file is not taken to see the
+  test files of `p`. For a type of the package only the bodies that were found count:
   one over a base that is not read (`type Wrapped Boxed` over an alias of an instance) can hide a body,
   as for the named field. The strict rule for those too would lose 133 of 238 answers in the corpora.
   Private method names are kept by package.

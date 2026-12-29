@@ -25,7 +25,8 @@
 //!   type under the same coverage rule. Compare signature positions independently by arity,
 //!   constructor and known type identity. Nondecimal array dimensions stay unknown.
 //!
-//! The named-field answer has method-set gaps too (#1370). This guard also keeps the named
+//! The named-field answer has method-set gaps too (#1370), and lacks a body that comes in through an
+//! embedded interface or an outside type. This guard also keeps the named
 //! field's existing limits for test-only implementers and per-build method bodies.
 
 mod partly_read;
