@@ -306,3 +306,54 @@ fn statement_trusts_only_google_test_header_names_in_google_test_directories() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+#[test]
+fn a_call_that_google_mock_renames_is_no_call_of_the_fixture() {
+    let gmock = (
+        "gmock/gmock-spec-builders.h",
+        "#define EXPECT_CALL(obj, call) ((obj).gmock_##call)\n#define ON_CALL(obj, call) ((obj).gmock_##call)",
+    );
+    let wrapper = "#define MY_EXPECT(obj, call) EXPECT_CALL(obj, call)";
+    let mut failures = Vec::new();
+    for (statement, expected) in [
+        ("EXPECT_CALL(mock, m(0))", "a.cc:2!"),
+        ("EXPECT_CALL(mock, m(0)).Times(1)", "a.cc:2!"),
+        ("ON_CALL(mock, m(0)).WillByDefault(Return(1))", "a.cc:2!"),
+        ("MY_EXPECT(mock, m(0))", "a.cc:2!"),
+        ("EXPECT_CALL(mock, n(0)); m(0)", "a.cc:3!"),
+        ("EXPECT_EQ(1, m(0))", "a.cc:3!"),
+    ] {
+        let text = format!("{FIXTURE}\n{wrapper}\nTEST_F(F,T) {{ {statement}; }}");
+        for files in [
+            &[("a.cc", text.as_str()), GTEST, gmock][..],
+            &[("a.cc", &text), GTEST],
+        ] {
+            check_statement(files, statement, expected, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_string_over_two_lines_ends_at_its_quote() {
+    let mut failures = Vec::new();
+    for end in ["\n", "\r\n", " \n", "\t\r\n"] {
+        for (statement, expected) in [
+            (format!("W(\"a\\{end}b\", m(0))"), "a.cc:2!"),
+            (
+                format!("const char* s = \"a\\{end}b\"; DROP(m(0))"),
+                "a.cc:2!",
+            ),
+            (format!("const char* s = \"a\\{end}b\"; m(0)"), "a.cc:3!"),
+        ] {
+            let text = format!("{FIXTURE}\n#define W(a, b) consume(a)\n#define DROP(x) 0\nTEST_F(F,T) {{ {statement}; }}");
+            check_statement(
+                &[("a.cc", &text), GTEST],
+                &statement,
+                expected,
+                &mut failures,
+            );
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}

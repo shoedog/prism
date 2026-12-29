@@ -210,7 +210,7 @@ impl<'a> ArityMacroScopes<'a> {
     }
 
     /// `root` and the files that it includes; `None` if one of the includes is computed.
-    pub(crate) fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
+    fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
         let mut reached = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(path) = pending.pop() {

@@ -941,7 +941,8 @@ overload filtering. A failed proof keeps the ladder's answer.
   first token is outside the statement. Every identifier in the statement, including the call
   and its arguments, must be free of repository macro definitions. A `#define` anywhere in the
   repository counts regardless of includes. Trusted headers are `.h` files whose names start
-  with `gtest` or `gmock` and that are in or below a directory named `gtest` or `gmock`.
+  with `gtest` or `gmock` and that are in or below a directory named `gtest` or `gmock`. `EXPECT_CALL` and
+  `ON_CALL` always count as macros, since GoogleMock makes another name of the call in them.
 - The exception is a forwarding macro directly before the opening parenthesis of a group around
   the call, with the call in a forwarded slot. Every definition must be a readable nonvariadic
   function macro with no `#`, `##`, repository macro, brace, or keyword `class`, `struct`,

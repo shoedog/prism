@@ -60,6 +60,10 @@ pub(super) struct MemberMacros {
     pub(super) incomplete: bool,
 }
 
+/// GoogleMock makes another name of the call in these: `EXPECT_CALL(mock, m(0))` calls
+/// `mock.gmock_m(0)`. They count also when the repository has no copy of GoogleMock.
+const RENAMES_CALL: [&str; 2] = ["EXPECT_CALL", "ON_CALL"];
+
 impl MemberMacros {
     pub(super) fn new<'a>(
         definitions: impl Iterator<Item = (&'a str, &'a RawDef)>,
@@ -88,9 +92,9 @@ impl MemberMacros {
                     }
                     (common.iter().any(|&slot| slot)
                         && definitions.iter().all(|def| {
-                            def.free
-                                .iter()
-                                .all(|dep| !by_name.contains_key(dep.as_str()))
+                            def.free.iter().map(String::as_str).all(|dep| {
+                                !by_name.contains_key(dep) && !RENAMES_CALL.contains(&dep)
+                            })
                         }))
                     .then(|| {
                         macros.slots.push(common);
@@ -98,6 +102,9 @@ impl MemberMacros {
                     })
                 });
             macros.names.insert(name.to_owned(), wrapper);
+        }
+        for name in RENAMES_CALL {
+            macros.names.insert(name.to_owned(), None);
         }
         macros
     }
@@ -365,7 +372,7 @@ fn quoted_end(bytes: &[u8], start: usize) -> usize {
     let mut at = start + 1;
     while at < bytes.len() {
         match bytes[at] {
-            b'\\' => at += 2,
+            b'\\' => at = continuation(bytes, at + 1).unwrap_or(at + 2),
             b if b == quote => return super::ident_end(bytes, at + 1),
             b'\r' | b'\n' => break,
             _ => at += 1,
