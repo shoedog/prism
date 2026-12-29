@@ -181,12 +181,15 @@ row!(
     /// Another key ends nothing.
     two_stores_first,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m["a"] = s
 	m["b"] = w
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 row!(
@@ -224,13 +227,16 @@ row!(
     /// The read stands above the store and runs again.
     next_round_of_a_loop,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	for range xs {
 		sink(m) // @K
 		m[k] = s
 	}
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 row!(
@@ -612,25 +618,30 @@ row!(
     /// Main: Boundary too. NotReached when a store into `m` counts as a field.
     computed_from_the_map,
     "m.go",
-    &c(r#"	m := map[string]T{"a": z} // @S
+    &c(
+        r#"	m := map[string]T{"a": z} // @S
 	m[k] = T{}
 	d := build(m)
 	get(d)
-"#, r#"func build(m map[string]T) T { return m["a"] }
+"#,
+        r#"func build(m map[string]T) T { return m["a"] }
 
 func get(p T) {
 	sink(p.Name) // @K
-}"#),
+}"#
+    ),
     Boundary
 );
 row!(
     /// The callee reads the container only through a selector; a store to a field would refuse the call. Main: Reached too.
     method_value_of_the_container,
     "m.go",
-    &c(r#"	m := made(v) // @S
+    &c(
+        r#"	m := made(v) // @S
 	m["k"] = "w"
 	get(m)
-"#, r#"type L map[string]string
+"#,
+        r#"type L map[string]string
 
 func (l L) Keys() string { return l["a"] }
 
@@ -639,7 +650,8 @@ func made(x string) L { return L{"a": x} }
 func get(p L) {
 	f := p.Keys
 	sink(f) // @K
-}"#),
+}"#
+    ),
     Reached
 );
 
@@ -649,61 +661,76 @@ row!(
     /// The container holds the value; no key is kept. Truth: NotReached.
     known_limit_callee_reads_another_key,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m["a"] = s
 	get(m)
-"#, r#"func get(p map[string]string) {
+"#,
+        r#"func get(p map[string]string) {
 	x := p["b"]
 	sink(x) // @K
-}"#),
+}"#
+    ),
     Reached
 );
 row!(
     /// Truth: NotReached. Control: `two_stores_first`.
     known_limit_same_key_again,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m["a"] = s
 	m["a"] = w
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 row!(
     /// Truth: NotReached. Control: `replaced_after`.
     known_limit_deleted,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = s
 	delete(m, k)
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 row!(
     /// Truth: NotReached. Control: `replaced_after`.
     known_limit_cleared,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = s
 	clear(m)
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 row!(
     /// The position is taken for a part of the slice, as for a Python list. Truth: NotReached.
     known_limit_index_of_a_slice,
     "m.go",
-    &c(r#"	i := len(v) // @S
+    &c(
+        r#"	i := len(v) // @S
 	m := make([]string, 3)
 	m[i] = w
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     Reached
 );
 
@@ -713,10 +740,13 @@ row!(
     /// Control: `map_variable_key`.
     known_limit_container_in_a_field,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	z.M[k] = s
 	sink(z.M) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
@@ -788,28 +818,34 @@ row!(
     /// The name stands twice on its line. Truth: Reached.
     known_limit_replaced_from_itself,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = s
 	m = clone(m)
 	sink(m) // @K
-"#, r#"func clone(p map[string]string) map[string]string {
+"#,
+        r#"func clone(p map[string]string) map[string]string {
 	use(p)
 	return p
-}"#),
+}"#
+    ),
     NotReached
 );
 row!(
     /// The value does not come to the store: `src/ast/go/wrapped_value.rs` takes no element. Control: `map_variable_key`.
     known_limit_value_over_lines,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = f(
 		s,
 	)
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
@@ -829,25 +865,31 @@ row!(
     /// Refused: a pointer may replace the container. Control: `map_variable_key`.
     known_limit_address_taken,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	use(&m)
 	m[k] = s
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
     /// Refused: the literal may replace the container.
     known_limit_named_in_a_function_literal,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	show := func() { use(m) }
 	m[k] = s
 	show()
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
@@ -882,13 +924,16 @@ row!(
     /// Control: `callee_ranges`.
     known_limit_ranged_here,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = s
 	for _, x := range m {
 		sink(x) // @K
 	}
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
@@ -926,35 +971,44 @@ row!(
     /// The graph has one node for both definitions.
     known_limit_two_stores_on_a_line,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m["a"], m["b"] = s, w
 	sink(m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
     /// The graph has one node for both reads. Control: `map_variable_key`.
     known_limit_two_reads_on_a_line,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	m[k] = s
 	sink(m, m) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 row!(
     /// A function that hides `len`: only the spelling is read.
     known_limit_own_len,
     "m.go",
-    &c(r#"	s := v // @S
+    &c(
+        r#"	s := v // @S
 	m := map[string]string{}
 	len := func(p map[string]string) string { return p[k] }
 	m[k] = s
 	n := len(m)
 	sink(n) // @K
-"#, ""),
+"#,
+        ""
+    ),
     NotReached
 );
 
