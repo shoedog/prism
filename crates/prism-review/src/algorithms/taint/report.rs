@@ -117,7 +117,7 @@ impl Ranked for FlowWitness {
         match (self.is_labeled(), self.is_exact()) {
             (false, _) => 0,
             (true, false) => 1,
-            (true, true) if self.is_longer_way() => 2,
+            (true, true) if self.is_replacement() => 2,
             (true, true) => 3,
         }
     }

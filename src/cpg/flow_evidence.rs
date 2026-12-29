@@ -81,7 +81,7 @@ struct Marks {
     added: bool,
     constructor: bool,
     /// The way is one of [`FlowWalk::certain`].
-    longer: bool,
+    replacement: bool,
 }
 
 #[derive(Clone)]
@@ -101,7 +101,7 @@ pub(super) struct FlowWalk {
     pub(super) labels: BTreeMap<NodeIndex, FlowConfidence>,
     /// The node before each reached one, and the label of the edge if it is a data-flow edge.
     pub(super) parents: BTreeMap<NodeIndex, (NodeIndex, Option<FlowConfidence>)>,
-    /// The node before each one that only a longer way than that of `parents` reaches with
+    /// The node before each one that only another way than that of `parents` reaches with
     /// certainty (`certain_routes`): the way that counts for that node, and for no other.
     pub(super) certain: BTreeMap<NodeIndex, NodeIndex>,
     /// Reached only once the cross-line hops of wrapped assignments count.
@@ -167,9 +167,9 @@ impl FlowWitness {
         !self.marks.weak
     }
 
-    /// Whether a certain way stands here for a shorter one that is not.
-    pub fn is_longer_way(&self) -> bool {
-        self.marks.longer
+    /// Whether a certain way stands here for the first one of the walk, which is not.
+    pub fn is_replacement(&self) -> bool {
+        self.marks.replacement
     }
 
     /// The witness written out.
@@ -227,7 +227,7 @@ impl From<EvidencePath> for FlowWitness {
             has_notes: !path.go_return_notes.is_empty(),
             added: path.added,
             constructor: path.constructor,
-            longer: false,
+            replacement: false,
         };
         Self {
             steps: None,
@@ -364,7 +364,7 @@ impl EvidenceKeeper {
             }
             marks.added = walk.added.contains(&node);
             marks.constructor = walk.constructed.contains(&node);
-            marks.longer = walk.certain.contains_key(&node);
+            marks.replacement = walk.certain.contains_key(&node);
             edges.push(self.insert(from, to, way.map_or(Way::None, Way::Last), marks));
         }
         edges

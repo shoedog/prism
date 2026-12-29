@@ -1,8 +1,8 @@
 //! The certain way of a flat walk to a place that a doubtful way reached first.
 //!
-//! [`CodePropertyGraph::flow_walk`] keeps the first way to each place, which is the one with the
-//! fewest steps. A longer way of exact data-flow edges alone would then never be shown, and the
-//! finding at its end would be graded by the short way, below what is known of it. The walk itself
+//! [`CodePropertyGraph::flow_walk`] keeps the first way to each place: within a stage the one with the
+//! fewest steps. Another way of exact data-flow edges alone would then never be shown, and the
+//! finding at its end would be graded by the first way, below what is known of it. The walk itself
 //! stays as it is: what it reaches, in which stage, and its way to every other place. Here it only
 //! notes each exact step from a place with a certain way to a place without one, and when it is over
 //! the certain ways go on from there.
@@ -66,7 +66,8 @@ impl CertainRoutes {
     ) -> BTreeMap<NodeIndex, NodeIndex> {
         let mut routes = BTreeMap::new();
         let mut exact = BTreeMap::new();
-        // By the number of steps from the source, so that the shortest certain way is shown.
+        // By the number of steps, on from the ways of the walk. Those of the constructor stage need
+        // not be the shortest, so neither is what follows from them.
         let mut queue = BTreeMap::<usize, VecDeque<_>>::new();
         for (from, node) in self.late {
             let step = self.shown[&from] + 1;

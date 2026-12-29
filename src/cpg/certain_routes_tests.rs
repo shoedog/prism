@@ -60,7 +60,7 @@ fn a_longer_certain_way_is_shown_instead_of_a_shorter_doubtful_one() {
     assert_eq!(lines(&path), [2, 3, 4]);
 }
 
-/// Of several certain ways the one with the fewest steps, although a step into the longer one is
+/// Without constructors: of several certain ways the one with the fewest steps, although a step into the longer one is
 /// seen first: 1 -> 2 leads over 3, 4 and 5 to 6; 1 -> 7 leads over 8 to 6.
 #[test]
 fn the_shortest_certain_way_is_shown() {
@@ -202,8 +202,8 @@ fn is_a_way(cpg: &CodePropertyGraph, walk: &FlowWalk, start: NodeIndex, node: No
     steps
 }
 
-/// Over many small graphs with cycles, parallel edges and assignments: exactly the places that exact
-/// steps alone reach have a certain way, it is a way of the graph, none is
+/// Over many small graphs with cycles, parallel edges and assignments, without constructors: exactly
+/// the places that exact steps alone reach have a certain way, it is a way of the graph, none is
 /// shorter, and nothing else changes.
 #[test]
 fn certain_ways_are_those_of_a_search_over_exact_steps_alone() {
