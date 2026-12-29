@@ -60,6 +60,23 @@ fn a_longer_certain_way_is_shown_instead_of_a_shorter_doubtful_one() {
     assert_eq!(lines(&path), [2, 3, 4]);
 }
 
+/// Of several certain ways the one with the fewest steps, although a step into the longer one is
+/// seen first: 1 -> 2 leads over 3, 4 and 5 to 6; 1 -> 7 leads over 8 to 6.
+#[test]
+fn the_shortest_certain_way_is_shown() {
+    let long = [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6)];
+    let short = [(1, 7), (7, 8), (8, 6)];
+    let doubtful = [(1, 6, WEAK), (1, 8, WEAK)];
+    for (first, second) in [(&long[..], &short[..]), (&short[..], &long[..])] {
+        let exact_edges = first.iter().chain(second).map(|&(a, b)| (a, b, EXACT));
+        let edges: Vec<_> = exact_edges.chain(doubtful).collect();
+        let (cpg, at) = graph(8, &edges);
+        let path = shown(&cpg, at[0], at[5], None);
+        assert!(exact(&path));
+        assert_eq!(lines(&path), [7, 8, 6]);
+    }
+}
+
 #[test]
 fn a_certain_way_goes_on_behind_the_place_where_the_ways_meet() {
     let (cpg, at) = graph(6, &[&BESIDE[..], &[(4, 5, EXACT), (5, 6, EXACT)]].concat());
@@ -166,7 +183,7 @@ fn a_parameter_of_an_earlier_stage_takes_no_constructor_step() {
 }
 
 /// Every edge of the shown way is in the graph with its label.
-fn is_a_way(cpg: &CodePropertyGraph, walk: &FlowWalk, start: NodeIndex, node: NodeIndex) {
+fn is_a_way(cpg: &CodePropertyGraph, walk: &FlowWalk, start: NodeIndex, node: NodeIndex) -> usize {
     let (mut at, mut steps) = (node, 0);
     while let Some(&from) = walk.certain.get(&at) {
         assert_eq!(cpg.admitted_data_flow_label(None, from, at), Some(EXACT));
@@ -180,11 +197,14 @@ fn is_a_way(cpg: &CodePropertyGraph, walk: &FlowWalk, start: NodeIndex, node: No
         let mut edges = cpg.graph.edges_connecting(from, at);
         assert!(edges.any(|edge| matches!(edge.weight(), CpgEdge::DataFlow(l) if l.is_exact())));
         at = from;
+        steps += 1;
     }
+    steps
 }
 
 /// Over many small graphs with cycles, parallel edges and assignments: exactly the places that exact
-/// steps alone reach have a certain way, it is a way of the graph, and nothing else changes.
+/// steps alone reach have a certain way, it is a way of the graph, none is
+/// shorter, and nothing else changes.
 #[test]
 fn certain_ways_are_those_of_a_search_over_exact_steps_alone() {
     let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -216,12 +236,14 @@ fn certain_ways_are_those_of_a_search_over_exact_steps_alone() {
         }
         let start = at[0];
         let walk = cpg.flow_walk(&loc(&cpg, start), None, None);
-        let (mut sure, mut queue) = (BTreeSet::from([start]), vec![start]);
-        while let Some(node) = queue.pop() {
+        let mut sure = BTreeMap::from([(start, 0)]);
+        let mut queue = VecDeque::from([start]);
+        while let Some(node) = queue.pop_front() {
             for &to in &at {
                 let label = cpg.admitted_data_flow_label(None, node, to);
-                if label == Some(EXACT) && sure.insert(to) {
-                    queue.push(to);
+                if label == Some(EXACT) && !sure.contains_key(&to) {
+                    sure.insert(to, sure[&node] + 1);
+                    queue.push_back(to);
                 }
             }
         }
@@ -236,14 +258,15 @@ fn certain_ways_are_those_of_a_search_over_exact_steps_alone() {
             let (own, other) = (certain(node), walk.certain.contains_key(&node));
             assert!(!(own && other), "a certain way of the walk stays");
             // The walk itself may take the exact one of two parallel edges.
-            assert!(own || !sure.contains(&node) || other);
+            assert!(own || !sure.contains_key(&node) || other);
             if other {
-                is_a_way(&cpg, &walk, start, node);
+                let steps = is_a_way(&cpg, &walk, start, node);
+                assert!(sure.get(&node).is_none_or(|least| steps <= *least));
             }
             late += usize::from(other);
             doubtful += usize::from(!own && !other);
         }
-        assert!(sure.iter().all(|n| *n == start || walk.reached.contains(n)));
+        assert!(sure.keys().all(|n| *n == start || walk.reached.contains(n)));
         let again = cpg.flow_walk(&loc(&cpg, start), None, None);
         assert_eq!(again.certain, walk.certain);
     }

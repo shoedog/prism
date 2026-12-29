@@ -247,3 +247,20 @@ fn known_limit_the_line_gives_the_grade_and_not_the_operand() {
     assert_eq!(of("os.system(x)", ""), exact);
     assert_eq!(of("os.system(x)", "    t = s\n    last(t, \"\")\n"), exact);
 }
+
+/// OPEN: the walk goes through constructors in a stage of its own, after all ordinary routes. A place
+/// that an ordinary route reached takes no certain route through one, as before.
+#[test]
+fn known_limit_a_certain_route_through_a_constructor_gives_way() {
+    let of = |copy: &str| {
+        let text = format!(
+            "import os\n\ndef run(x):\n    print(1)\n    os.system(x)\n    print(2)\n\n\
+             class Job:\n    def __init__(self, x):\n        print(1)\n        run(x)\n        print(2)\n\n\
+             def handler():\n    s = input()\n    Job(s)\n{copy}"
+        );
+        sinks("a.py", &text, "s = ", &[])
+    };
+    assert_eq!(of(""), [(5, "exact".to_string())]);
+    let beside = of("    t = s\n    run(t)\n");
+    assert_eq!(beside, [(5, "unlabeled".to_string())]);
+}
