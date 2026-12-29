@@ -787,8 +787,12 @@ one answer. It is given when
   lacks. The same walk reads embeds in local and anonymous structs with two or more embeds,
   and in structs defined by generic instances. A type of a function body over a type of the package
   (`type plain Config`) has its fields and what they promote, but not its methods. If a part of a
-  local or anonymous type is not read, whatever the reason, it can hold every body of the repository
-  that fits, and the call stays open. For a type of the package only the bodies that were found count:
+  local type over another type, or of a local or anonymous struct with two or more embeds, is not read,
+  whatever the reason, it can hold every body of the repository that fits, and the call stays open,
+  unless the caller's build does not read the file (`_x.go`, a test file). This is on the open side: a
+  field that hides the method, or a base without methods in an unusual spelling, is not looked for.
+  A local type over an interface keeps the methods of the interface. A local struct with one embed has
+  the answer of that embed. For a type of the package only the bodies that were found count:
   one over a base that is not read (`type Wrapped Boxed` over an alias of an instance) can hide a body,
   as for the named field. The strict rule for those too would lose 133 of 238 answers in the corpora.
   Private method names are kept by package.

@@ -1034,18 +1034,12 @@ func Get() app.Two { type Inner Both; return Inner{} }\n";
         let program = asked(&[], &shared, "Two", &[("hidden/hidden.go", &hidden)]);
         no_certain_target(&program, "a file without a reading");
     }
-    // One embed is enough, and a package can have its own `byte`.
-    let own = "type Wrapped Boxed\nfunc (Wrapped) N() {}";
-    for (more, types, holder) in [
-        (own, "", "struct{ Wrapped }"),
-        (own, "", "struct{ *Wrapped }"),
-        (own, "type Inner = Wrapped; ", "struct{ Inner }"),
-        ("type byte (Box[int])", "type Inner byte; ", holder),
-    ] {
-        let decl =
-            format!("{shared}\n{more}\nfunc get() Two {{ {types}type H {holder}; return H{{}} }}");
-        no_certain_target(&asked(&[], &decl, "Two", &[]), more);
-    }
+    // A package can have its own `byte`.
+    let decl = format!(
+        "{shared}\ntype byte (Box[int])
+func get() Two {{ type Inner byte; type H {holder}; return H{{}} }}"
+    );
+    no_certain_target(&asked(&[], &decl, "Two", &[]), "its own byte");
     // A file that the caller's build does not read says nothing.
     let local = "package app\n\nfunc scratch() any { type Inner Wrapped; return Inner{} }\n";
     let wrapped = format!("{shared}\ntype Wrapped Boxed");
@@ -1061,11 +1055,17 @@ func Get() app.Two { type Inner Both; return Inner{} }\n";
         }
     }
     // The limit: the same base below a type of the package. The named field has the same answer.
-    let limit = "type Wrapped Boxed\ntype H struct{ Wrapped; Companion }\nvar _ Two = H{}";
-    let program = asked(&[], &format!("{shared}\n{limit}"), "Two", &[]);
-    let (calls, named) = targets(&program);
-    assert_eq!(named, PLAIN);
-    assert_eq!(calls, [(); 3].map(|()| named.clone()));
+    // A local struct with one embed has the methods of that one, so it is the same case.
+    for limit in [
+        "type H struct{ Wrapped; Companion }\nvar _ Two = H{}",
+        "func (Wrapped) N() {}\nvar _ Two = Wrapped{}",
+        "func (Wrapped) N() {}\nfunc get() Two { type H struct{ Wrapped }; return H{} }",
+    ] {
+        let decl = format!("{shared}\ntype Wrapped Boxed\n{limit}");
+        let (calls, named) = targets(&asked(&[], &decl, "Two", &[]));
+        assert_eq!(named, PLAIN, "{limit}");
+        assert_eq!(calls, [(); 3].map(|()| named.clone()), "{limit}");
+    }
 }
 
 /// `type Inner error` keeps the method of `error`, as a type over any other interface does.
