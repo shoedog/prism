@@ -378,6 +378,41 @@ fn cpp_template_header_arguments_keep_main_occurrences() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Known limit: a template header has reads and no definitions. An argument that assigns binds what
+/// it reads; the written place gives an edge in a parameter default and none in the header.
+#[test]
+fn cpp_template_header_argument_that_assigns() {
+    let kinds = |capacity: &str| {
+        let source = format!(
+            "constexpr int round_size(int size) {{ return (size + 7) & ~7; }}\n{capacity}\n"
+        );
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.cc"), &source).unwrap();
+        let graph = crate::prism_bin()
+            .unwrap()
+            .env("PRISM_EDGES_BYTES", "1")
+            .args(["nav", "--no-cache", "dfg-stats", "--edges", "--repo"])
+            .arg(repo.path())
+            .output()
+            .unwrap();
+        let parameter = source.find("size)").unwrap();
+        String::from_utf8(graph.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|edge| edge["to"]["start_byte"] == parameter && edge["from"]["path"] != "size")
+            .map(|edge| edge["from"]["access"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let literal = "[]{\n int words[1] = {};\n return round_size(words[0] =\n 5);\n}()";
+    let header = kinds(&format!(
+        "template<int N = {literal}>\nconstexpr int capacity() {{ return N; }}"
+    ));
+    let default = kinds(&format!("int capacity(int n = {literal}) {{ return n; }}"));
+    assert_eq!(header, ["use".to_owned()].into());
+    assert_eq!(default, ["def".to_owned(), "use".to_owned()].into());
+}
+
 #[test]
 fn cpp_template_header_review_finds_first_same_line_overload() {
     let source = "template<class T>\nint f(T v) { return v; } int f() {\n    return 2;\n}\nint main() { return f(1) != 1; }\n";
