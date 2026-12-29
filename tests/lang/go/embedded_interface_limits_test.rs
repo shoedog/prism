@@ -1034,6 +1034,32 @@ func Get() app.Two { type Inner Both; return Inner{} }\n";
         let program = asked(&[], &shared, "Two", &[("hidden/hidden.go", &hidden)]);
         no_certain_target(&program, "a file without a reading");
     }
+    // One embed is enough, and a package can have its own `byte`.
+    let own = "type Wrapped Boxed\nfunc (Wrapped) N() {}";
+    for (more, types, holder) in [
+        (own, "", "struct{ Wrapped }"),
+        (own, "", "struct{ *Wrapped }"),
+        (own, "type Inner = Wrapped; ", "struct{ Inner }"),
+        ("type byte (Box[int])", "type Inner byte; ", holder),
+    ] {
+        let decl =
+            format!("{shared}\n{more}\nfunc get() Two {{ {types}type H {holder}; return H{{}} }}");
+        no_certain_target(&asked(&[], &decl, "Two", &[]), more);
+    }
+    // A file that the caller's build does not read says nothing.
+    let local = "package app\n\nfunc scratch() any { type Inner Wrapped; return Inner{} }\n";
+    let wrapped = format!("{shared}\ntype Wrapped Boxed");
+    for (file, certain) in [
+        ("app/scratch.go", false),
+        ("app/scratch_test.go", true),
+        ("app/_scratch.go", true),
+    ] {
+        let (calls, named) = targets(&asked(&[], &wrapped, "Two", &[(file, local)]));
+        assert_eq!(named, PLAIN, "{file}");
+        for (call, actual) in CALLS.iter().zip(calls) {
+            assert_eq!(exact(&actual), certain, "{file}: {call}: {actual:?}");
+        }
+    }
     // The limit: the same base below a type of the package. The named field has the same answer.
     let limit = "type Wrapped Boxed\ntype H struct{ Wrapped; Companion }\nvar _ Two = H{}";
     let program = asked(&[], &format!("{shared}\n{limit}"), "Two", &[]);

@@ -40,7 +40,8 @@ impl Eq for PartlyReadTypes {}
 struct MethodSets {
     types: Vec<(GoOwnerIdentity, KnownMethods)>,
     by_method: BTreeMap<MethodName, Vec<usize>>,
-    /// The local and anonymous types with a part that is not read: a body can be missing.
+    /// The local types over another type, and the local and anonymous structs with two or more embeds,
+    /// that have a part that is not read: a body can be missing.
     unread: Vec<usize>,
 }
 
@@ -159,7 +160,11 @@ impl CallGraph {
         if unlisted
             && sets.unread.iter().any(|&index| {
                 let (owner, known) = &sets.types[index];
-                self.go_may_implement(owner, known, required, caller)
+                let mut files = self.go_field_types[owner]
+                    .iter()
+                    .map(|one| &one.defining_file);
+                files.any(|file| self.go_body_visible(caller, file))
+                    && self.go_may_implement(owner, known, required, caller)
             })
         {
             return true;
@@ -256,6 +261,7 @@ impl CallGraph {
                 // An alias is not a second type with another method set.
                 continue;
             }
+            // A local struct with one embed has the methods of that one, and its answer.
             if owner.name.starts_with(SHAPE)
                 && !self.go_field_types[&owner].iter().any(|one| {
                     one.embedded_fields.len() + one.unresolved_embedded_fields.len() >= 2
@@ -516,9 +522,8 @@ impl CallGraph {
             known.outside = true;
             return;
         }
-        let bare = target
-            .as_ref()
-            .is_some_and(|target| predeclared(&target.name).is_some())
+        let builtin = |target: &GoOwnerIdentity| predeclared(&target.name).is_some();
+        let bare = entry.is_none() && target.as_ref().is_some_and(builtin)
             || entry.is_some_and(|one| {
                 matches!(one.kind, GoDeclarationKind::DefinedNonInterface { .. })
                     && (one.fieldless || one.embed_fieldless)
