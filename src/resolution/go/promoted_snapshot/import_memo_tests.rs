@@ -49,7 +49,7 @@ fn promoted_snapshot_matches_reference_and_scans_once_across_aliases_structs_and
             let types = provider.go_type_declaration_files();
             let kinds =
                 provider.go_declaration_kind_index(&BTreeMap::new(), &BTreeMap::new(), &profiles);
-            let structs = provider.go_struct_declarations();
+            let mut structs = provider.go_struct_declarations();
             let interfaces = provider.go_interface_declarations();
             let methods = provider.go_method_declarations();
             let expected = import_reference::build_reference(
@@ -69,7 +69,7 @@ fn promoted_snapshot_matches_reference_and_scans_once_across_aliases_structs_and
                     &profiles,
                     &types,
                     &kinds,
-                    &structs,
+                    &mut structs,
                     &interfaces,
                     &methods,
                 )
@@ -102,7 +102,7 @@ fn missing_declaration_files_match_the_old_empty_map_fallback() {
     )]);
     let provider = GoTypeProvider::from_parsed_files(&files);
     let types = provider.go_type_declaration_files();
-    let structs = provider.go_struct_declarations();
+    let mut structs = provider.go_struct_declarations();
     let interfaces = provider.go_interface_declarations();
     let methods = provider.go_method_declarations();
     let empty = BTreeMap::new();
@@ -126,7 +126,7 @@ fn missing_declaration_files_match_the_old_empty_map_fallback() {
             &profiles,
             &types,
             &kinds,
-            &structs,
+            &mut structs,
             &interfaces,
             &methods,
         )

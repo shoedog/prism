@@ -3356,7 +3356,7 @@ impl CallGraph {
             &self.go_file_profiles,
             &provider.go_type_declaration_files(),
             &self.go_declaration_kind_index,
-            &self.go_field_types,
+            &mut self.go_field_types,
             &self.go_interface_declarations,
             &self.go_method_declarations,
         );
@@ -3500,18 +3500,7 @@ impl CallGraph {
         if fallback.is_empty() {
             return;
         }
-        self.go_known_struct_identities = self.go_field_types.keys().cloned().collect();
-        let mut func_typed_fields = BTreeSet::new();
-        for (owner, declarations) in &self.go_field_types {
-            for declaration in declarations {
-                for (name, ty) in &declaration.fields {
-                    if self.go_field_type_is_func(owner, ty) {
-                        func_typed_fields.insert((owner.clone(), name.clone()));
-                    }
-                }
-            }
-        }
-        self.go_func_typed_fields = func_typed_fields;
+        self.rebuild_go_struct_field_indices();
     }
 
     fn clear_go_receiver_indices(&mut self) {

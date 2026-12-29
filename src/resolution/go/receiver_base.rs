@@ -15,7 +15,7 @@
 //!   from an embedded type that `go_promoted_target` names certainly (asked with no older
 //!   answer and every condition), or the last type is an interface with at least one visible
 //!   implementer whose method admits the arguments. A method promoted from an embedded
-//!   interface is not proved.
+//!   interface is proved in `embedded_interface.rs`, after this rule.
 //! - B  each declaration used is the only one of its name in any build: it is in a file without a
 //!   build constraint, where Go allows no second one, or every file of its directory was read.
 //!
@@ -142,20 +142,34 @@ impl CallGraph {
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
     ) -> Result<GoOwnerIdentity, &'static str> {
+        let mut path = self.go_receiver_field_path(ctx, facts)?;
+        Ok(path.pop().expect("at least one written hop"))
+    }
+
+    pub(crate) fn go_receiver_field_path(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+    ) -> Result<Vec<GoOwnerIdentity>, &'static str> {
         let (base, hops) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)
             .filter(|(_, hops)| (1..=2).contains(&hops.len()))
             .ok_or("receiver_base_hops")?;
         let owner = self
             .go_header_receiver_owner(ctx, base, facts)
             .ok_or("receiver_base_type")?;
-        let owner = self.go_walk_written_fields(ctx, facts, owner, &hops, None)?;
+        let mut path = vec![owner];
+        for hop in &hops {
+            let next = self.go_written_field_hop(ctx, facts, &path[path.len() - 1], hop, None)?;
+            path.push(next);
+        }
+        let owner = &path[path.len() - 1];
         if ctx
             .parsed
             .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
         {
             return Err("receiver_base_local_type");
         }
-        Ok(owner)
+        Ok(path)
     }
 
     pub(crate) fn go_header_receiver_owner(
@@ -195,34 +209,44 @@ impl CallGraph {
         project_last: Option<&crate::call_graph::go::receiver_index_visibility::ProjectGoField<'_>>,
     ) -> Result<GoOwnerIdentity, &'static str> {
         for (index, hop) in hops.iter().enumerate() {
-            if !self.sole_type_declaration(&owner, facts) {
-                return Err("receiver_base_build");
-            }
-            let declarations = facts.field_types.get(&owner);
             let project = if index + 1 == hops.len() {
                 project_last
             } else {
                 None
             };
-            let field = resolve_go_struct_field_type(
-                &owner,
-                ctx.caller_file,
-                self.go_owner_reference_mode(&owner, ctx.caller_file),
-                hop,
-                declarations.ok_or("receiver_base_field")?,
-                facts.names,
-                project,
-            );
-            owner = match field.value {
-                Some(field) => field.owner,
-                // Every declaration was read and none has the field: it is promoted.
-                None if !field.evidence.uncertain && !field.evidence.conflict => {
-                    return Err("receiver_base_field")
-                }
-                None => return Err("receiver_base_field_type"),
-            };
+            owner = self.go_written_field_hop(ctx, facts, &owner, hop, project)?;
         }
         Ok(owner)
+    }
+
+    fn go_written_field_hop(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        owner: &GoOwnerIdentity,
+        hop: &str,
+        project: Option<&crate::call_graph::go::receiver_index_visibility::ProjectGoField<'_>>,
+    ) -> Result<GoOwnerIdentity, &'static str> {
+        if !self.sole_type_declaration(owner, facts) {
+            return Err("receiver_base_build");
+        }
+        let field = resolve_go_struct_field_type(
+            owner,
+            ctx.caller_file,
+            self.go_owner_reference_mode(owner, ctx.caller_file),
+            hop,
+            facts.field_types.get(owner).ok_or("receiver_base_field")?,
+            facts.names,
+            project,
+        );
+        match field.value {
+            Some(field) => Ok(field.owner),
+            // Every declaration was read and none has the field: it is promoted.
+            None if !field.evidence.uncertain && !field.evidence.conflict => {
+                Err("receiver_base_field")
+            }
+            None => Err("receiver_base_field_type"),
+        }
     }
 
     fn prove_receiver_base(
@@ -418,7 +442,7 @@ impl CallGraph {
     }
 
     /// Whether no unread file can declare, for another build, a name `file` declares.
-    fn no_other_build_unread(&self, file: &str) -> bool {
+    pub(super) fn no_other_build_unread(&self, file: &str) -> bool {
         let free = |profile: &GoBuildProfile| !profile.is_constrained() && !profile.build_unparsed;
         if self.go_file_profiles.get(file).is_some_and(free) {
             return true;
@@ -462,23 +486,35 @@ impl CallGraph {
         method: &str,
         caller_file: &str,
     ) -> Option<(&GoOwnerIdentity, &GoMethodDeclaration)> {
-        let of_owner = |written: &GoOwnerIdentity| {
-            let (package, clause) = (&owner.package_dir, &owner.package_clause);
-            (&written.package_dir, &written.package_clause) == (package, clause)
-        };
-        let written = self
-            .go_method_declarations
-            .range(owner..)
-            .take_while(|(written, _)| of_owner(written) && written.name.starts_with(&owner.name))
-            .filter(|(written, _)| {
-                let base = written.name.split_once('[').map(|(base, _)| base.trim());
-                base == Some(owner.name.as_str())
-            });
+        let written = self.go_generic_receivers(owner);
         let (written, one) = self.one_seen_method(written, method, caller_file)?;
         // A build of the caller without the method can take a promoted one.
         let of = |file| self.go_file_profiles.get(file);
         let implied = build_profile_implies(of(caller_file)?, of(&one.defining_file)?);
         (implied == GoBuildImplication::Proven).then_some((written, one))
+    }
+
+    /// The methods of the generic type `owner`, by the receiver type that they write.
+    pub(super) fn go_generic_receivers<'a, 'b>(
+        &'a self,
+        owner: &'b GoOwnerIdentity,
+    ) -> impl Iterator<Item = (&'a GoOwnerIdentity, &'a BTreeSet<GoMethodDeclaration>)> + 'b
+    where
+        'a: 'b,
+    {
+        let of_owner = |written: &GoOwnerIdentity| {
+            let (package, clause) = (&owner.package_dir, &owner.package_clause);
+            (&written.package_dir, &written.package_clause) == (package, clause)
+        };
+        self.go_method_declarations
+            .range(owner..)
+            .take_while(move |(written, _)| {
+                of_owner(written) && written.name.starts_with(&owner.name)
+            })
+            .filter(|(written, _)| {
+                let base = written.name.split_once('[').map(|(base, _)| base.trim());
+                base == Some(owner.name.as_str())
+            })
     }
 
     fn one_seen_method<'a>(

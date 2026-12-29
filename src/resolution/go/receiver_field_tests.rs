@@ -76,10 +76,10 @@ fn table(mark: &str, count: usize) {
 
 #[test]
 fn receiver_field_red() {
-    table("RED", 42);
+    table("RED", 44);
 }
 
 #[test]
 fn receiver_field_stay() {
-    table("STAY", 50);
+    table("STAY", 48);
 }

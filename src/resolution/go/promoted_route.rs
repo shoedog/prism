@@ -190,7 +190,7 @@ impl CallGraph {
 
     /// Every type embedded above the method's depth was read with its whole package: a file
     /// that is not loaded could give it a nearer method, or a second one.
-    fn go_embeds_are_read(&self, levels: &[BTreeSet<GoOwnerIdentity>]) -> bool {
+    pub(super) fn go_embeds_are_read(&self, levels: &[BTreeSet<GoOwnerIdentity>]) -> bool {
         let above = levels.len().saturating_sub(1);
         levels.iter().take(above).skip(1).flatten().all(|owner| {
             let files = self.go_declaring_files(owner);

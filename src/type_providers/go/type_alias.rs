@@ -76,6 +76,8 @@ pub(crate) struct GoAliasResolver {
     packages_by_import_path: BTreeMap<String, BTreeSet<(String, String)>>,
     telemetry: RefCell<GoAliasTelemetry>,
     alias_array_length: Cell<bool>,
+    /// The type parameters of the receiver whose method is read. They hide aliases of the package.
+    receiver_params: RefCell<BTreeSet<String>>,
 }
 
 impl GoAliasResolver {
@@ -140,6 +142,7 @@ impl GoAliasResolver {
             packages_by_import_path: BTreeMap::new(),
             telemetry: RefCell::new(GoAliasTelemetry::default()),
             alias_array_length: Cell::default(),
+            receiver_params: RefCell::default(),
         };
         for (path, profile) in profiles {
             if profile.is_test_file || profile.package_clause.is_empty() {
@@ -180,11 +183,28 @@ impl GoAliasResolver {
             packages_by_import_path: BTreeMap::new(),
             telemetry: RefCell::new(GoAliasTelemetry::default()),
             alias_array_length: Cell::default(),
+            receiver_params: RefCell::default(),
         }
     }
 
     pub(crate) fn telemetry(&self) -> GoAliasTelemetry {
         self.telemetry.borrow().clone()
+    }
+
+    /// Reads `[K, V]` of `func (m *Map[K, V]) ..`; a declaration without a receiver has none.
+    pub(super) fn bind_receiver(&self, method: &tree_sitter::Node<'_>, parsed: &ParsedFile) {
+        let mut params = self.receiver_params.borrow_mut();
+        params.clear();
+        let mut nodes: Vec<_> = method.child_by_field_name("receiver").into_iter().collect();
+        while let Some(node) = nodes.pop() {
+            let mut cursor = node.walk();
+            if node.kind() == "type_arguments" {
+                let names = node.named_children(&mut cursor).filter(|n| !n.is_extra());
+                params.extend(names.map(|n| parsed.node_text(&n).trim().to_string()));
+            } else {
+                nodes.extend(node.named_children(&mut cursor));
+            }
+        }
     }
 
     pub(super) fn take_alias_array_length(&self) -> bool {
@@ -292,7 +312,7 @@ impl GoAliasResolver {
         imports: &BTreeMap<String, String>,
     ) -> Result<String, CanonTypeError> {
         let profile = self.profiles.get(caller_file);
-        let params = BTreeSet::new();
+        let params = self.receiver_params.borrow();
         let expr = parse_expr(node, parsed, imports, caller_file, profile, &params)?;
         match self.expand_expr(expr, caller_file, &mut BTreeSet::new()) {
             Ok(mut expanded) => {

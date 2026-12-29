@@ -8,7 +8,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-mod array_lengths;
+pub(super) mod array_lengths;
 pub(crate) use array_lengths::is_length_literal;
 mod builds;
 mod compute;
@@ -21,11 +21,11 @@ mod tests;
 /// A method of an interface: its signature, and the interface that declares it, whose package
 /// is part of an unexported name and is where the names of the signature are read.
 pub(super) struct GoRequirement {
-    signature: String,
-    owner: GoOwnerIdentity,
+    pub(super) signature: String,
+    pub(super) owner: GoOwnerIdentity,
 }
 
-type Requirements = BTreeMap<String, GoRequirement>;
+pub(super) type Requirements = BTreeMap<String, GoRequirement>;
 
 /// Whether an unexported method of `required` is of another package than the type `owner`.
 fn unexported_of_another_package(required: &Requirements, owner: &GoOwnerIdentity) -> bool {
@@ -57,7 +57,7 @@ impl CallGraph {
         })
     }
 
-    fn go_satisfier_requirements<'a>(
+    pub(super) fn go_satisfier_requirements<'a>(
         &'a self,
         owner: &GoOwnerIdentity,
         caller_file: &str,

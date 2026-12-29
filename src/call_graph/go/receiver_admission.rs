@@ -49,6 +49,39 @@ impl CallGraph {
             .then_some(new)
     }
 
+    /// The receiver `s.f` of a call `s.f.M()` as the interface that the struct type of the written
+    /// field `f` embeds and that has the `M`: Go runs `s.f.I.M()`. It is published, so every reader
+    /// of the site gives the answer that was proved here.
+    pub(super) fn go_embedded_interface_receiver(
+        &self,
+        today: &ReceiverClassification,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> Option<ReceiverClassification> {
+        let path = self.go_receiver_field_path(ctx, facts).ok()?;
+        let owner = path.last()?;
+        if !facts.names.import_facts.index.one_module(
+            std::iter::once(crate::resolution::dir_of(ctx.caller_file))
+                .chain(path.iter().map(|ty| ty.package_dir.as_str())),
+        ) {
+            return None;
+        }
+        let interface = self.go_supplying_interface(owner, &site.callee_name, ctx.caller_file)?;
+        if ctx
+            .parsed
+            .go_local_type_shadows(&ctx.fn_node, &interface.name, ctx.call_start_byte)
+        {
+            return None;
+        }
+        let name = interface.name.clone();
+        let new = typed(name, Some(interface.clone()), ReceiverRecovery::FieldTyped);
+        let before = resolved_with(today, ctx, facts, site);
+        let after = resolved_with(&new, ctx, facts, site);
+        self.go_interface_answer_is_proved(interface, site, &before, &after)
+            .then_some(new)
+    }
+
     /// The receiver of the site by the result that the function `NewBox` writes, when an older
     /// reader took the type `Box` from its name alone: it could not read the result, which
     /// belongs to a generic function or is an instance.
@@ -83,14 +116,7 @@ impl CallGraph {
         facts: &GoReceiverFacts<'_>,
         site: &CallSite,
     ) -> bool {
-        let targets = |classification: &ReceiverClassification| {
-            let written = site_with_receiver(site, classification, Some((ctx.parsed, ctx.fn_node)));
-            facts
-                .satisfiers
-                .resolve_call_site_reported(&written)
-                .resolved
-        };
-        let before = targets(today);
+        let before = resolved_with(today, ctx, facts, site);
         let another = |hit: &ResolvedCallee<'_>| {
             matches!(proved, GoLastSelector::Method(method) if hit.target != method)
                 && is_guess(today, ctx, true)
@@ -99,8 +125,27 @@ impl CallGraph {
             return false;
         }
         let covers = |file: &str| files_cover_caller(facts, ctx.caller_file, file);
-        answer_is_proved(proved, &before, &targets(new), covers)
+        answer_is_proved(
+            proved,
+            &before,
+            &resolved_with(new, ctx, facts, site),
+            covers,
+        )
     }
+}
+
+/// The targets of the site with the receiver that `classification` would publish.
+fn resolved_with<'a>(
+    classification: &ReceiverClassification,
+    ctx: &GoReceiverCtx<'_>,
+    facts: &GoReceiverFacts<'a>,
+    site: &CallSite,
+) -> Vec<ResolvedCallee<'a>> {
+    let written = site_with_receiver(site, classification, Some((ctx.parsed, ctx.fn_node)));
+    facts
+        .satisfiers
+        .resolve_call_site_reported(&written)
+        .resolved
 }
 
 /// Whether the type that `today` recovered is only the name of a constructor: `Box` in

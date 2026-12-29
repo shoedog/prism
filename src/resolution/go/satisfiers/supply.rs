@@ -162,7 +162,7 @@ impl CallGraph {
 
     /// The signatures agree by their text, and no name in them is proved to be two types:
     /// `File` of `net/http` is not `File` of `io/fs`.
-    pub(super) fn go_method_supplies(
+    pub(in crate::resolution::go) fn go_method_supplies(
         &self,
         method: &GoMethodDeclaration,
         interface: &GoOwnerIdentity,

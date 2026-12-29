@@ -6,6 +6,7 @@ mod assertion_selector;
 pub(crate) mod bare_call;
 pub mod build_profile;
 pub(crate) mod concrete_receiver;
+pub(crate) mod embedded_interface;
 pub(crate) mod func_type;
 pub(crate) mod import_identity;
 pub(crate) mod import_identity_trace;

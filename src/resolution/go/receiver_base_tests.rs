@@ -100,6 +100,38 @@ fn rb23_field_of_a_generic_receiver_has_its_written_type() {
     assert_eq!(actual, expected);
 }
 
+/// The method of an interface that the struct of the field embeds.
+#[test]
+fn an_interface_embedded_by_the_type_of_the_field() {
+    let (expected, actual) = table("EMBED-RED");
+    assert_eq!(expected.len(), 1);
+    assert_eq!(actual, expected);
+    let interface = "package app
+
+type I interface{ M() }
+
+type H struct{ I }
+
+type S struct{ h H }
+
+func (s *S) F() { s.h.M() }
+";
+    let every = [
+        "lib/lib.go:5",
+        "lib/lib.go:9",
+        "q/q.go:11",
+        "q/q.go:5",
+        "w/w.go:5",
+    ];
+    let every = every.map(|target| format!("exact/interface_dispatch {target}"));
+    let found = said(
+        &program(&[("app/app.go", interface)], None),
+        "app/app.go",
+        "s.h.M",
+    );
+    assert_eq!(found, every.join(";"));
+}
+
 #[test]
 fn rb27_method_result_has_the_declared_pointer_type() {
     let (expected, actual) = table("METHOD-RED");
@@ -1000,16 +1032,6 @@ fn control_a_promoted_method_that_is_not_proved_keeps_the_outcome() {
     let block = app(&format!(
         "{HQ}type T struct{{ h H }}\n\nfunc (s *S) F() {{\n\t{{\n\t\ts := T{{}}\n\t\ts.h.M()\n\t}}\n}}\n"
     ));
-    let interface = "package app
-
-type I interface{ M() }
-
-type H struct{ I }
-
-type S struct{ h H }
-
-func (s *S) F() { s.h.M() }
-";
     let field = app(
         "type H struct {\n\t*q.D\n\tM func()\n}\n\ntype S struct{ h H }\n\nfunc (s *S) F() { s.h.M() }\n",
     );
@@ -1055,12 +1077,6 @@ func (s *S) F() { s.h.M() }
             "drop MultiOwnerCollision [receiver_base_owner]",
         ),
         row("another variable", &[("app/app.go", &block)], "s.h.M", Q_M),
-        row(
-            "an embedded interface",
-            &[("app/app.go", interface)],
-            "s.h.M",
-            METHOD,
-        ),
         row("a func field", &[("app/app.go", &field)], "s.h.M", METHOD),
         row(
             "a generic type",

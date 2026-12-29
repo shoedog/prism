@@ -158,7 +158,7 @@ pub(crate) fn is_length_literal(text: &str) -> bool {
 
 /// Split array dimensions from the existing canonical type text. A bracket immediately after a
 /// name opens a map key or type argument list. A slice has an empty dimension.
-fn array_shape(signature: &str) -> Option<(String, Vec<&str>)> {
+pub(in crate::resolution::go) fn array_shape(signature: &str) -> Option<(String, Vec<&str>)> {
     let mut shape = String::with_capacity(signature.len());
     let mut lengths = Vec::new();
     let mut rest = signature;
