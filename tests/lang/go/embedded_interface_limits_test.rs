@@ -1,0 +1,402 @@
+//! Calls through an embedded interface that keep the answer they had, each beside a program of the
+//! same shape that gets one (#1257). The rule stands in `resolution/go/embedded_interface.rs`.
+
+use super::call_answers::{program, vetted, Files, Program, Targets, LINUX, OTHER};
+use super::embedded_interface_test::{source, targets, API, APP, BOTH, CALLS, NAMED};
+
+fn exact(targets: &Targets) -> bool {
+    targets.iter().any(|target| target.ends_with(" exact"))
+}
+
+fn asked(imports: &[&str], decl: &str, interface: &str, more: Files) -> Program {
+    let source = source(imports, decl, interface);
+    let mut files = vec![("api/api.go", API), (APP, source.as_str())];
+    files.extend(more);
+    vetted(&files, &["", "special"])
+}
+
+#[track_caller]
+fn no_certain_target(program: &Program, what: &str) {
+    for (call, targets) in CALLS.iter().zip(targets(program).0) {
+        assert!(!exact(&targets), "{call}: {what}: {targets:?}");
+    }
+}
+
+/// `interface` is the type of the named field, whose answer is `named`; the calls through the
+/// embed have the same one, or none.
+#[track_caller]
+fn beside_the_named_field(
+    (imports, decl, interface): (&[&str], &str, &str),
+    more: Files,
+    named: &[&str],
+    answered: bool,
+) {
+    let program = asked(imports, decl, interface, more);
+    let (calls, field) = targets(&program);
+    assert_eq!(field, named, "the named field: {decl}");
+    if !answered {
+        return no_certain_target(&program, decl);
+    }
+    for (call, targets) in CALLS.iter().zip(calls) {
+        assert_eq!(targets, named, "{call}: {decl}");
+    }
+}
+
+const ONE: &[&str] = &["example/api"];
+
+/// Another supplier of the name, nearer than the interface, is the target or hides it.
+#[test]
+fn a_nearer_supplier() {
+    let own = "type T struct{ api.Doer }\n\nfunc (*T) Do(s string) string { return s }";
+    let nearer = "type T struct {\n\tNear\n\tMid\n}\n\ntype Mid struct{ api.Doer }\n\n\
+        type Near struct{}\n\nfunc (Near) Do(s string) string { return s }";
+    for (decl, target) in [
+        (own, "T app/app.go exact"),
+        (nearer, "Near app/app.go exact"),
+    ] {
+        let program = asked(ONE, decl, "api.Doer", &[]);
+        for (call, targets) in CALLS.iter().zip(targets(&program).0) {
+            assert_eq!(targets, [target], "{call}: {decl}");
+        }
+    }
+    let field = "type T struct {\n\tapi.Doer\n\tDo func(string) string\n}";
+    let low = "type T struct {\n\tMid\n\tLow\n}\n\ntype Mid struct{ api.Doer }\n\n\
+        type Low struct{ Do func(string) string }";
+    // The first does not compile, because the field and the embed are of one depth in it.
+    for decl in [low, field] {
+        let source = source(ONE, decl, "api.Doer");
+        no_certain_target(&program(&[("api/api.go", API), (APP, &source)]), decl);
+    }
+}
+
+/// Go rejects these calls: two suppliers at one depth, twice the same interface, one struct by two
+/// ways, an embed of the name.
+#[test]
+fn no_single_way() {
+    for decl in [
+        "type T struct {\n\tapi.Doer\n\tapi.Good\n}",
+        "type T struct {\n\tA\n\tB\n}\n\ntype A struct{ api.Doer }\n\ntype B struct{ api.Doer }",
+        "type T struct {\n\tA\n\tB\n}\n\ntype A struct{ C }\n\ntype B struct{ *C }\n\ntype C struct{ api.Doer }",
+        "type T struct {\n\tMid\n\tDo\n}\n\ntype Mid struct{ api.Doer }\n\ntype Do struct{}",
+    ] {
+        let source = source(ONE, decl, "api.Doer");
+        no_certain_target(&program(&[("api/api.go", API), (APP, &source)]), decl);
+    }
+}
+
+/// An embed that is not read could have the method. Known limit: beside the interface, at its own
+/// depth, it can not in a program that compiles.
+#[test]
+fn an_unread_embed_above_or_beside() {
+    let above = "type T struct {\n\tsync.Mutex\n\tMid\n}\n\ntype Mid struct{ api.Doer }";
+    let beside = "type T struct {\n\tsync.Mutex\n\tapi.Doer\n}";
+    let generic = "type T struct {\n\tBox[int]\n\tMid\n}\n\ntype Mid struct{ api.Doer }\n\n\
+        type Box[E any] struct{ e E }\n\nfunc (Box[E]) Do(s string) string { return s }";
+    for decl in [above, beside] {
+        beside_the_named_field(
+            (&["example/api", "sync"], decl, "api.Doer"),
+            &[],
+            &BOTH,
+            false,
+        );
+    }
+    no_certain_target(&asked(ONE, generic, "api.Doer", &[]), generic);
+}
+
+/// A declaration for each build, of the struct, of the way or of the interface; and one that not
+/// every build of the caller has.
+#[test]
+fn a_declaration_of_some_builds() {
+    let mid = "package app\n\nimport \"example/api\"\n\ntype Mid struct{ api.Doer }\n";
+    let other =
+        "package app\n\nimport \"example/api\"\n\ntype Mid struct {\n\tn int\n\tapi.Doer\n}\n";
+    let (linux, not) = (format!("{LINUX}{mid}"), format!("{OTHER}{other}"));
+    let split = [("app/a.go", linux.as_str()), ("app/b.go", not.as_str())];
+    let one = [("app/a.go", mid)];
+    beside_the_named_field((ONE, "type T struct{ Mid }", "api.Doer"), &one, &BOTH, true);
+    beside_the_named_field(
+        (ONE, "type T struct{ Mid }", "api.Doer"),
+        &split,
+        &BOTH,
+        false,
+    );
+
+    let per = "package api\n\ntype Per interface{ Do(s string) string }\n";
+    let (linux, not) = (format!("{LINUX}{per}"), format!("{OTHER}{per}"));
+    let split = [("api/a.go", linux.as_str()), ("api/b.go", not.as_str())];
+    let one = [("api/a.go", per)];
+    let source = source(ONE, "type T struct{ api.Per }", "api.Per");
+    for (more, answered) in [(&one[..], true), (&split[..], false)] {
+        let mut files = vec![("api/api.go", API), (APP, source.as_str())];
+        files.extend(more);
+        let calls = targets(&vetted(&files, &[""])).0;
+        assert!(
+            calls.iter().all(|targets| exact(targets) == answered),
+            "{calls:?}"
+        );
+    }
+
+    // The struct and the interface that only one build has, asked from a file of every build.
+    let source = source_of_every_build();
+    let tagged = format!("{LINUX}{mid}");
+    let program = program(&[("api/api.go", API), (APP, &source), ("app/a.go", &tagged)]);
+    no_certain_target(&program, "a struct of one build");
+}
+
+fn source_of_every_build() -> String {
+    source(ONE, "type T struct{ Mid }", "api.Doer")
+}
+
+/// The file of the caller, of one build, sees the struct that every build has.
+#[test]
+fn control_a_caller_of_one_build() {
+    let source = format!(
+        "{LINUX}{}",
+        source(ONE, "type T struct{ api.Doer }", "api.Doer")
+    );
+    let (calls, named) = targets(&program(&[("api/api.go", API), (APP, &source)]));
+    assert_eq!(named, BOTH);
+    assert_eq!(calls, [named.clone(), named.clone(), named]);
+}
+
+/// Go compiles the package with its test files too, in which the struct has the method itself.
+#[test]
+fn a_method_in_a_test_file() {
+    let of = |ty: &str| format!("package app\n\nfunc ({ty}) Do(s string) string {{ return s }}\n");
+    let decl = "type T struct{ api.Doer }\n\ntype Else struct{}";
+    let named: &[&str] = &["Else app/app_test.go exact"];
+    for (ty, answered) in [("T", false), ("Else", true)] {
+        let more = of(ty);
+        let program = asked(ONE, decl, "api.Doer", &[("app/app_test.go", &more)]);
+        let calls = targets(&program).0;
+        assert!(
+            calls.iter().all(|t| exact(t) == answered),
+            "{ty}: {calls:?}"
+        );
+        // Known limit, as for the named field: the implementer of the test file is not told.
+        assert!(calls.iter().flatten().all(|t| !named.contains(&t.as_str())));
+    }
+}
+
+/// Known limit: an alias is not followed. A method that is written on an alias of the struct
+/// belongs to the struct.
+#[test]
+fn aliases() {
+    let embed = "type T struct{ Alias }\n\ntype Alias = api.Doer";
+    beside_the_named_field((ONE, embed, "api.Doer"), &[], &BOTH, false);
+    let receiver = "type T struct{ api.Doer }\n\ntype Also = T\n\nfunc (Also) Do(s string) string { return s }";
+    let program = asked(ONE, receiver, "api.Doer", &[]);
+    for targets in targets(&program).0 {
+        assert!(
+            targets.iter().all(|t| !BOTH.contains(&t.as_str())),
+            "{targets:?}"
+        );
+    }
+}
+
+/// An interface that is not read whole, and one with type parameters.
+#[test]
+fn an_interface_that_is_not_read() {
+    let std = "type Both interface {\n\tapi.Doer\n\tio.Closer\n}\n\ntype T struct{ Both }";
+    let generic = "type Gen[E any] interface{ Do(e E) string }\n\ntype T struct{ Gen[string] }";
+    no_certain_target(&asked(&["example/api", "io"], std, "Both", &[]), std);
+    let used = format!("var _ api.Doer\n\n{generic}");
+    no_certain_target(&asked(ONE, &used, "Gen[string]", &[]), generic);
+}
+
+/// No implementer: the call has no target, for the reason that it had.
+#[test]
+fn an_interface_without_an_implementer() {
+    let decl = "type Lone interface{ Do(s string) (string, error) }\n\ntype T struct{ Lone }";
+    let program = asked(&[], decl, "Lone", &[]);
+    let reasons = CALLS.map(|call| program.ask(APP, call).0);
+    assert_eq!(reasons[0], ["drop UnknownName"]);
+    assert!(reasons.iter().all(|targets| !exact(targets)), "{reasons:?}");
+}
+
+const TWO: &str = "type Two interface {\n\tDo(s string) string\n\tName() string\n}\n\n\
+    type T struct{ Two }\n\ntype Plain struct{}\n\n\
+    func (Plain) Do(s string) string { return s }\nfunc (Plain) Name() string       { return \"\" }\n\n";
+const PLAIN: [&str; 1] = ["Plain app/app.go exact"];
+
+/// A generic type implements the interface, or helps another type to. The search for implementers
+/// passes it over, so the answer would lack a body. The named field has that gap; it is pinned here.
+#[test]
+fn a_generic_type_that_can_implement() {
+    let method = "func (S) Do(s string) string { return s }";
+    let name = |receiver: &str| format!("func ({receiver}) Name() string {{ return \"\" }}");
+    let of = |receiver: &str| format!("func ({receiver}) Do(s string) string {{ return s }}");
+    let g = "type G[E any] struct{}\n\n";
+    let embeds = "type S struct{ G[int] }\n\n";
+    for (more, answered) in [
+        // By itself, on the value and on the pointer, and with a promoted method.
+        (format!("{g}{}\n{}", of("G[E]"), name("G[E]")), false),
+        (format!("{g}{}\n{}", of("*G[E]"), name("*G[E]")), false),
+        (
+            format!(
+                "type G[E any] struct{{ Base }}\n\ntype Base struct{{}}\n\n{}\n\n{}",
+                name("Base"),
+                of("G[E]")
+            ),
+            false,
+        ),
+        // Embedded, once and twice, with the method that the outer type lacks.
+        (format!("{g}{}\n\n{embeds}{method}", name("G[E]")), false),
+        (
+            format!(
+                "{g}{}\n\ntype Mid struct{{ *G[int] }}\n\ntype S struct{{ Mid }}\n\n{method}",
+                name("*G[E]")
+            ),
+            false,
+        ),
+        // An instance decides the signature: `G[string]` has both.
+        (
+            format!(
+                "{g}func (G[E]) Do(e E) string {{ return \"\" }}\n{}",
+                name("G[E]")
+            ),
+            false,
+        ),
+        // The generic struct declares no method itself.
+        (
+            format!(
+                "type G[E any] struct{{ Base }}\n\ntype Base struct{{}}\n\n{}\n\n{embeds}{method}",
+                name("Base")
+            ),
+            false,
+        ),
+        // Without one of the methods, or with another signature.
+        (format!("{g}{}", name("G[E]")), true),
+        (format!("{g}{}", of("G[E]")), true),
+        (
+            format!("{g}func (G[E]) Other() {{}}\n\n{embeds}{method}"),
+            true,
+        ),
+        (
+            format!("{g}{}\n\n{embeds}func (S) Do(n int) {{}}", name("G[E]")),
+            true,
+        ),
+    ] {
+        let decl = format!("{TWO}{more}");
+        beside_the_named_field((&[], &decl, "Two"), &[], &PLAIN, answered);
+    }
+}
+
+/// The same with an embed from outside the repository, which can have the methods that the type
+/// lacks: `os.File` has `Name`. It has none that names a type of the repository.
+#[test]
+fn an_embed_from_outside_that_can_implement() {
+    let hidden = "type S struct{ *os.File }\n\nfunc (S) Do(s string) string { return s }";
+    let decl = format!("{TWO}{hidden}");
+    beside_the_named_field((&["os"], &decl, "Two"), &[], &PLAIN, false);
+    let own = "type Mine int\n\ntype Two interface {\n\tDo(s string) string\n\tName(Mine) string\n}\n\n\
+        type T struct{ Two }\n\ntype Plain struct{}\n\nfunc (Plain) Do(s string) string { return s }\n\
+        func (Plain) Name(Mine) string { return \"\" }\n\n";
+    let named_here = format!("{own}{hidden}");
+    beside_the_named_field((&["os"], &named_here, "Two"), &[], &PLAIN, true);
+    // What declares every method itself is an implementer, whatever it embeds.
+    let itself = format!("{decl}\n\nfunc (S) Name() string {{ return \"\" }}");
+    let both = [PLAIN[0], "S app/app.go exact"];
+    beside_the_named_field((&["os"], &itself, "Two"), &[], &both, true);
+    // `os.File` hides the `Name` below it, which has another signature.
+    let below =
+        "type S struct {\n\t*os.File\n\tMid\n}\n\ntype Mid struct{ Low }\n\ntype Low struct{}\n\n\
+        func (Low) Name(n int) {}\n\nfunc (S) Do(s string) string { return s }";
+    let below = format!("{TWO}{below}");
+    beside_the_named_field((&["os"], &below, "Two"), &[], &PLAIN, false);
+    let private = named_here.replace("Name(Mine)", "name()");
+    beside_the_named_field((&["os"], &private, "Two"), &[], &PLAIN, true);
+    let lacks = format!("{TWO}type S struct{{ *os.File }}\n\nfunc (S) Do(n int) {{}}");
+    beside_the_named_field((&["os"], &lacks, "Two"), &[], &PLAIN, true);
+}
+
+/// Known limits of the named field too: an implementer that only a test file declares is not told,
+/// and a method with a body for each build has them all.
+#[test]
+fn limits_of_the_named_field() {
+    let fake =
+        "package api\n\ntype Fake struct{}\n\nfunc (Fake) Do(s string) string { return s }\n";
+    let decl = "type T struct{ api.Doer }";
+    beside_the_named_field(
+        (ONE, decl, "api.Doer"),
+        &[("api/fake_test.go", fake)],
+        &BOTH,
+        true,
+    );
+    let body = "package api\n\nfunc (Split) Do(s string) string { return s }\n";
+    let (linux, not) = (format!("{LINUX}{body}"), format!("{OTHER}{body}"));
+    let more = [
+        ("api/split.go", "package api\n\ntype Split struct{}\n"),
+        ("api/a.go", linux.as_str()),
+        ("api/b.go", not.as_str()),
+    ];
+    let each = [
+        "Good api/api.go exact",
+        "Ptr api/api.go exact",
+        "Split api/a.go exact",
+        "Split api/b.go exact",
+    ];
+    beside_the_named_field((ONE, decl, "api.Doer"), &more, &each, true);
+}
+
+/// The published type is the interface, by its name; a type of the function with that name hides it.
+#[test]
+fn a_local_type_of_the_name() {
+    let source = source(ONE, "type T struct{ api.Doer }", "api.Doer");
+    for (local, answered) in [("type Else int", true), ("type Doer int", false)] {
+        let call = format!("\t{local}\n\tx.f.Do(s)");
+        let source = source.replacen("\tx.f.Do(s)", &call, 1);
+        let program = program(&[("api/api.go", API), (APP, &source)]);
+        assert_eq!(exact(&program.ask(APP, CALLS[1]).0), answered, "{local}");
+        assert_eq!(program.ask(APP, NAMED).0, BOTH);
+    }
+}
+
+/// Out of this rule: a parameter, a local, an element, a result, and three written fields.
+#[test]
+fn other_receivers_keep_their_answer() {
+    let app = "package app\n\nimport \"example/mid\"\n\ntype hold struct {\n\tm    mid.Mid\n\th    *hold\n\tlist []mid.Mid\n}\n\n\
+        func (x *hold) field()   { x.m.Do(\"\") }\nfunc (x *hold) three()   { x.h.h.m.Do(\"\") }\n\
+        func (x *hold) element() { x.list[0].Do(\"\") }\n\nfunc param(p mid.Mid) { p.Do(\"\") }\n\n\
+        func local() {\n\tl := mid.Mid{}\n\tl.Do(\"\")\n}\n\nfunc get() mid.Mid { return mid.Mid{} }\n\n\
+        func result() { get().Do(\"\") }\n";
+    let mid = "package mid\n\nimport \"example/api\"\n\ntype Mid struct{ api.Doer }\n";
+    let program = vetted(
+        &[("api/api.go", API), ("mid/mid.go", mid), (APP, app)],
+        &[""],
+    );
+    assert_eq!(program.ask(APP, "x.m.Do(\"\")").0, BOTH);
+    for call in [
+        "x.h.h.m.Do(\"\")",
+        "x.list[0].Do(\"\")",
+        "p.Do(\"\")",
+        "l.Do(\"\")",
+        "get().Do(\"\")",
+    ] {
+        let targets = program.ask(APP, call).0;
+        assert!(!exact(&targets), "{call}: {targets:?}");
+    }
+}
+
+/// A private name belongs to its package: `x.do()` is not the `do` of an interface of another one,
+/// also where that one is nearer.
+#[test]
+fn a_private_method_of_another_package() {
+    let api = "package api\n\ntype Sealed interface{ do() }\n\ntype Good struct{}\n\nfunc (Good) do() {}\n\n\
+        var _ Sealed = Good{}\n";
+    let app = "package app\n\nimport \"example/api\"\n\ntype T struct {\n\tapi.Sealed\n\tMid\n}\n\n\
+        type Mid struct{ Low }\n\ntype Low struct{}\n\nfunc (Low) do() {}\n\nfunc (x *T) own() { x.do() }\n\n\
+        type one struct{ f T }\n\nfunc (x *one) call() { x.f.do() }\n\n\
+        type inner interface{ do() }\n\ntype U struct{ inner }\n\nfunc (y *U) own() { y.do() }\n";
+    let program = vetted(&[("api/api.go", api), (APP, app)], &[""]);
+    for call in ["x.do()", "x.f.do()"] {
+        let targets = program.ask(APP, call).0;
+        assert!(
+            !targets.iter().any(|t| t.starts_with("Good")),
+            "{targets:?}"
+        );
+    }
+    let own = program.ask(APP, "y.do()").0;
+    assert!(own.contains(&"Low app/app.go exact".to_string()), "{own:?}");
+    assert!(!own.iter().any(|t| t.starts_with("Good")), "{own:?}");
+}

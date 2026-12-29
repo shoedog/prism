@@ -163,6 +163,8 @@ pub(crate) struct GoDirFacts {
     pub(crate) import_path: Option<String>,
     /// T(d), the path below the unknown module root, set only when `import_path` is `None`.
     pub(crate) tail: Option<String>,
+    /// The directory of the module, or the root of the repository without one.
+    pub(crate) module_root: String,
     /// Whether some file of the module imports a package of another module of the repository.
     pub(crate) module_leads_out: bool,
     /// Loaded Go files directly in the directory, by base name.
@@ -355,6 +357,7 @@ impl GoImportIndex {
             }
             let facts = index.dirs.get_mut(&dir).expect("listed above");
             facts.import_path = import_path;
+            facts.module_root = modules.root_of(&dir).to_string();
             facts.tail = tail;
         }
         let loaded = all_files.iter();
@@ -456,6 +459,18 @@ impl GoImportIndex {
         self.dirs
             .get(dir)
             .is_some_and(|facts| !facts.module_leads_out)
+    }
+
+    /// Whether the directories are all of one module of the repository, so that Go takes each
+    /// import among them from here.
+    pub(crate) fn one_module<'a>(&self, dirs: impl IntoIterator<Item = &'a str>) -> bool {
+        let mut roots = dirs
+            .into_iter()
+            .map(|dir| self.dirs.get(dir).map(|facts| &facts.module_root));
+        roots
+            .next()
+            .flatten()
+            .is_some_and(|first| roots.all(|root| root == Some(first)))
     }
 
     /// Whether every Go file of `dir` is in its inventory, but for the losses.

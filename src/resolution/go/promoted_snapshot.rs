@@ -39,6 +39,8 @@ pub struct GoPromotedSelectorSnapshot {
     duplicate_methods: DuplicateMethodIds,
     #[serde(skip)]
     alias_methods: AliasMethods,
+    #[serde(skip)]
+    pub(super) partly_read: super::embedded_interface::PartlyReadTypes,
 }
 
 /// The types that a method written on a receiver alias can belong to.
@@ -163,6 +165,7 @@ impl GoPromotedSelectorSnapshot {
             assertion_index: Default::default(),
             duplicate_methods: Default::default(),
             alias_methods: Default::default(),
+            partly_read: Default::default(),
         }
     }
 
@@ -237,6 +240,8 @@ pub struct GoPromotedProfileSnapshot {
 /// One declaration of a method in an interface.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GoEmbeddedInterfaceMethod {
+    /// The interface that a struct embeds; the method can stand in one that it embeds in turn.
+    pub(crate) interface: GoOwnerIdentity,
     pub defining_file: String,
     pub signature: String,
     pub(crate) required_profiles: BTreeSet<String>,

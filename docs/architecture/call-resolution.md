@@ -357,8 +357,8 @@ build or test, declares a type with the name of a built-in one. A method reached
 requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
 of a name, and a type of the standard library or a third party are refused, and then the whole
 interface stays unread. An alias of an interface literal is read like a declaration. A receiver that
-is the result of a method is covered too (below). Not covered: a struct that embeds the interface,
-and `error` as an embed. Known limits:
+is the result of a method is covered too (below). A struct that embeds the interface has its own rule
+(below, `x.I.M()`). Not covered: `error` as an embed. Known limits:
 with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
 copy that differs can make the wrong implementer certain. Declarations that give the same methods only
 where builds pair up across two names are refused. An external test of its own package that embeds an
@@ -543,7 +543,7 @@ The remaining embedding cases are tracked in #1179.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
-- A call `s.M()` to an embedded interface method from the embedding struct's own method has no target.
+- A generic type of the repository that implements the interface is not among the targets of a call on an interface; the calls that go through an embedded interface of a method's receiver are left open instead (below).
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
 - A promoted signature or its interface requirement with a nonliteral array length introduced by
@@ -591,7 +591,7 @@ constraint or every file of its directory must have been read.
 
 A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
-method receiver. Promoted fields (they have the rule below), calls through an interface embedded by a struct field, generic
+method receiver. Promoted fields and a method of an interface that the last type embeds (both have a rule below), generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
 the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
 and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
@@ -764,11 +764,36 @@ them only for a `_test.go` caller. Their packages and the packages of types embe
 the method must be read whole. For a caller in a `_test.go` file, a test-file declaration
 of that selector on the way preserves the earlier candidates and their grades. An existing
 `Exact` edge to the uniquely identified declaration can stand when its signature cannot be
-canonicalized. An embedded interface winner or an unproved selector keeps older candidates
+canonicalized. An embedded interface winner (without the proof below) or an unproved selector keeps older candidates
 as `NameOnly`. An unexported name is decided only for a method of the caller's own package.
 The interface manifest shares the field-proof decision and the typed promotion decision.
 
-Known limits:
+A call `x.M()` on a struct that has `M` from an embedded interface `I` runs `x.I.M()`. On the method's
+own receiver, and on one or two written fields of it, it has the targets of a call through a named
+field of the type `I` (`src/resolution/go/embedded_interface.rs`, #1257). For a field the receiver of the
+site is published as `I`, so the resolver, the manifest and the registrations of method values read
+one answer. It is given when
+
+- the method view of the promotion snapshot selects `I` for `M`, and one shortest way of fields leads to
+  `I`: a method, a field or an embed of the name above or beside it, a second way to the same
+  interface, and an unread embed at its depth or above refuse;
+- the struct, each struct on the way and `I` are declared once in any build and cover the builds of the
+  caller, and no `_test.go` file adds an `M` on the way;
+- the caller, those structs and `I` are of one module of the repository (`GoDirFacts::module_root`), and
+  each embed names its type, by a bare name of its package or through a resolved import. An alias is not
+  followed;
+- no type that is read in part can implement `I` with an `M` that the answer lacks: a generic type, or one
+  that embeds an instance, with a name for every method that `I` requires; or a type that embeds one
+  from outside the repository and has `M`, when each method it lacks is exported and names no type
+  of the repository (`embedded_interface/partly_read.rs`);
+- the call had no certain target, and each possible one that goes belongs to a type which lacks a
+  method of `I` or has it with another signature.
+
+Known limits: parameters, locals, elements, results and longer chains keep their answer, and a struct
+and an interface of one package keep the older route there. As for the named field, an implementer that
+only a `_test.go` file declares is missing, and a method with a body for each build gives all of them.
+
+Known limits of the promotion:
 
 - Prism answers for the build of the caller's file. A call in ordinary source keeps that
   answer when reached in the package's test build, even if a test file installs a nearer method.

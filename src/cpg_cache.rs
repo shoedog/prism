@@ -520,7 +520,10 @@ mod stream;
 ///   flows change.
 /// - v318: the same for an instance that a value gives: the result of a function or method, a
 ///   literal, `new`, a package variable (#1257). Same layout.
-const CACHE_VERSION: u32 = 318;
+/// - v319: a Go method that a struct has from an embedded interface, on a method's receiver and on
+///   one or two written fields of it (#1257). The promotion snapshot keeps that interface, and the
+///   import index the module of each directory.
+const CACHE_VERSION: u32 = 319;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1073,7 +1076,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 318);
+        assert_eq!(super::CACHE_VERSION, 319);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
