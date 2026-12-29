@@ -976,11 +976,11 @@ the executable owner use it; everything behind them reads `ParsedFile.language`.
 - **C++** is a namespace definition, a class definition, a template head, or a struct or union with
   a function body in it. Tokens are read, so comments, literals, directives and attributes say
   nothing. `using`, access labels and `::` alone say nothing either.
-- **Text for a C++ compiler only** says nothing: every arm of a conditional from the first condition
-  on that names `__cplusplus`, or a macro that the same header derives from it. Other conditions
-  hide nothing.
-- **Undecided, or text that does not add up, is C.** That is no proof: a header with parse errors is
-  still read a second time as C++ for the weighing of overloads.
+- **Text for a C++ compiler only** says nothing. The detector recognizes `__cplusplus`, `__GNUG__`,
+  `__cpp_*`, `__has_feature(cxx_…)` and `__has_extension(cxx_…)`, including aliases defined in the
+  header. It skips arms from the first condition that uses one of these tests. `%:` can open a directive.
+- **Undecided, or text that does not add up, is C.** Argument counting can retry a damaged header
+  read as C with the C++ grammar. Headers read as C++ use their original argument lists.
 
 The graph resolves without the files, so it stores these headers (`resolution/cpp_headers.rs`).
 
@@ -988,12 +988,17 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   becomes a possible target if a rival is seen (section above, with its gaps), when such a header
   holds the call or a function of the name.
   A `friend` with a body in the class counts as a free function here.
-- **Other languages** do not see what such a header defines. It is left out before the owners are
-  counted, in every rung. A `.cc` file still counts, as before (#840).
-- **C calls through a field** (`ct->cleanup()`) take no method of such a header.
+- **C callers** can see file-scope free functions and free functions defined with `extern "C"`,
+  including in a namespace. The filter also keeps definitions whose context the parser could not
+  establish. It excludes methods, function templates and specializations, operators and other
+  namespace functions before lookup counts the candidates. Callback lookup uses the same filter.
+- **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
+  participate under the existing rules (#840).
 - **Nested classes of one name** (`A::Iterator`, `B::Iterator`, `cpp_overloads/nested.rs`). A bare
-  call in the body of the one leaves out the methods of the other, if the own class has the method
-  in its body and no `using` brings another one in. The survivor does not become certain by that.
+  call in its own method body can drop a namesake's methods if the class head has no base clause,
+  parse errors or unknown tokens and a candidate is defined in the calling method's class. Calls
+  in a nested class, lambda or the method signature keep their candidates. Pruning preserves the
+  certainty of the survivors and is keyed by caller and byte span.
 
 ## Bare C++ calls of a method in the same file (#529)
 

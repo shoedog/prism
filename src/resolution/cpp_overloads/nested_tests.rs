@@ -10,8 +10,39 @@ fn program(own: &str, other: &str) -> String {
 const CALLS: &str = "  bool AtEnd() const { return true; }\n  void Next(const Iterator* other) { if (AtEnd()) { other->AtEnd(); } }";
 
 #[test]
+fn cpp_nested_requires_its_own_method_body_and_a_baseless_head() {
+    let own = "  static bool AtEnd(int) { return true; }";
+    let other = "  static bool AtEnd(int) { return false; }";
+    let direct = format!("{own}\n  bool go() {{ return AtEnd(1); }}");
+    let with = |body: &str| program(body, other);
+    let derived =
+        |body: &str| with(body).replacen("class Iterator {", "class Iterator : B::Iterator {", 1);
+    let rows = [
+        ("body control", with(&direct), &["a.h:3"][..]),
+        ("base", derived(&direct), &["a.h:3", "a.h:9"][..]),
+        ("head error", with(&direct).replacen("class Iterator {", "class Iterator EXPORT {", 1), &["a.h:3", "a.h:9"]),
+        ("blanked head macro", with(&direct).replacen("class Iterator {", "class EXPORT Iterator {", 1), &["a.h:3", "a.h:9"]),
+        ("trailing return", with(&format!("  auto go() -> decltype(AtEnd(1)) {{ return true; }}\n{own}")), &["a.h:4", "a.h:9"]),
+        ("default argument", with(&format!("{own}\n  bool go(bool x = AtEnd(1)) {{ return x; }}")), &["a.h:3", "a.h:9"]),
+        ("noexcept", with(&format!("{own}\n  bool go() noexcept(noexcept(AtEnd(1))) {{ return true; }}")), &["a.h:3", "a.h:9"]),
+        ("local class", with(&format!("{own}\n  bool go() {{ struct Local {{ bool invoke() {{ return AtEnd(1); }} }}; return Local{{}}.invoke(); }}")), &["a.h:3", "a.h:9"]),
+        ("lambda", with(&format!("{own}\n  bool go() {{ return [] {{ return AtEnd(1); }}(); }}")), &["a.h:3", "a.h:9"]),
+        ("IMPORT_ATEND", format!("#define IMPORT_ATEND(Base) using Base::AtEnd;\n{}", derived(&format!("{own}\n  IMPORT_ATEND(B::Iterator);\n  bool go() {{ return AtEnd(1); }}"))), &["a.h:11", "a.h:4"]),
+    ];
+    let failures: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(row, text, expected)| {
+            let found = targets(&[("a.h", &text)], "AtEnd(1)");
+            (found != expected).then(|| format!("{row}: {found:?} != {expected:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
 fn a_bare_call_stays_in_its_own_nested_class() {
     let plain = program(CALLS, "  bool AtEnd() const { return true; }");
+    let derived = plain.replacen("class Iterator {", "class Iterator : B::Iterator {", 1);
     let failures: Vec<_> = [
         (
             "two outer classes",
@@ -27,23 +58,20 @@ fn a_bare_call_stays_in_its_own_nested_class() {
             &["a.h:3", "a.h:9"],
         ),
         (
-            "a base of the same name is hidden",
-            plain.replace(
-                "class Iterator {\n  bool AtEnd() const { return true; }\n  void",
-                "class Iterator : B::Iterator {\n  bool AtEnd() const { return true; }\n  void",
-            ),
+            "a base keeps both candidates",
+            derived.clone(),
             "AtEnd()",
-            &["a.h:3"],
+            &["a.h:3", "a.h:9"],
         ),
         (
             "brought in",
-            plain.replace("  void Next", "  using B::Iterator::AtEnd; void Next"),
+            derived.replace("  void Next", "  using B::Iterator::AtEnd; void Next"),
             "AtEnd()",
             &["a.h:3", "a.h:9"],
         ),
         (
             "brought in under a condition",
-            plain.replace(
+            derived.replace(
                 "  void Next",
                 "\n#ifdef USE\n  using B::Iterator::AtEnd;\n#endif\n  void Next",
             ),
@@ -52,13 +80,13 @@ fn a_bare_call_stays_in_its_own_nested_class() {
         ),
         (
             "brought in by a macro",
-            plain.replace("  void Next", "  IMPORT;\n  void Next"),
+            derived.replace("  void Next", "  IMPORT;\n  void Next"),
             "AtEnd()",
             &["a.h:10", "a.h:3"],
         ),
         (
             "brought in by a file",
-            plain.replace("  void Next", "\n#include \"more.inc\"\n  void Next"),
+            derived.replace("  void Next", "\n#include \"more.inc\"\n  void Next"),
             "AtEnd()",
             &["a.h:11", "a.h:3"],
         ),
@@ -70,7 +98,7 @@ fn a_bare_call_stays_in_its_own_nested_class() {
                 1,
             ),
             "AtEnd()",
-            &["a.h:11", "a.h:4"],
+            &["a.h:4"],
         ),
         (
             "not in the own class",

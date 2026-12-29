@@ -168,3 +168,29 @@ fn only_h_files_ask_for_the_text() {
     assert_eq!(Language::detect("x.h", "int a;"), Some(Language::C));
     assert_eq!(Language::detect("x.hpp", "int a;"), Some(Language::Cpp));
 }
+
+#[test]
+fn cpp_header_alignment_and_cpp_conditions() {
+    let plain = [
+        "struct s { const _Alignas(64) struct { int a; } b; };",
+        "struct s { const __attribute__((aligned(64))) struct inner { int a; } b; };",
+        "struct s { const alignas(64) union inner { int a; } b; };",
+        "#define ALIGN(x) _Alignas(x)\nstruct s { const ALIGN(64) struct { int a; } b; };",
+        "typedef int namespace; static inline namespace f(int a) { return a; }",
+        "%:ifdef __cplusplus\nnamespace n {}\n%:endif",
+        "#define JOIN(a, b) a %:%: b\n%:if __cpp_constexpr\nclass X {};\n%:endif",
+        "#if A\nint a;\n#elif defined(__GNUG__)\nclass X {};\n#endif",
+        "#if __has_feature(cxx_constexpr)\nnamespace n {}\n#endif",
+        "#define CXX __has_extension(cxx_constexpr)\n#if CXX\nclass X {};\n#endif",
+    ];
+    let cpp = [
+        "struct s { const int f(int a) { return a; } };",
+        "struct s { struct inner *f(int a) { return 0; } };",
+        "#define API(n)\nstruct Value; struct S { const API(64) struct Value *get() { return nullptr; } };",
+        "namespace n VISIBLE(1) {}",
+        "#if __has_feature(address_sanitizer)\nclass X {};\n#endif",
+        "#if cxx_constexpr\nclass X {};\n#endif",
+        "%:%:define A class X {};\n",
+    ];
+    assert_eq!((wrong(false, &plain), wrong(true, &cpp)), (vec![], vec![]));
+}

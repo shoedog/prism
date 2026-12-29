@@ -599,6 +599,51 @@ fn cpp_header_constructor_initializer_has_no_proved_call_count() {
 }
 
 #[test]
+fn cpp_header_bitfield_uses_the_written_arguments() {
+    let namespaces = "#include \"wider.hpp\"\nnamespace widths {\nconstexpr unsigned choose(unsigned x) { return x + 1; }\n}\ninline int go() {\n struct Local { unsigned flags : widths::choose(1, 2); };\n return sizeof(Local);\n}\n";
+    let wider = (
+        "wider.hpp",
+        "namespace widths { constexpr unsigned choose(unsigned x, unsigned y) { return x + y; } }",
+    );
+    let method = "struct S {\n static constexpr int choose(int x) { return x + 1; }\n static constexpr int choose(int x, int y);\n};\ninline int go() {\n struct Local { unsigned flags : S::choose(1, 2); };\n return sizeof(Local);\n}\n";
+    let fits = method.replace("S::choose(1, 2)", "S::choose(1)");
+    let rows: &[Case<'_>] = &[
+        (
+            "namespace header",
+            &[("widths.h", namespaces), wider],
+            "widths::choose(1, 2)",
+            &["widths.h:3"],
+        ),
+        (
+            "namespace source",
+            &[("widths.cc", namespaces), wider],
+            "widths::choose(1, 2)",
+            &["widths.cc:3"],
+        ),
+        (
+            "static method",
+            &[("api.h", method)],
+            "S::choose(1, 2)",
+            &["api.h:2"],
+        ),
+        (
+            "fitting bit-field",
+            &[("api.h", &fits)],
+            "S::choose(1)",
+            &["api.h:2!"],
+        ),
+    ];
+    let failures: Vec<_> = rows
+        .iter()
+        .filter_map(|(row, files, call, expected)| {
+            let found = super::member_calls::tests::targets(files, call);
+            (found != *expected).then(|| format!("{row}: {found:?} != {expected:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
 fn cpp_shortage_is_unknown() {
     check(&[
         ("macro default", &[("a.cpp", "#define DEFAULT = 7\nint run(int a, int b DEFAULT);\nint run(int a, int b) { return b; }\nint run(double a) { return 0; }\nint go() { return run(1); }\n")], "run(1)", &["a.cpp:3", "a.cpp:4"]),

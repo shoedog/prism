@@ -111,7 +111,11 @@ impl CallGraph {
                     });
                     let span = (site.start_byte, site.end_byte);
                     if table.certifies(span) {
-                        extra_sites.extend(table.targets(span).map(|target| {
+                        // A hidden entry does not invalidate other entries in the same table.
+                        let visible = table
+                            .targets(span)
+                            .filter(|target| self.functions_for(caller_id, target).is_some());
+                        extra_sites.extend(visible.map(|target| {
                             (
                                 caller_id.clone(),
                                 Self::indirect_call_site(caller_id, target.to_owned(), site),
@@ -139,7 +143,9 @@ impl CallGraph {
                         func_source,
                         &site.callee_name,
                         &known_fn_names,
-                    ) {
+                    )
+                    .filter(|target| self.functions_for(caller_id, target).is_some())
+                    {
                         extra_sites.push((
                             caller_id.clone(),
                             Self::indirect_call_site(caller_id, resolved, site),
@@ -182,7 +188,7 @@ impl CallGraph {
                 let already_resolved = extra_sites.iter().any(|(cid, es)| {
                     cid == caller_id
                         && es.line == site.line
-                        && known_fn_names.contains(&es.callee_name)
+                        && self.functions_for(caller_id, &es.callee_name).is_some()
                 });
                 if already_resolved {
                     continue;
@@ -190,7 +196,10 @@ impl CallGraph {
 
                 if let Some(by_file) = level4_index.get(&site.callee_name) {
                     for targets in by_file.values() {
-                        for target in targets {
+                        for target in targets
+                            .iter()
+                            .filter(|name| self.functions_for(caller_id, name).is_some())
+                        {
                             level4_sites.push((
                                 caller_id.clone(),
                                 Self::indirect_call_site(caller_id, target.clone(), site),

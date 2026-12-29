@@ -288,6 +288,12 @@ fn a_c_call_takes_nothing_of_a_cpp_header() {
     let free = "namespace q {\ninline void cleanup() {}\n}\n";
     check(&[
         (
+            "a bare call with only a C++ method",
+            &[("a.c", "void g(void) { cleanup(); }"), ("q.h", header)],
+            "cleanup()",
+            &[],
+        ),
+        (
             "a method",
             &[("a.c", c), ("q.h", header)],
             "ct->cleanup()",
@@ -352,6 +358,138 @@ fn a_c_call_takes_nothing_of_a_cpp_header() {
             ],
             "cleanup(1)",
             &["a.c:1!"],
+        ),
+    ]);
+}
+
+#[test]
+fn cpp_header_keeps_c_callable_definitions() {
+    let c = "int api(int);\nint invoke(int data) { return api(data); }\n";
+    let other = "class Tag {};\n";
+    let rows = [
+        (
+            "direct linkage",
+            "extern \"C\" int api(int x) { return x; }",
+            true,
+        ),
+        (
+            "inline linkage",
+            "extern \"C\" inline int api(int x) { return x; }",
+            true,
+        ),
+        (
+            "namespaced direct linkage",
+            "namespace n { extern \"C\" int api(int x) { return x; } }",
+            true,
+        ),
+        (
+            "namespaced block linkage",
+            "namespace n { extern \"C\" { int api(int x) { return x; } } }",
+            true,
+        ),
+        ("file scope", "int api(int x) { return x; }", true),
+        (
+            "namespace",
+            "namespace n { int api(int x) { return x; } }",
+            false,
+        ),
+        (
+            "template",
+            "template<class T> int api(T x) { return x; }",
+            false,
+        ),
+        (
+            "specialization",
+            "template<class T> int api(T); template<> int api<int>(int x) { return x; }",
+            false,
+        ),
+    ];
+    let failures: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(row, definition, visible)| {
+            let header = format!("{other}{definition}");
+            let found = targets(&[("use.c", c), ("impl.h", &header)], "api(data)");
+            let expected: &[&str] = if visible { &["impl.h:2!"] } else { &[] };
+            (found != expected).then(|| format!("{row}: {found:?} != {expected:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn cpp_header_keeps_c_callbacks_and_c_functions_in_misread_headers() {
+    let callback = "struct CT { int (*cleanup)(void); };\nint cleanup(void);\nint invoke(void) {\n  struct CT obj = {cleanup};\n  struct CT *ct = &obj;\n  return ct->cleanup();\n}\n";
+    let assignment = "struct CT { int (*run)(int); };\nint api(int);\nvoid bind(struct CT *ct) { ct->run = api; }\nint invoke(struct CT *ct) { return ct->run(1); }\n";
+    let typedef =
+        "#define HOT\ntypedef int class;\nextern inline class api(int x) HOT { return x; }\n";
+    check(&[
+        (
+            "visible callback",
+            &[
+                ("use.c", callback),
+                (
+                    "impl.h",
+                    "namespace n {}\nextern \"C\" int cleanup(void) { return 2; }\n",
+                ),
+            ],
+            "ct->cleanup()",
+            &["impl.h:2"],
+        ),
+        (
+            "namespaced callback",
+            &[
+                ("use.c", callback),
+                (
+                    "impl.h",
+                    "namespace n {\nint cleanup(void) { return 2; }\n}\n",
+                ),
+            ],
+            "ct->cleanup()",
+            &[],
+        ),
+        (
+            "field assignment",
+            &[
+                ("use.c", assignment),
+                (
+                    "impl.h",
+                    "namespace n {}\nextern \"C\" int api(int x) { return x; }\n",
+                ),
+            ],
+            "ct->run(1)",
+            &["impl.h:2!"],
+        ),
+        (
+            "hidden field assignment",
+            &[
+                ("use.c", assignment),
+                ("impl.h", "namespace n {\nint api(int x) { return x; }\n}\n"),
+            ],
+            "ct->run(1)",
+            &[],
+        ),
+        (
+            "disabled example",
+            &[
+                ("use.c", "int api(int); int go(void) { return api(1); }"),
+                (
+                    "impl.h",
+                    "#if 0\nnamespace n {}\n#endif\nextern inline int api(int x) { return x; }\n",
+                ),
+            ],
+            "api(1)",
+            &["impl.h:4!"],
+        ),
+        // Known limit: `class` as a type of C with a macro behind the list reads as C++, and the
+        // definition has no name there.
+        (
+            "class typedef",
+            &[
+                ("use.c", "int api(int); int go(void) { return api(1); }"),
+                ("impl.h", typedef),
+            ],
+            "api(1)",
+            &[],
         ),
     ]);
 }

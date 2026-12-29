@@ -1,6 +1,7 @@
 //! A `.h` file that is read as C++ (#529) in the graph. Its text decides, so an edit can turn it.
 
 use super::cpp_member_call_tests::{change, facts};
+use super::{CpgEdge, CpgNode, FlowConfidence, VarAccess};
 use crate::api::{nav_session, NavOptions};
 use crate::languages::Language;
 use crate::reasoning::{seeds::SeedSpec, taint_reaches::taint_reaches, types::Reachability};
@@ -100,4 +101,46 @@ fn a_function_in_a_header_is_reached() {
     }
     assert_eq!(all[0], all[1]);
     drop(dir);
+}
+
+#[test]
+fn cpp_header_c_linkage_keeps_the_argument_edge_and_taint() {
+    let caller = "int api(int);\nint invoke(int data) { return api(data); }\n";
+    let implementation = "struct S {\n static int value(int x) { return x + 1; }\n};\nextern \"C\" {\nint api(int x) { return S::value(x); }\n}\n";
+    let namespace = implementation.replace("extern \"C\"", "namespace n");
+    let mut results = Vec::new();
+    for header in [implementation, &namespace] {
+        let (_dir, root) = checkout(&[("use.c", caller), ("impl.h", header)]);
+        let session = nav_session(
+            &root,
+            &NavOptions {
+                no_cache: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cpg = &session.index.cpg;
+        let edge = cpg.graph.edge_indices().any(|edge| {
+            let CpgEdge::DataFlow(label) = cpg.graph[edge] else { return false };
+            let (from, to) = cpg.graph.edge_endpoints(edge).unwrap();
+            let (from, to) = (cpg.node(from), cpg.node(to));
+            matches!(from, CpgNode::Variable { path, access: VarAccess::Use, .. } if path.base == "data")
+                && matches!(to, CpgNode::Variable { path, access: VarAccess::Def, .. } if path.base == "x")
+                && (from.file(), from.line(), to.file(), to.line()) == ("use.c", 2, "impl.h", 5)
+                && label == FlowConfidence::Exact
+        });
+        let at = |file: &str, line| SeedSpec::Loc {
+            file: file.into(),
+            line,
+        };
+        let found = taint_reaches(&session, &[at("use.c", 2)], Some(&[at("impl.h", 5)])).unwrap();
+        results.push((edge, found.reasoning.unwrap().reachability));
+    }
+    assert_eq!(
+        results,
+        [
+            (true, Some(Reachability::Reached)),
+            (false, Some(Reachability::NotReached))
+        ]
+    );
 }

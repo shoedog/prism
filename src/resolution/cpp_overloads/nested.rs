@@ -1,9 +1,9 @@
 //! Many classes of C++ hold a class of the same name: `A::Iterator`, `B::Iterator` (#529). The graph
 //! knows a method by the last name of its class only, so a bare call in the one finds the methods of
-//! all. Here those of the others go if the own class has the method. The one that stays is as sure
-//! as it was.
+//! all. Prune namesakes when a bare call is in its own method body, the class has a plain head
+//! without bases, and an own method is among the candidates. Keep the survivors' certainty.
 
-use super::{Files, Span};
+use super::{call_at, Files, Span};
 use crate::ast::cpp_places::base_name;
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
@@ -13,14 +13,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
-/// For a call, by file and byte span, the targets that stay.
+/// For a call, by caller and byte span, the targets that stay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppNested {
-    sites: BTreeMap<String, BTreeMap<Span, BTreeSet<FunctionId>>>,
+    sites: BTreeMap<FunctionId, BTreeMap<Span, BTreeSet<FunctionId>>>,
 }
 
 /// The classes around a method, the innermost first, with their names.
-type Around<'a> = Vec<(Node<'a>, &'a str)>;
+#[derive(Clone)]
+struct Around<'a> {
+    function: Node<'a>,
+    classes: Vec<(Node<'a>, &'a str)>,
+}
 
 pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppNested {
     let mut out = CppNested::default();
@@ -56,26 +60,38 @@ pub(crate) fn compute(cg: &CallGraph, files: &Files) -> CppNested {
                     .clone()
             };
             let Some(own) = around(caller) else { break };
-            let same = |t: &Around<'_>| t[0].0 == own[0].0;
-            let targets: Vec<_> = found.iter().map(|c| (c.target, around(c.target))).collect();
-            // The method of the own class hides all others, those of bases too.
-            let hides = targets
-                .iter()
-                .any(|(id, t)| id.file == caller.file && t.as_ref().is_some_and(same));
-            if !hides || !is_plain(parsed, own[0].0, &site.callee_name) {
+            if !plain_head(parsed, own.classes[0].0) {
+                break;
+            }
+            let span = (site.start_byte, site.end_byte);
+            if !in_own_body(parsed, span, own.function) {
                 continue;
             }
-            let outer =
-                |t: &Around<'_>| t[1..].iter().map(|c| c.1).eq(own[1..].iter().map(|c| c.1));
+            let targets: Vec<_> = found.iter().map(|c| (c.target, around(c.target))).collect();
+            let owns_target = targets.iter().any(|(id, target)| {
+                id.file == caller.file
+                    && target
+                        .as_ref()
+                        .is_some_and(|t| t.classes[0].0 == own.classes[0].0)
+            });
+            if !owns_target {
+                continue;
+            }
+            let outer = |t: &Around<'_>| {
+                t.classes[1..]
+                    .iter()
+                    .map(|c| c.1)
+                    .eq(own.classes[1..].iter().map(|c| c.1))
+            };
             let stay: BTreeSet<_> = (targets.iter())
-                .filter(|(_, t)| (t.as_ref()).is_none_or(|t| t.len() == 1 || outer(t)))
+                .filter(|(_, t)| t.as_ref().is_none_or(|t| t.classes.len() == 1 || outer(t)))
                 .map(|(id, _)| (*id).clone())
                 .collect();
             if stay.len() < targets.len() {
                 out.sites
-                    .entry(caller.file.clone())
+                    .entry(caller.clone())
                     .or_default()
-                    .insert((site.start_byte, site.end_byte), stay);
+                    .insert(span, stay);
             }
         }
     }
@@ -120,25 +136,62 @@ fn classes_around<'a>(parsed: &'a ParsedFile, function: Node<'a>) -> Option<Arou
             return None;
         }
     }
-    Some(out)
+    Some(Around {
+        function,
+        classes: out,
+    })
 }
 
-/// Whether all members of the class are written in it. A `using B::name;`, a condition, a macro or a
-/// file can bring the method of a namesake in, or take the own one away.
-fn is_plain(parsed: &ParsedFile, class: Node<'_>, name: &str) -> bool {
-    let Some(body) = class
-        .child_by_field_name("body")
-        .filter(|body| !body.has_error())
-    else {
+/// A base could import a namesake's method. Require a head whose tokens account for the whole
+/// declaration up to the body, so an unknown annotation or a recovered head cannot hide a base.
+fn plain_head(parsed: &ParsedFile, class: Node<'_>) -> bool {
+    let (Some(name), Some(body)) = (
+        class.child_by_field_name("name"),
+        class.child_by_field_name("body"),
+    ) else {
         return false;
     };
-    let mut cursor = body.walk();
-    let plain = body.named_children(&mut cursor).all(|n| match n.kind() {
-        "using_declaration" => !parsed.node_text(&n).contains(name),
-        "field_declaration" => n.child_by_field_name("declarator").is_some(),
-        kind => !kind.starts_with("preproc_"),
-    });
-    plain
+    if std::iter::successors(class.parent(), Node::parent).any(|n| n.is_error()) {
+        return false;
+    }
+    let mut end = class.start_byte();
+    for node in class.children(&mut class.walk()).take_while(|n| *n != body) {
+        // The parser can blank annotation macros. Inspect the original gaps as well as the nodes.
+        if !parsed.source[end..node.start_byte()].trim().is_empty()
+            || node.has_error()
+            || node.is_missing()
+            || !(node == name && node.kind() == "type_identifier"
+                || matches!(
+                    node.kind(),
+                    "class" | "struct" | "union" | "virtual_specifier" | "comment"
+                ))
+        {
+            return false;
+        }
+        end = node.end_byte();
+    }
+    parsed.source[end..body.start_byte()].trim().is_empty()
+}
+
+fn in_own_body(parsed: &ParsedFile, span: Span, function: Node<'_>) -> bool {
+    let Some(call) = call_at(&parsed.tree, span) else {
+        return false;
+    };
+    let Some(body) = function.child_by_field_name("body") else {
+        return false;
+    };
+    for node in std::iter::successors(call.parent(), Node::parent) {
+        if node == body {
+            return true;
+        }
+        if is_class(node)
+            || node.is_error()
+            || matches!(node.kind(), "function_definition" | "lambda_expression")
+        {
+            return false;
+        }
+    }
+    false
 }
 
 impl CallGraph {
@@ -152,7 +205,7 @@ impl CallGraph {
         if site.origin != CallSiteOrigin::Source {
             return;
         }
-        if let Some(stay) = sites.get(&site.caller.file).and_then(|f| f.get(&span)) {
+        if let Some(stay) = sites.get(&site.caller).and_then(|f| f.get(&span)) {
             outcome.resolved.retain(|c| stay.contains(c.target));
         }
     }

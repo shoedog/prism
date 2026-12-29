@@ -76,34 +76,35 @@ fn visible_with(source: &str, derived: &mut BTreeSet<String>) -> Option<Vec<Toke
             }
             Piece::Directive(tokens) => tokens,
         };
-        let mut words = tokens
-            .iter()
-            .filter(|t| t.kind == Kind::Word)
-            .map(|t| unspliced(&source[t.at.clone()]));
+        let Some((directive, operands)) = tokens.split_first() else {
+            continue;
+        };
         let hidden = open.iter().any(|b| b.language);
-        match words.next().as_deref() {
-            Some("if" | "ifdef" | "ifndef") => {
+        match unspliced(&source[directive.at.clone()]).as_str() {
+            "if" | "ifdef" | "ifndef" => {
                 open.push(Branches {
-                    language: words.any(|w| derived.contains(&w)),
+                    language: cpp_condition(source, operands, derived),
                 });
                 out.push(mark(Kind::Open));
             }
-            Some("elif" | "elifdef" | "elifndef") => {
-                open.last_mut()?.language |= words.any(|w| derived.contains(&w));
+            "elif" | "elifdef" | "elifndef" => {
+                open.last_mut()?.language |= cpp_condition(source, operands, derived);
                 out.push(mark(Kind::Else));
             }
-            Some("else") => {
+            "else" => {
                 open.last_mut()?;
                 out.push(mark(Kind::Else));
             }
-            Some("endif") => {
+            "endif" => {
                 open.pop()?;
                 out.push(mark(Kind::End));
             }
-            Some("define") => {
-                if let Some(name) = words.next() {
-                    if hidden || words.any(|w| derived.contains(&w)) {
-                        derived.insert(name);
+            "define" => {
+                if let Some((name, replacement)) = operands.split_first() {
+                    if name.kind == Kind::Word
+                        && (hidden || cpp_condition(source, replacement, derived))
+                    {
+                        derived.insert(unspliced(&source[name.at.clone()]));
                     }
                 }
             }
@@ -111,6 +112,27 @@ fn visible_with(source: &str, derived: &mut BTreeSet<String>) -> Option<Vec<Toke
         }
     }
     open.is_empty().then_some(out)
+}
+
+/// The same predicates count in a directive and in the replacement of a local alias.
+fn cpp_condition(source: &str, tokens: &[Token], derived: &BTreeSet<String>) -> bool {
+    let written = |token: &Token| &source[token.at.clone()];
+    tokens.iter().enumerate().any(|(i, token)| {
+        if token.kind != Kind::Word {
+            return false;
+        }
+        let word = unspliced(written(token));
+        derived.contains(&word)
+            || word == "__GNUG__"
+            || word.starts_with("__cpp_")
+            || (matches!(word.as_str(), "__has_feature" | "__has_extension")
+                && tokens.get(i + 1..i + 4).is_some_and(|args| {
+                    written(&args[0]) == "("
+                        && args[1].kind == Kind::Word
+                        && unspliced(written(&args[1])).starts_with("cxx_")
+                        && written(&args[2]) == ")"
+                }))
+    })
 }
 
 fn mark(kind: Kind) -> Token {
@@ -147,6 +169,14 @@ impl<'a> Scanner<'a> {
 
     fn peek(&self, ahead: usize) -> u8 {
         self.bytes.get(self.at + ahead).copied().unwrap_or(0)
+    }
+
+    fn hash_digraph(&self) -> usize {
+        match &self.bytes[self.at..] {
+            [b'%', b':', b'%', b':', ..] => 4,
+            [b'%', b':', ..] => 2,
+            _ => 0,
+        }
     }
 
     /// The length of a line break that a `\\` in front of it takes away.
@@ -192,8 +222,13 @@ impl<'a> Scanner<'a> {
         if self.at >= self.bytes.len() {
             return Some(None);
         }
-        if self.line_start && self.peek(0) == b'#' {
-            self.at += 1;
+        let directive = match (self.peek(0), self.hash_digraph()) {
+            (b'#', _) => 1,
+            (_, 2) => 2,
+            _ => 0,
+        };
+        if self.line_start && directive > 0 {
+            self.at += directive;
             let mut tokens = Vec::new();
             // A directive ends with its line; an apostrophe in `#error don't` opens nothing.
             loop {
@@ -250,10 +285,10 @@ impl<'a> Scanner<'a> {
             self.quoted()?;
             kind = Kind::Literal;
         } else {
-            // `::` and `->` are one token, everything else one character.
+            // Keep the scope, arrow and hash digraphs together.
             let two =
                 (first == b':' && self.peek(1) == b':') || (first == b'-' && self.peek(1) == b'>');
-            self.at += 1 + usize::from(two);
+            self.at += self.hash_digraph().max(1 + usize::from(two));
         }
         Some(Token {
             kind,
@@ -301,7 +336,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Without attributes: `[[..]]`, `__attribute__((..))`, `__declspec(..)`, `alignas(..)`.
+    /// Without attributes or alignment specifiers.
     fn new(source: &'a str, tokens: &[Token]) -> Self {
         let mut marks = Vec::new();
         let mut written = Vec::new();
@@ -323,8 +358,10 @@ impl<'a> Reader<'a> {
             while let Some((_, kind)) = marks.next_if(|(at, _)| *at <= i) {
                 out.marks.push((out.text.len(), kind));
             }
-            let attribute = matches!(all[i], "__attribute__" | "__declspec" | "alignas")
-                && all.get(i + 1) == Some(&"(");
+            let attribute = matches!(
+                all[i],
+                "__attribute__" | "__declspec" | "alignas" | "_Alignas"
+            ) && all.get(i + 1) == Some(&"(");
             if attribute || (all[i] == "[" && all.get(i + 1) == Some(&"[")) {
                 i = closing(&all, i + usize::from(attribute)) + 1;
                 continue;
@@ -408,7 +445,7 @@ impl<'a> Reader<'a> {
         loop {
             if self.name(next) || self.at(next) == "::" {
                 next += 1;
-            } else if self.at(next) == "(" && self.name(next - 1) && next > i + 1 {
+            } else if self.at(next) == "(" && self.name(next - 1) && next > i + 2 {
                 // `namespace a VISIBILITY(x) {`.
                 next = closing(&self.text, next) + 1;
             } else {
@@ -512,11 +549,20 @@ impl<'a> Reader<'a> {
             }
         }
         let head = statement..list;
+        let close = closing(&self.text, list);
+        let tag = |i| matches!(self.at(i), "struct" | "union" | "enum");
+        // An annotated aggregate owns this brace only if its head reaches the body.
+        if tag(close + 1)
+            && self
+                .body(close + 1, false)
+                .is_some_and(|(body, _)| body == open)
+        {
+            return false;
+        }
         if head.clone().any(|i| self.at(i) == "operator") {
             return true;
         }
         // `struct T EXPORT(x) {` is a type, `struct T *f() {` a function.
-        let tag = |i| matches!(self.at(i), "struct" | "union" | "enum");
         let result = matches!(self.before(list - 1), "*" | "&");
         !head.clone().any(|i| matches!(self.at(i), "=" | "typedef") || (tag(i) && !result))
             && !head.is_empty()
@@ -524,7 +570,7 @@ impl<'a> Reader<'a> {
             && (head.len() > 1 || self.at(list - 1) == class)
             // `int (*f)(int)` has its first list around the name.
             && !matches!(self.at(list + 1), "*" | "^" | "&")
-            && closing(&self.text, list) < open
+            && close < open
     }
 }
 

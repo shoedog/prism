@@ -75,6 +75,11 @@ fn is_cpp_header(path: &str, parsed: &ParsedFile) -> bool {
     parsed.language == Language::Cpp && !ArityMacroScopes::is_source(path)
 }
 
+/// A `.h` read as C may need a second parse. Headers already read as C++ use their own tree.
+fn header_read_as_c(parsed: &ParsedFile) -> bool {
+    parsed.language == Language::C && parsed.path.ends_with(".h")
+}
+
 fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
     let mut node = tree.root_node().descendant_for_byte_range(start, end)?;
     while node.byte_range() == (start..end) {
@@ -104,8 +109,7 @@ fn cpp_tree<'a>(trees: &'a CppTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree
 fn recovered_trees(files: &Files) -> CppTrees<'_> {
     files
         .values()
-        // Only a header can be C++ that was read as C.
-        .filter(|p| p.path.ends_with(".h") && p.language == Language::C)
+        .filter(|p| header_read_as_c(p))
         .filter(|p| p.tree.root_node().has_error())
         .map(|p| (p.path.as_str(), OnceLock::new()))
         .collect()
@@ -123,7 +127,7 @@ fn call_for_arity<'a>(
     span: Span,
 ) -> (Option<Node<'a>>, Language) {
     let call = call_at(&parsed.tree, span);
-    if parsed.path.ends_with(".h")
+    if header_read_as_c(parsed)
         && call.is_none_or(|node| {
             node.has_error()
                 || recovered_call_context(node)
@@ -147,7 +151,7 @@ fn definition_for_arity<'a>(
     name: &str,
 ) -> Option<CppDefinition<'a>> {
     let original = parsed.cpp_definition(node);
-    if !parsed.path.ends_with(".h")
+    if !header_read_as_c(parsed)
         || original
             .as_ref()
             .is_some_and(|def| !def.parameters.has_error())
@@ -221,10 +225,10 @@ pub(crate) fn compute<'a>(
             let name = callee.map_or(site.callee_name.as_str(), |(node, _)| {
                 parsed.node_text(&node)
             });
-            let Some(ids) = cg.functions.get(name) else {
+            let Some(ids) = cg.functions_for(caller, name) else {
                 continue;
             };
-            if names.insert(name) {
+            if names.insert((parsed.language == Language::C, name)) {
                 for id in ids {
                     wanted.entry(&id.file).or_default().insert(id);
                 }
