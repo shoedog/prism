@@ -383,6 +383,12 @@ fn a_local_name_hides_the_function_in_its_block() {
         ("{ F f; } return f(1);", true),
         ("F f; { return f(1); }", false),
         ("F f; return [&] { return f(1); }();", false),
+        ("return [](F f) { return f(1); }(F{});", false),
+        ("return [](auto f) { return f(1); }(F{});", false),
+        ("return []<class T>(T f) { return f(1); }(F{});", false),
+        ("auto g = [](F f) { return 0; }; return f(1);", true),
+        ("try { g(); } catch (F& f) { return f(1); }", false),
+        ("try { g(); } catch (F& f) {} return f(1);", true),
         // Behind an error the whole function counts.
         ("{ F f; } return f(1); = ;", false),
     ];
@@ -434,6 +440,59 @@ fn a_class_of_the_same_name_is_another_class() {
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Every call of `f` in `text`: who calls, and whether the target is certain.
+fn callers_of_f(text: &str) -> Vec<(String, bool)> {
+    let parsed = ParsedFile::parse("a.cc", text, Language::Cpp).unwrap();
+    let files = std::collections::BTreeMap::from([("a.cc".to_string(), parsed)]);
+    let graph = crate::call_graph::CallGraph::build(&files);
+    let sites = graph.calls.values().flatten();
+    let mut found: Vec<_> = sites
+        .filter(|site| site.callee_name == "f")
+        .map(|site| {
+            let outcome = graph.resolve_call_site_full(site);
+            let exact = |c: &crate::resolution::ResolvedCallee<'_>| {
+                c.confidence == crate::resolution::ResolutionConfidence::Exact
+            };
+            (site.caller.name.clone(), outcome.resolved.iter().any(exact))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// A method of a class in the body is a function of its own, and the brake is for one caller.
+#[test]
+fn a_call_in_a_local_class_keeps_its_answer() {
+    let f = "int f(int n) { return n; }\nnamespace N { int f(int n); }\n";
+    let local = "struct L { int run(int v) { return f(v); } }; return L{}.run(n);";
+    let row = |caller: &str, certain: bool| (caller.to_string(), certain);
+    let within = |head: &str| callers_of_f(&format!("{f}struct X {{ {head} {{ {local} }} }};\n"));
+    assert_eq!(within("int operator()(int n)"), [row("run", true)]);
+    let outer = "int go(int n) { struct L { int operator()(int v) { return f(v); } }; return 0; }";
+    let outer = callers_of_f(&format!("{f}{outer}\n"));
+    assert_eq!(outer, [row("go", true), row("operator()", false)]);
+}
+
+/// What a signature names is not called by the function.
+#[test]
+fn a_signature_calls_nothing() {
+    let rows = [
+        "struct X { auto operator+(int a) -> decltype(f()) { BODY } };",
+        "struct X { decltype(f()) operator-(int a) { BODY } };",
+        "struct X { int operator()(int a = f()) { BODY } };",
+        "struct X { int operator()(int a) noexcept(noexcept(f())) { BODY } };",
+        "struct X { template <int N = sizeof(f())> int operator()(int a) { BODY } };",
+        "struct X { ~X(); };\nX::~X() noexcept(noexcept(f())) { BODY }",
+    ];
+    for row in rows {
+        let of = |body: &str| {
+            let row = row.replace("BODY", body);
+            callers_of_f(&format!("int f() {{ return 7; }}\n{row}\n")).len()
+        };
+        assert_eq!((of(""), of("f();")), (0, 1), "{row}");
+    }
 }
 
 /// Such calls have no target, as before: the name alone does not say of which class it is.

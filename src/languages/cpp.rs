@@ -40,6 +40,8 @@ fn named<'a>(function: &Node<'a>) -> Option<(Node<'a>, Option<Node<'a>>)> {
 pub(crate) fn is_operator_or_destructor(name: &str) -> bool {
     name.starts_with('~')
         || name.strip_prefix("operator").is_some_and(|rest| {
-            !rest.starts_with(|c: char| c == '_' || c.is_alphanumeric()) && !rest.is_empty()
+            // `operator$hook` is a plain name for some compilers, and so is one with an accent.
+            let plain = |c: char| c == '_' || c == '$' || !c.is_ascii() || c.is_alphanumeric();
+            !rest.starts_with(plain) && !rest.is_empty()
         })
 }

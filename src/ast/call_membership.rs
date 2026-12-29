@@ -1,5 +1,6 @@
 //! One extraction's exact inventory membership, bound to its immutable file and owner.
 use super::{byte_range_eq, CallOwnerDecision, Language, Node, ParsedFile};
+use crate::languages::cpp::is_operator_or_destructor;
 use std::cell::OnceCell;
 
 /// Query captures may repeat or include nested owners. Only inventory membership
@@ -27,9 +28,33 @@ impl<'file, 'tree> CallMembership<'file, 'tree> {
         )
     }
 
+    fn is_cpp_operator(&self) -> bool {
+        let name = self.file.language.function_name(&self.owner);
+        name.is_some_and(|name| is_operator_or_destructor(self.file.node_text(&name)))
+    }
+
+    /// An operator, or a destructor outside of its class, calls what stands in its body (#529): not
+    /// what its signature names (`decltype(f())`, `noexcept(f())`), nor what a method of a class in
+    /// the body calls, which is a function of its own.
+    fn in_cpp_body(&self, call: Node<'_>) -> CallOwnerDecision {
+        let head = self.owner.child_by_field_name("declarator");
+        if head.is_none_or(|head| call.start_byte() < head.end_byte()) {
+            return CallOwnerDecision::Outside;
+        }
+        let around = std::iter::successors(call.parent(), Node::parent)
+            .find(|node| node.kind() == "function_definition");
+        match around.is_some_and(|node| byte_range_eq(&node, &self.owner)) {
+            true => CallOwnerDecision::Owned,
+            false => CallOwnerDecision::Nested,
+        }
+    }
+
     fn decision(&self, call: Node<'_>) -> CallOwnerDecision {
         let file = self.file;
         let owner = &self.owner;
+        if file.language == Language::Cpp && *self.listed.get_or_init(|| self.is_cpp_operator()) {
+            return self.in_cpp_body(call);
+        }
         if !matches!(
             file.language,
             Language::JavaScript | Language::TypeScript | Language::Tsx

@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-/// The calls whose certain target has rivals, by file and byte span, with the rivals that have a
-/// body.
+/// The calls whose certain target has rivals, by caller and byte span, with the rivals that have a
+/// body. A call in a class of a function body can have two callers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppRivals {
-    sites: BTreeMap<String, BTreeMap<Span, BTreeSet<FunctionId>>>,
+    sites: BTreeMap<FunctionId, BTreeMap<Span, BTreeSet<FunctionId>>>,
 }
 
 /// One declaration of a name.
@@ -100,7 +100,7 @@ pub(crate) fn compute<'a>(
         }
         if !sure {
             out.sites
-                .entry(file.clone())
+                .entry(doubt.site.caller.clone())
                 .or_default()
                 .insert(span, rivals);
         }
@@ -343,7 +343,7 @@ impl CallGraph {
         }
         let sites = &self.js_anonymous.cpp_rivals.sites;
         let span = (site.start_byte, site.end_byte);
-        let Some(rivals) = sites.get(&site.caller.file).and_then(|f| f.get(&span)) else {
+        let Some(rivals) = sites.get(&site.caller).and_then(|f| f.get(&span)) else {
             return;
         };
         for callee in &mut outcome.resolved {
