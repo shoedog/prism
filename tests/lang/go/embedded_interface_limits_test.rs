@@ -853,3 +853,92 @@ fn an_own_body_hides_the_deeper_body_in_every_build() {
         }
     }
 }
+
+/// Types of a function body are not in the index of the package. `type plain Config`, common
+/// around encoders, has the fields of `Config` and what they promote, but none of its methods.
+#[test]
+fn types_of_a_function_body_that_can_implement() {
+    let shared = format!(
+        "{SPLIT}{BASE}
+type Companion struct{{}}
+func (Companion) N() {{}}
+type Outer struct{{ Base }}
+type Both struct{{ Base; Companion }}
+func (Both) Do() {{}}
+type Text string
+func (Text) N() {{}}"
+    );
+    // The declarations of a function body, the type it returns, and whether that is a `Two`.
+    let bodies = [
+        (
+            "type Inner struct{ Base }; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner struct{ Base }; type H struct{ Inner }",
+            "H",
+            false,
+        ),
+        (
+            "type Inner = Base; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner = struct{ Base }; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner = *Base; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Outer; type H struct{ Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Outer; type H struct{ *Inner; Companion }",
+            "H",
+            true,
+        ),
+        (
+            "type Inner Outer; type More Inner; type H struct{ More; Companion }",
+            "H",
+            true,
+        ),
+        ("type Inner Outer; type H struct{ Inner }", "H", false),
+        // The method of `Base` itself is not inherited.
+        (
+            "type Inner Base; type H struct{ Inner; Companion }",
+            "H",
+            false,
+        ),
+        ("type Inner Text; type H struct{ Base; Inner }", "H", false),
+        // `Both.Do` hides the promoted one; `H` does not have it.
+        ("type H Both", "H", true),
+        ("type H = Both", "H", false),
+        ("type Inner Both; type H struct{ Inner }", "H", true),
+        ("type H Outer", "H", false),
+        ("type Inner Two; type H struct{ Inner }", "H", false),
+        ("type H string", "H(\"\")", false),
+    ];
+    let mut failures = Vec::new();
+    for (types, value, open) in bodies {
+        let value = if value == "H" { "H{}" } else { value };
+        let result = if open { "Two" } else { "any" };
+        let decl = format!("{shared}\nfunc get() {result} {{ {types}; return {value} }}");
+        let program = asked(&[], &decl, "Two", &[]);
+        let (calls, named) = targets(&program);
+        assert_eq!(named, PLAIN, "{types}");
+        for (call, actual) in CALLS.iter().zip(calls) {
+            if exact(&actual) == open || (!open && actual != named) {
+                failures.push(format!("{types}: {call}: {actual:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}

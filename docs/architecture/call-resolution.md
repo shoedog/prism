@@ -785,7 +785,8 @@ one answer. It is given when
   path names exactly one repository directory. A vendored copy is not looked at, as everywhere for Go.
 - no receiver alias writes a required name, and no possible implementer has a body the answer
   lacks. The same walk reads embeds in local and anonymous structs with two or more embeds,
-  and in structs defined by generic instances. It keeps private method names by package.
+  and in structs defined by generic instances. A type of a function body over a type of the package
+  (`type plain Config`) has its fields and what they promote, but not its methods. It keeps private method names by package.
 - an unread embed may supply a missing method. An outside embed or a type defined over an outside
   generic instance may supply exported methods whose signatures name no repository types.
   A same-origin dependency may also name repository types or forward a private method by

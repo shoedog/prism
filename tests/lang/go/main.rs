@@ -25,6 +25,7 @@ mod embedded_implementer_review_test;
 mod embedded_implementer_test;
 mod embedded_interface_limits_test;
 mod embedded_interface_modules_test;
+mod embedded_interface_signatures_test;
 mod embedded_interface_test;
 mod empty_struct_signature_test;
 mod field_local_test;

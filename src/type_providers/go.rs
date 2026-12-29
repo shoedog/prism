@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 mod assertion_struct_alias;
 mod embedded_selector;
-mod partial_structs;
+pub(crate) mod partial_structs;
 mod receiver;
 mod selector_fields;
 mod signature_inputs;

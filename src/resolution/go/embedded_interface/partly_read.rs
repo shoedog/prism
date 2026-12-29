@@ -13,6 +13,7 @@ use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::{go_ignores, GoMethodDeclaration};
 use crate::resolution::go::satisfiers::Requirements;
 use crate::resolution::{dir_of, GoOwnerIdentity};
+use crate::type_providers::go::partial_structs::{DEFINED_OVER, SHAPE};
 use crate::type_providers::go::{type_alias::predeclared, GoTypeProvider};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -230,9 +231,13 @@ impl CallGraph {
                 // An alias is not a second type with another method set.
                 continue;
             }
-            if owner.name.starts_with("@struct:")
+            if owner.name.starts_with(SHAPE)
                 && !self.go_field_types[&owner].iter().any(|one| {
                     one.embedded_fields.len() + one.unresolved_embedded_fields.len() >= 2
+                        || one
+                            .embedded_fields
+                            .values()
+                            .any(|e| e.starts_with(DEFINED_OVER))
                 })
             {
                 continue;
@@ -255,7 +260,7 @@ impl CallGraph {
     /// Keep deeper methods unless a method of the type itself hides them in every build.
     fn go_known_methods(&self, root: &GoOwnerIdentity) -> KnownMethods {
         let mut known = KnownMethods {
-            unindexed: root.name.starts_with("@struct:"),
+            unindexed: root.name.starts_with(SHAPE),
             ..KnownMethods::default()
         };
         let mut seen = BTreeSet::new();
@@ -400,25 +405,49 @@ impl CallGraph {
             let file = &instance.defining_file;
             if let Some(base) = instance.embedded_fields.get("alias") {
                 self.go_read_embed(owner, base, file, embeds, known);
-            } else if let Some(shape) = instance
-                .embedded_fields
-                .get("defined")
-                .and_then(|base| self.go_named_type(owner, base, file))
-                .flatten()
-                .filter(|shape| self.go_field_types.contains_key(shape))
-            {
-                // The fields are inherited, the base's own methods are not.
-                known.unread |= !self
-                    .go_import_facts
-                    .index
-                    .one_module([dir_of(file), shape.package_dir.as_str()]);
-                self.go_struct_embeds(&shape, embeds, known);
             } else if let Some(base) = instance.embedded_fields.get("defined") {
-                known.unread |= !self.go_record_outside_type(base, file, known);
+                self.go_read_defined(owner, base, file, embeds, known);
             } else {
                 known.unread = true;
             }
         }
+    }
+
+    /// `type T Base`: the fields are inherited, the base's own methods are not.
+    fn go_read_defined(
+        &self,
+        owner: &GoOwnerIdentity,
+        base: &str,
+        file: &str,
+        embeds: &mut Vec<GoOwnerIdentity>,
+        known: &mut KnownMethods,
+    ) {
+        let target = self.go_named_type(owner, base, file).flatten();
+        let entry = target
+            .as_ref()
+            .and_then(|target| self.go_declaration_kind_index.get(target));
+        let shape = match (
+            entry.and_then(|one| one.underlying_struct.as_ref()),
+            &target,
+        ) {
+            (None, Some(target)) if self.go_field_types.contains_key(target) => Some(target),
+            (shape, _) => shape,
+        };
+        if let Some(shape) = shape {
+            known.unread |= !self
+                .go_import_facts
+                .index
+                .one_module([dir_of(file), shape.package_dir.as_str()]);
+            return self.go_struct_embeds(shape, embeds, known);
+        }
+        let bare = target
+            .as_ref()
+            .is_some_and(|target| predeclared(&target.name).is_some())
+            || entry.is_some_and(|one| {
+                matches!(one.kind, GoDeclarationKind::DefinedNonInterface { .. })
+                    && (one.fieldless || one.embed_fieldless)
+            });
+        known.unread |= !bare && !self.go_record_outside_type(base, file, known);
     }
 
     fn go_read_embed(
@@ -429,6 +458,19 @@ impl CallGraph {
         embeds: &mut Vec<GoOwnerIdentity>,
         known: &mut KnownMethods,
     ) {
+        if text.starts_with(SHAPE) {
+            let name = text.to_string();
+            embeds.push(GoOwnerIdentity {
+                name,
+                ..owner.clone()
+            });
+            return;
+        }
+        if let Some(base) = text.strip_prefix(DEFINED_OVER) {
+            let (base, generic) = base.split_once('[').map_or((base, false), |b| (b.0, true));
+            known.generic |= generic;
+            return self.go_read_defined(owner, base, file, embeds, known);
+        }
         let (base, generic) = text
             .split_once('[')
             .map_or((text, false), |(base, _)| (base, true));
