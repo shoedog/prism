@@ -721,8 +721,8 @@ result, a function literal called at once, a call, or a path to another value. A
 without a value has the type of the spec that Go repeats. An assignment elsewhere never changes the
 type, and a variable of an interface type gives the implementers, not the type of its value. Each
 declaration counts among the 8 of the path, which also ends a cycle. Not read: variables of an
-anonymous struct, of a generic type or call, of a type outside the repository, a value received from
-a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook()`) is no receiver. A bare name beside a dot import stays open. "Every build" means the builds of the directory: a file list given to `go build` or `go run` by hand can combine files that no such build combines. No file of the caller's module may import another module of the repository
+anonymous struct, of a generic type or call beyond what is said above, of a type outside the
+repository, a value received from a channel, and an operation (`a + b`). A variable that holds a function (`q.Hook()`) is no receiver. A bare name beside a dot import stays open. "Every build" means the builds of the directory: a file list given to `go build` or `go run` by hand can combine files that no such build combines. No file of the caller's module may import another module of the repository
 (`GoDirFacts::module_leads_out`): Go may take another copy of that one than the directory with its path (`replace`, `vendor`, a workspace), and an alias, an embed, a field or a result on the way could come from it. This holds for the declarations on the way and for a concrete type. A variable of an interface type gets the implementers of the whole repository, as a parameter of that type does, also one in a copy of a module that Go does not take. "The caller's module" is that of an ordinary build; `-modfile` and `GO111MODULE=off` are not modelled.
 
 A Go call `p.M()` on the method's own receiver looks `p`'s type up by identity: directory, package
