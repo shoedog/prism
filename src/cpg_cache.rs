@@ -524,8 +524,8 @@ mod stream;
 ///   function nodes, their variables, flows and calls are new. The graph stores the calls in
 ///   them whose target is not proved (`CppRivals`).
 /// - v323: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
-///   functions that other languages see beside them (`CppHeaders`), more calls whose target is not
-///   proved, and the calls between nested classes of one name (`CppNested`).
+///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
+///   target is not proved.
 const CACHE_VERSION: u32 = 323;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;

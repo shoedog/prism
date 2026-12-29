@@ -494,6 +494,19 @@ fn cpp_header_keeps_c_callbacks_and_c_functions_in_misread_headers() {
     ]);
 }
 
+/// The graph knows a method by the last name of its class.
+#[test]
+fn nested_classes_of_one_name_share_their_methods() {
+    let class = |outer: &str| {
+        format!("class {outer} {{\n class Iterator {{\n  bool AtEnd() {{ return true; }}\n  void Next() {{ if (!AtEnd()) return; }}\n }};\n}};\n")
+    };
+    let text = class("A") + &class("B");
+    for file in ["a.h", "a.cc"] {
+        let both = [format!("{file}:3"), format!("{file}:9")];
+        assert_eq!(targets(&[(file, &text)], "AtEnd()"), both);
+    }
+}
+
 /// A friend with a body in the class is a free function, although it has the class as its owner.
 #[test]
 fn a_friend_is_weighed_like_a_free_function() {

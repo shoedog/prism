@@ -994,11 +994,9 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   namespace functions before lookup counts the candidates. Callback lookup uses the same filter.
 - **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
   participate under the existing rules (#840).
-- **Nested classes of one name** (`A::Iterator`, `B::Iterator`, `cpp_overloads/nested.rs`). A bare
-  call in its own method body can drop a namesake's methods if the class head has no base clause,
-  parse errors or unknown tokens and a candidate is defined in the calling method's class. Calls
-  in a nested class, lambda or the method signature keep their candidates. Pruning preserves the
-  certainty of the survivors and is keyed by caller and byte span.
+- **Nested classes of one name** (`A::Iterator`, `B::Iterator`): the graph knows a method by the last
+  name of its class, so a bare call in the one has the methods of both as possible targets, as in a
+  `.cc` file.
 
 ## Bare C++ calls of a method in the same file (#529)
 
