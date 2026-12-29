@@ -53,6 +53,10 @@ pub(super) struct AliasOwners {
 }
 
 impl AliasOwners {
+    pub(super) fn has_candidates(&self) -> bool {
+        !self.owners.is_empty() || !self.packages.is_empty()
+    }
+
     pub(super) fn include_one_of(&self, types: &BTreeSet<GoOwnerIdentity>) -> bool {
         !types.is_disjoint(&self.owners)
             || (!self.packages.is_empty()
@@ -519,7 +523,7 @@ pub(crate) fn build(
     profiles: &BTreeMap<String, GoBuildProfile>,
     type_declarations: &BTreeMap<GoOwnerIdentity, BTreeSet<String>>,
     declaration_kinds: &GoDeclarationKindIndex,
-    structs: &GoStructDeclarations,
+    structs: &mut GoStructDeclarations,
     interfaces: &GoInterfaceDeclarations,
     methods: &GoMethodDeclarations,
 ) -> GoPromotedSelectorSnapshot {
@@ -528,6 +532,7 @@ pub(crate) fn build(
     // provider's routing inputs remain untouched.
     let mut recovered_structs = structs.clone();
     recover_error_structs(files, profiles, &mut recovered_structs);
+    let package_structs = structs;
     let structs = &recovered_structs;
     let local_import_paths = interface_profiles::local_import_paths(package_import_paths, profiles);
     let imports = crate::type_providers::go::type_alias::SignatureImportMemo::parallel(
@@ -712,6 +717,11 @@ pub(crate) fn build(
         profiles,
         &snapshot.owners,
         declaration_kinds,
+    );
+    crate::type_providers::go::GoTypeProvider::inventory_partial_structs(
+        files,
+        profiles,
+        package_structs,
     );
     snapshot
 }

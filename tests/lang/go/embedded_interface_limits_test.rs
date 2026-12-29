@@ -400,3 +400,456 @@ fn a_private_method_of_another_package() {
     assert!(own.contains(&"Low app/app.go exact".to_string()), "{own:?}");
     assert!(!own.iter().any(|t| t.starts_with("Good")), "{own:?}");
 }
+
+/// Each row keeps a certain control beside the composition that the named-field pool misses.
+#[track_caller]
+fn fold_composition(imports: &[&str], interface: &str, control: &str, hidden: &str, more: Files) {
+    let decl = |supplier: &str| format!("{interface}\n{supplier}");
+    beside_the_named_field((imports, &decl(control), "Two"), more, &PLAIN, true);
+    beside_the_named_field((imports, &decl(hidden), "Two"), more, &PLAIN, false);
+}
+
+const SPLIT: &str = "type Two interface{ Do(string) string; N() }
+type T struct{ Two }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}
+";
+
+const BASE: &str = "type Base struct{}
+func (Base) Do(s string) string { return s }
+";
+
+macro_rules! composition {
+    ($name:ident, $interface:expr, $imports:expr, $more:expr, $shared:expr, $control:expr, $hidden:expr) => {
+        #[test]
+        fn $name() {
+            let shared = $shared;
+            fold_composition(
+                $imports,
+                $interface,
+                &format!("{shared}\n{}", $control),
+                &format!("{shared}\n{}", $hidden),
+                $more,
+            );
+        }
+    };
+}
+
+composition!(
+    local_readable,
+    SPLIT,
+    &[],
+    &[],
+    format!("{BASE}\ntype Companion struct{{}}\nfunc (Companion) N() {{}}"),
+    "func get() any { type Hidden struct{ Base }; return Hidden{} }",
+    "func get() Two { type Hidden struct{ Base; Companion }; return Hidden{} }"
+);
+composition!(
+    anonymous_readable,
+    SPLIT,
+    &[],
+    &[],
+    format!("{BASE}\ntype Companion struct{{}}\nfunc (Companion) N() {{}}"),
+    "func get() any { return struct{ Base }{} }",
+    "func get() Two { return struct{ Base; Companion }{} }"
+);
+composition!(
+    local_instantiated_embed,
+    SPLIT,
+    &[],
+    &[],
+    format!("{BASE}\ntype G[E any] struct{{}}\nfunc (G[E]) N() {{}}"),
+    "func get() any { type Hidden struct{ G[int] }; return Hidden{} }",
+    "func get() Two { type Hidden struct{ Base; G[int] }; return Hidden{} }"
+);
+composition!(
+    local_outside_embed,
+    TWO,
+    &["os"],
+    &[],
+    BASE,
+    "func get() any { type Hidden struct{ *os.File }; return Hidden{} }",
+    "func get() Two { type Hidden struct{ Base; *os.File }; return Hidden{} }"
+);
+composition!(
+    anonymous_outside_embed,
+    TWO,
+    &["os"],
+    &[],
+    BASE,
+    "func get() any { return struct{ *os.File }{} }",
+    "func get() Two { return struct{ Base; *os.File }{} }"
+);
+composition!(
+    generic_defined_struct,
+    SPLIT,
+    &[],
+    &[],
+    "type Base struct{}\nfunc (Base) N() {}\ntype G[E any] struct{ Base }",
+    "type Hidden G[int]",
+    "type Hidden G[int]\nfunc (Hidden) Do(s string) string { return s }\nvar _ Two = Hidden{}"
+);
+composition!(
+    generic_alias_embed, SPLIT, &[], &[],
+    "type G[E any] struct{}\nfunc (G[E]) N() {}\ntype Ready = G[int]",
+    "type Hidden struct{ Ready }",
+    "type Hidden struct{ Ready }\nfunc (Hidden) Do(s string) string { return s }\nvar _ Two = Hidden{}"
+);
+composition!(
+    generic_private_method, &SPLIT.replace("N()", "seal()"), &["example/q"],
+    &[("q/q.go", "package q\ntype Foreign struct{}\nfunc (Foreign) seal() {}")],
+    "type Deep struct{}\nfunc (Deep) seal() {}\ntype Mid struct{ Deep }",
+    "type Hidden[E any] struct{ q.Foreign }\nfunc (Hidden[E]) Do(s string) string { return s }",
+    "type Hidden[E any] struct{ q.Foreign; Mid }\nfunc (Hidden[E]) Do(s string) string { return s }\nvar _ Two = Hidden[int]{}"
+);
+composition!(
+    generic_array_length,
+    &SPLIT.replace("N()", "N([1+1]int)"),
+    &[],
+    &[],
+    "type Base struct{}\nfunc (Base) N([2]int) {}\ntype Hidden[E any] struct{ Base }",
+    "",
+    "func (Hidden[E]) Do(s string) string { return s }\nvar _ Two = Hidden[int]{}"
+);
+composition!(
+    generic_decimal_length_is_different, &SPLIT.replace("N()", "N([3]int)"), &[], &[],
+    "type Base struct{}\nfunc (Base) N([2]int) {}",
+    "type Hidden[E any] struct{ Base }\nfunc (Hidden[E]) Do(s string) string { return s }",
+    "type Hidden[E any] struct{ Base }\nfunc (Hidden[E]) Do(s string) string { return s }\nfunc (Hidden[E]) N([3]int) {}\nvar _ Two = Hidden[int]{}"
+);
+composition!(
+    generic_receiver_comment,
+    SPLIT,
+    &[],
+    &[],
+    "type Hidden[E any] struct{}\nfunc (Hidden[E]) Do(s string) string { return s }",
+    "",
+    "func (Hidden /* receiver */ [E]) N() {}\nvar _ Two = Hidden[int]{}"
+);
+composition!(
+    generic_receiver_comment_on_called_method,
+    SPLIT,
+    &[],
+    &[],
+    "type Hidden[E any] struct{}\nfunc (Hidden [E]) N() {}",
+    "",
+    "func (Hidden /* receiver */ [E]) Do(s string) string { return s }\nvar _ Two = Hidden[int]{}"
+);
+composition!(
+    alias_receiver_supplies_the_called_method,
+    TWO,
+    &["os"],
+    &[],
+    "type Hidden struct{ *os.File }\ntype Alias = Hidden",
+    "",
+    "func (Alias) Do(s string) string { return s }\nvar _ Two = Hidden{}"
+);
+composition!(
+    alias_receiver_supplies_the_companion_method,
+    SPLIT,
+    &[],
+    &[],
+    "type Hidden struct{}\nfunc (Hidden) Do(s string) string { return s }\ntype Alias = Hidden",
+    "func (Alias) Else() {}",
+    "func (Alias) N() {}\nvar _ Two = Hidden{}"
+);
+
+#[test]
+fn alias_receiver_hides_an_embedded_method() {
+    let decl = format!(
+        "{SPLIT}type Base struct{{}}\nfunc (Base) N() {{}}
+type Decoy struct{{ Base }}
+func (Decoy) Do(s string) string {{ return s }}
+type Alias = Decoy\n"
+    );
+    let named = ["Decoy app/app.go exact", PLAIN[0]];
+    beside_the_named_field((&[], &decl, "Two"), &[], &named, true);
+    let hidden = format!("{decl}func (Alias) N(int) {{}}");
+    beside_the_named_field((&[], &hidden, "Two"), &[], &named, false);
+}
+
+#[test]
+fn alias_receiver_keeps_a_right_possible_target() {
+    let main = source(&[], &SPLIT.replace(
+        "type Plain struct{}\nfunc (Plain) Do(s string) string { return s }\nfunc (Plain) N() {}",
+        "",
+    ), "Two");
+    let plain = "package app\ntype Plain struct{}\nfunc (Plain) Do(s string) string { return s }\nfunc (Plain) N() {}";
+    let supplier = "package app
+type Hidden struct{ f T }
+type Alias = Hidden
+func (h Hidden) Do(s string) string { return h.f.Do(s) }
+";
+    let call = "h.f.Do(s)";
+    for (method, open) in [
+        ("", false),
+        ("func (Alias) N() {}\nvar _ Two = Hidden{}", true),
+    ] {
+        let hidden = format!("{supplier}{method}");
+        let program = vetted(
+            &[
+                (APP, &main),
+                ("app/plain.go", plain),
+                ("app/hidden.go", &hidden),
+            ],
+            &[""],
+        );
+        if open {
+            program.possible("app/hidden.go", call, &["Hidden app/hidden.go"]);
+        } else {
+            program.certain("app/hidden.go", call, &["Plain app/plain.go"]);
+        }
+    }
+}
+
+#[test]
+fn tagged_override_does_not_cover_the_type() {
+    let decl = format!(
+        "{TWO}type Hidden struct{{ *os.File }}\nfunc (Hidden) Do(s string) string {{ return s }}"
+    );
+    let source = source(&["os"], &decl, "Two");
+    let override_method =
+        "package app\nfunc (Hidden) Name() int { return 0 }\nfunc get() Two { return Plain{} }";
+    let tagged = format!("//go:build alternate\n\n{override_method}");
+    for (override_source, more, open) in [
+        (override_method, "package app", false),
+        (
+            tagged.as_str(),
+            "//go:build !alternate\n\npackage app\nfunc get() Two { return Hidden{} }",
+            true,
+        ),
+    ] {
+        let program = vetted(
+            &[
+                (APP, &source),
+                ("app/override.go", override_source),
+                ("app/normal.go", more),
+            ],
+            &["", "alternate"],
+        );
+        if open {
+            no_certain_target(&program, "tagged override");
+        } else {
+            for call in CALLS {
+                assert_eq!(program.ask(APP, call).0, PLAIN, "{call}");
+            }
+        }
+    }
+}
+
+composition!(
+    generic_defined_struct_preserves_the_embedded_body,
+    SPLIT,
+    &[],
+    &[],
+    format!("{BASE}\ntype G[E any] struct{{ Base }}\ntype Hidden G[int]"),
+    "",
+    "func (Hidden) N() {}\nvar _ Two = Hidden{}"
+);
+composition!(
+    a_generic_interface_instance_supplies_a_companion, SPLIT, &[], &[],
+    "type G[E any] interface{ N() }",
+    "type Hidden struct{ G[int] }",
+    "type Hidden struct{ G[int] }\nfunc (Hidden) Do(s string) string { return s }\nvar _ Two = Hidden{}"
+);
+composition!(
+    an_unnamed_argument_from_a_standard_library_embed,
+    &SPLIT.replace("N()", "Read([]byte) (int, error)").replace(
+        "Read([]byte) (int, error) {}",
+        "Read([]byte) (int, error) { return 0, nil }"
+    ),
+    &["bytes"],
+    &[],
+    "type Hidden struct{ bytes.Buffer }",
+    "",
+    "func (Hidden) Do(s string) string { return s }\nvar _ Two = (*Hidden)(nil)"
+);
+composition!(
+    a_builtin_interface_embed,
+    &SPLIT
+        .replace("N()", "Error() string")
+        .replace("Error() string {}", "Error() string { return \"\" }"),
+    &[],
+    &[],
+    "type Hidden struct{ error }",
+    "",
+    "func (Hidden) Do(s string) string { return s }\nvar _ Two = Hidden{}"
+);
+
+#[test]
+fn instantiated_generic_alias_preserves_the_embedded_body() {
+    use super::call_answers::vet_module;
+    use super::element_receiver_test::write;
+    let inherited = "type G[E any] struct{}
+func (G[E]) Do(s string) string { return s }
+type GA[E any] = G[E]
+type Hidden struct{ GA[int] }
+";
+    for (method, open) in [
+        ("", false),
+        ("func (Hidden) N() {}\nvar _ Two = Hidden{}", true),
+    ] {
+        let decl = format!("{SPLIT}{inherited}{method}");
+        let app = source(&[], &decl, "Two");
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "module example\n\ngo 1.24\n", &[(APP, &app)]);
+        vet_module(root.path(), &[""]);
+        let program = program(&[(APP, &app)]);
+        if open {
+            no_certain_target(&program, method);
+        } else {
+            assert_eq!(
+                targets(&program).0,
+                CALLS.map(|_| PLAIN.map(str::to_string).to_vec())
+            );
+        }
+    }
+}
+
+#[test]
+fn a_local_embedder_keeps_a_right_possible_target() {
+    let app = source(&[], TWO, "Two");
+    let base = "package app
+type Base struct{ f T }
+func (b Base) Do(s string) string { return b.f.Do(s) }
+";
+    let control = "package app\nimport \"os\"\nfunc get() any { type Local struct{ *os.File }; return Local{} }";
+    let local = "package app\nimport \"os\"\nfunc get() Two { type Local struct{ Base; *os.File }; return Local{} }";
+    for (supplier, open) in [(control, false), (local, true)] {
+        let program = vetted(
+            &[
+                (APP, &app),
+                ("app/base.go", base),
+                ("app/local.go", supplier),
+            ],
+            &[""],
+        );
+        if open {
+            program.possible("app/base.go", "b.f.Do(s)", &["Base app/base.go"]);
+        } else {
+            program.certain("app/base.go", "b.f.Do(s)", &["Plain app/app.go"]);
+        }
+    }
+}
+
+#[test]
+fn a_non_decimal_signature_cannot_disprove_a_non_generic_type() {
+    for (length, open) in [("3", false), ("1+1", true)] {
+        let decl = format!(
+            "{}\ntype Hidden struct{{}}
+             func (Hidden) Do(s string) string {{ return s }}
+             func (Hidden) N([2]int) {{}}
+             {}",
+            SPLIT.replace("N()", &format!("N([{length}]int)")),
+            if open { "var _ Two = Hidden{}" } else { "" },
+        );
+        beside_the_named_field((&[], &decl, "Two"), &[], &PLAIN, !open);
+    }
+}
+
+#[test]
+fn unread_signature_names_do_not_hide_a_structural_difference() {
+    let cases = [
+        (
+            "context.Context, string",
+            "context.Context, *http.Request",
+            "",
+        ),
+        ("context.Context", "context.Context, string", ""),
+        ("context.Context", "context.Context", " int"),
+        ("[]context.Context", "map[string]context.Context", ""),
+        ("[]context.Context", "*context.Context", ""),
+        ("[]context.Context", "...context.Context", ""),
+        ("chan<- context.Context", "<-chan context.Context", ""),
+        (
+            "func(context.Context) string",
+            "func(context.Context) *http.Request",
+            "",
+        ),
+        ("[2]context.Context", "[3]context.Context", ""),
+        ("context.Context, Token", "context.Context, time.Time", ""),
+        ("context.Context, int", "context.Context, time.Time", ""),
+    ];
+    let mut failures = Vec::new();
+    for (required, written, result) in cases {
+        let decl = |params: &str, result: &str| {
+            format!(
+                "{}\ntype Token int
+                 type Hidden struct{{}}
+                 func (Hidden) Do(s string) string {{ return s }}
+                 func (Hidden) N({params}){result} {{ panic(\"fixture\") }}",
+                SPLIT.replace("N()", &format!("N({required})"))
+            )
+        };
+        // An equivalent nondecimal dimension also keeps a signature with an unread name open.
+        let same = required.replace("[2]", "[1+1]");
+        for (params, result, open) in [(same.as_str(), "", true), (written, result, false)] {
+            let decl = decl(params, result);
+            let decl = if open {
+                decl.replace("type Hidden struct", "type Hidden[E any] struct")
+                    .replace("(Hidden)", "(Hidden[E])")
+                    + "\nvar _ Two = Hidden[int]{}"
+            } else {
+                decl
+            };
+            let imports: Vec<_> = [
+                ("context.", "context"),
+                ("http.", "net/http"),
+                ("time.", "time"),
+            ]
+            .into_iter()
+            .filter_map(|(qualifier, path)| decl.contains(qualifier).then_some(path))
+            .collect();
+            let program = asked(&imports, &decl, "Two", &[]);
+            let (calls, named) = targets(&program);
+            assert_eq!(named, PLAIN, "{decl}");
+            for (call, actual) in CALLS.iter().zip(calls) {
+                if (open && exact(&actual)) || (!open && actual != named) {
+                    failures.push((required, params.to_string(), result, open, call, actual));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn an_own_body_hides_the_deeper_body_in_every_build() {
+    let decl = format!(
+        "{TWO}{BASE}
+         type Hidden struct{{ Base; *os.File }}
+         func (Hidden) Name() string {{ return \"\" }}"
+    );
+    let override_body = "package app\nfunc (Hidden) Do(s string) string { return s }";
+    let tagged = format!("//go:build alternate\n\n{override_body}");
+    let control = format!(
+        "{TWO}{BASE}
+         type Hidden struct{{ Base; *os.File }}
+         var _ Two = Hidden{{}}"
+    );
+    beside_the_named_field((&["os"], &control, "Two"), &[], &PLAIN, false);
+    beside_the_named_field(
+        (&["os"], &control, "Two"),
+        &[("app/_override.go", override_body)],
+        &PLAIN,
+        false,
+    );
+    let app = source(&["os"], &decl, "Two");
+    let both = ["Hidden app/override.go exact", PLAIN[0]];
+    for (body, open) in [(tagged.as_str(), true), (override_body, false)] {
+        let program = vetted(
+            &[(APP, &app), ("app/override.go", body)],
+            &["", "alternate"],
+        );
+        if open {
+            no_certain_target(&program, "override applies to only one build");
+        } else {
+            let (calls, named) = targets(&program);
+            assert_eq!(named, both);
+            for (call, actual) in CALLS.iter().zip(calls) {
+                assert_eq!(actual, named, "{call}");
+            }
+        }
+    }
+}

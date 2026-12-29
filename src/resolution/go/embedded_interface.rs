@@ -8,17 +8,28 @@
 //!   or above was read. One way leads to `I`, counted by the fields and not by the types.
 //! - B the struct, each struct on the way and `I` have one declaration each in any build, every
 //!   build of the caller compiles them, and no `_test.go` file adds an `M` on the way.
-//! - M the caller, those structs and `I` are of one module, and each embed names its type through
-//!   an import that was resolved. Of another module Go may take a copy that is not here.
-//! - T no type that the caller can meet may implement `I` with an `M` that the answer does not
-//!   have, because its methods were read in part only (`partly_read`).
-//! - K today's answer has no certain target, and each possible one that the new answer does not
-//!   have belongs to a type that cannot implement `I`.
+//! - M the caller, every written receiver type, the embed path and the interfaces that declare
+//!   the requirements are of one module. A target can be in another module when its import
+//!   path names one repository directory; a vendored copy is not looked at.
+//! - T a receiver alias that writes a required name keeps the call open. So does a possible
+//!   implementer with a body that the named-field answer lacks. The method walk includes local
+//!   and anonymous structs with two embeds or more and reads embeds of generic instances.
+//!   Private names carry their package. An unread embed may supply any missing method.
+//!   An outside embed or generic definition can supply exported methods without repository
+//!   types in their signatures. A same-origin dependency can also name repository types
+//!   or forward a private method from another repository package. A dependency from another
+//!   origin can import this repository too, which is a known limit.
+//! - K the old answer has no certain target. A possible one goes only when neither its type nor
+//!   any type that embeds it may implement the interface. An own method hides deeper bodies
+//!   when its declarations cover every build of the type. A different own method excludes a
+//!   type under the same coverage rule. Compare signature positions independently by arity,
+//!   constructor and known type identity. Nondecimal array dimensions stay unknown.
 //!
-//! Known limits, the same as for the named field: an implementer that only a `_test.go` file
-//! declares, and a method body of a build that the caller's file does not decide.
+//! The named-field answer has method-set gaps too (#1370). This guard also keeps the named
+//! field's existing limits for test-only implementers and per-build method bodies.
 
 mod partly_read;
+mod signatures;
 
 pub(super) use partly_read::PartlyReadTypes;
 
@@ -169,16 +180,29 @@ impl CallGraph {
             return false;
         }
         let (method, caller) = (site.callee_name.as_str(), site.caller.file.as_str());
+        let index = &self.go_import_facts.index;
+        if !after
+            .iter()
+            .all(|hit| index.has_unique_package_path(dir_of(&hit.target.file)))
+        {
+            return false;
+        }
         let answered: BTreeSet<_> = after.iter().map(|hit| hit.target).collect();
+        let old: BTreeSet<_> = before
+            .iter()
+            .map(|hit| hit.target)
+            .filter(|id| !answered.contains(id))
+            .collect();
         self.go_satisfier_requirements(interface, caller, true, None)
             .0
             .value
             .is_some_and(|required| {
-                !self.go_hides_implementer(&required, method, caller, &answered)
-                    && before.iter().all(|old| {
-                        answered.contains(old.target)
-                            || self.go_cannot_implement(old.target, &required)
-                    })
+                index.one_module(
+                    std::iter::once(dir_of(caller))
+                        .chain(required.values().map(|one| one.owner.package_dir.as_str())),
+                ) && !self.go_has_required_alias_method(&required)
+                    && !self
+                        .go_has_unlisted_possible_body(&required, method, caller, &answered, &old)
             })
     }
 

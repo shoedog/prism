@@ -4,7 +4,7 @@
 
 use super::call_answers::{answer, reviewed_answer};
 use super::element_receiver_test::write;
-use super::embedded_interface_test::{source, API, BOTH, CALLS};
+use super::embedded_interface_test::{source, API, BOTH, CALLS, NAMED};
 use super::grouped_package_var_test::review;
 use super::test_support::load_graph;
 use std::path::Path;
@@ -256,6 +256,502 @@ fn a_scoped_review_of_one_package() {
                 let targets = review(root.path(), &files, scoped, None, (caller, call));
                 let exact = targets.iter().filter(|target| target.ends_with(" exact"));
                 assert_eq!(exact.count(), answered, "{call} {scoped}: {targets:?}");
+            }
+        }
+    }
+}
+
+fn written_hop(copy: &str) {
+    use super::call_answers::vet_module;
+    let app = "package app
+import (\"example.test/dep\"; \"example.test/app/model\")
+type X struct{ H dep.H }
+func (x X) chain() { x.H.F.Do(\"\") }
+type Named struct{ i model.I }
+func (x Named) named() { x.i.Do(\"\") }
+";
+    let model = "package model
+type I interface{ Do(string) string; N() }
+type T struct{ I }
+type Other struct{}
+func (Other) Do(s string) string { return s }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}
+";
+    let hop = "package dep\nimport \"example.test/app/model\"\ntype H struct{ F model.T }";
+    let taken = hop.replace("model.T", "model.Other");
+    for copy in ["same module", copy] {
+        let root = tempfile::tempdir().unwrap();
+        let mut source = app.to_string();
+        let mut files = vec![("model/model.go", model), ("dep/dep.go", hop)];
+        let mut module = APP_MOD.to_string();
+        match copy {
+            "same module" => {
+                module = "module example.test/app\n\ngo 1.22\n".to_string();
+                source = source.replace("example.test/dep", "example.test/app/dep");
+            }
+            "vendor" => files.extend([
+                ("dep/go.mod", DEP_MOD),
+                ("vendor/example.test/dep/dep.go", taken.as_str()),
+                (
+                    "vendor/modules.txt",
+                    "# example.test/dep v1.0.0\n## explicit; go 1.22\nexample.test/dep\n",
+                ),
+            ]),
+            "replace" => {
+                module.push_str("replace example.test/dep => ./testdata/taken\n");
+                files.extend([
+                    ("dep/go.mod", DEP_MOD),
+                    ("testdata/taken/go.mod", DEP_MOD),
+                    ("testdata/taken/dep.go", taken.as_str()),
+                ]);
+            }
+            _ => unreachable!(),
+        }
+        files.push(("app/app.go", &source));
+        write(root.path(), &module, &files);
+        vet_module(root.path(), &[""]);
+        let graph = load_graph(root.path());
+        let named = answer(&graph, &source, "app/app.go", "x.i.Do(\"\")").0;
+        assert_eq!(named, ["Plain model/model.go exact"]);
+        let chain = answer(&graph, &source, "app/app.go", "x.H.F.Do(\"\")").0;
+        if copy == "same module" {
+            assert_eq!(chain, named);
+        } else {
+            assert!(
+                chain.iter().all(|t| !t.ends_with(" exact")),
+                "{copy}: {chain:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn written_hop_from_a_vendored_module() {
+    written_hop("vendor");
+}
+
+#[test]
+fn written_hop_from_a_replaced_module() {
+    written_hop("replace");
+}
+
+#[test]
+fn supplier_body_from_another_module() {
+    use super::call_answers::vet_module;
+    let root = tempfile::tempdir().unwrap();
+    let decl = "type I interface{ Do(string) string; N() }\ntype T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}
+";
+    let dep = "package dep\ntype Decoy struct{}\nfunc (Decoy) Do(s string) string { return s }\nfunc (Decoy) N() {}";
+    let taken = dep.replace("Decoy", "Real");
+    for copy in ["same module", "vendor"] {
+        let root = tempfile::tempdir_in(root.path()).unwrap();
+        let app = if copy == "same module" {
+            source(
+                &["example.test/app/dep"],
+                &format!("{decl}var _ I = dep.Decoy{{}}"),
+                "I",
+            )
+        } else {
+            source(
+                &["example.test/dep"],
+                &format!("{decl}var _ I = dep.Real{{}}"),
+                "I",
+            )
+        };
+        let mut files = vec![("app/app.go", app.as_str()), ("dep/dep.go", dep)];
+        let go_mod = if copy == "same module" {
+            "module example.test/app\n\ngo 1.22\n"
+        } else {
+            files.extend([
+                ("dep/go.mod", DEP_MOD),
+                ("vendor/example.test/dep/dep.go", taken.as_str()),
+                (
+                    "vendor/modules.txt",
+                    "# example.test/dep v1.0.0\n## explicit; go 1.22\nexample.test/dep\n",
+                ),
+            ]);
+            APP_MOD
+        };
+        write(root.path(), go_mod, &files);
+        vet_module(root.path(), &[""]);
+        let graph = load_graph(root.path());
+        for call in CALLS {
+            let targets = answer(&graph, &app, "app/app.go", call).0;
+            if copy == "same module" {
+                assert_eq!(
+                    targets,
+                    ["Decoy dep/dep.go exact", "Plain app/app.go exact"]
+                );
+            } else {
+                // Go takes the vendored `Real`. The package in the repository answers for its
+                // own import path in every Go rule, so the call has what the named field has.
+                assert_eq!(targets, answer(&graph, &app, "app/app.go", NAMED).0);
+                assert!(targets.contains(&"Decoy dep/dep.go exact".to_string()));
+            }
+        }
+    }
+}
+
+fn outside_supply(private: bool, app_module: &str, dependency: &str, open: bool) {
+    use super::call_answers::vet_module;
+    let root = tempfile::tempdir().unwrap();
+    let api = "package api\ntype Token struct{}\ntype Seal struct{}\nfunc (Seal) seal() {}\ntype I interface{ Do(string) string; seal() }";
+    let api_path = format!("{app_module}/api");
+    let ext = format!("package ext\nimport \"{api_path}\"\ntype Base struct{{}}\nfunc (Base) N(api.Token) {{}}\ntype Sealed struct{{ api.Seal }}");
+    let module = format!("module {app_module}\n\ngo 1.22\nrequire {dependency} v1.0.0\nreplace {dependency} => ../external\n");
+    std::fs::create_dir(root.path().join("external")).unwrap();
+    write(
+        &root.path().join("external"),
+        &format!("module {dependency}\n\ngo 1.22\n"),
+        &[("ext.go", &ext)],
+    );
+    let (interface, declarations, api) = if private {
+        (
+            "api.I",
+            "",
+            format!(
+                "{api}
+type Plain struct{{ Seal }}
+func (Plain) Do(s string) string {{ return s }}"
+            ),
+        )
+    } else {
+        (
+            "I",
+            "type I interface{ Do(string) string; N(api.Token) }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N(api.Token) {}",
+            api.to_string(),
+        )
+    };
+    for outside in [false, true] {
+        let embed = match (private, outside) {
+            (_, false) => "*os.File",
+            (true, true) => "ext.Sealed",
+            (false, true) => "ext.Base",
+        };
+        let import = if outside { dependency } else { "os" };
+        let decl = format!(
+            "{declarations}
+type T struct{{ {interface} }}
+type Hidden struct{{ {embed} }}
+func (Hidden) Do(s string) string {{ return s }}
+{}",
+            if outside {
+                format!("var _ {interface} = Hidden{{}}")
+            } else {
+                String::new()
+            }
+        );
+        let mut app = source(&[&api_path, import], &decl, interface);
+        if outside {
+            app = app.replace(
+                &format!("import \"{import}\""),
+                &format!("import ext \"{import}\""),
+            );
+        }
+        let app_root = root.path().join("app");
+        std::fs::create_dir_all(&app_root).unwrap();
+        write(
+            &app_root,
+            &module,
+            &[("api/api.go", &api), ("app/app.go", &app)],
+        );
+        vet_module(&app_root, &[""]);
+        let graph = load_graph(&app_root);
+        for call in CALLS {
+            let targets = answer(&graph, &app, "app/app.go", call).0;
+            if outside && open {
+                assert!(
+                    targets.iter().all(|t| !t.ends_with(" exact")),
+                    "{call}: {targets:?}"
+                );
+            } else {
+                let file = if private { "api/api.go" } else { "app/app.go" };
+                assert_eq!(targets, [format!("Plain {file} exact")], "{call}");
+            }
+        }
+    }
+}
+
+#[test]
+fn outside_embed_with_repository_type_in_signature() {
+    outside_supply(false, "github.com/team/app", "github.com/team/dep", true);
+    // Known limit: this different-origin dependency really does import the repository.
+    outside_supply(false, "github.com/team/app", "github.com/other/dep", false);
+}
+
+#[test]
+fn outside_embed_with_repository_private_method() {
+    outside_supply(true, "example.test/app", "example.test/dep", true);
+}
+
+#[test]
+fn an_outside_generic_definition_obeys_the_embed_limit() {
+    use super::call_answers::vet_module;
+    let decl = "type Token int
+type I interface{ Do(string) string; N() }
+type T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}
+type Hidden iter.Seq[int]
+func (Hidden) Do(s string) string { return s }";
+    for (decl, open) in [
+        (decl.to_string(), true),
+        (decl.replace("N()", "N(Token)"), false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let app = source(&["iter"], &decl, "I");
+        write(
+            root.path(),
+            "module example\n\ngo 1.23\n",
+            &[("app/app.go", &app)],
+        );
+        vet_module(root.path(), &[""]);
+        let graph = load_graph(root.path());
+        let named = answer(&graph, &app, "app/app.go", NAMED).0;
+        assert_eq!(named, ["Plain app/app.go exact"]);
+        for call in CALLS {
+            let targets = answer(&graph, &app, "app/app.go", call).0;
+            if open {
+                assert!(
+                    targets.iter().all(|target| !target.ends_with(" exact")),
+                    "{call}: {targets:?}"
+                );
+            } else {
+                assert_eq!(targets, named, "{call}");
+            }
+        }
+    }
+}
+
+#[test]
+fn workspace_suppliers_need_a_unique_package_path() {
+    use super::call_answers::vet_module;
+    let decl = "type I interface{ Do(string) string; N() }
+type T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}";
+    let dep = "package dep
+type Server struct{}
+func (Server) Do(s string) string { return s }
+func (Server) N() {}";
+    let app = source(
+        &["example.test/dep"],
+        &format!("{decl}\nvar _ I = dep.Server{{}}"),
+        "I",
+    );
+    let expect = ["Plain app/app.go exact", "Server dep/dep.go exact"];
+    for duplicate in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let mut files = vec![
+            ("app/app.go", app.as_str()),
+            ("dep/go.mod", DEP_MOD),
+            ("dep/dep.go", dep),
+        ];
+        if duplicate {
+            files.extend([("copy/go.mod", DEP_MOD), ("copy/dep.go", dep)]);
+        }
+        files.push(("go.work", "go 1.22\n\nuse (\n.\n./dep\n)\n"));
+        let module = format!("{APP_MOD}replace example.test/dep => ./dep\n");
+        write(root.path(), &module, &files);
+        vet_module(root.path(), &[""]);
+        let graph = load_graph(root.path());
+        if !duplicate {
+            assert_eq!(answer(&graph, &app, "app/app.go", NAMED).0, expect);
+        }
+        for call in CALLS {
+            let actual = answer(&graph, &app, "app/app.go", call).0;
+            if duplicate {
+                assert!(
+                    actual.iter().all(|hit| !hit.ends_with(" exact")),
+                    "{call}: {actual:?}"
+                );
+            } else {
+                assert_eq!(actual, expect, "{call}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_requirement_from_another_module_keeps_the_call_open() {
+    use super::call_answers::vet_module;
+    let root = tempfile::tempdir().unwrap();
+    let app = source(
+        &["example.test/dep"],
+        "type I interface{ Do(string) string; dep.Companion }
+type T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) N() {}
+var _ I = Plain{}",
+        "I",
+    );
+    write(
+        root.path(),
+        &format!("{APP_MOD}replace example.test/dep => ./dep\n"),
+        &[
+            ("app/app.go", &app),
+            ("dep/go.mod", DEP_MOD),
+            ("dep/dep.go", "package dep\ntype Companion interface{ N() }"),
+            ("go.work", "go 1.22\n\nuse (\n.\n./dep\n)\n"),
+        ],
+    );
+    vet_module(root.path(), &[""]);
+    let graph = load_graph(root.path());
+    assert_eq!(
+        answer(&graph, &app, "app/app.go", NAMED).0,
+        ["Plain app/app.go exact"]
+    );
+    for call in CALLS {
+        let targets = answer(&graph, &app, "app/app.go", call).0;
+        assert!(
+            targets.iter().all(|target| !target.ends_with(" exact")),
+            "{call}: {targets:?}"
+        );
+    }
+}
+
+#[test]
+fn partial_reads_change_elsewhere_cold_stored_and_partial() {
+    use super::call_answers::vet_module;
+    let decl = "type I interface{ Do(string) string; Name() string }
+type T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) Name() string { return \"\" }
+type Base struct{}
+func (Base) Do(s string) string { return s }
+type Hidden struct{ *os.File }
+type Alias = Hidden
+";
+    let app = source(&["os"], decl, "I");
+    let empty = "package app";
+    let local = "package app\nimport \"os\"\nfunc get() I { type Local struct{ Base; *os.File }; return Local{} }";
+    let alias = "package app\nfunc (Alias) Do(s string) string { return s }\nvar _ I = Hidden{}";
+    let body = "package app\nfunc (Hidden) Do(s string) string { return s }";
+    let override_method = "package app\nfunc (Hidden) Name() int { return 0 }";
+    let tagged = format!("//go:build special\n\n{override_method}");
+    let (root, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let files = ["app/app.go", "app/more.go", "app/override.go"];
+    write(
+        root.path(),
+        "module example\n\ngo 1.22\n",
+        &[(files[0], &app), (files[1], empty), (files[2], empty)],
+    );
+    use prism::api::{build_context, load_review_inputs, ReviewOptions};
+    use prism::cpg_cache::{self, CacheResult};
+    let diff = serde_json::json!({
+        "files": files.map(|file| serde_json::json!({
+            "file_path": file, "modify_type": "Modified", "diff_lines": [1]
+        }))
+    })
+    .to_string();
+    let cold_opts = ReviewOptions::new(root.path());
+    let mut cached_opts = ReviewOptions::new(root.path());
+    cached_opts.cache_dir = Some(cache.path().to_path_buf());
+    let mut failures = Vec::new();
+    let mut check = |case, open| {
+        vet_module(root.path(), &["", "special"]);
+        let inputs = load_review_inputs(&cached_opts, &diff).unwrap();
+        let hashes = cpg_cache::compute_file_hashes(&inputs.sources);
+        let key =
+            cpg_cache::compute_topology_key(&hashes, &inputs.scope_graph_inputs.manifest_hashes);
+        let load = || cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path());
+        if case != "initial" {
+            assert!(matches!(load(), CacheResult::PartialHit { .. }), "{case}");
+        }
+        let answers = |options| {
+            let built = build_context(&inputs, options).unwrap();
+            CALLS.map(|call| answer(&built.ctx.cpg.call_graph, &app, files[0], call).0)
+        };
+        let cold = answers(&cold_opts);
+        let partial = answers(&cached_opts);
+        assert!(matches!(load(), CacheResult::Hit(_)), "{case}");
+        let stored = answers(&cached_opts);
+        if cold != partial
+            || cold != stored
+            || cold
+                .iter()
+                .any(|targets| targets.iter().any(|target| target.ends_with(" exact")) == open)
+        {
+            failures.push((case, cold, partial, stored));
+        }
+    };
+    check("initial", false);
+    for (case, file, added, removed) in [
+        ("local", files[1], local, empty),
+        ("alias", files[1], alias, empty),
+        (
+            "tagged override",
+            files[2],
+            tagged.as_str(),
+            override_method,
+        ),
+    ] {
+        if file == files[2] {
+            std::fs::write(root.path().join(files[2]), override_method).unwrap();
+            std::fs::write(root.path().join(files[1]), body).unwrap();
+            check("unconditional override", false);
+        }
+        std::fs::write(root.path().join(file), added).unwrap();
+        check(case, true);
+        std::fs::write(root.path().join(file), removed).unwrap();
+        check(case, false);
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn a_signature_path_does_not_name_a_directory_by_its_tail() {
+    use super::call_answers::vet_module;
+    let interface = "type I interface{ Do(string) string; ModTime() Stamp }
+type T struct{ I }
+type Plain struct{}
+func (Plain) Do(s string) string { return s }
+func (Plain) ModTime() Stamp { return Stamp{} }
+type Hidden struct{ os.FileInfo }
+func (Hidden) Do(s string) string { return s }
+";
+    for (stamp, open) in [
+        ("type Stamp time.Time", false),
+        ("type Stamp = time.Time\nvar _ I = Hidden{}", true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let app_root = root.path().join("mod");
+        std::fs::create_dir(&app_root).unwrap();
+        let app = source(&["os", "time"], &format!("{interface}{stamp}"), "I");
+        write(
+            &app_root,
+            "module example\n\ngo 1.22\n",
+            &[("app/app.go", &app)],
+        );
+        std::fs::create_dir(root.path().join("time")).unwrap();
+        std::fs::write(
+            root.path().join("time/time.go"),
+            "package time\ntype Time struct{}",
+        )
+        .unwrap();
+        vet_module(&app_root, &[""]);
+        let graph = load_graph(root.path());
+        for call in CALLS {
+            let targets = answer(&graph, &app, "mod/app/app.go", call).0;
+            if open {
+                assert!(
+                    targets.iter().all(|target| !target.ends_with(" exact")),
+                    "{call}: {targets:?}"
+                );
+            } else {
+                assert_eq!(targets, ["Plain mod/app/app.go exact"], "{call}");
             }
         }
     }

@@ -779,19 +779,28 @@ one answer. It is given when
   interface, and an unread embed at its depth or above refuse;
 - the struct, each struct on the way and `I` are declared once in any build and cover the builds of the
   caller, and no `_test.go` file adds an `M` on the way;
-- the caller, those structs and `I` are of one module of the repository (`GoDirFacts::module_root`), and
-  each embed names its type, by a bare name of its package or through a resolved import. An alias is not
-  followed;
-- no type that is read in part can implement `I` with an `M` that the answer lacks: a generic type, or one
-  that embeds an instance, with a name for every method that `I` requires; or a type that embeds one
-  from outside the repository and has `M`, when each method it lacks is exported and names no type
-  of the repository (`embedded_interface/partly_read.rs`);
-- the call had no certain target, and each possible one that goes belongs to a type which lacks a
-  method of `I` or has it with another signature.
+- the caller, every written receiver type (`x`, `H` and `F` in `x.H.F.M()`), the embed
+  path and the interfaces that declare the requirements belong to one module. An embed names
+  its type by a bare name or a resolved import. A target can be in another module if its import
+  path names exactly one repository directory. A vendored copy is not looked at, as everywhere for Go.
+- no receiver alias writes a required name, and no possible implementer has a body the answer
+  lacks. The same walk reads embeds in local and anonymous structs with two or more embeds,
+  and in structs defined by generic instances. It keeps private method names by package.
+- an unread embed may supply a missing method. An outside embed or a type defined over an outside
+  generic instance may supply exported methods whose signatures name no repository types.
+  A same-origin dependency may also name repository types or forward a private method by
+  embedding a type of another repository package. The origin is the first path segment, with
+  the account or organization segment included on shared hosts such as `github.com`.
+  A dependency from another origin that imports this repository remains a known limit.
+- the call had no certain target. A possible target goes only if its type and the types that embed
+  it cannot implement the interface. An own method hides deeper bodies when its declarations
+  cover every build of the type. Under that coverage a different own signature excludes the
+  type. Arity, constructors and type identities compare at each position, so an unread name or
+  nondecimal array length leaves only its own comparison unknown.
 
-Known limits: parameters, locals, elements, results and longer chains keep their answer, and a struct
-and an interface of one package keep the older route there. As for the named field, an implementer that
-only a `_test.go` file declares is missing, and a method with a body for each build gives all of them.
+Parameters, locals, elements, results and longer chains keep their earlier answer. The named
+field itself has gaps in method-set discovery (#1370). An implementer declared only in a
+`_test.go` file can be missing, and a method with a body for each build gives all of them.
 
 Known limits of the promotion:
 

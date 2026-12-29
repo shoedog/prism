@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 mod assertion_struct_alias;
 mod embedded_selector;
+mod partial_structs;
+mod receiver;
 mod selector_fields;
 mod signature_inputs;
 mod signature_names;
@@ -263,14 +265,14 @@ struct CanonMethod {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum CanonNameKind {
+pub(crate) enum CanonNameKind {
     Bare,
     Local,
     Qualified,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum CanonSignatureToken {
+pub(crate) enum CanonSignatureToken {
     Symbol(char),
     Name {
         kind: CanonNameKind,
@@ -1551,7 +1553,7 @@ impl GoTypeProvider {
                 })
     }
 
-    fn canon_signature_tokens(signature: &str) -> Option<Vec<CanonSignatureToken>> {
+    pub(crate) fn canon_signature_tokens(signature: &str) -> Option<Vec<CanonSignatureToken>> {
         let mut tokens = Vec::new();
         let mut rest = signature;
         while !rest.is_empty() {
@@ -1755,7 +1757,7 @@ impl GoTypeProvider {
         };
         let name = parsed.node_text(&name_node).trim().to_string();
 
-        let (receiver_type, is_pointer) = match Self::extract_receiver(node, parsed) {
+        let (receiver_type, is_pointer, receiver_key) = match Self::extract_receiver(node, parsed) {
             Some(r) => r,
             None => return,
         };
@@ -1773,7 +1775,7 @@ impl GoTypeProvider {
                 .entry(crate::resolution::GoOwnerIdentity {
                     package_dir: crate::resolution::dir_of(path).to_string(),
                     package_clause: profile.package_clause,
-                    name: receiver_type.clone(),
+                    name: receiver_key,
                 })
                 .or_default()
                 .insert(owner_partition::GoMethodDeclaration {
@@ -1839,25 +1841,6 @@ impl GoTypeProvider {
             }
         }
         (count, is_variadic)
-    }
-
-    /// Extract receiver type from a method_declaration.
-    fn extract_receiver(node: &tree_sitter::Node, parsed: &ParsedFile) -> Option<(String, bool)> {
-        let receiver = node.child_by_field_name("receiver")?;
-        let mut cursor = receiver.walk();
-        for child in receiver.children(&mut cursor) {
-            if child.kind() == "parameter_declaration" {
-                if let Some(type_node) = child.child_by_field_name("type") {
-                    let type_text = parsed.node_text(&type_node).trim().to_string();
-                    let is_pointer = type_text.starts_with('*');
-                    let base_type = strip_pointer(&type_text).to_string();
-                    if !base_type.is_empty() {
-                        return Some((base_type, is_pointer));
-                    }
-                }
-            }
-        }
-        None
     }
 
     // -----------------------------------------------------------------------

@@ -142,20 +142,34 @@ impl CallGraph {
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
     ) -> Result<GoOwnerIdentity, &'static str> {
+        let mut path = self.go_receiver_field_path(ctx, facts)?;
+        Ok(path.pop().expect("at least one written hop"))
+    }
+
+    pub(crate) fn go_receiver_field_path(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+    ) -> Result<Vec<GoOwnerIdentity>, &'static str> {
         let (base, hops) = decompose_go_selector_chain(ctx.receiver_expr, ctx.parsed)
             .filter(|(_, hops)| (1..=2).contains(&hops.len()))
             .ok_or("receiver_base_hops")?;
         let owner = self
             .go_header_receiver_owner(ctx, base, facts)
             .ok_or("receiver_base_type")?;
-        let owner = self.go_walk_written_fields(ctx, facts, owner, &hops, None)?;
+        let mut path = vec![owner];
+        for hop in &hops {
+            let next = self.go_written_field_hop(ctx, facts, &path[path.len() - 1], hop, None)?;
+            path.push(next);
+        }
+        let owner = &path[path.len() - 1];
         if ctx
             .parsed
             .go_local_type_shadows(&ctx.fn_node, &owner.name, ctx.call_start_byte)
         {
             return Err("receiver_base_local_type");
         }
-        Ok(owner)
+        Ok(path)
     }
 
     pub(crate) fn go_header_receiver_owner(
@@ -195,34 +209,44 @@ impl CallGraph {
         project_last: Option<&crate::call_graph::go::receiver_index_visibility::ProjectGoField<'_>>,
     ) -> Result<GoOwnerIdentity, &'static str> {
         for (index, hop) in hops.iter().enumerate() {
-            if !self.sole_type_declaration(&owner, facts) {
-                return Err("receiver_base_build");
-            }
-            let declarations = facts.field_types.get(&owner);
             let project = if index + 1 == hops.len() {
                 project_last
             } else {
                 None
             };
-            let field = resolve_go_struct_field_type(
-                &owner,
-                ctx.caller_file,
-                self.go_owner_reference_mode(&owner, ctx.caller_file),
-                hop,
-                declarations.ok_or("receiver_base_field")?,
-                facts.names,
-                project,
-            );
-            owner = match field.value {
-                Some(field) => field.owner,
-                // Every declaration was read and none has the field: it is promoted.
-                None if !field.evidence.uncertain && !field.evidence.conflict => {
-                    return Err("receiver_base_field")
-                }
-                None => return Err("receiver_base_field_type"),
-            };
+            owner = self.go_written_field_hop(ctx, facts, &owner, hop, project)?;
         }
         Ok(owner)
+    }
+
+    fn go_written_field_hop(
+        &self,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        owner: &GoOwnerIdentity,
+        hop: &str,
+        project: Option<&crate::call_graph::go::receiver_index_visibility::ProjectGoField<'_>>,
+    ) -> Result<GoOwnerIdentity, &'static str> {
+        if !self.sole_type_declaration(owner, facts) {
+            return Err("receiver_base_build");
+        }
+        let field = resolve_go_struct_field_type(
+            owner,
+            ctx.caller_file,
+            self.go_owner_reference_mode(owner, ctx.caller_file),
+            hop,
+            facts.field_types.get(owner).ok_or("receiver_base_field")?,
+            facts.names,
+            project,
+        );
+        match field.value {
+            Some(field) => Ok(field.owner),
+            // Every declaration was read and none has the field: it is promoted.
+            None if !field.evidence.uncertain && !field.evidence.conflict => {
+                Err("receiver_base_field")
+            }
+            None => Err("receiver_base_field_type"),
+        }
     }
 
     fn prove_receiver_base(

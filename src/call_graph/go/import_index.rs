@@ -482,6 +482,41 @@ impl GoImportIndex {
         }
     }
 
+    /// A standard library path has no dotted first segment and belongs to no
+    /// module whose package identities were read in this repository.
+    pub(crate) fn is_standard_library_path(&self, path: &str) -> bool {
+        path.split('/')
+            .next()
+            .is_some_and(|first| !first.contains('.'))
+            && !self
+                .module_paths()
+                .any(|module| below(path, module).is_some())
+    }
+
+    /// Module paths represented by the repository's package inventories.
+    pub(crate) fn module_paths(&self) -> impl Iterator<Item = &str> {
+        self.dirs
+            .iter()
+            .filter_map(|(dir, facts)| {
+                let import = facts.import_path.as_deref()?;
+                let relative = below(dir, &facts.module_root)?;
+                if relative.is_empty() {
+                    Some(import)
+                } else {
+                    import.strip_suffix(relative)?.strip_suffix('/')
+                }
+            })
+            .filter(|path| !path.is_empty())
+    }
+
+    pub(crate) fn has_unique_package_path(&self, dir: &str) -> bool {
+        self.dirs
+            .get(dir)
+            .and_then(|facts| facts.import_path.as_ref())
+            .and_then(|path| self.by_path.get(path))
+            .is_some_and(|dirs| matches!(dirs.as_slice(), [only] if only == dir))
+    }
+
     /// Whether the whole package was read and every file parses and agrees with Go's boundaries.
     pub(crate) fn complete_package(&self, file: &str) -> bool {
         self.package_loaded(file)

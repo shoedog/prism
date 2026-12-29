@@ -59,8 +59,15 @@ impl CallGraph {
         facts: &GoReceiverFacts<'_>,
         site: &CallSite,
     ) -> Option<ReceiverClassification> {
-        let owner = self.go_receiver_field_owner(ctx, facts).ok()?;
-        let interface = self.go_supplying_interface(&owner, &site.callee_name, ctx.caller_file)?;
+        let path = self.go_receiver_field_path(ctx, facts).ok()?;
+        let owner = path.last()?;
+        if !facts.names.import_facts.index.one_module(
+            std::iter::once(crate::resolution::dir_of(ctx.caller_file))
+                .chain(path.iter().map(|ty| ty.package_dir.as_str())),
+        ) {
+            return None;
+        }
+        let interface = self.go_supplying_interface(owner, &site.callee_name, ctx.caller_file)?;
         if ctx
             .parsed
             .go_local_type_shadows(&ctx.fn_node, &interface.name, ctx.call_start_byte)
