@@ -359,3 +359,53 @@ fn a_method_is_compared_as_a_whole() {
         ),
     ]);
 }
+
+#[test]
+fn a_loop_variable_hides_the_function() {
+    const HEAD: &str = "struct F { int operator()(int a); };\nint f(int a) { return a; }\n";
+    let body = |head: &str| {
+        format!(
+            "{HEAD}struct X {{ F all[2]; int operator()() {{ {head} return f(1); return 0; }} }};\n"
+        )
+    };
+    let failures: Vec<_> = [
+        ("for (auto f : all)", "a.cc:2"),
+        ("for (F f : all)", "a.cc:2"),
+        ("for (auto& f : all)", "a.cc:2"),
+        ("for (auto g : all)", "a.cc:2!"),
+    ]
+    .into_iter()
+    .filter_map(|(head, expected)| {
+        let found = targets(&[("a.cc", &body(head))], "f(1)");
+        (found != [expected]).then(|| format!("{head}: {found:?} != {expected}"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// The contract: as in an ordinary method, or less certain. In each program C++ takes another
+/// function than the certain one, and an ordinary method has the same answer (#1374).
+#[test]
+fn known_limit_a_rival_that_is_not_seen_is_missed_in_every_body() {
+    let class = "struct X { int BODY { return CALL; } };\n";
+    let cases: [(&str, &str, &str); 6] = [
+        ("int f(long a) { return 1; }\n#define DECLARE(N) int N(int)\nDECLARE(f);\n", "f(1)", ""),
+        ("int f(long a) { return 1; }\n#define JOIN(A, B) int A##B(int)\nJOIN(, f);\n", "f(1)", ""),
+        ("struct f { int v; };\n", "f(2)", "int f(int a) { return 1; }\n"),
+        ("template <class T> int f(T a) { return 1; }\ntemplate <class T> requires (sizeof(T) > 1) int f(T a);\n", "f(1)", ""),
+        ("#define ARG long\nint f(ARG a) { return 1; }\n#undef ARG\n#define ARG int\nint f(ARG a);\n", "f(1)", ""),
+        ("namespace R { struct S { static int f(int a) { return 1; } }; }\nstruct B { static int f(int a) { return 2; } };\nusing S = B;\n", "S::f(1)", ""),
+    ];
+    for (head, call, tail) in cases {
+        let of = |body: &str| {
+            let class = class.replace("BODY", body).replace("CALL", call);
+            targets(&[("a.cc", &format!("{head}{class}{tail}"))], call)
+        };
+        let ordinary = of("go()");
+        assert!(
+            ordinary.iter().any(|t| t.ends_with('!')),
+            "{head}: {ordinary:?}"
+        );
+        assert_eq!(of("operator()()"), ordinary, "{head}");
+    }
+}
