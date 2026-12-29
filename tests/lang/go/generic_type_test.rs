@@ -33,7 +33,7 @@ pub(super) const WITH_G: &[(&str, &str)] =
     &[SHARED[0], SHARED[1], ("q/g.go", G), ("b/other.go", OTHER)];
 
 pub(super) const BOX_RUN: Is = Is::Direct("Box[E] q/g.go");
-const ROWS_GO: Is = Is::Direct("Rows[E] q/g.go");
+pub(super) const ROWS_GO: Is = Is::Direct("Rows[E] q/g.go");
 
 #[test]
 fn a_written_instance_is_its_generic_type() {

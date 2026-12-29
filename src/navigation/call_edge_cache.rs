@@ -193,7 +193,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v151: receivers that are or go through a Go package variable or constant (#1257, CPG v307).
 // v154: receivers whose written type is an instance of a generic type (#1257, CPG v310).
 // v155: a C++ template function is one function (#529, CPG v311).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 155;
+// v158: receivers whose type is an instance that a value gives (#1257, CPG v314).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 158;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -831,7 +832,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 155);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 158);
     }
 
     #[test]

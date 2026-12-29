@@ -807,14 +807,13 @@ fn values_that_are_not_a_path_or_literal() {
     none_certain(
         &built,
         &[
-            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t13.M()", "t14.M()",
-            "t16.M()",
+            "t1.M()", "t2.M()", "x.M()", "y.M()", "z.M()", "t6.M()", "t13.M()", "t16.M()",
         ],
     );
     // The value comes out of an element or a result (`element_receiver_test.rs`,
-    // `element_result_test.rs`).
+    // `element_result_test.rs`), or of an instance of a generic type (`generic_value_test.rs`).
     for call in [
-        "t7.M()", "t8.M()", "t9.M()", "t11.M()", "t12.M()", "t15.M()", "t17.M()",
+        "t7.M()", "t8.M()", "t9.M()", "t11.M()", "t12.M()", "t14.M()", "t15.M()", "t17.M()",
     ] {
         built.direct("p/use.go", call, "Leaf p/types.go");
     }

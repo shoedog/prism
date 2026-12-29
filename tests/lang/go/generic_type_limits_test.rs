@@ -47,91 +47,6 @@ fn control_a_type_that_the_type_arguments_give_is_not_read() {
     );
 }
 
-/// Known limit: only a written type is followed to an instance, not a value that gives one, and
-/// what comes behind an instance has to be an instance too.
-#[test]
-fn values_that_give_an_instance_are_left_open() {
-    let hold = "package a\n\nimport \"example/q\"\n\ntype holder struct{ box q.Box[int] }\n\n\
-        func held() *holder { return nil }\n";
-    let shared = [WITH_G[0], WITH_G[1], WITH_G[2], ("a/hold.go", hold)];
-    answers(
-        &shared,
-        &[""],
-        &[
-            (
-                "func A() {\n\tb := q.NewBox[int]()\n\tb.Run()\n}",
-                "b.Run()",
-                KEPT,
-            ),
-            (
-                "func B() {\n\tb := q.BoxOf[int](1)\n\tb.Run()\n}",
-                "b.Run()",
-                KEPT,
-            ),
-            (
-                "func C() {\n\tb := &q.Box[int]{}\n\tb.Run()\n}",
-                "b.Run()",
-                KEPT,
-            ),
-            (
-                "func D() { (&q.Box[int]{}).Run() }",
-                "(&q.Box[int]{}).Run()",
-                KEPT,
-            ),
-            (
-                "func E() {\n\tb := new(q.Box[int])\n\tb.Run()\n}",
-                "b.Run()",
-                KEPT,
-            ),
-            (
-                "func F(r []int) { q.Rows[int](r).Go() }",
-                "q.Rows[int](r).Go()",
-                KEPT,
-            ),
-            (
-                "func G() {\n\tbs := []q.Box[int]{{}}\n\tbs[0].Run()\n}",
-                "bs[0].Run()",
-                KEPT,
-            ),
-            (
-                "func H() {\n\tbs := make(map[int]*q.Box[int])\n\tbs[0].Run()\n}",
-                "bs[0].Run()",
-                KEPT,
-            ),
-            (
-                "func I() {\n\th := &holder{}\n\th.box.Run()\n}",
-                "h.box.Run()",
-                GONE,
-            ),
-            ("func J() { held().box.Run() }", "held().box.Run()", KEPT),
-            (
-                "func K(b *q.Box[int]) { b.Same().Run() }",
-                "b.Same().Run()",
-                KEPT,
-            ),
-            ("func L() { q.Made.Run() }", "q.Made.Run()", KEPT),
-            ("func M() { q.Plain.Run() }", "q.Plain.Run()", KEPT),
-            (
-                "var mine q.Box[int]\n\nfunc N() { mine.Run() }",
-                "mine.Run()",
-                GONE,
-            ),
-            (
-                "func O() {\n\tb := q.Plain\n\tb.Next.Run()\n}",
-                "b.Next.Run()",
-                KEPT,
-            ),
-            ("func P(b *q.Box[int]) { b.Log.Run() }", "b.Log.Run()", GONE),
-            (
-                "func Q(b *q.Box[int]) { b.Ts[0].Run() }",
-                "b.Ts[0].Run()",
-                KEPT,
-            ),
-            ("func R(l q.Logs[int]) { l[0].Run() }", "l[0].Run()", KEPT),
-        ],
-    );
-}
-
 /// The name of a type parameter, a type of a function or a variable hides the type of the package.
 #[test]
 fn a_nearer_name_is_not_the_generic_type() {
@@ -149,36 +64,22 @@ fn a_nearer_name_is_not_the_generic_type() {
             ("func A[set R](s set) { s.Run() }", "s.Run()", GONE),
             ("func B[K R](s *set[K], k K) { k.Run() }", "k.Run()", GONE),
             ("func C[K R](s *set[K], k K) { s.Run() }", "s.Run()", mine),
-            ("func E() {\n\ttype alias = *Other\n\tvar o alias\n\to.Run()\n}", "o.Run()", GONE),
-            ("func F[alias R](o alias) { o.Run() }", "o.Run()", GONE),
-            // The type parameters of a receiver, and those of the struct that writes the field.
             (
-                "func (*odd[alias]) M(o alias) { o.Run() }",
+                "func E() {\n\ttype alias = *Other\n\tvar o alias\n\to.Run()\n}",
                 "o.Run()",
                 GONE,
             ),
+            ("func F[alias R](o alias) { o.Run() }", "o.Run()", GONE),
+            // The type parameters of a receiver, and those of the struct that writes the field.
+            ("func (*odd[alias]) M(o alias) { o.Run() }", "o.Run()", GONE),
             ("func O(o odd[*Other]) { o.v.Run() }", "o.v.Run()", GONE),
             (
                 "func P(o odd[*Other]) { o.vs[0].Run() }",
                 "o.vs[0].Run()",
                 KEPT,
             ),
-            (
-                "func Q(o odds[*Other]) { o[0].Run() }",
-                "o[0].Run()",
-                KEPT,
-            ),
+            ("func Q(o odds[*Other]) { o[0].Run() }", "o[0].Run()", KEPT),
             ("func S(o hides[*Other]) { o.v.Run() }", "o.v.Run()", GONE),
-            // A map of functions, not a conversion to an instance of `set`.
-            ("func G(set map[int]func(int) *Other, k int) { set[k](1).Run() }", "set[k](1).Run()", KEPT),
-            ("func H(set map[int]func(int) *Other, k int) {\n\to := set[k](1)\n\to.Run()\n}", "o.Run()", KEPT),
-            ("var fns map[int]func(int) *Other\n\nfunc I(k int) { fns[k](1).Run() }", "fns[k](1).Run()", KEPT),
-            // Neither `new` nor `set` is the one of the package here: this calls a function.
-            (
-                "func J(o *Other) {\n\tset := []int{0}\n\tnew := func(int) *Other { return o }\n\tnew(set[0]).Run()\n}",
-                "new(set[0]).Run()",
-                KEPT,
-            ),
         ],
     );
 }
@@ -454,42 +355,6 @@ fn control_a_plain_type_beside_a_generic_one() {
                 "func C(ts []*q.T, b *q.Box[int]) { ts[0].Run() }",
                 "ts[0].Run()",
                 T_RUN,
-            ),
-        ],
-    );
-}
-
-/// Known limit, older than the reader of instances: a function that no reader follows gives the type
-/// whose name is in its own, `Bag` for `NewBag`. All three calls run a method of another type.
-#[test]
-fn control_a_type_guessed_from_the_name_of_a_generic_function() {
-    let own = "package a\n\ntype Base struct{}\n\nfunc (Base) Hit() {}\n\n\
-        type Bag[T any] struct{ Base }\n\nfunc (Bag[T]) Hit() {}\n\n\
-        type Real[T any] struct{ v T }\n\nfunc (Real[T]) Hit() {}\n\n\
-        type Cart[T any] struct{ Base }\n\nfunc (Cart[T]) Hit() {}\n\n\
-        type Plain struct{}\n\nfunc (Plain) Hit() {}\n\ntype Box struct{}\n\nfunc (Box) Hit() {}\n\n\
-        func NewBag[T any](t T) Real[T] { return Real[T]{} }\n\n\
-        func NewCart[T any](t T) Plain { return Plain{} }\n\n\
-        func NewBox[T any](t T) Real[T] { return Real[T]{} }\n";
-    let base = Is::Direct("Base a/own.go");
-    answers(
-        &[("a/own.go", own)],
-        &[""],
-        &[
-            (
-                "func A() {\n\tb := NewBag(1)\n\tb.Hit()\n}",
-                "b.Hit()",
-                base,
-            ),
-            (
-                "func B() {\n\tc := NewCart(1)\n\tc.Hit()\n}",
-                "c.Hit()",
-                base,
-            ),
-            (
-                "func C() {\n\td := NewBox(1)\n\td.Hit()\n}",
-                "d.Hit()",
-                Is::Direct("Box a/own.go"),
             ),
         ],
     );

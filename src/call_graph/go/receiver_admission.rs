@@ -1,5 +1,6 @@
 //! A receiver type that no older reader found is published only with a proved target (#1257).
 
+use super::field_local::declared_values;
 use super::method_result_receiver::files_cover_caller;
 use super::receiver_declaration::typed;
 use super::receiver_index::{GoReceiverCtx, GoReceiverFacts};
@@ -48,8 +49,31 @@ impl CallGraph {
             .then_some(new)
     }
 
+    /// The receiver of the site by the result that the function `NewBox` writes, when an older
+    /// reader took the type `Box` from its name alone: it could not read the result, which
+    /// belongs to a generic function or is an instance.
+    ///
+    /// Only here a certain target of today can change, because nothing proved it. The function has
+    /// to be bound uniquely and its result to be proved; else the guess stays.
+    pub(super) fn go_replaced_guess(
+        &self,
+        today: &ReceiverClassification,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+        var_local: bool,
+    ) -> Option<ReceiverClassification> {
+        is_guess(today, ctx, var_local).then_some(())?;
+        let (owner, generic) = self.go_element_owner(ctx, facts, var_local)?;
+        generic.then_some(())?;
+        if self.go_is_generic(facts, &owner) {
+            return self.admit_instance(&owner, today, ctx, facts, site);
+        }
+        self.admit_new_receiver(owner, ReceiverRecovery::FieldTyped, today, ctx, facts, site)
+    }
+
     /// Whether the site has no certain target `today`, and with the receiver `new` the one that
-    /// was proved.
+    /// was proved. Another certain one, which only the name of a constructor gave, does not count.
     pub(super) fn answers_newly(
         &self,
         new: &ReceiverClassification,
@@ -67,12 +91,45 @@ impl CallGraph {
                 .resolved
         };
         let before = targets(today);
-        if before.iter().any(|hit| certain(hit)) {
+        let another = |hit: &ResolvedCallee<'_>| {
+            matches!(proved, GoLastSelector::Method(method) if hit.target != method)
+                && is_guess(today, ctx, true)
+        };
+        if before.iter().any(|hit| certain(hit) && !another(hit)) {
             return false;
         }
         let covers = |file: &str| files_cover_caller(facts, ctx.caller_file, file);
         answer_is_proved(proved, &before, &targets(new), covers)
     }
+}
+
+/// Whether the type that `today` recovered is only the name of a constructor: `Box` in
+/// `b := NewBox(1)`.
+fn is_guess(today: &ReceiverClassification, ctx: &GoReceiverCtx<'_>, var_local: bool) -> bool {
+    let named = || {
+        let recovered = today.recovered.as_ref()?;
+        let kinds = [
+            ReceiverRecovery::ConstructorLocal,
+            ReceiverRecovery::VarDecl,
+        ];
+        kinds.contains(&recovered.recovery).then_some(())?;
+        (ctx.receiver_expr.kind() == "identifier").then_some(())?;
+        let at = ctx.binding_of(ctx.receiver_expr).decl?.start;
+        let (_, 1, values) = declared_values(ctx.parsed, at, var_local)? else {
+            return None;
+        };
+        let [value] = values[..] else {
+            return None;
+        };
+        (value.kind() == "call_expression").then_some(())?;
+        let function = ctx
+            .parsed
+            .node_text(&value.child_by_field_name("function")?);
+        // `NewBox[int]` gives `Box` too.
+        let name = function.split('[').next()?.trim().strip_prefix("New");
+        (name == Some(recovered.static_type.as_str())).then_some(())
+    };
+    named().is_some()
 }
 
 fn certain(hit: &ResolvedCallee<'_>) -> bool {

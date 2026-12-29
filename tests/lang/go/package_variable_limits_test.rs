@@ -1,5 +1,5 @@
 //! Which package variables of Go are not read, and why (#1257): another one in another build,
-//! packages that a review loaded only in part, generic and nameless types, variables that hold a
+//! packages that a review loaded only in part, nameless types, variables that hold a
 //! function. What is read stands in `package_variable_test.rs`; the programs are those of
 //! `element_receiver_test.rs`.
 
@@ -89,18 +89,14 @@ fn a_variable_of_a_system_or_of_a_test_file_is_refused_outside_it() {
 
 /// A type without a plain name of the repository gives no answer.
 #[test]
-fn generic_nameless_and_outside_types_give_no_answer() {
+fn nameless_and_outside_types_give_no_answer() {
     let v = "package v\n\nimport (\n\t\"errors\"\n\t\"example/q\"\n\t\"sync\"\n)\n\n\
-             type Gen[E any] struct{ E E }\n\nfunc (*Gen[E]) Run() {}\n\n\
-             func gen[E any]() *Gen[E] { return nil }\n\nfunc same[E any](e E) E { return e }\n\n\
-             var A Gen[int]\n\nvar B = gen[int]()\n\nvar C = &Gen[int]{}\n\nvar D = same(&q.T{})\n\n\
+             func same[E any](e E) E { return e }\n\n\
+             var D = same(&q.T{})\n\n\
              var E = struct{ T *q.T }{}\n\nvar F struct{ T *q.T }\n\nvar G sync.Mutex\n\n\
              var H = errors.New(\"\")\n\nvar I = func(t *q.T) *q.T { return t }\n\n\
              var J = map[string]func() *q.T{}\n\nvar K = 1 + 2\n\nvar L = <-make(chan *q.T)\n";
     let calls = [
-        "v.A.Run()",
-        "v.B.Run()",
-        "v.C.Run()",
         "v.D.Run()",
         "v.E.T.Run()",
         "v.F.T.Run()",

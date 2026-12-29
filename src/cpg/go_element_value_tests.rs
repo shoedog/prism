@@ -82,6 +82,13 @@ func instance(b *Box[int]) {
     inside := "tainted"
     b.Take(inside)
 }
+func made[E any](e E) *Box[E] {
+    return nil
+}
+func value() {
+    given := "tainted"
+    made(1).Take(given)
+}
 type Any[E any] []E
 func refused(as Any[*A]) {
     kept := "tainted"
@@ -121,9 +128,11 @@ fn an_argument_reaches_the_method_of_the_element_and_no_other() {
 #[test]
 fn an_argument_reaches_the_method_of_a_generic_type() {
     let case = case();
-    let trace = case.walk(true, true, &[case.def(SOURCE, "inside :=", 0)]);
-    assert!(trace.in_frontier(case.use_(SOURCE, "println(boxed)", 8)));
-    assert!(!trace.in_frontier(case.use_(SOURCE, "println(taken)", 8)));
+    for tainted in ["inside :=", "given :="] {
+        let trace = case.walk(true, true, &[case.def(SOURCE, tainted, 0)]);
+        assert!(trace.in_frontier(case.use_(SOURCE, "println(boxed)", 8)));
+        assert!(!trace.in_frontier(case.use_(SOURCE, "println(taken)", 8)));
+    }
 }
 
 /// The element is an interface: every implementer is a target.

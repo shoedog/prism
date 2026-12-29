@@ -274,7 +274,7 @@ fn steps() -> Vec<Step> {
         gen(
             "the field of the generic type has a plain type",
             &[("q/box.go", "package q\n\ntype Box[E any] struct{ Next *T }\n")],
-            &[],
+            Q,
         ),
         gen(
             "the field of the generic type is what the type argument says",

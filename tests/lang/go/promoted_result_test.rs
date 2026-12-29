@@ -637,7 +637,11 @@ fn generic_types_and_embedded_interfaces_keep_their_answers() {
         &[
             ("a/gembed.go", "c.Ping().Err()", M),
             ("a/grecv.go", "c.Ping().Err()", M),
-            ("a/gresult.go", "c.R2().Err()", M),
+            (
+                "a/gresult.go",
+                "c.R2().Err()",
+                Is::Direct("R2[T] q/generic.go"),
+            ),
             ("a/gparam.go", "c.Get().Err()", M),
             ("a/iface.go", "c.Ping().Err()", P),
         ],

@@ -513,7 +513,9 @@ mod stream;
 ///   this type declares (#1257). Same layout.
 /// - v311: a C++ template function is one function, the definition inside its `template <..>`
 ///   (#529): function nodes, their variables, flows and calls of the header entry are gone.
-const CACHE_VERSION: u32 = 311;
+/// - v314: the same for an instance that a value gives: the result of a function or method, a
+///   literal, `new`, a package variable (#1257). Same layout.
+const CACHE_VERSION: u32 = 314;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1066,7 +1068,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 311);
+        assert_eq!(super::CACHE_VERSION, 314);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
