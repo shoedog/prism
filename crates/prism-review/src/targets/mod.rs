@@ -216,7 +216,11 @@ pub(crate) fn project_with_context(
         };
         let (symbol, function_start_line, function_end_line) =
             enclosing_site(&file, finding, view.files, &mut warnings);
-        let language = Language::from_path(&file)
+        let language = view
+            .files
+            .get(&file)
+            .map(|parsed| parsed.language)
+            .or_else(|| Language::from_path(&file))
             .map(language_tag)
             .map(str::to_string);
 

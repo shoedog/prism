@@ -81,6 +81,10 @@ pub(crate) struct ProofIndex {
     pub(crate) cpp_member_calls: crate::resolution::cpp_overloads::member_calls::CppMemberCalls,
     /// C++ calls that can mean something else than their certain target (#529).
     pub(crate) cpp_rivals: crate::resolution::cpp_overloads::rivals::CppRivals,
+    /// The `.h` files that are C++ (#529).
+    pub(crate) cpp_headers: crate::resolution::cpp_headers::CppHeaders,
+    /// The calls between nested classes of one name (#529).
+    pub(crate) cpp_nested: crate::resolution::cpp_overloads::nested::CppNested,
 }
 
 impl ProofIndex {
@@ -101,6 +105,8 @@ impl ProofIndex {
         self.cpp_overloads = Default::default();
         self.cpp_member_calls = Default::default();
         self.cpp_rivals = Default::default();
+        self.cpp_headers = Default::default();
+        self.cpp_nested = Default::default();
         // Dependencies may cross file boundaries; invalidate all authority on any removal.
         if !files.is_empty() {
             self.files.retain(|file, _| !files.contains(file));
@@ -122,6 +128,8 @@ impl ProofIndex {
         self.cpp_overloads = Default::default();
         self.cpp_member_calls = Default::default();
         self.cpp_rivals = Default::default();
+        self.cpp_headers = Default::default();
+        self.cpp_nested = Default::default();
         self.files.extend(other.files);
     }
     /// `build_file` keeps an entry for every file parsed as JS/TS/TSX, whatever its path.

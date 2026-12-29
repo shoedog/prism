@@ -88,7 +88,7 @@ impl CallGraph {
         name: &str,
         memo: Option<&GoSatisfierMemo<'_>>,
     ) -> Option<Vec<ResolvedCallee<'a>>> {
-        let mut found = self.owner_lookup(qualifier, name)?;
+        let mut found = self.owner_lookup(&site.caller, qualifier, name)?;
         if !self.go_is_local(site, memo) {
             return Some(found);
         }

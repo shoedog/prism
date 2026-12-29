@@ -170,7 +170,7 @@ fn a_call_in_a_new_body_is_certain_only_without_a_rival() {
         ),
         ("a macro", &[("a.cc", &macros)], "f(1)", &["a.cc:1"]),
         (
-            "a header read as C",
+            "a class in a header",
             &[
                 ("a.cc", &plain),
                 (
@@ -179,7 +179,7 @@ fn a_call_in_a_new_body_is_certain_only_without_a_rival() {
                 ),
             ],
             "f(1)",
-            &["a.cc:1"],
+            &["a.cc:1", "h.h:1"],
         ),
     ]);
 }
@@ -225,6 +225,21 @@ fn a_declaration_of_the_target_is_no_rival() {
         (
             "a file with errors",
             &[("a.cc", &broken), outer],
+            "f(1)",
+            &["a.cc:1!"],
+        ),
+        (
+            "a statement outside of its function",
+            &[("a.cc", &format!("{text}return f(2);\n"))],
+            "f(1)",
+            &["a.cc:1!"],
+        ),
+        (
+            "an inner namespace that ended",
+            &[
+                ("a.cc", &broken),
+                ("h.hpp", "namespace M { namespace N { int f(int a); } }\n"),
+            ],
             "f(1)",
             &["a.cc:1!"],
         ),

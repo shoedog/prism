@@ -25,6 +25,7 @@ impl CallGraph {
         self.executable_owner = None;
         self.clear_indirect_calls();
         // First: the steps below resolve calls.
+        self.js_anonymous.cpp_headers = crate::resolution::cpp_headers::compute(self, all_files);
         self.js_anonymous.super_calls = crate::resolution::super_calls::compute(self, files);
         let mut macros = None;
         self.js_anonymous.cpp_overloads =
@@ -37,6 +38,8 @@ impl CallGraph {
             );
         self.js_anonymous.cpp_rivals =
             crate::resolution::cpp_overloads::rivals::compute(self, all_files, &mut macros);
+        self.js_anonymous.cpp_nested =
+            crate::resolution::cpp_overloads::nested::compute(self, all_files);
         let (sites, level3_telemetry) = self.compute_indirect_call_sites(files, true);
         self.apply_indirect_call_sites(sites);
         self.level3_indirect_resolved = level3_telemetry.edges;
@@ -55,6 +58,8 @@ impl CallGraph {
         self.js_anonymous.cpp_overloads = Default::default();
         self.js_anonymous.cpp_member_calls = Default::default();
         self.js_anonymous.cpp_rivals = Default::default();
+        self.js_anonymous.cpp_headers = Default::default();
+        self.js_anonymous.cpp_nested = Default::default();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
         for sites in self.calls.values_mut() {

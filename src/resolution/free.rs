@@ -69,6 +69,7 @@ impl super::CallGraph {
         let mut outcome = self.weigh_cpp_overloads(site, outcome);
         self.demote_cross_file_cpp_templates(site, &mut outcome);
         self.doubt_cpp_rivals(site, &mut outcome);
+        self.drop_cpp_nested_namesakes(site, &mut outcome);
         self.refuse_multi_occurrence(site, outcome)
     }
 

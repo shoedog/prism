@@ -78,7 +78,7 @@ pub(crate) fn graph_and_inputs(
 ) -> Result<(CallGraph, BTreeMap<String, ParsedFile>)> {
     ensure(
         files.iter().all(|(f, p)| {
-            relative(f) && p.path == *f && Language::from_path(f) == Some(p.language)
+            relative(f) && p.path == *f && Language::detect(f, &p.source) == Some(p.language)
         }),
         "integration_input_identity",
     )?;

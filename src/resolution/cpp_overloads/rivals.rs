@@ -1,6 +1,7 @@
 //! A certain target stays certain only if nothing else that has its name can be meant (#529). This
-//! holds for calls that a new reading of C++ brings to light: today, those in the body of an
-//! operator or of a destructor that stands outside of its class.
+//! holds for calls that a new reading of C++ brings to light: those in the body of an operator or of
+//! a destructor that stands outside of its class, and bare calls of a free function where a `.h`
+//! file that is read as C++ holds the call or a function of the name.
 
 use super::{call_at, cpp_tree, Definition, Files, Fit, Span};
 use crate::ast::cpp_parameters::arity;
@@ -105,20 +106,34 @@ pub(crate) fn compute<'a>(
 /// The calls to weigh: they have a certain target.
 fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
     let mut out = Vec::new();
+    let headers = &cg.js_anonymous.cpp_headers;
     for (caller, sites) in &cg.calls {
         let Some(parsed) = files
             .get(&caller.file)
-            .filter(|p| p.language == Language::Cpp && is_operator_or_destructor(&caller.name))
+            .filter(|p| p.language == Language::Cpp)
         else {
             continue;
         };
+        let every = is_operator_or_destructor(&caller.name);
+        let header = headers.contains(&caller.file);
         for site in sites.iter().filter(|s| s.origin == CallSiteOrigin::Source) {
+            let bare = site.qualifier.is_none() && !site.callee_name.contains("::");
+            if !every && !(bare && (header || headers.defines(&site.callee_name))) {
+                continue;
+            }
             let mut targets: Vec<_> = cg
                 .resolve_call_site_full(site)
                 .resolved
                 .into_iter()
                 .filter(|c| c.confidence == ResolutionConfidence::Exact)
                 .map(|c| c.target)
+                .filter(|t| {
+                    every
+                        || !cg.method_owners.contains_key(*t)
+                        || files
+                            .get(&t.file)
+                            .is_some_and(|p| p.is_cpp_friend(t.start_line))
+                })
                 .collect();
             targets.sort();
             targets.dedup();
@@ -134,7 +149,7 @@ fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
                 Some((_, "field_expression")) => Form::Member,
                 _ => Form::Bare,
             };
-            if !targets.is_empty() {
+            if !targets.is_empty() && (every || form == Form::Bare) {
                 out.push(Doubt {
                     site,
                     targets,
@@ -253,12 +268,15 @@ impl Place<'_> {
                     *class == searched(self.name) && outer == path.as_slice()
                 });
         }
-        // Behind an error a namespace can end too early: `internal` is `testing::internal`.
+        // Behind an error a namespace can end too early: `internal` or `testing` is
+        // `testing::internal`.
         let one_place = path == target
             || ((self.damaged || other.damaged)
                 && !path.is_empty()
                 && !target.is_empty()
-                && (path.ends_with(target) || target.ends_with(path)));
+                && [(path, target), (target, path)]
+                    .iter()
+                    .any(|(long, short)| long.ends_with(short) || long.starts_with(short)));
         !self.declared.definition
             && self.signature.is_some()
             && self.signature == other.signature

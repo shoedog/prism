@@ -110,7 +110,13 @@ impl ParsedFile {
             }
             (node, parent) = (parent, parent.parent()?);
         }
-        if is_use(parent, field_of(parent, node))
+        // Behind an error a statement can stand outside of its function: `return name();`.
+        let before = self.source[..node.start_byte()].trim_end();
+        let word = before
+            .rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+            .next();
+        if matches!(word, Some("return" | "throw" | "else" | "do" | "co_return"))
+            || is_use(parent, field_of(parent, node))
             || (leaf.kind() == "namespace_identifier" || leaf.kind() == "statement_identifier")
         {
             return None;
@@ -145,6 +151,20 @@ impl ParsedFile {
         };
         self.cpp_around(function.unwrap_or(node), &mut found);
         Some(found)
+    }
+
+    /// Whether the function that starts in this line is a friend. It has the owner of the class
+    /// around it, but it is a free function.
+    pub(crate) fn is_cpp_friend(&self, line: usize) -> bool {
+        let row = line.saturating_sub(1);
+        let text = self.source.lines().nth(row).unwrap_or_default();
+        let at = tree_sitter::Point::new(row, text.len() - text.trim_start().len());
+        std::iter::successors(
+            self.tree.root_node().descendant_for_point_range(at, at),
+            Node::parent,
+        )
+        .take_while(|n| n.kind() != "field_declaration_list")
+        .any(|n| n.kind() == "friend_declaration")
     }
 
     /// Fills in what the nodes around a declarator say.

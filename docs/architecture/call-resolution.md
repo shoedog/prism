@@ -954,6 +954,33 @@ C++ files; a form that is no known use counts as a declaration.
 
 With a rival all targets are possible, and the rivals with a body are added.
 
+## `.h` files that are C++ (#529)
+
+`Language::detect(path, text)` (`languages/header.rs`) decides for a `.h` file by its text, for all
+others it is `from_path`. The loaders, the old versions in `contract` and `delta`, and the checks of
+the executable owner use it; everything behind them reads `ParsedFile.language`.
+
+- **C++** is a namespace definition, a class definition, a template head, or a struct or union with
+  a function body in it. Tokens are read, so comments, literals, directives and attributes say
+  nothing. `using`, access labels and `::` alone say nothing either.
+- **Text for a C++ compiler only** says nothing: every arm of a conditional from the first condition
+  on that names `__cplusplus`, or a macro that the same header derives from it. Other conditions
+  hide nothing.
+- **Undecided, or text that does not add up, is C.** That is no proof: a header with parse errors is
+  still read a second time as C++ for the weighing of overloads.
+
+The graph resolves without the files, so it stores these headers (`resolution/cpp_headers.rs`).
+
+- **Bare calls.** A certain free function stays certain only without a rival (section above), if such
+  a header holds the call or a function of the name.
+  A `friend` with a body in the class counts as a free function here.
+- **Other languages** do not see what such a header defines. It is left out before the owners are
+  counted, in every rung. A `.cc` file still counts, as before (#840).
+- **C calls through a field** (`ct->cleanup()`) take no method of such a header.
+- **Nested classes of one name** (`A::Iterator`, `B::Iterator`, `cpp_overloads/nested.rs`). A bare
+  call in the body of the one leaves out the methods of the other, if the own class has the method
+  in its body and no `using` brings another one in. The survivor does not become certain by that.
+
 ## Bare C++ calls of a method in the same file (#529)
 
 `m(..)` in a method body or a `TEST_F(F, N)` body can resolve to a method defined directly

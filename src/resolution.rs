@@ -14,6 +14,7 @@ use crate::name_resolution::types::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod cpp_headers;
 pub(crate) mod cpp_overloads;
 mod free;
 mod kinds;
@@ -1124,7 +1125,7 @@ impl CallGraph {
         name: &str,
     ) -> Option<Vec<ResolvedCallee<'_>>> {
         let (owner, method) = owner_method_key(name)?;
-        let pool_ids = self.methods.get(&(owner, method))?;
+        let pool_ids = self.methods_for(&site.caller, &owner, &method)?;
         let pool: Vec<&FunctionId> = pool_ids.iter().collect();
         let pred = ScopeResolution::new(self);
         let cx = crate::resolution_disproof::DisproofCx { graph, file, from };
@@ -1222,8 +1223,13 @@ impl CallGraph {
     }
 
     /// Owner-index lookup that knows whether the key is a multi-impl trait key.
-    fn owner_lookup(&self, owner: &str, name: &str) -> Option<Vec<ResolvedCallee<'_>>> {
-        let mut resolved = self.owner_lookup_in_modules(owner, name, &[])?;
+    fn owner_lookup(
+        &self,
+        caller: &FunctionId,
+        owner: &str,
+        name: &str,
+    ) -> Option<Vec<ResolvedCallee<'_>>> {
+        let mut resolved = self.owner_lookup_in_modules(caller, owner, name, &[])?;
         // Relabel ONLY the promoted FunctionIds (defensive: direct-wins means a
         // promoted key has no direct method, but label by fid so a future mixed
         // bucket can't mislabel a non-promoted callee).
@@ -1241,11 +1247,9 @@ impl CallGraph {
     }
 
     pub(crate) fn go_existing_embedding_promotion_hit(&self, owner: &str, name: &str) -> bool {
-        self.owner_lookup(owner, name).is_some_and(|resolved| {
-            resolved
-                .iter()
-                .any(|callee| callee.kind == ResolutionKind::EmbeddedPromotion)
-        })
+        let key = (owner.to_string(), name.to_string());
+        let promoted = self.promoted_aliases.get(&key).zip(self.methods.get(&key));
+        promoted.is_some_and(|(fids, ids)| ids.iter().any(|id| fids.contains(id)))
     }
 
     pub(crate) fn go_receiver_owner(
@@ -1559,7 +1563,7 @@ impl CallGraph {
                 .iter()
                 .any(|fid| self.method_class_span_ambiguous.contains(fid))
         {
-            return self.owner_lookup(owner, name);
+            return self.owner_lookup(caller, owner, name);
         }
 
         let caller_span = *self.method_class_span.get(caller)?;
@@ -1717,11 +1721,12 @@ impl CallGraph {
     /// everything it is ignored (a wrong module hint must not drop a real edge).
     fn owner_lookup_in_modules(
         &self,
+        caller: &FunctionId,
         owner: &str,
         name: &str,
         module_segs: &[&str],
     ) -> Option<Vec<ResolvedCallee<'_>>> {
-        let ids = self.methods.get(&(owner.to_string(), name.to_string()))?;
+        let ids = self.methods_for(caller, owner, name)?;
         let pool: Vec<&FunctionId> = if !module_segs.is_empty() && ids.len() > 1 {
             let narrowed: Vec<&FunctionId> = ids
                 .iter()
@@ -1851,7 +1856,7 @@ impl CallGraph {
                         return outcome;
                     }
                     if let Some(owner) = self.method_owners.get(caller) {
-                        if let Some(mut resolved) = self.owner_lookup(owner, fn_name) {
+                        if let Some(mut resolved) = self.owner_lookup(caller, owner, fn_name) {
                             for callee in &mut resolved {
                                 if callee.kind == ResolutionKind::QualifiedOwner {
                                     callee.kind = ResolutionKind::SelfReceiver;
@@ -1867,11 +1872,13 @@ impl CallGraph {
                 // candidates by module (so same-named types in different modules
                 // don't all resolve Exact).
                 let module_segs = &segs[..segs.len() - 1];
-                if let Some(resolved) = self.owner_lookup_in_modules(head, fn_name, module_segs) {
+                if let Some(resolved) =
+                    self.owner_lookup_in_modules(caller, head, fn_name, module_segs)
+                {
                     return ResolutionOutcome::hit(resolved);
                 }
 
-                if let Some(ids) = self.functions.get(fn_name) {
+                if let Some(ids) = self.functions_for(caller, fn_name) {
                     let matched: Vec<&FunctionId> = ids
                         .iter()
                         .filter(|fid| file_stem(&fid.file) == head)
@@ -1931,7 +1938,7 @@ impl CallGraph {
                     let looked_up = if narrow {
                         self.self_owner_lookup_same_class(owner, name, caller)
                     } else {
-                        self.owner_lookup(owner, name)
+                        self.owner_lookup(caller, owner, name)
                     };
                     if let Some(mut resolved) = looked_up {
                         let hidden = self.go_is_other_local(site, memo);
@@ -2003,7 +2010,7 @@ impl CallGraph {
                 if !recv_materialized && !bound && !namespace_refused {
                     if let Some(file_imports) = self.imports.get(&caller.file) {
                         if let Some(module_path) = file_imports.get(q) {
-                            let ids = match self.functions.get(name) {
+                            let ids = match self.functions_for(caller, name) {
                                 Some(v) => v.as_slice(),
                                 None => return ResolutionOutcome::dropped(DropReason::UnknownName),
                             };
@@ -2086,7 +2093,7 @@ impl CallGraph {
                                         {
                                             ResolutionOutcome::dropped(DropReason::ExternalReceiver)
                                         } else {
-                                            match self.owner_lookup(&oc.bare, name) {
+                                            match self.owner_lookup(caller, &oc.bare, name) {
                                                 Some(resolved) => ResolutionOutcome::hit(resolved),
                                                 None => ResolutionOutcome::dropped(
                                                     DropReason::ExternalReceiver,
@@ -2115,7 +2122,7 @@ impl CallGraph {
                                     }
                                 }
                             }
-                            ReceiverTypeKey::Bare(s) => match self.owner_lookup(s, name) {
+                            ReceiverTypeKey::Bare(s) => match self.owner_lookup(caller, s, name) {
                                 Some(resolved) => ResolutionOutcome::hit(resolved),
                                 None => ResolutionOutcome::dropped(DropReason::ExternalReceiver),
                             },
@@ -2312,7 +2319,8 @@ impl CallGraph {
                                             }
                                         }
                                     }
-                                } else if let Some(mut resolved) = self.owner_lookup(recv_ty, name)
+                                } else if let Some(mut resolved) =
+                                    self.owner_lookup(caller, recv_ty, name)
                                 {
                                     for callee in &mut resolved {
                                         if callee.kind == ResolutionKind::QualifiedOwner {
@@ -2390,7 +2398,7 @@ impl CallGraph {
                                 );
                             }
                         }
-                        let legacy_direct = self.owner_lookup(recv_ty, name);
+                        let legacy_direct = self.owner_lookup(caller, recv_ty, name);
                         let legacy_targets: BTreeSet<FunctionId> = legacy_direct
                             .as_ref()
                             .into_iter()
@@ -2566,15 +2574,7 @@ impl CallGraph {
                 }
 
                 // R6 residue (P2): method candidates only, never free fns.
-                let method_ids: Vec<&FunctionId> = self
-                    .functions
-                    .get(name)
-                    .map(|v| {
-                        v.iter()
-                            .filter(|fid| self.method_owners.contains_key(*fid))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let method_ids = self.receiver_methods_for(caller, name);
                 if method_ids.is_empty() {
                     // C has no methods: a receiver-syntax call `ptr->field()` /
                     // `s.field()` is a FUNCTION-POINTER field access, not a method
@@ -2585,13 +2585,11 @@ impl CallGraph {
                     // not drop). Gated to C only — method-languages keep the
                     // method-only rule, since there `x.m()` is syntactically a
                     // method call.
-                    if matches!(
-                        crate::languages::Language::from_path(&caller.file),
-                        Some(crate::languages::Language::C)
-                    ) {
+                    if self.file_language(&caller.file) == Some(crate::languages::Language::C) {
                         if let Some(ids) = self.functions.get(name) {
                             let free: Vec<&FunctionId> = ids
                                 .iter()
+                                .filter(|fid| !self.method_owners.contains_key(*fid))
                                 .filter(|fid| {
                                     fid.file == caller.file
                                         || !self
@@ -2697,7 +2695,7 @@ impl CallGraph {
                             } else {
                                 let member = binding.member.as_deref().unwrap_or(name);
                                 let matched: Vec<&FunctionId> = if let Some(ids) =
-                                    self.functions.get(member)
+                                    self.functions_for(caller, member)
                                 {
                                     // Python: filter to free, module-level
                                     // functions in matching files.
@@ -2748,7 +2746,7 @@ impl CallGraph {
                     }
                 }
 
-                let ids = match self.functions.get(name) {
+                let ids = match self.functions_for(caller, name) {
                     Some(v) if !self.go_local_hides_function(site, v) => v,
                     _ => return ResolutionOutcome::dropped(DropReason::UnknownName),
                 };
@@ -2847,7 +2845,7 @@ impl CallGraph {
                         || caller.file.ends_with(".hpp")
                         || caller.file.ends_with(".h")
                     {
-                        if let Some(mut resolved) = self.owner_lookup(owner, name) {
+                        if let Some(mut resolved) = self.owner_lookup(caller, owner, name) {
                             for callee in &mut resolved {
                                 if callee.kind == ResolutionKind::QualifiedOwner {
                                     callee.kind = ResolutionKind::ImplicitThis;

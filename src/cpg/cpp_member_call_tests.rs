@@ -53,7 +53,7 @@ pub(super) fn change(files: &[(&str, &str)], path: &str, text: &str) -> (Vec<Str
     edited.insert(path.into(), text.into());
     let parse = |sources: &Sources| -> BTreeMap<String, ParsedFile> {
         let read = |(path, text): (&String, &String)| {
-            let language = Language::from_path(path).unwrap();
+            let language = Language::detect(path, text).unwrap();
             let file = ParsedFile::parse(path, text, language).unwrap();
             (path.clone(), file)
         };

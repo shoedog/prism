@@ -1,6 +1,7 @@
 use tree_sitter::Node;
 pub(crate) mod cpp;
 mod family;
+mod header;
 pub(crate) mod js_inferred_name;
 
 pub mod go;
@@ -50,7 +51,7 @@ impl Language {
         }
     }
 
-    /// Detect language from file path.
+    /// Detect language from file path. For a `.h` file see `detect`.
     pub fn from_path(path: &str) -> Option<Self> {
         let ext = path.rsplit('.').next()?;
         Self::from_extension(ext)

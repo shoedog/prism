@@ -68,7 +68,9 @@ impl CallGraph {
                 prefix.remove(0);
             }
             let module_segs = &prefix[..prefix.len().saturating_sub(1)];
-            if let Some(resolved) = self.owner_lookup_in_modules(owner, method, module_segs) {
+            if let Some(resolved) =
+                self.owner_lookup_in_modules(&site.caller, owner, method, module_segs)
+            {
                 // Authoritative scope site: a distinct-owner (trait-CHA)
                 // pool must DECLINE so the CHA fan-out emits Exact — the
                 // legacy TraitCha NameOnly edge is intentionally disabled

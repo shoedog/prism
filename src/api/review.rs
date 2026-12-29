@@ -130,6 +130,7 @@ pub fn load_review_inputs(opts: &ReviewOptions, diff_text: &str) -> Result<Revie
 
             let source = read_regular_source_file(&repo_root, &diff_info.file_path)?;
 
+            let language = Language::detect(&diff_info.file_path, &source).unwrap_or(language);
             let parsed = ParsedFile::parse(&diff_info.file_path, &source, language)?;
             sources.insert(diff_info.file_path.clone(), source);
             files.insert(diff_info.file_path.clone(), parsed);

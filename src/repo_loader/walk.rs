@@ -210,7 +210,7 @@ pub(super) fn walk(
             }
         };
 
-        let language = match Language::from_path(&relp) {
+        let language = match Language::detect(&relp, &source) {
             Some(language) => language,
             None => {
                 items.push(MergeItem::Skip(SkippedFile {

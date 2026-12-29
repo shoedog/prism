@@ -1,0 +1,450 @@
+//! A `.h` file that is read as C++ (#529): what it may change and what not. `!` marks a certain
+//! target; the first file of a case holds the call.
+
+use super::super::cpp_overloads::member_calls::tests::{targets, written_targets};
+
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+fn check(cases: &[(&str, Files<'_>, &str, &[&str])]) {
+    let failures: Vec<_> = cases
+        .iter()
+        .filter_map(|(name, files, call, expected)| {
+            let found = targets(files, call);
+            (found != *expected).then(|| format!("{name}: {found:?} != {expected:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Eight programs of the review. Clang takes `x.cc:2` in each; the header has another `f`, which
+/// only the grammar of C++ shows.
+#[test]
+fn a_free_function_is_certain_only_without_a_rival() {
+    const AUTO: &str = "inline auto f(double)->int{return 1;}";
+    const DOTS: &str = "inline auto f(...)->int{return 1;}";
+    let program = |declared: &str, local: &str, call: &str| {
+        format!("namespace A {{}}\n{declared}\n{local}\ninline int go(){{ {call} }}\n")
+    };
+    let failures: Vec<_> = [
+        (
+            "conversion",
+            program("int f(int);", AUTO, "return f(1);"),
+            "int f(int){return 2;}",
+        ),
+        (
+            "default",
+            program("int f(int,int=0);", AUTO, "return f(1);"),
+            "int f(int,int){return 2;}",
+        ),
+        (
+            "unrelated namespace",
+            program(
+                "int f(int);",
+                "namespace N {inline auto f(int)->int{return 1;}}",
+                "return f(1);",
+            ),
+            "int f(int){return 2;}",
+        ),
+        (
+            "argument-dependent",
+            program(
+                "namespace N {struct X {}; int f(X);}",
+                DOTS,
+                "return f(N::X{});",
+            ),
+            "namespace N {int f(X){return 2;}}",
+        ),
+        (
+            "friend",
+            program(
+                "namespace N {struct X {friend int f(X);};}",
+                DOTS,
+                "return f(N::X{});",
+            ),
+            "namespace N {int f(X){return 2;}}",
+        ),
+        (
+            "using declaration",
+            program(
+                "namespace N {int f(int);}",
+                AUTO,
+                "using N::f; return f(1);",
+            ),
+            "namespace N {int f(int){return 2;}}",
+        ),
+        (
+            "using directive",
+            program(
+                "namespace N {int f(int);}",
+                AUTO,
+                "using namespace N; return f(1);",
+            ),
+            "namespace N {int f(int){return 2;}}",
+        ),
+        (
+            "same namespace",
+            format!("namespace N {{\nint f(int);\n{AUTO}\ninline int go(){{return f(1);}}\n}}\n"),
+            "namespace N { int f(int){return 2;} }",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, header, other)| {
+        let source = format!("#include \"x.h\"\n{other}\nint main(){{return go();}}\n");
+        let call = if header.contains("X{}") {
+            "f(N::X{})"
+        } else {
+            "f(1)"
+        };
+        let found = targets(&[("x.h", &header), ("x.cc", &source)], call);
+        (found != ["x.cc:2", "x.h:3"]).then(|| format!("{name}: {found:?}"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_free_function_without_a_rival_stays_certain() {
+    const ONE: &str =
+        "namespace N {\ninline int f(int a){return a;}\ninline int go(){return f(1);}\n}\n";
+    let with = |more: &str| ONE.replace("inline int go", &format!("{more}\ninline int go"));
+    let none = with("int f();");
+    let two = with("int f(int, int);");
+    let declared = with("int f(int);");
+    let method = with("struct S { int f(int a) { return a; } };");
+    let template = "template <typename T> int Cmp(const T& a, const T& b) { return 1; }\nstruct H { static int go(long a, long b) { return Cmp(a, b); } };\n";
+    let ordinary = format!("int Cmp(long, long);\n{template}");
+    let source = (
+        "x.cc",
+        "#include \"x.h\"\nint Cmp(long a, long b) { return 2; }\n",
+    );
+    check(&[
+        ("alone", &[("x.h", ONE)], "f(1)", &["x.h:2!"]),
+        (
+            "the arguments leave one",
+            &[("x.h", &none)],
+            "f(1)",
+            &["x.h:2!"],
+        ),
+        (
+            "its own declaration",
+            &[("x.h", &declared)],
+            "f(1)",
+            &["x.h:2!"],
+        ),
+        (
+            "a method is not meant",
+            &[("x.h", &method)],
+            "f(1)",
+            &["x.h:2!"],
+        ),
+        ("a default could come", &[("x.h", &two)], "f(1)", &["x.h:2"]),
+        (
+            "a call from outside",
+            &[
+                ("a.cc", "#include \"x.h\"\nint g() { return f(1); }\n"),
+                ("x.h", &two),
+            ],
+            "f(1)",
+            &["x.h:2"],
+        ),
+        // Clang takes the template here, and the ordinary function in the next one.
+        (
+            "a template",
+            &[("x.h", template), source],
+            "Cmp(a, b)",
+            &["x.cc:2", "x.h:1"],
+        ),
+        (
+            "a declared overload",
+            &[("x.h", &ordinary), source],
+            "Cmp(a, b)",
+            &["x.cc:2", "x.h:2"],
+        ),
+        // What no `.h` file is part of stays as it is.
+        (
+            "ordinary files",
+            &[
+                (
+                    "a.cc",
+                    "int f(int a);\nint f(double a) { return 1; }\nint g() { return f(1); }\n",
+                ),
+                ("b.cc", "int f(int a) { return 2; }\n"),
+            ],
+            "f(1)",
+            &["a.cc:2!"],
+        ),
+    ]);
+}
+
+/// Undecided is C, and C proves nothing: the second reading of a broken header stays.
+#[test]
+fn an_undecided_header_keeps_its_second_reading() {
+    let header = "inline int target(const int& a){return 1;}\n";
+    let source = "#include \"x.h\"\nint main(){\n  auto target=[](int,int){return 2;};\n  return target(1,2);\n}\n";
+    check(&[(
+        "a lambda",
+        &[("x.cc", source), ("x.h", header)],
+        "target(1,2)",
+        &["x.h:1"],
+    )]);
+    let body = "int f(int);\nstruct S {\n  int f(int){return 2;}\n  int go(){return f(1);}\n};\n";
+    let other = "#include \"x.h\"\nint f(int){return 1;}\nint main(){return S{}.go();}\n";
+    check(&[(
+        "a struct with bodies",
+        &[("x.h", body), ("x.cc", other)],
+        "f(1)",
+        &["x.h:3!"],
+    )]);
+}
+
+#[test]
+fn other_languages_do_not_see_a_cpp_header() {
+    let python = ("x.py", "class A:\n    def get(self): return 1\n");
+    let header = "class A { public:\n int get(){return 1;}\n int only(){return 1;}\n};\nnamespace n { inline int run(int a) { return a; } }\n";
+    let source = header.replace("inline ", "");
+    let exact = "import x\nA = x.A\ndef ask(): return A.get(None)\n";
+    let receiver = "def call(x): return x.get()\n";
+    let two = ("y.py", "class B:\n    def get(self): return 1\n");
+    check(&[
+        (
+            "alone",
+            &[("b.py", exact), python],
+            "A.get(None)",
+            &["x.py:2!"],
+        ),
+        (
+            "an owner",
+            &[("b.py", exact), python, ("x.h", header)],
+            "A.get(None)",
+            &["x.py:2!"],
+        ),
+        (
+            "a receiver",
+            &[("b.py", receiver), python, ("x.h", header)],
+            "x.get()",
+            &["x.py:2"],
+        ),
+        (
+            "only there",
+            &[("b.py", "def call(x): return x.only()\n"), ("x.h", header)],
+            "x.only()",
+            &[],
+        ),
+        (
+            "a function",
+            &[("b.py", "def call(): return run(1)\n"), ("x.h", header)],
+            "run(1)",
+            &[],
+        ),
+        (
+            "JavaScript",
+            &[
+                ("b.js", "function call(x) { return x.only(); }\n"),
+                ("x.h", header),
+            ],
+            "x.only()",
+            &[],
+        ),
+        (
+            "Go",
+            &[
+                (
+                    "b.go",
+                    "package b\nfunc call(x T) int { return x.only() }\n",
+                ),
+                ("x.h", header),
+            ],
+            "x.only()",
+            &[],
+        ),
+    ]);
+    // What a `.cc` file does stays as it is: too many owners.
+    let classes = "class C {\n int get(){return 1;}\n};\nclass D {\n int get(){return 1;}\n};\n";
+    let files = [("b.py", receiver), python, two];
+    let before = targets(
+        &[files[0], files[1], files[2], ("x.cc", classes)],
+        "x.get()",
+    );
+    assert_eq!(before, [""; 0]);
+    let after = targets(
+        &[
+            files[0],
+            files[1],
+            files[2],
+            ("x.cc", classes),
+            ("z.h", header),
+        ],
+        "x.get()",
+    );
+    assert_eq!(after, before);
+    let owner = targets(&[("b.py", exact), python, ("x.cc", &source)], "A.get(None)");
+    assert_eq!(owner, ["x.py:2"]);
+}
+
+#[test]
+fn a_c_call_through_a_field_takes_no_method_of_a_cpp_header() {
+    let c = "struct T { void (*cleanup)(void); };\nvoid drop(struct T *ct) { ct->cleanup(); }\n";
+    let header = "class Q { public:\n void cleanup() {}\n};\n";
+    let free = "namespace q {\ninline void cleanup() {}\n}\n";
+    check(&[
+        (
+            "a method",
+            &[("a.c", c), ("q.h", header)],
+            "ct->cleanup()",
+            &[],
+        ),
+        (
+            "in C++",
+            &[("a.cc", c), ("q.h", header)],
+            "ct->cleanup()",
+            &["q.h:2"],
+        ),
+        // As before.
+        (
+            "a free function",
+            &[("a.c", c), ("q.h", free)],
+            "ct->cleanup()",
+            &["q.h:2"],
+        ),
+        (
+            "a method of a .cc file",
+            &[("a.c", c), ("q.cc", header)],
+            "ct->cleanup()",
+            &["q.cc:2"],
+        ),
+        (
+            "a bare call in C",
+            &[
+                (
+                    "a.c",
+                    "static int cleanup(int a) { return a; }\nint g() { return cleanup(1); }\n",
+                ),
+                ("b.c", "int cleanup(int b) { return b; }\n"),
+                ("q.h", header),
+            ],
+            "cleanup(1)",
+            &["a.c:1!"],
+        ),
+    ]);
+}
+
+/// A friend with a body in the class is a free function, although it has the class as its owner.
+#[test]
+fn a_friend_is_weighed_like_a_free_function() {
+    let friend = |using: &str| {
+        format!("template <class T> class P {{\n  friend void swap(P& a, P& b) {{ {using}swap(a.p, b.p); }}\n  friend\n  void turn(P& a) {{ {using}turn(a.p); }}\n  void own(int a) {{ own(a); }}\n  T* p;\n}};\n")
+    };
+    let using = friend("using std::swap; using std::turn; ");
+    let plain = friend("");
+    check(&[
+        ("using", &[("x.h", &using)], "swap(a.p, b.p)", &["x.h:2"]),
+        (
+            "using, friend above",
+            &[("x.h", &using)],
+            "turn(a.p)",
+            &["x.h:4"],
+        ),
+        ("control", &[("x.h", &plain)], "swap(a.p, b.p)", &["x.h:2!"]),
+        ("a method", &[("x.h", &using)], "own(a)", &["x.h:5!"]),
+    ]);
+}
+
+/// The right targets that reading a header as C++ loses or doubts, one row for each form beside a
+/// control. A later change that brings one back changes this table.
+#[test]
+fn known_losses_of_a_cpp_header() {
+    let base = "class Env {};\nclass Wrapper : public Env {\n public:\n  Env* target() const { return t; }\n  Env* t;\n};\n";
+    let derived = "class W : public Wrapper {\n  int go() { return target()->run(1); }\n};\n";
+    let class =
+        "class P {\n public:\n  explicit P(const char* s) : n(s) {}\n  const char* n;\n};\n";
+    let made = "void go(const char* s) { use(P(s)); }\n";
+    let shut = |call: &str| {
+        format!("namespace N {{ inline int shut(int a) {{ return a; }} }}\nclass Q {{\n  int go() {{ return {call}; }}\n}};\n")
+    };
+    let nap = "#if A\nnamespace N { inline void nap(int a) {} }\n#endif\nclass Q {\n  void go() { nap(1); }\n};\n";
+    let out = "namespace N {\nvoid out(::std::ostream* o);\ntemplate <class T> void go(T* o) { out(o); }\n}\n";
+    check(&[
+        (
+            "a method of a base class in a header",
+            &[("a.cc", derived), ("x.h", base)],
+            "target()",
+            &[],
+        ),
+        (
+            "the same in one .cc file",
+            &[("a.cc", &format!("{base}{derived}"))],
+            "target()",
+            &[],
+        ),
+        (
+            "a method of the own class in a header",
+            &[("x.h", "class Env {};\nclass W {\n public:\n  Env* target() const { return t; }\n  int go() { return target()->run(1); }\n  Env* t;\n};\n")],
+            "target()",
+            &["x.h:4!"],
+        ),
+        (
+            "a constructor of a class in a header",
+            &[("a.cc", made), ("x.h", class)],
+            "P(s)",
+            &[],
+        ),
+        (
+            "the same in one .cc file",
+            &[("a.cc", &format!("{class}{made}"))],
+            "P(s)",
+            &[],
+        ),
+        (
+            "behind the name of the namespace",
+            &[("x.h", &shut("N::shut(1)"))],
+            "N::shut(1)",
+            &[],
+        ),
+        (
+            "a bare name",
+            &[("x.h", &shut("shut(1)"))],
+            "shut(1)",
+            &["x.h:1!"],
+        ),
+        (
+            "two definitions in branches of a condition",
+            &[
+                ("x.h", nap),
+                (
+                    "a.cc",
+                    "#if B\nnamespace N { void nap(int a) {} }\n#endif\n",
+                ),
+            ],
+            "nap(1)",
+            &["a.cc:2", "x.h:2"],
+        ),
+        ("one definition", &[("x.h", nap)], "nap(1)", &["x.h:2!"]),
+        (
+            "a parameter type behind using",
+            &[
+                ("x.h", out),
+                (
+                    "a.cc",
+                    "namespace N {\nusing ::std::ostream;\nvoid out(ostream* o) {}\n}\n",
+                ),
+            ],
+            "out(o)",
+            &["a.cc:3"],
+        ),
+        (
+            "the type written alike",
+            &[
+                ("x.h", out),
+                (
+                    "a.cc",
+                    "namespace N {\nusing ::std::ostream;\nvoid out(::std::ostream* o) {}\n}\n",
+                ),
+            ],
+            "out(o)",
+            &["a.cc:3!"],
+        ),
+    ]);
+    // `new P(1)` has no call record at all.
+    let header = "class P {\n public:\n  explicit P(int k) : n(k) {}\n  int n;\n};\ninline P* go(void* m) { return new (m) P(1); }\n";
+    assert_eq!(written_targets(&[("x.h", header)], "P(1)"), None);
+}

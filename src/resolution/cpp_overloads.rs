@@ -1,6 +1,7 @@
 //! Refine certain C and C++ targets only when the syntax proves an argument count (#1331).
 
 pub(crate) mod member_calls;
+pub(crate) mod nested;
 pub(crate) mod rivals;
 
 use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
@@ -340,7 +341,9 @@ impl CallGraph {
         if site.origin != CallSiteOrigin::Source {
             return outcome;
         }
-        let Some(language) = Language::from_path(&site.caller.file).filter(|l| is_c_family(*l))
+        let Some(language) = self
+            .file_language(&site.caller.file)
+            .filter(|l| is_c_family(*l))
         else {
             return outcome;
         };
