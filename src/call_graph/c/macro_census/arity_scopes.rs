@@ -1,3 +1,4 @@
+use super::forwarding::{is_test_macro, Groups, MemberMacros};
 use super::{
     collect, is_c_family, normalize_target, source_includes, text_includes, ArityMacros, Inc,
     MacroReplacement, RawDef,
@@ -8,12 +9,14 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
+use tree_sitter::Node;
 
 struct MacroFile<'a> {
     source: &'a str,
     language: Option<Language>,
     includes: OnceCell<Option<Vec<&'a str>>>,
     facts: OnceCell<FileFacts>,
+    groups: OnceCell<Groups>,
 }
 
 #[derive(Default)]
@@ -29,6 +32,7 @@ impl<'a> MacroFile<'a> {
             language,
             includes: OnceCell::new(),
             facts: OnceCell::new(),
+            groups: OnceCell::new(),
         }
     }
 
@@ -60,6 +64,7 @@ pub(crate) struct ArityMacroScopes<'a> {
     source_scopes: BTreeMap<&'a str, Arc<ArityMacros>>,
     shared: BTreeMap<Vec<&'a str>, Arc<ArityMacros>>,
     whole_repo: OnceCell<Arc<ArityMacros>>,
+    member_macros: OnceCell<MemberMacros>,
     incomplete: bool,
 }
 
@@ -101,6 +106,7 @@ impl<'a> ArityMacroScopes<'a> {
             source_scopes: BTreeMap::new(),
             shared: BTreeMap::new(),
             whole_repo: OnceCell::new(),
+            member_macros: OnceCell::new(),
             incomplete,
         }
     }
@@ -134,6 +140,65 @@ impl<'a> ArityMacroScopes<'a> {
         scope
     }
 
+    fn member_macros(&self) -> &MemberMacros {
+        self.member_macros.get_or_init(|| {
+            let incomplete =
+                self.incomplete || self.files.values().any(|file| file.facts().incomplete);
+            let definitions = self
+                .files
+                .iter()
+                .flat_map(|(path, file)| {
+                    let trusted = trusted_test_header(path);
+                    let definitions = file.facts().definitions.iter();
+                    definitions.filter(move |(name, _)| !(trusted && is_test_macro(name)))
+                })
+                .filter(|(_, def)| def.arity.is_some())
+                .map(|(name, def)| (name.as_str(), def));
+            MemberMacros::new(definitions, incomplete)
+        })
+    }
+
+    pub(crate) fn admits_member(&self, path: &str, call: Node<'_>) -> bool {
+        let macros = self.member_macros();
+        if macros.incomplete {
+            return false;
+        }
+        let Some(file) = self.files.get(path) else {
+            return false;
+        };
+        let groups = file.groups.get_or_init(|| Groups::new(file.source, macros));
+        groups.admits(call.byte_range(), macros)
+    }
+
+    pub(crate) fn admits_fixture(&self, path: &'a str) -> bool {
+        let macros = self.member_macros();
+        if macros.incomplete
+            || ["TEST", "TEST_F", "TEST_P"]
+                .iter()
+                .any(|name| macros.defines(name))
+        {
+            return false;
+        }
+        let reached = self.reachable(path);
+        !self.files.iter().any(|(path, file)| {
+            !(*path == "gtest/gtest.h" || path.ends_with("/gtest/gtest.h"))
+                && reached
+                    .as_ref()
+                    .is_none_or(|reached| reached.contains(*path))
+                && file.source.contains("undef")
+                && file.source.lines().any(|line| {
+                    let Some(directive) = line.trim_start().strip_prefix('#') else {
+                        return false;
+                    };
+                    directive
+                        .trim_start()
+                        .strip_prefix("undef")
+                        .and_then(|rest| rest.split_whitespace().next())
+                        == Some("TEST_F")
+                })
+        })
+    }
+
     fn whole_repo(&self) -> Arc<ArityMacros> {
         Arc::clone(self.whole_repo.get_or_init(|| {
             Arc::new(if self.incomplete {
@@ -147,6 +212,7 @@ impl<'a> ArityMacroScopes<'a> {
         }))
     }
 
+    /// `root` and the files that it includes; `None` if one of the includes is computed.
     fn reachable(&self, root: &'a str) -> Option<BTreeSet<&'a str>> {
         let mut reached = BTreeSet::new();
         let mut pending = vec![root];
@@ -248,6 +314,17 @@ impl<'a> ArityMacroScopes<'a> {
             incomplete,
         }
     }
+}
+
+fn trusted_test_header(path: &str) -> bool {
+    let Some((directory, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    name.ends_with(".h")
+        && (name.starts_with("gtest") || name.starts_with("gmock"))
+        && directory
+            .split('/')
+            .any(|part| matches!(part, "gtest" | "gmock"))
 }
 
 /// The path of `target` from the directory of `file`; `None` outside the repository.

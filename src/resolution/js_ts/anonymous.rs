@@ -77,6 +77,8 @@ pub(crate) struct ProofIndex {
     pub(crate) super_calls: crate::resolution::super_calls::SuperCalls,
     /// Several C++ functions of one name (#1331).
     pub(crate) cpp_overloads: crate::resolution::cpp_overloads::CppOverloads,
+    /// Bare C++ calls of a method of the own class or of the fixture (#529).
+    pub(crate) cpp_member_calls: crate::resolution::cpp_overloads::member_calls::CppMemberCalls,
 }
 
 impl ProofIndex {
@@ -95,6 +97,7 @@ impl ProofIndex {
         self.constructors = Default::default();
         self.super_calls = Default::default();
         self.cpp_overloads = Default::default();
+        self.cpp_member_calls = Default::default();
         // Dependencies may cross file boundaries; invalidate all authority on any removal.
         if !files.is_empty() {
             self.files.retain(|file, _| !files.contains(file));
@@ -114,6 +117,7 @@ impl ProofIndex {
         self.constructors = Default::default();
         self.super_calls = Default::default();
         self.cpp_overloads = Default::default();
+        self.cpp_member_calls = Default::default();
         self.files.extend(other.files);
     }
     /// `build_file` keeps an entry for every file parsed as JS/TS/TSX, whatever its path.

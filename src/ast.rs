@@ -69,6 +69,7 @@ mod callable_entry;
 mod calls;
 mod control_flow;
 mod cpp_class_macros;
+pub(crate) mod cpp_classes;
 pub(crate) mod cpp_parameters;
 mod cpp_templates;
 mod fptr_text;
