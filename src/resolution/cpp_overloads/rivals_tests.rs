@@ -292,3 +292,70 @@ fn a_destructor_is_no_constructor() {
         assert_eq!(targets(&[("a.cc", text)], call), expected, "{call}");
     }
 }
+
+/// The forms in which a file can write the name, each before one call of `f` in an operator.
+#[test]
+fn every_written_form_of_the_name_is_read() {
+    const F: &str = "int f(int a) { return a; }";
+    let failures: Vec<_> = [
+        // Names that end before the call.
+        ("int g(int f = 1) { return f; }", "a.cc:1!"),
+        ("int g(int a = f(2));", "a.cc:1!"),
+        ("template <int f> int g() { return f; }", "a.cc:1!"),
+        (
+            "int g() { auto h = [](int f) { return f; }; return h(1); }",
+            "a.cc:1!",
+        ),
+        (
+            "int g() { auto h = [] { int f = 1; return f; }; return h(); }",
+            "a.cc:1!",
+        ),
+        (
+            "int g() { struct L { int f(long a) { return 1; } }; return 1; }",
+            "a.cc:1!",
+        ),
+        ("void g() { goto f; f: return; }", "a.cc:1!"),
+        // Declarations that the call can mean.
+        ("namespace { int f(long a); }", "a.cc:1"),
+        ("class C { friend int f(long a); };", "a.cc:1"),
+        ("extern int (*f)(long);", "a.cc:1"),
+        ("template <> int f<char>(char a);", "a.cc:1"),
+        ("int (f)(long a);", "a.cc:1"),
+        // Members, which a bare call outside of the class does not mean.
+        (
+            "struct C { int f(long a) const; int g() { return this->f(1); } };",
+            "a.cc:1!",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(form, expected)| {
+        let call = "bool operator<(S a, S b) { return f(1); }";
+        let text = format!("{F}\nstruct S {{}};\n{form}\n{call}\n");
+        let found = targets(&[("a.cc", &text)], "f(1)");
+        (found != [expected]).then(|| format!("{form}: {found:?} != {expected}"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Methods that differ in what stands behind the parameters, and calls with a receiver.
+#[test]
+fn a_method_is_compared_as_a_whole() {
+    let class =
+        "struct S { ~S(); void go(void) const; HERE };\nvoid S::go() const {}\nS::~S() { go(); }\n";
+    let one = class.replace("HERE", "");
+    let two = class.replace("HERE", "void go();");
+    let this = "struct T { void run() {} };\nstruct S { ~S(); void run() {} };\nS::~S() { this->run(); }\n";
+    let free = format!("{this}void run() {{}}\n");
+    check(&[
+        ("(void) is ()", &[("a.cc", &one)], "go()", &["a.cc:2!"]),
+        ("without const", &[("a.cc", &two)], "go()", &["a.cc:2"]),
+        ("a receiver", &[("a.cc", this)], "this->run()", &["a.cc:2!"]),
+        (
+            "and a function",
+            &[("a.cc", &free)],
+            "this->run()",
+            &["a.cc:2!"],
+        ),
+    ]);
+}

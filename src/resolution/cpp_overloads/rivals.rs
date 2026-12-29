@@ -291,7 +291,7 @@ impl Place<'_> {
             let seen = match doubt.form {
                 Form::Qualified(scope) => last == Some(scope) || !(target.member || self.member),
                 // The class of the caller has the name: nothing outside of it is looked at.
-                Form::Bare if own_method => last == owner,
+                Form::Bare | Form::Member if own_method => last == owner,
                 Form::Bare => owner.is_some() || !self.member,
                 Form::Member => true,
             };
