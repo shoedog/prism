@@ -48,12 +48,16 @@ fn fixture(case: &str, files: Files<'_>, store: &str, control: bool) -> (tempfil
 
 fn findings(case: &Case<'_>, control: bool) -> Vec<Value> {
     let (repo, diff_json) = fixture(case.name, case.files, case.store, control);
-    let diff = repo.path().join("diff.json");
+    review_findings(repo.path(), &diff_json, case.args)
+}
+
+fn review_findings(repo: &std::path::Path, diff_json: &Value, args: &[&str]) -> Vec<Value> {
+    let diff = repo.join("diff.json");
     std::fs::write(&diff, diff_json.to_string()).unwrap();
     let out = crate::prism_bin()
         .unwrap()
         .arg("--repo")
-        .arg(repo.path())
+        .arg(repo)
         .arg("--diff")
         .arg(diff)
         .args([
@@ -65,7 +69,7 @@ fn findings(case: &Case<'_>, control: bool) -> Vec<Value> {
             "--resolution",
             "scoped",
         ])
-        .args(case.args)
+        .args(args)
         .output()
         .unwrap();
     assert!(
@@ -280,3 +284,123 @@ fn go_element_stage_can_feed_an_interface_return() {
         "{text}"
     );
 }
+
+fn check_store_input(store: &str, reader: &str, reaches: bool) {
+    let repo = tempfile::tempdir().unwrap();
+    let program = format!(
+        r#"package main
+import "os"
+
+func caller(v string) {{
+    s := v
+    m := map[string]string{{"k": "fixed"}}
+    n := map[string]string{{}}
+    t := []bool{{false}}
+    var other string
+    var ok bool
+    {store}
+    _, _, _, _, _ = m, n, t, other, ok
+}}
+
+func pair(s string) (string, bool) {{ return s, true }}
+func flag(s string) bool {{ return s != "" }}
+
+{reader}
+"#
+    );
+    let sink_line = program
+        .lines()
+        .position(|line| line.contains("os.ReadFile("))
+        .unwrap()
+        + 1;
+    std::fs::write(repo.path().join("a.go"), program).unwrap();
+    let diff =
+        json!({"files": [{"file_path": "a.go", "modify_type": "Modified", "diff_lines": [5]}]});
+    let message = format!("tainted value from line 5 reaches sink at line {sink_line}");
+    let actual = [&[][..], &["--taint-return-flow"][..]].map(|args| {
+        review_findings(repo.path(), &diff, args).iter().any(|r| {
+            r["ruleId"] == "prism/taint/taint_sink"
+                && r["message"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix(&message)
+                    .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+        })
+    });
+    assert_eq!(
+        actual, [reaches; 2],
+        "sink finding in plain and return flow"
+    );
+}
+
+const READ_KEY: &str = r#"func read(m map[string]string) {
+    _, _ = os.ReadFile(m["k"])
+}"#;
+
+macro_rules! store_input_row {
+    ($name:ident, $store:expr, $reader:expr, $reaches:literal) => {
+        #[test]
+        fn $name() {
+            check_store_input($store, $reader, $reaches);
+        }
+    };
+}
+
+store_input_row!(
+    store_input_parallel_targets,
+    "m[\"k\"], n[\"k\"] = \"fixed\", s\n    read(m)",
+    READ_KEY,
+    false
+);
+store_input_row!(
+    store_input_two_stores_on_one_line,
+    "m[\"k\"] = \"fixed\"; n[\"k\"] = s\n    read(m)",
+    READ_KEY,
+    false
+);
+store_input_row!(
+    store_input_ordinary_assignment_on_same_line,
+    "m[\"k\"] = \"fixed\"; other = s\n    read(m)",
+    READ_KEY,
+    false
+);
+store_input_row!(
+    store_input_one_value,
+    "m[\"k\"] = s\n    read(m)",
+    READ_KEY,
+    true
+);
+store_input_row!(
+    store_input_one_call_with_multiple_results,
+    "m[\"k\"], ok = pair(s)\n    read(m)",
+    READ_KEY,
+    true
+);
+store_input_row!(
+    store_input_condition_reads_container,
+    "if t[0] = flag(s); !t[0] {\n        readFlag(t)\n    }",
+    r#"func readFlag(t []bool) {
+    paths := map[bool]string{false: "no", true: "yes"}
+    _, _ = os.ReadFile(paths[t[0]])
+}"#,
+    true
+);
+store_input_row!(
+    store_input_known_limit_condition_reads_other_result,
+    "if m[\"k\"], ok = pair(s); ok {\n        read(m)\n    }",
+    READ_KEY,
+    false
+);
+store_input_row!(
+    store_input_map_key_reaches_range,
+    "m[s] = \"fixed\"\n    read(m)",
+    "func read(m map[string]string) {\n    for key := range m {\n        _, _ = os.ReadFile(key)\n    }\n}",
+    true
+);
+// The whole map carries the key. The fixed lookup cannot return that key as a value.
+store_input_row!(
+    store_input_known_limit_map_key_reaches_fixed_lookup,
+    "m[s] = \"fixed\"\n    read(m)",
+    READ_KEY,
+    true
+);

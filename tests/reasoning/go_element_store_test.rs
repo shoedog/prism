@@ -338,21 +338,6 @@ row!(
     Reached
 );
 row!(
-    pair_assignment,
-    "m.go",
-    &c(
-        r#"	s := v // @S
-	m := map[string]string{}
-	var n string
-	m[k], n = s, w
-	use(n)
-	sink(m) // @K
-"#,
-        ""
-    ),
-    Reached
-);
-row!(
     added_to,
     "m.go",
     &c(
@@ -652,6 +637,113 @@ func get(p L) {
 	sink(f) // @K
 }"#
     ),
+    Reached
+);
+
+// ---- Store inputs on a shared line and flow through map keys ----
+
+fn map_store(store: &str, reader: &str) -> String {
+    c(
+        &format!(
+            r#"	s := v // @S
+	m := map[string]string{{"k": "fixed"}}
+	n := map[string]string{{}}
+	var other string
+	{store}
+	get(m)
+	use(n, other, ok)
+"#
+        ),
+        &format!(
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}"
+        ),
+    )
+}
+
+const READ_KEY: &str = r#"	sink(p["k"]) // @K"#;
+
+row!(
+    store_input_parallel_targets,
+    "m.go",
+    &map_store(r#"m["k"], n["k"] = "fixed", s"#, READ_KEY),
+    NotReached
+);
+row!(
+    /// Truth: Reached. The refusal applies even if the reaching value is in the right position.
+    store_input_known_limit_parallel_values,
+    "m.go",
+    &map_store(r#"m["k"], other = s, "fixed""#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_two_stores_on_one_line,
+    "m.go",
+    &map_store(r#"m["k"] = "fixed"; n["k"] = s"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_ordinary_assignment_on_same_line,
+    "m.go",
+    &map_store(r#"m["k"] = "fixed"; other = s"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_one_value,
+    "m.go",
+    &map_store(r#"m["k"] = s"#, READ_KEY),
+    Reached
+);
+row!(
+    store_input_one_call_with_multiple_results,
+    "m.go",
+    &map_store(r#"m["k"], ok = pair(s)"#, READ_KEY),
+    Reached
+);
+row!(
+    store_input_condition_reads_container,
+    "m.go",
+    &c(
+        r#"	s := v // @S
+	t := []bool{false}
+	if t[0] = flag(s); !t[0] {
+		get(t)
+	}
+"#,
+        r#"func flag(s string) bool { return s != "" }
+func get(t []bool) { sink(t[0]) } // @K"#
+    ),
+    Reached
+);
+row!(
+    store_input_condition_reads_another_variable,
+    "m.go",
+    &map_store(
+        "if m[\"k\"] = \"fixed\"; s != \"\" {\n\t\tuse()\n\t}",
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// Truth: Reached. The separate read of `ok` on the assignment line makes it ambiguous.
+    store_input_known_limit_condition_reads_other_result,
+    "m.go",
+    &map_store("if m[\"k\"], ok = pair(s); ok {\n\t\tuse()\n\t}", READ_KEY),
+    NotReached
+);
+row!(
+    store_input_map_key_reaches_range,
+    "m.go",
+    &map_store(
+        r#"m[s] = "fixed""#,
+        "\tfor key := range p {\n\t\tsink(key) // @K\n\t}",
+    ),
+    Reached
+);
+row!(
+    /// Truth: NotReached. The key reaches the whole map and the walk cannot distinguish elements.
+    store_input_known_limit_map_key_reaches_fixed_lookup,
+    "m.go",
+    &map_store(r#"m[s] = "fixed""#, READ_KEY),
     Reached
 );
 

@@ -48,8 +48,13 @@ refused when it has several stores into one container, or several other occurren
 well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
 writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` and `clear`
 (by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
-package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it. Not joined: `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`, `m[k].f = v`, `m[k]++`, and the
-reads `range C` and `C[a:b]`. Fields and containers have a recall budget of
+package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it.
+An assignment with multiple RHS expressions is refused, and one call with multiple results is still eligible.
+Another name on the store line outside the assignment also refuses the store, because the
+walks can feed a definition from any read on its line. Syntax refusals do not enter the counters.
+The edge carries map keys on purpose and also carries slice and array indices, which gives a false flow for an
+index and is always uncertain. Unsupported stores include `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`,
+`m[k].f = v` and `m[k]++`. Unsupported reads include `range C` and `C[a:b]`. Fields and containers have a recall budget of
 1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.
 Steps 5b and 5c ask whether a whole read `takes a field`: a store into an element is none for them.
 The taint walks defer these edges to the final stage shared with Python class calls. The index uses

@@ -164,8 +164,8 @@ fn go_element_store_refuses_a_line_with_several_occurrences() {
     }
     // Nor does the store of an earlier line get through to a line with two stores of its own.
     assert_eq!(edges("m[w] = v\nm[\"a\"] = v; m[\"b\"] = w; f(m)"), []);
-    // The control: each name for itself.
-    assert_eq!(edges("m[w], n[w] = v, v\nf(m, n)").len(), 2);
+    // The control: each name on its own line.
+    assert_eq!(edges("m[w] = v\nn[w] = v\nf(m, n)").len(), 2);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn go_element_store_has_its_own_budget_and_counters() {
 }
 
 #[test]
-fn go_element_store_counts_no_read_that_the_syntax_refuses() {
+fn go_element_store_counts_no_candidate_that_the_syntax_refuses() {
     let count = |statements: &str| {
         let recall = refs(&body(statements), usize::MAX).rd_function_stats.recall;
         (recall.elements(), recall.elements_refused())
@@ -225,6 +225,9 @@ fn go_element_store_counts_no_read_that_the_syntax_refuses() {
     // Two reads on a line are no candidates; the counter is for edges that the graph's Uses refuse.
     assert_eq!(count("m[w] = v\nf(m, m)"), (0, 0));
     assert_eq!(count("m[w] = v\nf(m, m)\ng(m)"), (1, 0));
+    // Neither ambiguous store enters the budget or the graph refusal counter.
+    let ambiguous = ["m[w], n[w] = v, v\nf(m, n)", "m[w] = v; a := w\nf(m)"];
+    assert_eq!(ambiguous.map(count), [(0, 0); 2]);
 }
 
 #[test]

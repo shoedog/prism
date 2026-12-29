@@ -1,15 +1,21 @@
 //! Go: which stores into a container, `C[k] = v`, and which reads of `C` the contribution lane may
-//! join (#1259). Syntax of one owner only; everything unclear refuses.
+//! join (#1259). Admission is local to one owner.
 //!
 //! The graph keeps one node per line and path of a Go name, so a store or a read that shares its
 //! line with another one of the same name would hand its flow to the wrong occurrence. A name that
 //! a function literal mentions, or whose address is taken, can be replaced where this lane does
 //! not see it.
+//!
+//! Walks can feed a definition from every read on its line. Refuse an assignment with several RHS
+//! expressions, and any other name on its line outside the assignment. One call returning
+//! several values still supplies one RHS expression. Map keys contribute on purpose. Slice and
+//! array indices contribute too, even though they are not contents, and the edge is always uncertain.
 use super::go_aggregate::{Facts, Occurrence};
 use super::DefSite;
 use crate::access_path::{AccessPath, ARRAY_FIELD};
 use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Builtins that do not hand on the elements of their argument. Only the spelling counts.
@@ -74,8 +80,16 @@ pub(super) fn admit(
     let stores: BTreeSet<_> = defs
         .iter()
         .filter(recorded)
-        .filter(|d| names.stores.contains(&d.start_byte) && alone(d))
         .filter(|d| !names.refused.contains(d.path.base.as_str()))
+        .filter(|d| {
+            let Some(statement) = names.stores.get(&d.start_byte) else {
+                return false;
+            };
+            alone(d)
+                && names.words[&d.line]
+                    .iter()
+                    .all(|(start, word)| *word == d.path.base || statement.contains(start))
+        })
         .map(|d| (d.path.clone(), d.start_byte))
         .collect();
     let reads: BTreeMap<_, _> = facts
@@ -99,8 +113,10 @@ struct Names<'a> {
     /// Per name and line: the occurrences, and apart from them the operands of stores.
     seen: BTreeMap<&'a str, BTreeMap<usize, (usize, usize)>>,
     refused: BTreeSet<&'a str>,
-    /// Start bytes of the targets `C[k]` of assignments that do not write `C` as well.
-    stores: BTreeSet<usize>,
+    /// Per line: the start and the text of every name.
+    words: BTreeMap<usize, Vec<(usize, &'a str)>>,
+    /// Target start byte to assignment span for a store with one RHS expression and no write to `C`.
+    stores: BTreeMap<usize, Range<usize>>,
     /// Start bytes of arguments of `NO_READ`.
     unread: BTreeSet<usize>,
 }
@@ -120,6 +136,11 @@ impl<'a> Names<'a> {
 
     fn occurrence(&mut self, parsed: &'a ParsedFile, name: Node<'_>, in_literal: bool) {
         let text = parsed.node_text(&name);
+        let line = name.start_position().row + 1;
+        if text != "_" {
+            let words = self.words.entry(line).or_default();
+            words.push((name.start_byte(), text));
+        }
         let Some((&text, _)) = self.seen.get_key_value(text) else {
             return;
         };
@@ -140,12 +161,23 @@ impl<'a> Names<'a> {
         if in_literal || address {
             self.refused.insert(text);
         }
-        let line = name.start_position().row + 1;
         let lines = self.seen.get_mut(text).expect("the name is known");
         let (others, stores) = lines.entry(line).or_default();
-        if is_store(parsed, name, parent) {
+        if let Some(statement) = store_statement(parsed, name, parent) {
             *stores += 1;
-            self.stores.insert(parent.start_byte());
+            let one_value = statement.child_by_field_name("right").is_some_and(|right| {
+                let mut cursor = right.walk();
+                right
+                    .named_children(&mut cursor)
+                    .filter(|child| !child.is_extra())
+                    .take(2)
+                    .count()
+                    == 1
+            });
+            if one_value {
+                self.stores
+                    .insert(parent.start_byte(), statement.byte_range());
+            }
             return;
         }
         *others += 1;
@@ -168,21 +200,23 @@ impl<'a> Names<'a> {
     }
 }
 
-/// `name` is the container of a target `name[k]`, and no other target of the statement is `name`.
-fn is_store(parsed: &ParsedFile, name: Node<'_>, index: Node<'_>) -> bool {
+/// The assignment to `name[k]`, provided no other target of the statement writes `name`.
+fn store_statement<'tree>(
+    parsed: &ParsedFile,
+    name: Node<'tree>,
+    index: Node<'tree>,
+) -> Option<Node<'tree>> {
     let is_operand = index.kind() == "index_expression"
         && index
             .child_by_field_name("operand")
             .is_some_and(|operand| operand.id() == name.id());
-    let Some(targets) = index.parent().filter(|_| is_operand) else {
-        return false;
-    };
-    let is_target = targets.parent().is_some_and(|statement| {
+    let targets = index.parent().filter(|_| is_operand)?;
+    let statement = targets.parent().filter(|statement| {
         statement.kind() == "assignment_statement"
             && statement
                 .child_by_field_name("left")
                 .is_some_and(|left| left.id() == targets.id())
-    });
+    })?;
     let mut cursor = targets.walk();
     let replaced = targets.named_children(&mut cursor).any(|target| {
         let mut target = unparenthesized(target);
@@ -197,7 +231,7 @@ fn is_store(parsed: &ParsedFile, name: Node<'_>, index: Node<'_>) -> bool {
         }
         target.kind() == "identifier" && parsed.node_text(&target) == parsed.node_text(&name)
     });
-    is_target && !replaced
+    (!replaced).then_some(statement)
 }
 
 fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
