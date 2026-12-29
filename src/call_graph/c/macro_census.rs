@@ -88,7 +88,7 @@ pub(crate) fn tokens_for_tests(text: &str, cxx: bool) -> Option<Vec<String>> {
                 Tok::RBracket => "]".into(),
                 Tok::Comma => ",".into(),
                 Tok::Digraph(k) => format!("digraph:{}", *k as char),
-                Tok::Literal | Tok::Value | Tok::Other => "other".into(),
+                Tok::Literal | Tok::Value | Tok::Member | Tok::Scope | Tok::Other => "other".into(),
             })
             .collect(),
     )
@@ -135,6 +135,7 @@ pub(crate) struct RawDef {
     /// None for an undef-only entry. Only actual definitions vote.
     pure: Option<bool>,
     arity: Option<MacroReplacement>,
+    forwarding: BTreeSet<Vec<bool>>,
     params: BTreeSet<String>,
     free: BTreeSet<String>,
     control: bool,
@@ -223,6 +224,7 @@ impl Inc {
 struct Body {
     idents: BTreeSet<String>,
     paste: bool,
+    hash: bool,
     ok: bool,
 }
 
@@ -335,7 +337,9 @@ enum Tok {
     Comma,
     Digraph(u8),
     Literal,
-    Value, // an operator on the S1m allowlist
+    Value,  // an operator on the S1m allowlist
+    Member, // . or ->
+    Scope,
     Other,
 }
 
@@ -349,6 +353,7 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
     let mut out = Body {
         idents: BTreeSet::new(),
         paste: false,
+        hash: false,
         ok: true,
     };
     let mut i = 0;
@@ -435,6 +440,7 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
             | b'-' | b'*' | b'/' | b'%' | b'^' | b'&' | b'|' | b'~' | b'!' | b'=' | b'<' | b'>'
             | b'#' => {
                 let (len, kind) = punct_at(b, i, lex).unwrap_or((1, Punct::Plain));
+                out.hash |= matches!(&b[i..i + len], b"#" | b"%:");
                 if kind == Punct::Paste {
                     out.paste = true;
                 } else if let Some(seq) = seq.as_deref_mut() {
@@ -447,6 +453,8 @@ fn tokenize_seq_lex(text: &str, lex: Lex, mut seq: Option<&mut Vec<Tok>>) -> Bod
                         Punct::Structural(b']') => Tok::RBracket,
                         Punct::Structural(_) => Tok::Comma,
                         Punct::Digraph(k) => Tok::Digraph(k),
+                        Punct::Plain if matches!(&b[i..i + len], b"." | b"->") => Tok::Member,
+                        Punct::Plain if &b[i..i + len] == b"::" => Tok::Scope,
                         Punct::Plain if purity::operator(&b[i..i + len]) => Tok::Value,
                         Punct::Paste | Punct::Plain => Tok::Other,
                     });
@@ -1092,15 +1100,13 @@ fn arity_entry(p: &Parsed<'_>, pos: usize) -> Entry {
         }
         _ => MacroReplacement::Unknown,
     };
+    let forwarding = forwarding::definition(p, &body, &tokens).unwrap_or_default();
     Entry {
         name: p.name.clone(),
         def: RawDef {
             arity: Some(replacement),
-            free: if replacement == MacroReplacement::Literal {
-                body.idents
-            } else {
-                BTreeSet::new()
-            },
+            forwarding: BTreeSet::from([forwarding]),
+            free: body.idents,
             ..RawDef::default()
         },
         hard: false,
@@ -1444,6 +1450,7 @@ fn merge(out: &mut BTreeMap<String, RawDef>, name: String, def: RawDef) {
         });
     }
     e.params.extend(def.params);
+    e.forwarding.extend(def.forwarding);
     e.free.extend(def.free);
     e.control |= def.control;
     e.poisoned |= def.poisoned;
@@ -1789,6 +1796,11 @@ impl ArityMacros {
         self.replacements.get(name).copied()
     }
 
+    /// A macro has the name, or can have it.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.incomplete || self.replacements.contains_key(name)
+    }
+
     pub(crate) fn changes_name(&self, name: &str) -> bool {
         self.incomplete
             || !matches!(
@@ -1819,6 +1831,7 @@ impl ArityMacros {
 }
 
 mod arity_scopes;
+mod forwarding;
 pub(crate) use arity_scopes::ArityMacroScopes;
 
 impl CMacroCensus {

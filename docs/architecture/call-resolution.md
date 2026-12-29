@@ -914,6 +914,64 @@ A C or C++ call to a template definition in another file keeps that target as po
 A `.h` file still uses the C grammar and its local function inventory. The candidate
 count and confidence of calls from it can change when the target is a C++ template.
 
+## Bare C++ calls of a method in the same file (#529)
+
+`m(..)` in a method body or a `TEST_F(F, N)` body can resolve to a method defined directly
+in its class or fixture. `member_calls.rs` uses `cpp_classes.rs` to prove the target before
+overload filtering. A failed proof keeps the ladder's answer.
+
+- The call is in the nearest function body. Signatures and initializers outside that body
+  keep the ladder's answer. A local class's fields cannot borrow the outer function's proof.
+- The class and method are unconditional, with the guard exception for `.h`, `.hh`, `.hpp` and
+  `.hxx`. The class name is unique in the file and is not a macro. Templates can defer binding,
+  including methods with `auto` or `Concept auto` parameters.
+- The fixture directly derives from `testing::Test` or `::testing::Test` and precedes the test in
+  the same namespace, including unnamed components. No namespace component is a macro. A
+  top-level `gtest.h` or `gmock.h` include precedes the test. A definition of `TEST`, `TEST_F`
+  or `TEST_P` anywhere outside a trusted header defeats fixture certainty across the repository.
+  A reachable, detected undefinition of `TEST_F` outside `gtest/gtest.h` also defeats it.
+- No nearer declaration or include can change lookup. The fixture name, `TestBody` and
+  `F_N_Test` are reserved. Every name in a `using` declaration counts.
+- The statement consists of the written tokens after the last `;`, `{` or `}` outside every
+  parenthesis, through the end of the outermost parenthesis group around the call, or through the
+  end of the call when there is no such group. Comments are ignored and an unclosed group runs
+  to the end of the file. If a conditional directive starts after the first token, a delimiter
+  in one of its arms cannot establish a new statement boundary for another arm. Every arm begins
+  with the groups that were open before the `#if`, and the text behind `#endif` stands in the
+  deepest group that an arm leaves.
+- A directive after the statement's first token defeats the proof. A directive before the
+  first token is outside the statement. Every identifier in the statement, including the call
+  and its arguments, must be free of repository macro definitions. A `#define` anywhere in the
+  repository counts regardless of includes, but for the public names of GoogleTest (`EXPECT_*`,
+  `ASSERT_*`, `TEST*`, `TYPED_TEST*`, `FAIL`, `SUCCEED`, `ADD_FAILURE`, `ADD_FAILURE_AT`,
+  `SCOPED_TRACE`) in a trusted header: a `.h` file whose name starts with `gtest` or `gmock` in or
+  below a directory named `gtest` or `gmock`.
+- Some macros of GoogleTest do more with an argument than evaluate it in the test, so they always
+  count: `EXPECT_CALL` and `ON_CALL` rename the call, `EXPECT_DEBUG_DEATH` and `ASSERT_DEBUG_DEATH`
+  lose the pattern in a release build, `EXPECT_FATAL_FAILURE` and
+  `EXPECT_FATAL_FAILURE_ON_ALL_THREADS` run the statement in a class of their own, and `GTEST_*`
+  and `GMOCK_*` are internal. Every other public macro with arguments that are expressions keeps
+  them, with and without `NDEBUG`, exceptions and death tests (all 149 macros of one copy expanded).
+- The exception is a forwarding macro directly before the opening parenthesis of a group around
+  the call, with the call in a forwarded slot. Every definition must be a readable nonvariadic
+  function macro with no `#`, `##`, repository macro, brace, or keyword `class`, `struct`,
+  `union`, `namespace`, `using` or `typedef` in its replacement. The corresponding parameter
+  must occur as a whole argument on every use, at least once, within groups led by plain or
+  qualified names independent of the parameters.
+- The proved argument count fits exactly one method. A method without a body can get defaults
+  elsewhere.
+
+Inherited methods, out-of-class bodies, constructors, `this->m()` and `TEST_P` use the existing
+steps. `Exact` certifies static binding even when dispatch can reach an override.
+
+A macro defined only on the command line, outside the repository or in a file the census does
+not read is unseen.
+A macro replacement that declares a name is outside the declaration scan.
+`#import` and spliced lines are outside the body and declaration checks.
+A GoogleTest copy with changed helper macros can produce a different test body.
+A fixture in a header can be hidden if its guard is defined elsewhere.
+A macro-spelled test name can expand to a different generated class name.
+
 ## A macro before the name of a C++ class (#529)
 
 `struct LEVELDB_EXPORT Options {` is a function without a parameter list to the grammar. The parser

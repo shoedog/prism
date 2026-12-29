@@ -515,7 +515,10 @@ mod stream;
 ///   (#529): function nodes, their variables, flows and calls of the header entry are gone.
 /// - v313: `struct EXPORT Options {` is a class and no function (#529): its members and their
 ///   owners, and the calls that named it.
-const CACHE_VERSION: u32 = 313;
+/// - v316: a bare C++ call goes to the method in the body of the class around it or of the fixture
+///   of `TEST_F` (#529): the graph stores these calls (`CppMemberCalls`), call edges and their
+///   flows change.
+const CACHE_VERSION: u32 = 316;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1068,7 +1071,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 313);
+        assert_eq!(super::CACHE_VERSION, 316);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

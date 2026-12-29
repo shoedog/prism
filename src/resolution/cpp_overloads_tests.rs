@@ -679,7 +679,7 @@ fn cpp_operator_tilde_and_direct_destructor() {
         .functions
         .insert("K".into(), graph.functions["run"].clone());
     sites.insert(direct);
-    let index = super::compute(&graph, &files);
+    let index = super::compute(&graph, &files, &mut None);
     assert_eq!(
         (
             is_operator_destructor,
@@ -839,7 +839,9 @@ fn cpp_synthetic_sites_do_not_request_parameter_counts() {
         graph_targets(&graph, "a.cpp", source, "run(1)"),
         ["a.cpp:1!"]
     );
-    assert!(!super::compute(&graph, &files).definitions.is_empty());
+    assert!(!super::compute(&graph, &files, &mut None)
+        .definitions
+        .is_empty());
     for sites in graph.calls.values_mut() {
         *sites = std::mem::take(sites)
             .into_iter()
@@ -849,7 +851,7 @@ fn cpp_synthetic_sites_do_not_request_parameter_counts() {
             })
             .collect();
     }
-    let index = super::compute(&graph, &files);
+    let index = super::compute(&graph, &files, &mut None);
     assert!(index.definitions.is_empty(), "{:?}", index.definitions);
 }
 
@@ -864,4 +866,30 @@ fn cpp_cross_file_template_targets_are_possible() {
         ("ordinary control", &[("a.cc", "int run(int); int go() { return run(1); }"), ("b.cc", "int run(int x) { return x; }")], "run(1)", &["b.cc:1!"]),
         ("local control", &[("a.cc", "template<class T> int run(T x) { return x; } int go() { return run(1); }")], "run(1)", &["a.cc:1!"]),
     ]);
+}
+
+#[test]
+fn overload_census_uses_input_map_keys() {
+    for (path, key, language, source, call, expected) in [
+        (
+            "original.c",
+            "alias.c",
+            Language::C,
+            "#define N 1\nstatic int m(int n) { return n; }\nint g(void) { return m(N); }",
+            "m(N)",
+            "alias.c:2!",
+        ),
+        (
+            "original.cc",
+            "alias.cc",
+            Language::Cpp,
+            "struct F { int m(int n) { return n; } int g() { return m(0); } };",
+            "m(0)",
+            "alias.cc:1!",
+        ),
+    ] {
+        let parsed = ParsedFile::parse(path, source, language).unwrap();
+        let graph = CallGraph::build(&BTreeMap::from([(key.to_owned(), parsed)]));
+        assert_eq!(graph_targets(&graph, key, source, call), [expected]);
+    }
 }

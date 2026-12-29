@@ -177,6 +177,8 @@ mod required_parameter_tests;
 mod review_reach;
 pub use crate::cfg::exits::ExitWalk;
 #[cfg(test)]
+mod cpp_member_call_tests;
+#[cfg(test)]
 mod cpp_overload_build_tests;
 pub(crate) mod go_returns;
 #[cfg(test)]
