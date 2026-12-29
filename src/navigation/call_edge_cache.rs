@@ -197,6 +197,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v160: bare C++ calls of a method of the class or of the fixture (#529, CPG v316).
 // v162: receivers whose type is an instance that a value gives (#1257, CPG v318).
 // v164: calls in C++ operators and in destructors outside of their class (#529, CPG v320).
+// v165: calls that run through an interface which the struct of a Go receiver embeds (#1257, CPG v321).
 // v166: `.h` files whose text is C++ are read as C++ (#529, CPG v323).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 166;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

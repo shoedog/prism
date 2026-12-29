@@ -39,6 +39,8 @@ pub struct GoPromotedSelectorSnapshot {
     duplicate_methods: DuplicateMethodIds,
     #[serde(skip)]
     alias_methods: AliasMethods,
+    #[serde(skip)]
+    pub(super) partly_read: super::embedded_interface::PartlyReadTypes,
 }
 
 /// The types that a method written on a receiver alias can belong to.
@@ -51,6 +53,10 @@ pub(super) struct AliasOwners {
 }
 
 impl AliasOwners {
+    pub(super) fn has_candidates(&self) -> bool {
+        !self.owners.is_empty() || !self.packages.is_empty()
+    }
+
     pub(super) fn include_one_of(&self, types: &BTreeSet<GoOwnerIdentity>) -> bool {
         !types.is_disjoint(&self.owners)
             || (!self.packages.is_empty()
@@ -163,6 +169,7 @@ impl GoPromotedSelectorSnapshot {
             assertion_index: Default::default(),
             duplicate_methods: Default::default(),
             alias_methods: Default::default(),
+            partly_read: Default::default(),
         }
     }
 
@@ -237,6 +244,8 @@ pub struct GoPromotedProfileSnapshot {
 /// One declaration of a method in an interface.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GoEmbeddedInterfaceMethod {
+    /// The interface that a struct embeds; the method can stand in one that it embeds in turn.
+    pub(crate) interface: GoOwnerIdentity,
     pub defining_file: String,
     pub signature: String,
     pub(crate) required_profiles: BTreeSet<String>,
@@ -514,7 +523,7 @@ pub(crate) fn build(
     profiles: &BTreeMap<String, GoBuildProfile>,
     type_declarations: &BTreeMap<GoOwnerIdentity, BTreeSet<String>>,
     declaration_kinds: &GoDeclarationKindIndex,
-    structs: &GoStructDeclarations,
+    structs: &mut GoStructDeclarations,
     interfaces: &GoInterfaceDeclarations,
     methods: &GoMethodDeclarations,
 ) -> GoPromotedSelectorSnapshot {
@@ -523,6 +532,7 @@ pub(crate) fn build(
     // provider's routing inputs remain untouched.
     let mut recovered_structs = structs.clone();
     recover_error_structs(files, profiles, &mut recovered_structs);
+    let package_structs = structs;
     let structs = &recovered_structs;
     let local_import_paths = interface_profiles::local_import_paths(package_import_paths, profiles);
     let imports = crate::type_providers::go::type_alias::SignatureImportMemo::parallel(
@@ -707,6 +717,11 @@ pub(crate) fn build(
         profiles,
         &snapshot.owners,
         declaration_kinds,
+    );
+    crate::type_providers::go::GoTypeProvider::inventory_partial_structs(
+        files,
+        profiles,
+        package_structs,
     );
     snapshot
 }

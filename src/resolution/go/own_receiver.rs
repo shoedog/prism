@@ -67,6 +67,11 @@ impl CallGraph {
                 let ask = GoPromotionAsk::Everything;
                 let (promoted, _) =
                     self.go_promoted_target(&identity, name, &caller.file, before, ask);
+                if let Some(outcome) =
+                    self.go_own_receiver_interface(site, &identity, &promoted, memo)
+                {
+                    return Some(outcome);
+                }
                 if promoted.is_empty() {
                     return Some(ResolutionOutcome::dropped(DropReason::UnknownName));
                 }

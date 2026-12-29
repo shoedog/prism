@@ -44,10 +44,19 @@ pub(crate) fn vetted(files: Files, tags: &[&str]) -> Program {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
             std::fs::write(path, source).expect("fixture");
         }
+        vet_module(root.path(), tags);
+    }
+    program(files)
+}
+
+/// Check a fixture with its own module layout, including any replace and vendor files.
+#[track_caller]
+pub(crate) fn vet_module(root: &Path, tags: &[&str]) {
+    if std::env::var_os("PRISM_GO_VET").is_some() {
         for tag in tags {
             let output = std::process::Command::new("go")
                 .args(["vet", "-tags", tag, "./..."])
-                .current_dir(root.path())
+                .current_dir(root)
                 .env("GOPROXY", "off")
                 .env("GOSUMDB", "off")
                 .env("GOTOOLCHAIN", "local")
@@ -57,11 +66,10 @@ pub(crate) fn vetted(files: Files, tags: &[&str]) -> Program {
             let said = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.success(),
-                "go vet -tags {tag}: {said}\n{files:#?}"
+                "go vet -tags {tag}: {said} in {root:?}"
             );
         }
     }
-    program(files)
 }
 
 /// What prism says of the one call spelled `call` in `file`.

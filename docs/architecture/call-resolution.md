@@ -357,8 +357,8 @@ build or test, declares a type with the name of a built-in one. A method reached
 requirement if Go sees one method. A cycle, a type set, a generic interface, a defined type, an alias
 of a name, and a type of the standard library or a third party are refused, and then the whole
 interface stays unread. An alias of an interface literal is read like a declaration. A receiver that
-is the result of a method is covered too (below). Not covered: a struct that embeds the interface,
-and `error` as an embed. Known limits:
+is the result of a method is covered too (below). A struct that embeds the interface has its own rule
+(below, `x.I.M()`). Not covered: `error` as an embed. Known limits:
 with a `vendor` directory beside a `replace`, prism reads the replaced directory only, so a vendored
 copy that differs can make the wrong implementer certain. Declarations that give the same methods only
 where builds pair up across two names are refused. An external test of its own package that embeds an
@@ -543,7 +543,7 @@ The remaining embedding cases are tracked in #1179.
 - Files or directories whose names start with `_` or `.` can supply or hide methods in Prism when the Go tool skips them.
 - Generic receivers and instantiated generic embeds can leave methods out of the snapshot.
 - An embedded predeclared `error` can cause Prism to miss an implementer because it has no source declaration of `Error() string`.
-- A call `s.M()` to an embedded interface method from the embedding struct's own method has no target.
+- A generic type of the repository that implements the interface is not among the targets of a call on an interface; the calls that go through an embedded interface of a method's receiver are left open instead (below).
 - An embedded interface with an unread part can prevent use of otherwise readable methods.
 - An alias of an inline interface can leave its methods unread.
 - A promoted signature or its interface requirement with a nonliteral array length introduced by
@@ -591,7 +591,7 @@ constraint or every file of its directory must have been read.
 
 A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
-method receiver. Promoted fields (they have the rule below), calls through an interface embedded by a struct field, generic
+method receiver. Promoted fields and a method of an interface that the last type embeds (both have a rule below), generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
 the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
 and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
@@ -764,11 +764,61 @@ them only for a `_test.go` caller. Their packages and the packages of types embe
 the method must be read whole. For a caller in a `_test.go` file, a test-file declaration
 of that selector on the way preserves the earlier candidates and their grades. An existing
 `Exact` edge to the uniquely identified declaration can stand when its signature cannot be
-canonicalized. An embedded interface winner or an unproved selector keeps older candidates
+canonicalized. An embedded interface winner (without the proof below) or an unproved selector keeps older candidates
 as `NameOnly`. An unexported name is decided only for a method of the caller's own package.
 The interface manifest shares the field-proof decision and the typed promotion decision.
 
-Known limits:
+A call `x.M()` on a struct that has `M` from an embedded interface `I` runs `x.I.M()`. On the method's
+own receiver, and on one or two written fields of it, it has the targets of a call through a named
+field of the type `I` (`src/resolution/go/embedded_interface.rs`, #1257), also where the named field
+itself is not answered: behind a local type spelled like `I`, or as a third written field. For a field the receiver of the
+site is published as `I`, so the resolver, the manifest and the registrations of method values read
+one answer. It is given when
+
+- the method view of the promotion snapshot selects `I` for `M`, and one shortest way of fields leads to
+  `I`: a method, a field or an embed of the name above or beside it, a second way to the same
+  interface, and an unread embed at its depth or above refuse;
+- the struct, each struct on the way and `I` are declared once in any build and cover the builds of the
+  caller, and no `_test.go` file adds an `M` on the way;
+- the caller, every written receiver type (`x`, `H` and `F` in `x.H.F.M()`), the embed
+  path and the interfaces that declare the requirements belong to one module. An embed names
+  its type by a bare name or a resolved import. A target can be in another module if its import
+  path names exactly one repository directory. A vendored copy is not looked at, as everywhere for Go.
+- no receiver alias writes a required name, and no possible implementer has a body the answer
+  lacks. The same walk reads embeds in local and anonymous structs with two or more embeds,
+  and in structs defined by generic instances. A type of a function body over a type of the package
+  (`type plain Config`) has its fields and what they promote, but not its methods. If a part of a
+  local type over another type, or of a local or anonymous struct with two or more embeds, is not read,
+  whatever the reason, it can hold every body of the repository that fits, and the call stays open,
+  unless the caller's build does not read the file (`_x.go`, a test file). This is on the open side: a
+  field that hides the method, or a base without methods in an unusual spelling, is not looked for.
+  A local type over an interface keeps the methods of the interface. A local struct with one embed has
+  the answer of that embed. A body that comes in through an embedded interface or an embedded type
+  from outside (`struct{ io.Reader; Other }`) is not looked for: the certain answer lacks it, as that of
+  the named field does. Build tags are not compared here, and a `p_test` file is not taken to see the
+  test files of `p`. For a type of the package only the bodies that were found count:
+  one over a base that is not read (`type Wrapped Boxed` over an alias of an instance) can hide a body,
+  as for the named field. The strict rule for those too would lose 133 of 238 answers in the corpora.
+  Private method names are kept by package.
+- an unread embed may supply a missing method. An outside embed or a type defined over an outside
+  generic instance may supply exported methods whose signatures name no repository types.
+  A same-origin dependency may also name repository types or forward a private method by
+  embedding a type of another repository package. The origin is the first path segment, with
+  the account or organization segment included on shared hosts such as `github.com`.
+  A dependency from another origin that imports this repository remains a known limit.
+  So does a dependency of the same origin that embeds a repository type whose body the answer lacks
+  in a type of its own: leaving every such call open would lose 70 of 238 answers in the corpora.
+- the call had no certain target. A possible target goes only if its type and the types that embed
+  it cannot implement the interface. An own method hides deeper bodies when its declarations
+  cover every build of the type. Under that coverage a different own signature excludes the
+  type. Arity, constructors and type identities compare at each position, so an unread name or
+  nondecimal array length leaves only its own comparison unknown.
+
+Parameters, locals, elements, results and longer chains keep their earlier answer. The named
+field itself has gaps in method-set discovery (#1370). An implementer declared only in a
+`_test.go` file can be missing, and a method with a body for each build gives all of them.
+
+Known limits of the promotion:
 
 - Prism answers for the build of the caller's file. A call in ordinary source keeps that
   answer when reached in the package's test build, even if a test file installs a nearer method.

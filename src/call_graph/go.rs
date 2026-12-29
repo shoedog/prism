@@ -28,3 +28,26 @@ mod receiver_results_tests;
 pub(crate) mod receiver_update;
 pub(crate) mod registrations;
 mod type_switch;
+
+impl super::CallGraph {
+    /// Publish only package-level struct identities for field recovery.
+    pub(super) fn rebuild_go_struct_field_indices(&mut self) {
+        self.go_known_struct_identities = self
+            .go_field_types
+            .keys()
+            .filter(|owner| !owner.name.starts_with('@'))
+            .cloned()
+            .collect();
+        let mut func_typed_fields = std::collections::BTreeSet::new();
+        for (owner, declarations) in &self.go_field_types {
+            for declaration in declarations {
+                for (name, ty) in &declaration.fields {
+                    if self.go_field_type_is_func(owner, ty) {
+                        func_typed_fields.insert((owner.clone(), name.clone()));
+                    }
+                }
+            }
+        }
+        self.go_func_typed_fields = func_typed_fields;
+    }
+}

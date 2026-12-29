@@ -48,6 +48,13 @@ impl CallGraph {
         let (classification, screen_evidence, prereq_drop) =
             screen_go_receiver_prerequisites(ctx, raw_classification, origin, facts);
         evidence.merge(screen_evidence);
+        if withheld == Some(GoReceiverPrereqDrop::ReceiverBase("receiver_base_method")) {
+            if let Some(of_interface) =
+                self.go_embedded_interface_receiver(&classification, ctx, facts, site)
+            {
+                return Some((of_interface, Default::default(), None));
+            }
+        }
         if matches!(origin, GoReceiverPrereqOrigin::AssertionDeclaration(_)) {
             let Some(owner) = classification
                 .recovered

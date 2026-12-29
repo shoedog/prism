@@ -299,7 +299,10 @@ fn shallower_foreign_interface() {
     );
     let q = "package q\n\ntype I interface{ M() }\n";
     let cg = program(&[("a/a.go", &a), ("q/q.go", q), Z]);
-    assert_leaf_only_possible(&cg, "M");
+    // A parameter keeps the possible target; the method's own receiver has both implementers of `q.I`.
+    assert_eq!(answer(&cg, "a/a.go", "use", "M"), "a/a.go:7 nameonly");
+    let implementers = "a/a.go:7 exact, z/z.go:5 exact";
+    assert_eq!(answer(&cg, "a/a.go", "Own", "M"), implementers);
 }
 
 #[test]

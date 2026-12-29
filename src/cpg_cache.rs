@@ -523,6 +523,9 @@ mod stream;
 /// - v320: operators, and destructors outside of their class, have a name and an owner (#529):
 ///   function nodes, their variables, flows and calls are new. The graph stores the calls in
 ///   them whose target is not proved (`CppRivals`).
+/// - v321: a Go method that a struct has from an embedded interface, on a method's receiver and on
+///   one or two written fields of it (#1257). The promotion snapshot keeps that interface, and the
+///   import index the module of each directory.
 /// - v323: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
