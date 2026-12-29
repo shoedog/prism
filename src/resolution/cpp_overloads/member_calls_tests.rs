@@ -9,6 +9,10 @@ use std::collections::BTreeMap;
 
 /// The targets of the calls written `call` in the first file, as `file:line`, `!` if certain.
 fn targets(files: &[(&str, &str)], call: &str) -> Vec<String> {
+    written_targets(files, call).unwrap_or_else(|| panic!("no call `{call}` in {}", files[0].0))
+}
+
+fn written_targets(files: &[(&str, &str)], call: &str) -> Option<Vec<String>> {
     let parsed: BTreeMap<String, ParsedFile> = files
         .iter()
         .map(|(path, text)| {
@@ -23,7 +27,9 @@ fn targets(files: &[(&str, &str)], call: &str) -> Vec<String> {
     let sites: Vec<_> = sites
         .filter(|s| s.caller.file == first && &text[s.start_byte..s.end_byte] == call)
         .collect();
-    assert!(!sites.is_empty(), "no call `{call}` in {first}");
+    if sites.is_empty() {
+        return None;
+    }
     let mut out: Vec<String> = sites
         .into_iter()
         .flat_map(|site| graph.resolve_call_site_full(site).resolved)
@@ -35,7 +41,7 @@ fn targets(files: &[(&str, &str)], call: &str) -> Vec<String> {
         .collect();
     out.sort();
     out.dedup();
-    out
+    Some(out)
 }
 
 type Case<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
@@ -212,12 +218,12 @@ fn fixture_requires_framework_evidence() {
     check_with(
         &harness("#define TEST_F(F, N) int N()\n"),
         &[
-            ("a header that is not included", &framework, "m()", fixture),
+            ("a header that is not included", &framework, "m()", free),
             (
-                "an include that is not known decides nothing",
+                "an unknown include with a repository override",
                 &beside,
                 "m()",
-                fixture,
+                free,
             ),
         ],
     );
@@ -783,3 +789,6 @@ fn overloads_keep_the_old_exact_target() {
 
 #[path = "member_calls_fold_two_tests.rs"]
 mod fold_two;
+
+#[path = "member_calls_fold_four_tests.rs"]
+mod fold_four;

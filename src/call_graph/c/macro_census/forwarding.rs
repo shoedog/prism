@@ -1,7 +1,6 @@
-use super::{tokenize_seq, Body, Parsed, Tok};
-use crate::ast::ParsedFile;
-use std::collections::{BTreeMap, BTreeSet};
-use tree_sitter::Node;
+use super::{Body, Parsed, RawDef, Tok};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 pub(super) fn definition(p: &Parsed<'_>, body: &Body, tokens: &[Tok]) -> Option<Vec<bool>> {
     let params = p.params.as_ref()?;
@@ -16,11 +15,18 @@ pub(super) fn definition(p: &Parsed<'_>, body: &Body, tokens: &[Tok]) -> Option<
         let before = &tokens[..i];
         match token {
             Tok::Open => groups.push(Some(named(before, params))),
-            Tok::LBrace | Tok::LBracket | Tok::Digraph(b'{' | b'[') => groups.push(None),
-            Tok::Close | Tok::RBrace | Tok::RBracket | Tok::Digraph(b'}' | b']') => {
+            Tok::LBrace | Tok::RBrace | Tok::Digraph(b'{' | b'}') => return None,
+            Tok::LBracket | Tok::Digraph(b'[') => groups.push(None),
+            Tok::Close | Tok::RBracket | Tok::Digraph(b']') => {
                 groups.pop()?;
             }
             Tok::Ident(name, _) => {
+                if matches!(
+                    name.as_str(),
+                    "class" | "struct" | "union" | "namespace" | "using" | "typedef"
+                ) {
+                    return None;
+                }
                 let valid = matches!(before.last(), Some(Tok::Open | Tok::Comma))
                     && matches!(tokens.get(i + 1), Some(Tok::Close | Tok::Comma))
                     && groups.last() == Some(&Some(true))
@@ -46,89 +52,346 @@ fn named(before: &[Tok], params: &[String]) -> bool {
     !before.is_empty()
 }
 
-/// The parenthesis groups of a file in the order of their `(`: its byte, the byte of its `)`, and
-/// the group around it. The written tokens count, also those that the grammar could not place.
+/// The untrusted names of the repository and the slots that every definition forwards.
 #[derive(Default)]
-pub(super) struct Groups(Vec<(usize, usize, Option<usize>)>);
+pub(super) struct MemberMacros {
+    names: HashMap<String, Option<usize>>,
+    slots: Vec<Vec<bool>>,
+    pub(super) incomplete: bool,
+}
+
+impl MemberMacros {
+    pub(super) fn new<'a>(
+        definitions: impl Iterator<Item = (&'a str, &'a RawDef)>,
+        incomplete: bool,
+    ) -> Self {
+        let mut by_name = HashMap::<_, Vec<_>>::new();
+        for (name, def) in definitions {
+            by_name.entry(name).or_default().push(def);
+        }
+        let mut macros = Self {
+            incomplete,
+            ..Self::default()
+        };
+        for (&name, definitions) in &by_name {
+            let mut slots = definitions.iter().flat_map(|def| &def.forwarding);
+            let wrapper = slots
+                .next()
+                .filter(|first| first.iter().any(|&slot| slot))
+                .and_then(|first| {
+                    let mut common = first.clone();
+                    for args in slots {
+                        common.truncate(args.len());
+                        for (slot, &arg) in common.iter_mut().zip(args) {
+                            *slot &= arg;
+                        }
+                    }
+                    (common.iter().any(|&slot| slot)
+                        && definitions.iter().all(|def| {
+                            def.free
+                                .iter()
+                                .all(|dep| !by_name.contains_key(dep.as_str()))
+                        }))
+                    .then(|| {
+                        macros.slots.push(common);
+                        macros.slots.len() - 1
+                    })
+                });
+            macros.names.insert(name.to_owned(), wrapper);
+        }
+        macros
+    }
+
+    pub(super) fn defines(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+}
+
+struct Invocation {
+    slots: usize,
+    open: usize,
+    end: usize,
+    commas: Vec<usize>,
+}
+
+struct Hazard {
+    at: usize,
+    wrapper: Option<Invocation>,
+}
+
+/// Byte indexes over the written tokens, including tokens the parser could not place.
+/// Only outermost groups determine the end of a statement. Nested groups still count
+/// for forwarding, and a brace never protects a comma from the preprocessor.
+#[derive(Default)]
+pub(super) struct Groups {
+    boundaries: Vec<usize>,
+    outer: Vec<(usize, usize)>,
+    hazards: Vec<Hazard>,
+}
 
 impl Groups {
-    pub(super) fn new(parsed: &ParsedFile) -> Self {
-        let (mut groups, mut open) = (Vec::new(), None);
-        let mut cursor = parsed.tree.walk();
-        loop {
-            let node = cursor.node();
-            match node.kind() {
-                "(" if !node.is_missing() => {
-                    groups.push((node.start_byte(), usize::MAX, open));
-                    open = Some(groups.len() - 1);
+    pub(super) fn new(source: &str, macros: &MemberMacros) -> Self {
+        let mut index = Self::default();
+        let mut tokens = Tokens::default();
+        let mut groups: Vec<Option<usize>> = Vec::new();
+        let mut previous: Option<(usize, usize)> = None;
+        let mut started = false;
+        let mut conditionals = 0;
+        let mut split_statement = None;
+        while let Some((at, token)) = tokens.next(source) {
+            if let Written::Directive = token {
+                if started {
+                    index.hazards.push(Hazard { at, wrapper: None });
                 }
-                ")" if !node.is_missing() => {
-                    if let Some(last) = open {
-                        groups[last].1 = node.start_byte();
-                        open = groups[last].2;
-                    }
-                }
-                _ => {}
-            }
-            if cursor.goto_first_child() {
+                previous = None;
                 continue;
             }
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    return Self(groups);
+            if let Written::DirectiveName(name) = token {
+                match name {
+                    "if" | "ifdef" | "ifndef" => {
+                        conditionals += 1;
+                        if started && split_statement.is_none() {
+                            split_statement = Some(conditionals);
+                        }
+                    }
+                    "elif" | "elifdef" | "elifndef" | "else"
+                        if conditionals > 0 && started && split_statement.is_none() =>
+                    {
+                        split_statement = Some(conditionals);
+                    }
+                    "endif" if conditionals > 0 => {
+                        if split_statement == Some(conditionals) {
+                            split_statement = None;
+                        }
+                        conditionals -= 1;
+                    }
+                    _ => {}
                 }
+                continue;
+            }
+            let before = previous.take();
+            started = true;
+            match token {
+                Written::Punct(b'(') => {
+                    if groups.is_empty() {
+                        index.outer.push((at, source.len()));
+                    }
+                    if let Some((hazard, slots)) = before {
+                        index.hazards[hazard].wrapper = Some(Invocation {
+                            slots,
+                            open: at,
+                            end: source.len(),
+                            commas: Vec::new(),
+                        });
+                        groups.push(Some(hazard));
+                    } else {
+                        groups.push(None);
+                    }
+                }
+                Written::Punct(b')') => {
+                    if let Some(wrapper) = groups.pop() {
+                        if let Some(i) = wrapper {
+                            index.hazards[i].wrapper.as_mut().unwrap().end = at + 1;
+                        }
+                        if groups.is_empty() {
+                            index.outer.last_mut().unwrap().1 = at + 1;
+                        }
+                    }
+                }
+                Written::Punct(b',') => {
+                    if let Some(Some(i)) = groups.last() {
+                        index.hazards[*i].wrapper.as_mut().unwrap().commas.push(at);
+                    }
+                }
+                // An arm can close a group and supply a semicolon while the live arm
+                // still needs the earlier tokens. A conditional that started in this
+                // statement cannot supply a boundary until it has ended.
+                Written::Punct(b';' | b'{' | b'}')
+                    if groups.is_empty() && split_statement.is_none() =>
+                {
+                    index.boundaries.push(tokens.offset);
+                    started = false;
+                }
+                Written::Ident(name) => {
+                    if let Some(&slots) = macros.names.get(name) {
+                        previous = slots.map(|slots| (index.hazards.len(), slots));
+                        index.hazards.push(Hazard { at, wrapper: None });
+                    }
+                }
+                Written::Uncertain => index.hazards.push(Hazard { at, wrapper: None }),
+                _ => {}
             }
         }
+        index
     }
 
-    /// The bytes of every `(` whose group holds `byte`, from the inside out.
-    fn around(&self, byte: usize) -> impl Iterator<Item = usize> + '_ {
-        let last = self.0.partition_point(|(open, ..)| *open < byte);
-        std::iter::successors(last.checked_sub(1), |group| self.0[*group].2)
-            .filter(move |group| self.0[*group].1 > byte)
-            .map(|group| self.0[group].0)
-    }
-
-    /// Whether `passes` holds for the callee of every group around `call` and the text between.
-    pub(super) fn forward(
-        &self,
-        parsed: &ParsedFile,
-        call: Node<'_>,
-        passes: impl Fn(&str, &str) -> bool,
-    ) -> bool {
-        self.around(call.start_byte()).all(|open| {
-            let root = parsed.tree.root_node();
-            let Some(node) = root.descendant_for_byte_range(open, open + 1) else {
-                return false;
-            };
-            let Some(callee) = preceding(node).filter(|n| !n.kind().starts_with("preproc_")) else {
-                return true;
-            };
-            let mut start = callee;
-            while let Some(op) = preceding(start).filter(|n| matches!(n.kind(), "::" | "." | "->"))
-            {
-                start = preceding(op).filter(|n| n.is_named()).unwrap_or(op);
-            }
-            let text = &parsed.source[start.start_byte()..callee.end_byte()];
-            let boundary = text.ends_with(';') || callee.kind().ends_with("_statement");
-            boundary || passes(text, &parsed.source[open..call.start_byte()])
+    pub(super) fn admits(&self, call: Range<usize>, macros: &MemberMacros) -> bool {
+        let before = self.boundaries.partition_point(|&end| end <= call.start);
+        let start = before.checked_sub(1).map_or(0, |i| self.boundaries[i]);
+        let end = self.outer[..self.outer.partition_point(|&(open, _)| open < call.start)]
+            .last()
+            .filter(|&&(_, end)| end > call.start)
+            .map_or(call.end, |&(_, end)| end);
+        let first = self.hazards.partition_point(|hazard| hazard.at < start);
+        let last = self.hazards.partition_point(|hazard| hazard.at < end);
+        self.hazards[first..last].iter().all(|hazard| {
+            hazard.wrapper.as_ref().is_some_and(|wrapper| {
+                wrapper.open < call.start
+                    && call.start < wrapper.end
+                    && macros.slots[wrapper.slots]
+                        .get(wrapper.commas.partition_point(|&comma| comma < call.start))
+                        == Some(&true)
+            })
         })
     }
 }
 
-pub(super) fn argument_slot(prefix: &str) -> Option<usize> {
-    let mut tokens = Vec::new();
-    let body = tokenize_seq(prefix, true, Some(&mut tokens));
-    let (mut depth, mut index) = (0, 0);
-    for token in tokens {
-        depth += i32::from(token == Tok::Open) - i32::from(token == Tok::Close);
-        index += usize::from(depth == 1 && token == Tok::Comma);
-    }
-    (body.ok && !body.hash && !prefix.contains("??=") && depth > 0).then_some(index)
+enum Written<'a> {
+    Ident(&'a str),
+    Punct(u8),
+    Directive,
+    DirectiveName(&'a str),
+    Other,
+    Uncertain,
 }
 
-fn preceding(node: Node<'_>) -> Option<Node<'_>> {
-    std::iter::successors(Some(node), Node::parent)
-        .flat_map(|node| std::iter::successors(node.prev_sibling(), Node::prev_sibling))
-        .find(|node| node.kind() != "comment")
+#[derive(Default)]
+struct Tokens {
+    offset: usize,
+    directive: bool,
+    directive_name: bool,
+}
+
+impl Tokens {
+    fn next<'a>(&mut self, source: &'a str) -> Option<(usize, Written<'a>)> {
+        use super::{
+            ident_end, is_ident_start, is_raw_prefix, pp_number_end, punct_at, raw_string_end, Lex,
+            Punct,
+        };
+
+        let bytes = source.as_bytes();
+        while self.offset < bytes.len() {
+            let at = self.offset;
+            let rest = &bytes[at..];
+            let byte = rest[0];
+            self.offset += 1;
+            let token = match byte {
+                b'(' | b')' | b'{' | b'}' | b',' | b';' => Written::Punct(byte),
+                b'\r' | b'\n' => {
+                    self.directive = false;
+                    self.directive_name = false;
+                    continue;
+                }
+                b' ' | b'\t' | 0x0b | 0x0c => continue,
+                b'/' if rest.starts_with(b"/*") => {
+                    self.offset = source[at + 2..]
+                        .find("*/")
+                        .map_or(bytes.len(), |end| at + end + 4);
+                    continue;
+                }
+                b'/' if rest.starts_with(b"//") => {
+                    self.offset = line_end(bytes, at + 2);
+                    continue;
+                }
+                b'\\' if continuation(bytes, self.offset).is_some() => {
+                    self.offset = continuation(bytes, self.offset).unwrap();
+                    Written::Uncertain
+                }
+                b'0'..=b'9' | b'.'
+                    if byte != b'.' || rest.get(1).is_some_and(u8::is_ascii_digit) =>
+                {
+                    self.offset = pp_number_end(bytes, self.offset, true);
+                    Written::Other
+                }
+                b'"' | b'\'' => {
+                    self.offset = quoted_end(bytes, at);
+                    Written::Other
+                }
+                _ if is_ident_start(bytes, at) => {
+                    self.offset = ident_end(bytes, at);
+                    let name = &source[at..self.offset];
+                    match bytes.get(self.offset) {
+                        Some(b'"') if is_raw_prefix(name) => {
+                            self.offset = raw_string_end(bytes, self.offset, &[])
+                                .map_or(bytes.len(), |end| ident_end(bytes, end));
+                            Written::Other
+                        }
+                        Some(b'"' | b'\'') if matches!(name, "L" | "u8" | "u" | "U") => {
+                            self.offset = quoted_end(bytes, self.offset);
+                            Written::Other
+                        }
+                        _ => Written::Ident(name),
+                    }
+                }
+                _ => {
+                    let (len, punct) = punct_at(bytes, at, Lex::Cxx).unwrap_or((1, Punct::Plain));
+                    self.offset = at + len;
+                    match punct {
+                        Punct::Structural(b) | Punct::Digraph(b) => Written::Punct(b),
+                        Punct::Plain
+                            if matches!(&bytes[at..self.offset], b"#" | b"%:")
+                                || rest.starts_with(b"??=") =>
+                        {
+                            if !self.directive {
+                                self.directive = true;
+                                self.directive_name = true;
+                                if rest.starts_with(b"??=") {
+                                    self.offset = at + 3;
+                                }
+                                return Some((at, Written::Directive));
+                            }
+                            Written::Other
+                        }
+                        _ => Written::Other,
+                    }
+                }
+            };
+            if !self.directive {
+                return Some((at, token));
+            }
+            if self.directive_name && !matches!(token, Written::Uncertain) {
+                self.directive_name = false;
+                if let Written::Ident(name) = token {
+                    return Some((at, Written::DirectiveName(name)));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn quoted_end(bytes: &[u8], start: usize) -> usize {
+    let quote = bytes[start];
+    let mut at = start + 1;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b if b == quote => return super::ident_end(bytes, at + 1),
+            b'\r' | b'\n' => break,
+            _ => at += 1,
+        }
+    }
+    at.min(bytes.len())
+}
+
+fn continuation(bytes: &[u8], mut at: usize) -> Option<usize> {
+    while matches!(bytes.get(at), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
+        at += 1;
+    }
+    match bytes.get(at) {
+        Some(b'\n') => Some(at + 1),
+        Some(b'\r') => Some(at + 1 + usize::from(bytes.get(at + 1) == Some(&b'\n'))),
+        _ => None,
+    }
+}
+
+fn line_end(bytes: &[u8], mut at: usize) -> usize {
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'\n' | b'\r' => break,
+            b'\\' => at = continuation(bytes, at + 1).unwrap_or(at + 1),
+            _ => at += 1,
+        }
+    }
+    at
 }

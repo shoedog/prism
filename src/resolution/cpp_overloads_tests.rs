@@ -867,3 +867,29 @@ fn cpp_cross_file_template_targets_are_possible() {
         ("local control", &[("a.cc", "template<class T> int run(T x) { return x; } int go() { return run(1); }")], "run(1)", &["a.cc:1!"]),
     ]);
 }
+
+#[test]
+fn overload_census_uses_input_map_keys() {
+    for (path, key, language, source, call, expected) in [
+        (
+            "original.c",
+            "alias.c",
+            Language::C,
+            "#define N 1\nstatic int m(int n) { return n; }\nint g(void) { return m(N); }",
+            "m(N)",
+            "alias.c:2!",
+        ),
+        (
+            "original.cc",
+            "alias.cc",
+            Language::Cpp,
+            "struct F { int m(int n) { return n; } int g() { return m(0); } };",
+            "m(0)",
+            "alias.cc:1!",
+        ),
+    ] {
+        let parsed = ParsedFile::parse(path, source, language).unwrap();
+        let graph = CallGraph::build(&BTreeMap::from([(key.to_owned(), parsed)]));
+        assert_eq!(graph_targets(&graph, key, source, call), [expected]);
+    }
+}

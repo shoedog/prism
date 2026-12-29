@@ -187,7 +187,10 @@ pub(crate) fn compute<'a>(
     let mut names = BTreeSet::new();
     let mut wanted = BTreeMap::<&str, BTreeSet<&FunctionId>>::new();
     for (caller, sites) in &cg.calls {
-        let Some(parsed) = files.get(&caller.file).filter(|p| is_c_family(p.language)) else {
+        let Some((file, parsed)) = files
+            .get_key_value(&caller.file)
+            .filter(|(_, parsed)| is_c_family(parsed.language))
+        else {
             continue;
         };
         let mut scope = None;
@@ -226,7 +229,7 @@ pub(crate) fn compute<'a>(
             let macros = scope.get_or_insert_with(|| {
                 macros
                     .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(&parsed.path)
+                    .for_file(file)
             });
             if !macros.changes_name(name)
                 && !macros.changes_list(parsed.node_text(&list), language == Language::Cpp, false)
@@ -273,7 +276,7 @@ pub(crate) fn compute<'a>(
             let macros = scope.get_or_insert_with(|| {
                 macros
                     .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(&parsed.path)
+                    .for_file(file)
             });
             let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
             let arity = (!name_changes)

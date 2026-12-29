@@ -58,7 +58,8 @@ pub(crate) fn compute<'a>(
         let Some(parsed) = files.get(&caller.file) else {
             continue;
         };
-        let file_counts = overloads.proved_calls.get(&parsed.path);
+        let path = caller.file.as_str();
+        let file_counts = overloads.proved_calls.get(path);
         let Some(proved) = file_counts.filter(|_| parsed.language == Language::Cpp) else {
             continue;
         };
@@ -76,17 +77,16 @@ pub(crate) fn compute<'a>(
                 continue;
             };
             if around.as_ref().is_none_or(|(node, _)| *node != function) {
-                around = Some((function, reader.around(parsed, function)));
+                around = Some((function, reader.around(path, parsed, function)));
             }
-            let Some(target) = around
-                .as_ref()
-                .and_then(|(_, scope)| reader.found(parsed, scope.as_ref()?, name, arguments))
-            else {
+            let Some(target) = around.as_ref().and_then(|(_, scope)| {
+                reader.found(path, parsed, scope.as_ref()?, name, arguments)
+            }) else {
                 continue;
             };
-            if reader.macros.admits_member(parsed, call, name) {
+            if reader.macros.admits_member(path, call) {
                 out.sites
-                    .entry(parsed.path.clone())
+                    .entry(caller.file.clone())
                     .or_default()
                     .insert(span, target);
             }
@@ -164,14 +164,18 @@ fn derives_from_test(parsed: &ParsedFile, class: Node<'_>) -> bool {
 }
 
 impl<'a> Reader<'a> {
-    fn around(&mut self, parsed: &'a ParsedFile, function: Node<'a>) -> Option<Around<'a>> {
+    fn around(
+        &mut self,
+        path: &'a str,
+        parsed: &'a ParsedFile,
+        function: Node<'a>,
+    ) -> Option<Around<'a>> {
         let own = parsed.cpp_class_around(function);
         let (name, test) = if let Some(class) = own {
             (parsed.node_text(&class.child_by_field_name("name")?), None)
         } else {
             fixture_names(parsed, function).map(|(fixture, test)| (fixture, Some(test)))?
         };
-        let path = parsed.path.as_str();
         let names = self
             .classes
             .entry(path)
@@ -192,7 +196,7 @@ impl<'a> Reader<'a> {
                 || !derives_from_test(parsed, class)
                 || parsed.cpp_namespaces(class)? != scope
                 || scope.iter().any(|name| macros.defines(name))
-                || self.googletest_include(parsed)? > function.start_byte()
+                || self.googletest_include(path, parsed)? > function.start_byte()
             {
                 return None;
             }
@@ -210,20 +214,16 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn googletest_include(&mut self, parsed: &'a ParsedFile) -> Option<usize> {
-        *self.googletest.entry(&parsed.path).or_insert_with(|| {
+    fn googletest_include(&mut self, path: &'a str, parsed: &'a ParsedFile) -> Option<usize> {
+        *self.googletest.entry(path).or_insert_with(|| {
             let end = googletest_include_end(parsed)?;
-            let reached = self.macros.reachable(&parsed.path);
-            self.macros
-                .names(reached.as_ref(), "TEST_F")
-                .iter()
-                .all(|p| *p == "gtest/gtest.h" || p.ends_with("/gtest/gtest.h"))
-                .then_some(end)
+            self.macros.admits_fixture(path).then_some(end)
         })
     }
 
     fn found(
         &mut self,
+        path: &'a str,
         parsed: &'a ParsedFile,
         around: &Around<'a>,
         name: &str,
@@ -244,7 +244,7 @@ impl<'a> Reader<'a> {
         if locals.as_ref()?.contains(name) {
             return None;
         }
-        let macros = self.macros.for_file(&parsed.path);
+        let macros = self.macros.for_file(path);
         let mut target = None;
         let mut maxima = Vec::new();
         for method in methods {
@@ -267,7 +267,7 @@ impl<'a> Reader<'a> {
         if maxima.into_iter().filter(|other| *other == max).count() != 1 {
             return None;
         }
-        let id = crate::anon_owner::identity(parsed, &method.node, &parsed.path)?;
+        let id = crate::anon_owner::identity(parsed, &method.node, path)?;
         let definitions = &self.cg.js_anonymous.cpp_overloads.definitions;
         let known = self.cg.functions.get(name)?.contains(&id) && definitions.contains_key(&id);
         known.then_some(id)

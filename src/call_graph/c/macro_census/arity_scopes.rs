@@ -1,4 +1,4 @@
-use super::forwarding::{argument_slot, Groups};
+use super::forwarding::{Groups, MemberMacros};
 use super::{
     collect, is_c_family, normalize_target, source_includes, text_includes, ArityMacros, Inc,
     MacroReplacement, RawDef,
@@ -64,6 +64,7 @@ pub(crate) struct ArityMacroScopes<'a> {
     source_scopes: BTreeMap<&'a str, Arc<ArityMacros>>,
     shared: BTreeMap<Vec<&'a str>, Arc<ArityMacros>>,
     whole_repo: OnceCell<Arc<ArityMacros>>,
+    member_macros: OnceCell<MemberMacros>,
     incomplete: bool,
 }
 
@@ -105,6 +106,7 @@ impl<'a> ArityMacroScopes<'a> {
             source_scopes: BTreeMap::new(),
             shared: BTreeMap::new(),
             whole_repo: OnceCell::new(),
+            member_macros: OnceCell::new(),
             incomplete,
         }
     }
@@ -138,41 +140,60 @@ impl<'a> ArityMacroScopes<'a> {
         scope
     }
 
-    pub(crate) fn admits_member(&self, parsed: &ParsedFile, call: Node<'_>, name: &str) -> bool {
-        let repo = self.whole_repo();
-        let defines = |name: &str| {
-            let in_repository = |(path, file): (&&str, &MacroFile<'_>)| {
-                !trusted_test_header(path) && file.facts().definitions.contains_key(name)
-            };
-            repo.defines(name) && self.files.iter().any(in_repository)
-        };
-        if repo.incomplete || defines(name) {
+    fn member_macros(&self) -> &MemberMacros {
+        self.member_macros.get_or_init(|| {
+            let incomplete =
+                self.incomplete || self.files.values().any(|file| file.facts().incomplete);
+            let definitions = self
+                .files
+                .iter()
+                .filter(|(path, _)| !trusted_test_header(path))
+                .flat_map(|(_, file)| &file.facts().definitions)
+                .filter(|(_, def)| def.arity.is_some())
+                .map(|(name, def)| (name.as_str(), def));
+            MemberMacros::new(definitions, incomplete)
+        })
+    }
+
+    pub(crate) fn admits_member(&self, path: &str, call: Node<'_>) -> bool {
+        let macros = self.member_macros();
+        if macros.incomplete {
             return false;
         }
-        let Some(file) = self.files.get(parsed.path.as_str()) else {
+        let Some(file) = self.files.get(path) else {
             return false;
         };
-        let groups = || file.groups.get_or_init(|| Groups::new(parsed));
-        repo.replacements.is_empty()
-            || groups().forward(parsed, call, |callee, prefix| {
-                if !defines(callee) {
-                    let body = super::tokenize(callee, true);
-                    return body.idents.iter().all(|name| !defines(name));
-                }
-                let Some(index) = argument_slot(prefix) else {
-                    return false;
-                };
-                self.files
-                    .values()
-                    .filter_map(|file| file.facts().definitions.get(callee))
-                    .all(|def| {
-                        !def.free.iter().any(|name| defines(name))
-                            && def
-                                .forwarding
-                                .iter()
-                                .all(|args| args.get(index) == Some(&true))
-                    })
-            })
+        let groups = file.groups.get_or_init(|| Groups::new(file.source, macros));
+        groups.admits(call.byte_range(), macros)
+    }
+
+    pub(crate) fn admits_fixture(&self, path: &'a str) -> bool {
+        let macros = self.member_macros();
+        if macros.incomplete
+            || ["TEST", "TEST_F", "TEST_P"]
+                .iter()
+                .any(|name| macros.defines(name))
+        {
+            return false;
+        }
+        let reached = self.reachable(path);
+        !self.files.iter().any(|(path, file)| {
+            !(*path == "gtest/gtest.h" || path.ends_with("/gtest/gtest.h"))
+                && reached
+                    .as_ref()
+                    .is_none_or(|reached| reached.contains(*path))
+                && file.source.contains("undef")
+                && file.source.lines().any(|line| {
+                    let Some(directive) = line.trim_start().strip_prefix('#') else {
+                        return false;
+                    };
+                    directive
+                        .trim_start()
+                        .strip_prefix("undef")
+                        .and_then(|rest| rest.split_whitespace().next())
+                        == Some("TEST_F")
+                })
+        })
     }
 
     fn whole_repo(&self) -> Arc<ArityMacros> {
@@ -186,26 +207,6 @@ impl<'a> ArityMacroScopes<'a> {
                 Self::merge(self.files.values().map(MacroFile::facts))
             })
         }))
-    }
-
-    /// The files among `reached`, or among all, that define or undefine the macro `name`.
-    pub(crate) fn names(&self, reached: Option<&BTreeSet<&str>>, name: &str) -> Vec<&'a str> {
-        // The facts of a file do not say which names it takes away.
-        let undefines = |source: &str| {
-            let mut words = source.lines().filter_map(|line| {
-                let line = line.trim_start().strip_prefix('#')?.trim_start();
-                line.strip_prefix("undef")?.split_whitespace().next()
-            });
-            source.contains("undef") && words.any(|word| word == name)
-        };
-        let files = self.files.iter();
-        files
-            .filter(|(path, _)| reached.is_none_or(|reached| reached.contains(*path)))
-            .filter(|(_, file)| {
-                file.facts().definitions.contains_key(name) || undefines(file.source)
-            })
-            .map(|(path, _)| *path)
-            .collect()
     }
 
     /// `root` and the files that it includes; `None` if one of the includes is computed.
@@ -313,7 +314,14 @@ impl<'a> ArityMacroScopes<'a> {
 }
 
 fn trusted_test_header(path: &str) -> bool {
-    path.ends_with(".h") && matches!(path.rsplit('/').nth(1), Some("gtest" | "gmock"))
+    let Some((directory, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    name.ends_with(".h")
+        && (name.starts_with("gtest") || name.starts_with("gmock"))
+        && directory
+            .split('/')
+            .any(|part| matches!(part, "gtest" | "gmock"))
 }
 
 /// The path of `target` from the directory of `file`; `None` outside the repository.

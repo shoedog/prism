@@ -181,8 +181,8 @@ fn macro_wrappers_must_forward_every_use_of_the_argument() {
         ),
         ("", "W(m(0))", "#define W(x) obj.consume(x)", "", false),
         ("", "W(m(0))", "#define W(x) consume(x, # FLAG)", "", false),
-        ("", "ns::W(m(0))", "#define W(x) consume(x)", "", false),
-        ("", "obj.W(m(0))", "#define W(x) consume(x)", "", false),
+        ("", "ns::W(m(0))", "#define W(x) consume(x)", "", true),
+        ("", "obj.W(m(0))", "#define W(x) consume(x)", "", true),
         ("", "ns::consume(m(0))", "#define W(x) 0", "", true),
         ("", "obj.consume(m(0))", "#define W(x) 0", "", true),
         ("", "if (m(0)) {}", "#define W(x) 0", "", true),
@@ -387,7 +387,7 @@ TEST_F(F,T) { ASSERT_EQ(m(0), 2); }";
     );
     let leveldb = source.replace(
         "TEST_F(F,T) { ASSERT_EQ(m(0), 2); }",
-        "#include \"gmock/matchers.h\"\n#define ASSERT_LEVELDB_OK(expression) ASSERT_THAT(expression, leveldb::test::IsOK())\nTEST_F(F,T) { ASSERT_LEVELDB_OK(m(0)); }",
+        "#include \"gmock/gmock-matchers.h\"\n#define ASSERT_LEVELDB_OK(expression) ASSERT_THAT(expression, leveldb::test::IsOK())\nTEST_F(F,T) { ASSERT_LEVELDB_OK(m(0)); }",
     );
     let mut failures = Vec::new();
     for (files, expected) in [
@@ -397,7 +397,7 @@ TEST_F(F,T) { ASSERT_EQ(m(0), 2); }";
                 ("a.cc", &leveldb),
                 gtest,
                 (
-                    "vendor/include/gmock/matchers.h",
+                    "vendor/include/gmock/gmock-matchers.h",
                     "#define ASSERT_THAT(a,b) GTEST_CHECK(a,b)",
                 ),
             ],

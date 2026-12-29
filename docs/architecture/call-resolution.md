@@ -927,18 +927,27 @@ overload filtering. A failed proof keeps the ladder's answer.
   including methods with `auto` or `Concept auto` parameters.
 - The fixture directly derives from `testing::Test` or `::testing::Test` and precedes the test in
   the same namespace, including unnamed components. No namespace component is a macro. A
-  top-level `gtest.h` or `gmock.h` include precedes the test. A reachable definition or detected
-  undefinition of `TEST_F` outside `gtest/gtest.h` defeats that evidence.
+  top-level `gtest.h` or `gmock.h` include precedes the test. A definition of `TEST`, `TEST_F`
+  or `TEST_P` anywhere outside a trusted header defeats fixture certainty across the repository.
+  A reachable, detected undefinition of `TEST_F` outside `gtest/gtest.h` also defeats it.
 - No nearer declaration or include can change lookup. The fixture name, `TestBody` and
   `F_N_Test` are reserved. Every name in a `using` declaration counts.
-- The complete census checks definitions across the repository regardless of includes. An
-  undefinition alone and names defined only in `gtest/*.h` or `gmock/*.h` do not count as macros
-  for this check. The written callee has no macro of its name. Every enclosing parenthesis group
-  up to the file root is checked for macro names in its callee.
-- Only a plain macro callee can pass. Every definition must be a readable nonvariadic function
-  macro with no `#`, `##` or repository macro in its replacement. The corresponding parameter
+- The statement consists of the written tokens after the last `;`, `{` or `}` outside every
+  parenthesis, through the end of the outermost parenthesis group around the call, or through the
+  end of the call when there is no such group. Comments are ignored and an unclosed group runs
+  to the end of the file. If a conditional directive starts after the first token, a delimiter
+  in one of its arms cannot establish a new statement boundary for another arm.
+- A directive after the statement's first token defeats the proof. A directive before the
+  first token is outside the statement. Every identifier in the statement, including the call
+  and its arguments, must be free of repository macro definitions. A `#define` anywhere in the
+  repository counts regardless of includes. Trusted headers are `.h` files whose names start
+  with `gtest` or `gmock` and that are in or below a directory named `gtest` or `gmock`.
+- The exception is a forwarding macro directly before the opening parenthesis of a group around
+  the call, with the call in a forwarded slot. Every definition must be a readable nonvariadic
+  function macro with no `#`, `##`, repository macro, brace, or keyword `class`, `struct`,
+  `union`, `namespace`, `using` or `typedef` in its replacement. The corresponding parameter
   must occur as a whole argument on every use, at least once, within groups led by plain or
-  qualified names independent of the parameters. A directive before the call in the group refuses.
+  qualified names independent of the parameters.
 - The proved argument count fits exactly one method. A method without a body can get defaults
   elsewhere.
 
