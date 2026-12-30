@@ -50,7 +50,9 @@ writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` a
 (by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
 package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it.
 An assignment with multiple RHS expressions is refused, and so is one with a name that only another
-target brings in (`m[k], n[s] = f()` evaluates `s` for `n`; `a[i], b[i] = f(a[i], b[i])` stays).
+target brings in (`m[k], n[s] = f()` evaluates `s` for `n`). Another target must be a plain name, or `b[i]` with two
+plain names that the store or the right side reads (`a[i], b[i] = f(a[i], b[i])`); a name inside a function literal or
+before the colon in `T{s: v}` is not such a read, and `n["k"]` is refused.
 One call with multiple results is still eligible (`m[k], err = f(s)`); which result carries `s` is not asked.
 Another name on the store line outside the assignment, except that of a called function, also refuses the store, because the
 walks can feed a definition from any read on its line. Syntax refusals do not enter the counters.

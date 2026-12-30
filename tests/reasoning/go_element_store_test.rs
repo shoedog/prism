@@ -657,7 +657,7 @@ fn map_store(store: &str, reader: &str) -> String {
 "#
         ),
         &format!(
-            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc pair2(s string) (string, string) {{ return s, s }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc pair2(s string) (string, string) {{ return s, s }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}\n\nfunc with(f func(string) string, _ map[string]bool) (string, bool) {{ return f(\"\"), true }}\n\ntype named struct{{ s string }}\n\nfunc made(n named, _ map[string]bool) (string, bool) {{ return n.s, true }}"
         ),
     )
 }
@@ -727,6 +727,33 @@ row!(
         "n = map[string]string{\"k\": s}\n\tm[\"k\"], n[\"k\"] = pair2(\"fixed\")",
         READ_KEY
     ),
+    NotReached
+);
+row!(
+    /// The parameter `s` of the literal is not the `s` that `seen` is indexed with.
+    store_input_index_of_another_target_named_in_a_literal,
+    "m.go",
+    &map_store(
+        r#"m["k"], seen[s] = with(func(s string) string { return "fixed" }, seen)"#,
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// `s` before the colon is a field.
+    store_input_index_of_another_target_named_as_a_field,
+    "m.go",
+    &map_store(
+        r#"m["k"], seen[s] = made(named{s: "fixed"}, seen)"#,
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// Truth: Reached. `seen` could hold the value itself.
+    store_input_known_limit_literal_index_of_another_target,
+    "m.go",
+    &map_store(r#"m["k"], seen["k"] = pair(s)"#, READ_KEY),
     NotReached
 );
 row!(

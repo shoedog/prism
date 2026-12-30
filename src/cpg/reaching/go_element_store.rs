@@ -253,12 +253,12 @@ fn siblings_add_nothing(parsed: &ParsedFile, store: Node<'_>, right: Node<'_>) -
         .collect();
     let mut read = BTreeSet::new();
     if !siblings.is_empty() {
-        names_in(parsed, store, &mut read);
-        names_in(parsed, right, &mut read);
+        names_read(parsed, store, &mut read);
+        names_read(parsed, right, &mut read);
     }
     siblings.into_iter().all(|target| {
         let mut names = BTreeSet::new();
-        names_in(parsed, target, &mut names);
+        names_read(parsed, target, &mut names);
         target.kind() == "index_expression"
             && plain(target.child_by_field_name("operand"))
             && plain(target.child_by_field_name("index"))
@@ -266,13 +266,24 @@ fn siblings_add_nothing(parsed: &ParsedFile, store: Node<'_>, right: Node<'_>) -
     })
 }
 
-fn names_in<'a>(parsed: &'a ParsedFile, node: Node<'_>, into: &mut BTreeSet<&'a str>) {
-    if node.kind() == "identifier" {
-        into.insert(parsed.node_text(&node));
+/// The names that `node` reads itself. A function literal has names of its own, and the key in
+/// `T{s: v}` can be a field, so neither shows that the enclosing `s` is read.
+fn names_read<'a>(parsed: &'a ParsedFile, node: Node<'_>, into: &mut BTreeSet<&'a str>) {
+    match node.kind() {
+        "func_literal" => return,
+        "identifier" => {
+            into.insert(parsed.node_text(&node));
+        }
+        _ => {}
     }
+    let label = (node.kind() == "keyed_element")
+        .then(|| node.named_child(0))
+        .flatten();
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        names_in(parsed, child, into);
+        if label.is_none_or(|label| label.id() != child.id()) {
+            names_read(parsed, child, into);
+        }
     }
 }
 
