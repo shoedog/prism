@@ -333,8 +333,10 @@ type is a struct, a middle type is a struct, and the last type is a struct or a 
 concrete one that declares `M` itself. Each is a `T` or `*T` that one declaration gives in every build of
 the caller, without type parameters, in a package read in whole; the qualifier of a field's type is read
 in the file that declares the struct, and an unexported field or method counts only in its own package.
-The call then is `FieldTyped` with an `Exact` target, as is a method value `v.F.M`, or it keeps the answer
-it had. Limits: the caller and all of those declarations belong to one module (a `replace` can take
+The call then is `FieldTyped` with an `Exact` target, or it keeps the answer it had; a method value `v.F.M`
+is registered for the same target. The answer is that of the same field on a parameter of the clause's type,
+`func f(v T) { v.F.M() }`, with the limits which that one has (a file that imports `C` counts as built where
+the tag `cgo` is set, also when cgo is off; two methods of one name on one line share an identity). Limits: the caller and all of those declarations belong to one module (a `replace` can take
 another copy of an import path, and the module graph does not read a versioned one); no alias, no
 promoted field or method, no interface field or method of one, no embedded field, no third field, and no
 field of a type in another form (`**T`, slice, map, func, instance).

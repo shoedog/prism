@@ -255,7 +255,7 @@ fn set_version(dir: &Path, name: &str, version: u32) -> usize {
 }
 
 /// The CPG cache version and the sidecar version before the rule.
-const EARLIER_CPG: u32 = 321;
+const EARLIER_CPG: u32 = 322;
 const EARLIER_EDGES: u32 = 165;
 
 #[test]
