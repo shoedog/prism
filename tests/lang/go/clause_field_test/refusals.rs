@@ -305,6 +305,40 @@ fn clause_field_build_partition() {
     proved(&built, "a/use.go", "", "v.F.Send(\"1\")", "q/q.go:5");
 }
 
+/// The tag `cgo` can be set while cgo is off; Go then builds the caller and leaves out each file
+/// that imports `C`, in any spelling. So a declaration in such a file proves nothing.
+#[test]
+fn clause_field_declared_beside_cgo() {
+    let caller = format!("//go:build cgo\n\n{CALLER}");
+    let method = "func (Leaf) Send(s string) string { return s }\n";
+    let bare = format!("package q\n\ntype Leaf struct{{}}\n\n{RIVAL}");
+    for import in ["import \"C\"", "import `C`", r#"import "\x43""#] {
+        let built = program(&[
+            ("a/use.go", &caller),
+            ("q/q.go", &format!("{bare}\n{BOX}")),
+            ("q/send.go", &format!("package q\n\n{import}\n\n{method}")),
+        ]);
+        keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+        let built = program(&[
+            ("a/use.go", &caller),
+            ("q/q.go", &format!("{bare}\n{method}")),
+            ("q/box.go", &format!("package q\n\n{import}\n\n{BOX}")),
+        ]);
+        keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+    }
+    // Any other import leaves the proof as it is.
+    let send = format!("package q\n\nimport _ \"strings\"\n\n{method}");
+    let built = vetted(
+        &[
+            ("a/use.go", &caller),
+            ("q/q.go", &format!("{bare}\n{BOX}")),
+            ("q/send.go", &send),
+        ],
+        &["cgo"],
+    );
+    proved(&built, "a/use.go", "", "v.F.Send(\"1\")", "q/send.go:5");
+}
+
 /// A type that prism cannot read as Go does: a package with a file that does not parse, an
 /// import that the strict facts cannot answer, and a generic type written without its arguments.
 #[test]

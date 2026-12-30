@@ -22,7 +22,9 @@ use super::receiver_index::{
 };
 use super::receiver_index_visibility::resolve_go_struct_field_owner;
 use super::type_switch::listed_type;
+use crate::ast::go::import_specs::GoImportPathState;
 use crate::ast::go::qualifier_scope::GoBindingKind;
+use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::go::concrete_receiver::GoConcreteReceiverRoute;
 use crate::resolution::go::settled_owner::{package_type, GoSettledOwner};
@@ -126,7 +128,8 @@ impl CallGraph {
         let file = facts.files.get(kind.declaring_file.as_deref()?)?;
         // `type A = struct{..}` is kept as a struct.
         let spec = package_type(file, &owner.owner().name)?;
-        (spec.kind() == "type_spec" && !self.go_is_generic(facts, &owner)).then_some(owner)
+        let plain = spec.kind() == "type_spec" && builds_without_cgo(file);
+        (plain && !self.go_is_generic(facts, &owner)).then_some(owner)
     }
 
     /// The type of the field `name`, `T` or `*T`, that the struct `from` writes itself.
@@ -185,6 +188,18 @@ impl CallGraph {
         );
         matches!(route, GoConcreteReceiverRoute::ConcreteDirect { owner: direct, .. }
             if direct == *owner)
+            && self
+                .go_method_declarations
+                .get(owner)
+                .into_iter()
+                .flatten()
+                .filter(|declared| declared.method_name == method)
+                .all(|declared| {
+                    facts
+                        .files
+                        .get(&declared.defining_file)
+                        .is_some_and(builds_without_cgo)
+                })
             && facts
                 .declaration_kinds
                 .get(owner)
@@ -196,4 +211,13 @@ impl CallGraph {
     fn go_selectable(&self, name: &str, file: &str, caller: &str) -> bool {
         name.starts_with(char::is_uppercase) || self.go_same_package(file, caller)
     }
+}
+
+/// Whether every import of the file is read and none is `C`. A build can have the tag `cgo` with
+/// cgo off (`CGO_ENABLED=0`), so the tag of the caller does not prove a file that imports `C`.
+fn builds_without_cgo(file: &ParsedFile) -> bool {
+    let imports = file.go_import_specs();
+    imports
+        .iter()
+        .all(|spec| spec.path_state == GoImportPathState::Read && !spec.is_pseudo_c())
 }
