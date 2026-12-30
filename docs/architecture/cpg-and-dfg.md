@@ -49,8 +49,9 @@ well: a name that a function literal of the owner mentions or whose address is t
 writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` and `clear`
 (by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
 package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it.
-An assignment with multiple RHS expressions is refused, and so is one with another target that is no plain name
-(`m[k], n[s] = f()` evaluates `s`). One call with multiple results is still eligible (`m[k], err = f(s)`); which result carries `s` is not asked.
+An assignment with multiple RHS expressions is refused, and so is one with a name that only another
+target brings in (`m[k], n[s] = f()` evaluates `s` for `n`; `a[i], b[i] = f(a[i], b[i])` stays).
+One call with multiple results is still eligible (`m[k], err = f(s)`); which result carries `s` is not asked.
 Another name on the store line outside the assignment, except that of a called function, also refuses the store, because the
 walks can feed a definition from any read on its line. Syntax refusals do not enter the counters.
 The edge carries map keys on purpose and also carries slice and array indices, which gives a false flow for an

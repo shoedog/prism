@@ -7,9 +7,9 @@
 //! not see it.
 //!
 //! Walks can feed a definition from every read on its line. Refuse an assignment with several RHS
-//! expressions or with another target that is no plain name (`m[k], n[s] = f()`), and any other name on its line outside the assignment, except the name of a called
-//! function (`m[k] = v; f(m)`). One call returning
-//! several values still supplies one RHS expression. Map keys contribute on purpose. Slice and
+//! expressions, a name that only another target brings in (`m[k], n[s] = f()`), and any other name
+//! on its line outside the assignment, except that of a called function (`m[k] = v; f(m)`). One call
+//! returning several values still supplies one RHS expression. Map keys contribute on purpose. Slice and
 //! array indices contribute too, even though they are not contents, and the edge is always uncertain.
 use super::go_aggregate::{Facts, Occurrence};
 use super::DefSite;
@@ -169,16 +169,14 @@ impl<'a> Names<'a> {
         let (others, stores) = lines.entry(line).or_default();
         if let Some(statement) = store_statement(parsed, name, parent) {
             *stores += 1;
-            let one_value = statement.child_by_field_name("right").is_some_and(|right| {
+            let told_apart = statement.child_by_field_name("right").is_some_and(|right| {
                 let mut cursor = right.walk();
-                right
+                let values = right
                     .named_children(&mut cursor)
-                    .filter(|child| !child.is_extra())
-                    .take(2)
-                    .count()
-                    == 1
+                    .filter(|child| !child.is_extra());
+                values.take(2).count() == 1 && siblings_add_nothing(parsed, parent, right)
             });
-            if one_value && plain_siblings(parent) {
+            if told_apart {
                 self.stores
                     .insert(parent.start_byte(), statement.byte_range());
             }
@@ -238,16 +236,44 @@ fn store_statement<'tree>(
     (!replaced).then_some(statement)
 }
 
-/// Whether every other target of the assignment to `store` is a plain name. The index of `n[s]` or
-/// the operand of `p.f` is evaluated in the same statement, for another place than the container.
-fn plain_siblings(store: Node<'_>) -> bool {
-    let mut cursor = store.walk();
-    store.parent().is_some_and(|targets| {
-        targets
-            .named_children(&mut cursor)
-            .filter(|target| target.id() != store.id() && !target.is_extra())
-            .all(|target| unparenthesized(target).kind() == "identifier")
+/// Whether the other targets of the assignment to `store` add no value to its line. The `s` of
+/// `m[k], n[s] = f()` is evaluated for `n` alone. A target `b[i]` of plain names is fine if the
+/// right side or `store` reads them too, as in `a[i], b[i] = f(a[i], b[i])`.
+fn siblings_add_nothing(parsed: &ParsedFile, store: Node<'_>, right: Node<'_>) -> bool {
+    let Some(targets) = store.parent() else {
+        return false;
+    };
+    let plain = |node: Option<Node<'_>>| node.is_some_and(|n| n.kind() == "identifier");
+    let mut cursor = targets.walk();
+    let siblings: Vec<_> = targets
+        .named_children(&mut cursor)
+        .filter(|target| target.id() != store.id() && !target.is_extra())
+        .map(unparenthesized)
+        .filter(|target| target.kind() != "identifier")
+        .collect();
+    let mut read = BTreeSet::new();
+    if !siblings.is_empty() {
+        names_in(parsed, store, &mut read);
+        names_in(parsed, right, &mut read);
+    }
+    siblings.into_iter().all(|target| {
+        let mut names = BTreeSet::new();
+        names_in(parsed, target, &mut names);
+        target.kind() == "index_expression"
+            && plain(target.child_by_field_name("operand"))
+            && plain(target.child_by_field_name("index"))
+            && names.is_subset(&read)
     })
+}
+
+fn names_in<'a>(parsed: &'a ParsedFile, node: Node<'_>, into: &mut BTreeSet<&'a str>) {
+    if node.kind() == "identifier" {
+        into.insert(parsed.node_text(&node));
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        names_in(parsed, child, into);
+    }
 }
 
 fn unparenthesized(mut node: Node<'_>) -> Node<'_> {

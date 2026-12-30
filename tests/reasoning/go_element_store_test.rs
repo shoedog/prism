@@ -657,7 +657,7 @@ fn map_store(store: &str, reader: &str) -> String {
 "#
         ),
         &format!(
-            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
         ),
     )
 }
@@ -717,6 +717,29 @@ row!(
     store_input_index_of_another_target_with_comma_ok,
     "m.go",
     &map_store(r#"m["k"], seen[s] = n["k"]"#, READ_KEY),
+    NotReached
+);
+row!(
+    /// `n` can hold the value, and it is not stored in `m`.
+    store_input_container_of_another_target,
+    "m.go",
+    &map_store(r#"n["k"] = s; use()
+    m["k"], n["k"] = pair("fixed")"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_targets_that_the_call_reads,
+    "m.go",
+    &map_store(
+        "m[other], n[other] = both(s, n[other])",
+        "\tsink(p[\"\"]) // @K"
+    ),
+    Reached
+);
+row!(
+    store_input_index_beside_targets_that_the_call_reads,
+    "m.go",
+    &map_store(r#"m["k"], n[s] = both(m["k"], n["k"])"#, READ_KEY),
     NotReached
 );
 row!(
