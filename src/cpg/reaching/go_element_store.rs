@@ -7,7 +7,8 @@
 //! not see it.
 //!
 //! Walks can feed a definition from every read on its line. Refuse an assignment with several RHS
-//! expressions, and any other name on its line outside the assignment. One call returning
+//! expressions, and any other name on its line outside the assignment, except the name of a called
+//! function (`m[k] = v; f(m)`). One call returning
 //! several values still supplies one RHS expression. Map keys contribute on purpose. Slice and
 //! array indices contribute too, even though they are not contents, and the edge is always uncertain.
 use super::go_aggregate::{Facts, Occurrence};
@@ -113,7 +114,7 @@ struct Names<'a> {
     /// Per name and line: the occurrences, and apart from them the operands of stores.
     seen: BTreeMap<&'a str, BTreeMap<usize, (usize, usize)>>,
     refused: BTreeSet<&'a str>,
-    /// Per line: the start and the text of every name.
+    /// Per line: the start and the text of every name but that of a called function.
     words: BTreeMap<usize, Vec<(usize, &'a str)>>,
     /// Target start byte to assignment span for a store with one RHS expression and no write to `C`.
     stores: BTreeMap<usize, Range<usize>>,
@@ -137,7 +138,10 @@ impl<'a> Names<'a> {
     fn occurrence(&mut self, parsed: &'a ParsedFile, name: Node<'_>, in_literal: bool) {
         let text = parsed.node_text(&name);
         let line = name.start_position().row + 1;
-        if text != "_" {
+        let called = name.parent().is_some_and(|up| {
+            up.kind() == "call_expression" && up.child_by_field_name("function") == Some(name)
+        });
+        if text != "_" && !called {
             let words = self.words.entry(line).or_default();
             words.push((name.start_byte(), text));
         }

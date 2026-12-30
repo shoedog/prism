@@ -50,7 +50,7 @@ writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` a
 (by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
 package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it.
 An assignment with multiple RHS expressions is refused, and one call with multiple results is still eligible.
-Another name on the store line outside the assignment also refuses the store, because the
+Another name on the store line outside the assignment, except that of a called function, also refuses the store, because the
 walks can feed a definition from any read on its line. Syntax refusals do not enter the counters.
 The edge carries map keys on purpose and also carries slice and array indices, which gives a false flow for an
 index and is always uncertain. Unsupported stores include `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`,
