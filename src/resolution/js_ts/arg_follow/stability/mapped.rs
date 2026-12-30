@@ -21,7 +21,7 @@ fn intrinsic_reflect_set<'a>(
         .copied()
         .all(|use_site| {
             if use_site == object
-                || parsed.language.is_in_erased_type_context(use_site)
+                || parsed.is_in_erased_type_context(use_site)
                 || matches!(parsed.js_ts_binding_walk(use_site, "Reflect", cache),
                 param_slot::Walk::Found(scope, _) if scope.kind() != "with_statement")
             {
@@ -112,7 +112,7 @@ pub(in super::super) fn arguments_instability<'a>(
                 at <= occurrence.start_byte()
                     && execution_owner(parsed, occurrence) == Some(owner.id())
             })
-            || parsed.language.is_in_erased_type_context(occurrence)
+            || parsed.is_in_erased_type_context(occurrence)
         {
             continue;
         }
@@ -257,7 +257,7 @@ fn copied_arguments_preserve<'a>(
     };
     refs.in_scope(&name, scope).iter().copied().all(|occurrence| {
         if occurrence == binding || !before.may_include(parsed, occurrence)
-            || parsed.language.is_in_erased_type_context(occurrence) {
+            || parsed.is_in_erased_type_context(occurrence) {
             return true;
         }
         match parsed.js_ts_site_declaration(occurrence, &name, cache) {

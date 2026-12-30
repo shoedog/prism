@@ -678,6 +678,15 @@ impl Language {
     /// Value traversals use this after their root's context has been checked.
     /// This is not a complete classifier for every TypeScript declaration.
     pub(crate) fn is_erased_type_boundary(&self, node: Node<'_>) -> bool {
+        self.is_erased_type_boundary_under(node, || node.parent())
+    }
+
+    /// The same test for a caller that knows the parent: `Node::parent` descends from the root.
+    pub(crate) fn is_erased_type_boundary_under<'a>(
+        &self,
+        node: Node<'a>,
+        parent: impl FnOnce() -> Option<Node<'a>>,
+    ) -> bool {
         if !matches!(self, Self::TypeScript | Self::Tsx) {
             return false;
         }
@@ -691,7 +700,7 @@ impl Language {
         ) {
             return true;
         }
-        let Some(parent) = node.parent() else {
+        let Some(parent) = parent() else {
             return false;
         };
         if matches!(parent.kind(), "as_expression" | "satisfies_expression") {
@@ -726,7 +735,11 @@ impl Language {
         if self.is_in_erased_type_context(*node) {
             return None;
         }
+        self.call_function_name_in_value(node)
+    }
 
+    /// `call_function_name` of a node already known to be outside erased types.
+    pub(crate) fn call_function_name_in_value<'a>(&self, node: &Node<'a>) -> Option<Node<'a>> {
         // JSX elements: tag name is the first named child (identifier or member_expression)
         if node.kind() == "jsx_self_closing_element" || node.kind() == "jsx_opening_element" {
             let mut cursor = node.walk();
