@@ -69,6 +69,8 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
+    /// The walk may push a frame for one of several certain targets.
+    pub pools: bool,
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
@@ -588,6 +590,7 @@ impl CodePropertyGraph {
                     relation,
                     label,
                     crossed,
+                    pools: vetoes.keeps_pools(),
                     ret,
                     zero_gate: &zero_gate,
                 };

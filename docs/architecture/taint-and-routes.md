@@ -29,6 +29,15 @@
   for a singleton, including its usual CFG rules and Go blank slots. The CPG return-flow
   statistics count cap refusals, mixed pools, and partial return sets.
 
+  A Go interface call whose targets are all certain, two or more, enters each body as a call
+  with that one target would (#1382): the value leaves the body only at the call it entered. A
+  body that shares its file, name and start line with another target gets no such frame, nor
+  does the last crossing the cap admits. A root whose framed walk falls back after such a frame is
+  walked again without them, so its answer is the one of a walk that never had them. Calls with
+  a possible target among the certain ones, and several certain targets in other languages,
+  still forget the call. A value that comes back to another call by a longer way, up through
+  several callers, is shown there only if the walk gets that far.
+
   The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
   singleton projections for methods the root reached. A projected return can leave a method
   where the source started or go back to the exact call the value entered. The step keeps
