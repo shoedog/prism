@@ -76,6 +76,10 @@ mod bundler;
 mod configs;
 #[cfg(test)]
 mod coverage_tests;
+#[cfg(test)]
+mod entry_store_tests;
+#[cfg(test)]
+mod entry_tests;
 mod external;
 mod identity;
 mod manager;
