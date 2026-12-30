@@ -73,7 +73,9 @@ impl CallGraph {
                     drop,
                     GoImportDrop::External | GoImportDrop::NoBinder | GoImportDrop::PseudoC
                 );
-                let named = self.functions.contains_key(&site.callee_name);
+                let named = self
+                    .functions_for(&site.caller, &site.callee_name)
+                    .is_some();
                 return ResolutionOutcome::dropped(if external && named {
                     DropReason::ImportExternal
                 } else {

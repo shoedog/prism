@@ -1314,7 +1314,7 @@ pub fn slice_delta(
     for diff_info in &diff.files {
         let old_path = old_repo.join(&diff_info.file_path);
         if let Ok(source) = fs::read_to_string(&old_path) {
-            if let Some(lang) = Language::from_path(&diff_info.file_path) {
+            if let Some(lang) = Language::detect(&diff_info.file_path, &source) {
                 if let Ok(parsed) = ParsedFile::parse(&diff_info.file_path, &source, lang) {
                     old_files.insert(diff_info.file_path.clone(), parsed);
                 }

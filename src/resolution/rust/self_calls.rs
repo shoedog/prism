@@ -42,9 +42,9 @@ impl CallGraph {
         } else {
             None
         };
-        let has_bare_pool = owner_method.as_ref().is_some_and(|(owner, method)| {
-            self.methods.contains_key(&(owner.clone(), method.clone()))
-        });
+        let has_bare_pool = owner_method
+            .as_ref()
+            .is_some_and(|(owner, method)| self.methods_for(&site.caller, owner, method).is_some());
 
         if has_bare_pool
             && name.contains("::")
@@ -68,7 +68,9 @@ impl CallGraph {
                 prefix.remove(0);
             }
             let module_segs = &prefix[..prefix.len().saturating_sub(1)];
-            if let Some(resolved) = self.owner_lookup_in_modules(owner, method, module_segs) {
+            if let Some(resolved) =
+                self.owner_lookup_in_modules(&site.caller, owner, method, module_segs)
+            {
                 // Authoritative scope site: a distinct-owner (trait-CHA)
                 // pool must DECLINE so the CHA fan-out emits Exact — the
                 // legacy TraitCha NameOnly edge is intentionally disabled

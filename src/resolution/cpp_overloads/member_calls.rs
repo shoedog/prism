@@ -304,4 +304,4 @@ impl CallGraph {
 
 #[cfg(test)]
 #[path = "member_calls_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

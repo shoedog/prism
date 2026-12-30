@@ -5,7 +5,7 @@ pub(crate) mod rivals;
 
 use crate::ast::cpp_parameters::{any_node, arity, has_directive, last_name, Arity, CppDefinition};
 use crate::ast::ParsedFile;
-use crate::call_graph::c::macro_census::ArityMacroScopes;
+use crate::call_graph::c::macro_census::{ArityMacroScopes, ArityMacros};
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
 use crate::resolution::{ResolutionConfidence, ResolutionOutcome};
@@ -57,12 +57,29 @@ impl Definition {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppOverloads {
     definitions: BTreeMap<FunctionId, Definition>,
+    /// Headers read as C++ whose parameters only the grammar of C reads. The count is that of a call
+    /// from C. For a call from C++ it proves nothing for a target, only against it.
+    c_definitions: BTreeMap<FunctionId, Definition>,
     templates: BTreeSet<FunctionId>,
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
+    /// In a C++ header: the counts that only a macro of another file can change. They prove nothing for
+    /// a target, only against it.
+    likely_calls: BTreeMap<String, BTreeMap<Span, usize>>,
+    likely_definitions: BTreeMap<FunctionId, Definition>,
 }
 
 fn is_c_family(language: Language) -> bool {
     matches!(language, Language::C | Language::Cpp)
+}
+
+/// Without a known includer. A header of C keeps what is certain in it.
+fn is_cpp_header(path: &str, parsed: &ParsedFile) -> bool {
+    parsed.language == Language::Cpp && !ArityMacroScopes::is_source(path)
+}
+
+/// A `.h` read as C may need a second parse. Headers already read as C++ use their own tree.
+fn header_read_as_c(parsed: &ParsedFile) -> bool {
+    parsed.language == Language::C && parsed.path.ends_with(".h")
 }
 
 fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
@@ -76,26 +93,33 @@ fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
     None
 }
 
-type CppTrees<'a> = BTreeMap<&'a str, OnceLock<Option<Tree>>>;
+/// The other reading, of C or C++, of the headers with parse errors.
+type OtherTrees<'a> = BTreeMap<&'a str, OnceLock<Option<Tree>>>;
 
-fn cpp_tree<'a>(trees: &'a CppTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+/// The reading as C++ of a header that is read as C.
+fn cpp_tree<'a>(trees: &'a OtherTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+    header_read_as_c(parsed).then(|| other_tree(trees, parsed))?
+}
+
+fn other_tree<'a>(trees: &'a OtherTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+    let other = match parsed.language {
+        Language::C => Language::Cpp,
+        _ => Language::C,
+    };
     trees
         .get(parsed.path.as_str())?
         .get_or_init(|| {
             let mut parser = tree_sitter::Parser::new();
-            parser
-                .set_language(&Language::Cpp.tree_sitter_language())
-                .ok()?;
+            parser.set_language(&other.tree_sitter_language()).ok()?;
             parser.parse(&parsed.source, None)
         })
         .as_ref()
 }
 
-fn recovered_trees(files: &Files) -> CppTrees<'_> {
+fn recovered_trees(files: &Files) -> OtherTrees<'_> {
     files
         .values()
-        // Only a header can be C++ that was read as C.
-        .filter(|p| p.path.ends_with(".h") && p.language == Language::C)
+        .filter(|p| is_c_family(p.language) && p.path.ends_with(".h"))
         .filter(|p| p.tree.root_node().has_error())
         .map(|p| (p.path.as_str(), OnceLock::new()))
         .collect()
@@ -109,11 +133,11 @@ fn recovered_call_context(node: Node<'_>) -> bool {
 
 fn call_for_arity<'a>(
     parsed: &'a ParsedFile,
-    trees: &'a CppTrees<'_>,
+    trees: &'a OtherTrees<'_>,
     span: Span,
 ) -> (Option<Node<'a>>, Language) {
     let call = call_at(&parsed.tree, span);
-    if parsed.path.ends_with(".h")
+    if header_read_as_c(parsed)
         && call.is_none_or(|node| {
             node.has_error()
                 || recovered_call_context(node)
@@ -130,23 +154,34 @@ fn call_for_arity<'a>(
     (call.filter(|node| !node.has_error()), parsed.language)
 }
 
+/// The definition whose parameters are counted. For a call from C++ a header read as C++ speaks for
+/// itself, as a `.cc` file does; `other_definition` reads what only C can.
 fn definition_for_arity<'a>(
     parsed: &'a ParsedFile,
-    trees: &'a CppTrees<'_>,
+    trees: &'a OtherTrees<'_>,
     node: Node<'a>,
     name: &str,
 ) -> Option<CppDefinition<'a>> {
     let original = parsed.cpp_definition(node);
-    if !parsed.path.ends_with(".h")
-        || original
-            .as_ref()
-            .is_some_and(|def| !def.parameters.has_error())
-    {
+    if !header_read_as_c(parsed) || original.as_ref().is_some_and(readable) {
         return original;
     }
-    // Match the original graph definition by its body and name across the trees.
+    other_definition(parsed, trees, node, name)
+}
+
+fn readable(definition: &CppDefinition<'_>) -> bool {
+    !definition.parameters.has_error()
+}
+
+/// Match the original graph definition by its body and name across the trees.
+fn other_definition<'a>(
+    parsed: &'a ParsedFile,
+    trees: &'a OtherTrees<'_>,
+    node: Node<'a>,
+    name: &str,
+) -> Option<CppDefinition<'a>> {
     let body = node.child_by_field_name("body")?.byte_range();
-    let root = cpp_tree(trees, parsed)?.root_node();
+    let root = other_tree(trees, parsed)?.root_node();
     let inner = root.descendant_for_byte_range(body.start, body.end)?;
     let definition = std::iter::successors(Some(inner), Node::parent).find(|ancestor| {
         ancestor.kind() == "function_definition"
@@ -156,7 +191,7 @@ fn definition_for_arity<'a>(
     })?;
     let found = parsed.cpp_definition(definition)?;
     let recovered_name = parsed.node_text(&last_name(found.name)?.0);
-    (recovered_name == name && !found.parameters.has_error()).then_some(found)
+    (recovered_name == name && readable(&found)).then_some(found)
 }
 
 fn unproved_arguments(list: Node<'_>) -> bool {
@@ -211,10 +246,10 @@ pub(crate) fn compute<'a>(
             let name = callee.map_or(site.callee_name.as_str(), |(node, _)| {
                 parsed.node_text(&node)
             });
-            let Some(ids) = cg.functions.get(name) else {
+            let Some(ids) = cg.functions_for(caller, name) else {
                 continue;
             };
-            if names.insert(name) {
+            if names.insert((parsed.language == Language::C, name)) {
                 for id in ids {
                     wanted.entry(&id.file).or_default().insert(id);
                 }
@@ -231,20 +266,28 @@ pub(crate) fn compute<'a>(
             if list.has_error() || unproved_arguments(list) {
                 continue;
             }
-            let macros = scope.get_or_insert_with(|| {
-                macros
-                    .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(file)
+            let (macros, own_macros) = scope.get_or_insert_with(|| {
+                let all = macros.get_or_insert_with(|| ArityMacroScopes::new(files));
+                let own = is_cpp_header(file, parsed).then(|| all.of_includes(file));
+                (all.for_file(file), own)
             });
-            if !macros.changes_name(name)
-                && !macros.changes_list(parsed.node_text(&list), language == Language::Cpp, false)
-            {
+            let text = parsed.node_text(&list);
+            let counts = |macros: &ArityMacros| {
+                !macros.changes_name(name)
+                    && !macros.changes_list(text, language == Language::Cpp, false)
+            };
+            let proved = counts(macros);
+            if proved || own_macros.as_ref().is_some_and(|own| counts(own)) {
+                let calls = match proved {
+                    true => &mut out.proved_calls,
+                    false => &mut out.likely_calls,
+                };
                 let mut cursor = list.walk();
                 let arguments = list
                     .children(&mut cursor)
                     .filter(Language::is_positional_list_child)
                     .count();
-                out.proved_calls
+                calls
                     .entry(caller.file.clone())
                     .or_default()
                     .insert(span, arguments);
@@ -257,6 +300,8 @@ pub(crate) fn compute<'a>(
             continue;
         }
         let mut definitions = BTreeMap::new();
+        let mut likely_definitions = BTreeMap::new();
+        let mut c_definitions = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut scope = None;
         for node in parsed.all_functions() {
@@ -278,35 +323,42 @@ pub(crate) fn compute<'a>(
             let Some(definition) = definition_for_arity(parsed, &trees, node, &id.name) else {
                 continue;
             };
-            let macros = scope.get_or_insert_with(|| {
-                macros
-                    .get_or_insert_with(|| ArityMacroScopes::new(files))
-                    .for_file(file)
+            let (macros, own_macros) = scope.get_or_insert_with(|| {
+                let all = macros.get_or_insert_with(|| ArityMacroScopes::new(files));
+                let own = is_cpp_header(file, parsed).then(|| all.of_includes(file));
+                (all.for_file(file), own)
             });
             let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
+            let c_source = file.ends_with(".c");
+            let takes = |definition: &CppDefinition<'_>, macros: &ArityMacros| {
+                arity(definition.parameters, &parsed.source, c_source, macros)
+            };
+            // `int f(int template) {` in a header that is read as C++ is a definition of C.
+            if parsed.language == Language::Cpp && file.ends_with(".h") && !readable(&definition) {
+                if let Some(c) = other_definition(parsed, &trees, node, &id.name) {
+                    let arity = takes(&c, macros);
+                    let destructor = false;
+                    c_definitions.insert(id.clone(), Definition { arity, destructor });
+                }
+            }
             let arity = (!name_changes)
-                .then(|| {
-                    arity(
-                        definition.parameters,
-                        &parsed.source,
-                        file.ends_with(".c"),
-                        macros,
-                    )
-                })
+                .then(|| takes(&definition, macros))
                 .flatten();
-            definitions.insert(
-                id,
-                Definition {
-                    arity,
-                    destructor: definition.destructor && !name_changes,
-                },
-            );
+            let destructor = definition.destructor && !name_changes;
+            let likely = own_macros.as_ref().filter(|_| arity.is_none());
+            if let Some(arity) = likely.and_then(|own| takes(&definition, own)) {
+                let arity = Some(arity);
+                likely_definitions.insert(id.clone(), Definition { arity, destructor });
+            }
+            definitions.insert(id, Definition { arity, destructor });
         }
-        out.definitions.extend(
-            definitions
-                .into_iter()
-                .filter(|(id, _)| places[&(id.name.clone(), id.start_line)] == 1),
-        );
+        let one = |id: &FunctionId| places[&(id.name.clone(), id.start_line)] == 1;
+        let definitions = definitions.into_iter().filter(|(id, _)| one(id));
+        out.definitions.extend(definitions);
+        let likely = likely_definitions.into_iter().filter(|(id, _)| one(id));
+        out.likely_definitions.extend(likely);
+        let read_by_c = c_definitions.into_iter().filter(|(id, _)| one(id));
+        out.c_definitions.extend(read_by_c);
     }
     out
 }
@@ -340,19 +392,24 @@ impl CallGraph {
         if site.origin != CallSiteOrigin::Source {
             return outcome;
         }
-        let Some(language) = Language::from_path(&site.caller.file).filter(|l| is_c_family(*l))
+        let Some(language) = self
+            .file_language(&site.caller.file)
+            .filter(|l| is_c_family(*l))
         else {
             return outcome;
         };
         let index = &self.js_anonymous.cpp_overloads;
-        let arguments = index
-            .proved_calls
-            .get(&site.caller.file)
-            .and_then(|spans| spans.get(&(site.start_byte, site.end_byte)))
-            .copied();
+        let count = |calls: &BTreeMap<String, BTreeMap<Span, usize>>| {
+            let spans = calls.get(&site.caller.file)?;
+            spans.get(&(site.start_byte, site.end_byte)).copied()
+        };
+        let arguments = count(&index.proved_calls);
+        let likely = arguments.or_else(|| count(&index.likely_calls));
+        let mut unlikely = false;
         let (mut unique, mut takes) = (0, 0);
         let (mut unknown, mut misfit) = (false, false);
         let mut winner = None;
+        let cpp = language == Language::Cpp;
         for callee in outcome
             .resolved
             .iter()
@@ -360,9 +417,11 @@ impl CallGraph {
         {
             let target = callee.target;
             unique += 1;
-            match index
-                .definitions
-                .get(target)
+            let read_by_c = index.c_definitions.get(target);
+            let definition = read_by_c
+                .filter(|_| !cpp)
+                .or_else(|| index.definitions.get(target));
+            match definition
                 .zip(arguments)
                 .map_or(Fit::Unknown, |(d, n)| d.fit(n, target.file.ends_with(".c")))
             {
@@ -371,11 +430,20 @@ impl CallGraph {
                     winner = Some(target);
                 }
                 Fit::DoesNotTake => misfit = true,
-                Fit::Unknown => unknown = true,
+                Fit::Unknown => {
+                    unknown = true;
+                    // A call from C is answered as before the header was read as C++.
+                    let likely_count = index.likely_definitions.get(target).filter(|_| cpp);
+                    let definition = likely_count.or(read_by_c).or(definition);
+                    unlikely |= definition.zip(likely).is_some_and(|(d, n)| {
+                        matches!(d.fit(n, target.file.ends_with(".c")), Fit::DoesNotTake)
+                    });
+                }
             }
         }
-        let cpp = language == Language::Cpp;
-        let keep = if cpp && unique > 1 {
+        let keep = if unlikely {
+            false
+        } else if cpp && unique > 1 {
             takes == 1 && !unknown
         } else {
             !misfit

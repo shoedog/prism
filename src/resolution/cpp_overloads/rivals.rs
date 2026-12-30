@@ -1,8 +1,9 @@
-//! Some calls that a new reading of C++ brings to light are weighed once more (#529): today, those
-//! in the body of an operator or of a destructor that stands outside of its class. They are answered
-//! as in the body of an ordinary method; a certain target becomes a possible one if another
+//! Some calls that a new reading of C++ brings to light are weighed once more (#529): those in the
+//! body of an operator or of a destructor that stands outside of its class, and bare calls of a free
+//! function where a `.h` file that is read as C++ holds the call or a function of the name. They are
+//! answered as in the body of an ordinary method; a certain target becomes a possible one if another
 //! declaration of its name is seen that the call can mean. That is a brake and no proof: what an
-//! ordinary method gets wrong because a declaration is not seen, these bodies get wrong too (#1374).
+//! ordinary method gets wrong because a declaration is not seen, these calls get wrong too (#1374).
 
 use super::{call_at, cpp_tree, Definition, Files, Fit, Span};
 use crate::ast::cpp_parameters::arity;
@@ -111,20 +112,34 @@ pub(crate) fn compute<'a>(
 /// The calls to weigh: they have a certain target.
 fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
     let mut out = Vec::new();
+    let headers = &cg.js_anonymous.cpp_headers;
     for (caller, sites) in &cg.calls {
         let Some(parsed) = files
             .get(&caller.file)
-            .filter(|p| p.language == Language::Cpp && is_operator_or_destructor(&caller.name))
+            .filter(|p| p.language == Language::Cpp)
         else {
             continue;
         };
+        let every = is_operator_or_destructor(&caller.name);
+        let header = headers.contains(&caller.file);
         for site in sites.iter().filter(|s| s.origin == CallSiteOrigin::Source) {
+            let bare = site.qualifier.is_none() && !site.callee_name.contains("::");
+            if !every && !(bare && (header || headers.defines(&site.callee_name))) {
+                continue;
+            }
             let mut targets: Vec<_> = cg
                 .resolve_call_site_full(site)
                 .resolved
                 .into_iter()
                 .filter(|c| c.confidence == ResolutionConfidence::Exact)
                 .map(|c| c.target)
+                .filter(|t| {
+                    every
+                        || !cg.method_owners.contains_key(*t)
+                        || files
+                            .get(&t.file)
+                            .is_some_and(|p| p.is_cpp_friend(t.start_line))
+                })
                 .collect();
             targets.sort();
             targets.dedup();
@@ -140,7 +155,7 @@ fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
                 Some((_, "field_expression")) => Form::Member,
                 _ => Form::Bare,
             };
-            if !targets.is_empty() {
+            if !targets.is_empty() && (every || form == Form::Bare) {
                 out.push(Doubt {
                     site,
                     targets,
@@ -158,7 +173,7 @@ fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
 fn places<'a, 't>(
     cg: &CallGraph,
     files: &'a Files,
-    trees: &'t super::CppTrees<'_>,
+    trees: &'t super::OtherTrees<'_>,
     macros: &mut ArityMacroScopes<'a>,
     names: &BTreeSet<&str>,
 ) -> BTreeMap<String, Vec<Place<'t>>>
@@ -266,7 +281,9 @@ impl Place<'_> {
             || ((self.damaged || other.damaged)
                 && !path.is_empty()
                 && !target.is_empty()
-                && (path.ends_with(target) || target.ends_with(path)));
+                && [(path, target), (target, path)]
+                    .iter()
+                    .any(|(long, short)| long.ends_with(short)));
         !self.declared.definition
             && self.signature.is_some()
             && self.signature == other.signature

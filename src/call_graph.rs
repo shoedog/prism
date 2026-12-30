@@ -5423,7 +5423,7 @@ pub fn file_matches_js_ts_relative_module_exact(
 }
 
 /// Check if a C/C++ function definition has a `static` storage class specifier.
-fn has_static_specifier(parsed: &ParsedFile, func_node: &tree_sitter::Node<'_>) -> bool {
+pub(crate) fn has_static_specifier(parsed: &ParsedFile, func_node: &tree_sitter::Node<'_>) -> bool {
     let mut cursor = func_node.walk();
     for child in func_node.children(&mut cursor) {
         if child.kind() == "storage_class_specifier" && parsed.node_text(&child) == "static" {

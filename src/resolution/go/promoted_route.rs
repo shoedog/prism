@@ -369,7 +369,8 @@ impl CallGraph {
             (GoConcreteReceiverRoute::ConcretePromoted { .. }, Some(receiver))
                 if !typed_by_result =>
             {
-                self.owner_lookup(receiver, method).unwrap_or_default()
+                self.owner_lookup(&site.caller, receiver, method)
+                    .unwrap_or_default()
             }
             _ => Vec::new(),
         };

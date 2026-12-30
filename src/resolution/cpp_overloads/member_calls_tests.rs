@@ -16,7 +16,7 @@ pub(crate) fn written_targets(files: &[(&str, &str)], call: &str) -> Option<Vec<
     let parsed: BTreeMap<String, ParsedFile> = files
         .iter()
         .map(|(path, text)| {
-            let language = Language::from_path(path).unwrap();
+            let language = Language::detect(path, text).unwrap();
             let file = ParsedFile::parse(path, text, language).unwrap();
             (path.to_string(), file)
         })

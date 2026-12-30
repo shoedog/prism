@@ -25,6 +25,7 @@ impl CallGraph {
         self.executable_owner = None;
         self.clear_indirect_calls();
         // First: the steps below resolve calls.
+        self.js_anonymous.cpp_headers = crate::resolution::cpp_headers::compute(self, all_files);
         self.js_anonymous.super_calls = crate::resolution::super_calls::compute(self, files);
         let mut macros = None;
         self.js_anonymous.cpp_overloads =
@@ -55,6 +56,7 @@ impl CallGraph {
         self.js_anonymous.cpp_overloads = Default::default();
         self.js_anonymous.cpp_member_calls = Default::default();
         self.js_anonymous.cpp_rivals = Default::default();
+        self.js_anonymous.cpp_headers = Default::default();
         self.level3_indirect_resolved = 0;
         self.go_level3_b1_telemetry = Default::default();
         for sites in self.calls.values_mut() {
@@ -106,7 +108,11 @@ impl CallGraph {
                     });
                     let span = (site.start_byte, site.end_byte);
                     if table.certifies(span) {
-                        extra_sites.extend(table.targets(span).map(|target| {
+                        // A hidden entry does not invalidate other entries in the same table.
+                        let visible = table
+                            .targets(span)
+                            .filter(|target| self.functions_for(caller_id, target).is_some());
+                        extra_sites.extend(visible.map(|target| {
                             (
                                 caller_id.clone(),
                                 Self::indirect_call_site(caller_id, target.to_owned(), site),
@@ -115,7 +121,7 @@ impl CallGraph {
                         continue;
                     }
                 }
-                if bracket || self.functions.contains_key(&site.callee_name) {
+                if bracket || self.functions_for(caller_id, &site.callee_name).is_some() {
                     continue;
                 }
 
@@ -134,7 +140,9 @@ impl CallGraph {
                         func_source,
                         &site.callee_name,
                         &known_fn_names,
-                    ) {
+                    )
+                    .filter(|target| self.functions_for(caller_id, target).is_some())
+                    {
                         extra_sites.push((
                             caller_id.clone(),
                             Self::indirect_call_site(caller_id, resolved, site),
@@ -154,7 +162,7 @@ impl CallGraph {
             .filter(|(id, _)| crate::anon_owner::permits_legacy_indirect(id))
         {
             for site in sites {
-                if self.functions.contains_key(&site.callee_name) {
+                if self.functions_for(caller_id, &site.callee_name).is_some() {
                     continue;
                 }
                 if site.qualifier.is_none() {
@@ -177,7 +185,7 @@ impl CallGraph {
                 let already_resolved = extra_sites.iter().any(|(cid, es)| {
                     cid == caller_id
                         && es.line == site.line
-                        && known_fn_names.contains(&es.callee_name)
+                        && self.functions_for(caller_id, &es.callee_name).is_some()
                 });
                 if already_resolved {
                     continue;
@@ -185,7 +193,10 @@ impl CallGraph {
 
                 if let Some(by_file) = level4_index.get(&site.callee_name) {
                     for targets in by_file.values() {
-                        for target in targets {
+                        for target in targets
+                            .iter()
+                            .filter(|name| self.functions_for(caller_id, name).is_some())
+                        {
                             level4_sites.push((
                                 caller_id.clone(),
                                 Self::indirect_call_site(caller_id, target.clone(), site),

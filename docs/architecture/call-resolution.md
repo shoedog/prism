@@ -1026,7 +1026,7 @@ count and confidence of calls from it can change when the target is a C++ templa
 `operator==`, `S::operator()` and `S::~S` have a name and an owner (`languages/cpp.rs`), so calls in
 their bodies are recorded. A destructor outside of its class is `~S`; one in the class body keeps
 the name `S`. A definition with several qualifiers (`a::b::f`, `L<K>::I::next`,
-`a::S::operator==`) and a conversion operator stay without a name.
+`a::S::operator==`) and a conversion operator stay without a name; a literal operator (`operator""_n`) has its suffix as its name.
 Only calls that stand in the body are recorded: what the signature names (`decltype(f())`,
 `noexcept(f())`, a default argument) is not called by the function, and a method of a class in the
 body is a function of its own (`in_cpp_body` in `ast/call_membership.rs`).
@@ -1039,22 +1039,60 @@ files; a form that is no known use counts as a declaration. Not seen, here as in
 name, argument-dependent lookup behind a method, constraints, files that prism does not read.
 
 - A declaration with the same scopes, written parameter types, qualifiers and template status is the
-  target itself. If its file has parse errors, one scope may be a shortened form of the other;
+  target itself. If one of the two files has parse errors, one scope may be a shortened form of the other;
   so the method of `X` stays certain in `B::X` there, as in an ordinary method.
 - The number of arguments excludes a declaration only if it takes fewer; a default can stand
   elsewhere.
 - A local variable, parameter or lambda counts only for a bare call, and only in the block, loop or
   function that it reaches; in a function with parse errors, in all of it.
-- For a bare call or `this->f()`: if the target is a method of the class around the call, only that
+- For a bare or member call: if the target is a method of the class around the call, only that
   class counts. Owners are known by their last name, so a method of `A::X` is not certain in `B::X`.
 - For `N::f(..)`: a method counts only if its scope is named `N`.
 - A bare call outside of any class cannot mean a method.
-- A macro of the name, or a target whose declaration is not found, is a rival.
+- A macro that changes the name, or a target whose declaration is not found, is a rival.
 
 With a rival all targets are possible, and the rivals with a body are added.
 Visibility is not proved: a method of an unrelated class, or a function of another file, can be among
 them. An explicit call `p->~S()` or `a.operator+(b)` has no target, as before: the name alone does not
-say of which class it is.
+say of which class it is. (`value.operator+(b)` beside a function `value` is still taken for a call of that one, #1374.)
+
+## `.h` files that are C++ (#529)
+
+`Language::detect(path, text)` (`languages/header.rs`) decides for a `.h` file by its text, for all
+others it is `from_path`. The loaders, the old versions in `contract` and `delta`, and the checks of
+the executable owner use it; everything behind them reads `ParsedFile.language`.
+
+- **C++** is a namespace definition, a class definition, a template head, or a struct or union with
+  a function body in it. Tokens are read, so comments, literals, directives and attributes say
+  nothing. `using`, access labels and `::` alone say nothing either.
+- **Text for a C++ compiler only** says nothing. The detector recognizes `__cplusplus`, `__GNUG__`,
+  `__cpp_*`, `__has_feature(cxx_…)` and `__has_extension(cxx_…)`, including aliases defined in the
+  header. It skips arms from the first condition that uses one of these tests. `%:` can open a directive.
+- **Undecided, or text that does not add up, is C.** Argument counting can retry a damaged header
+  read as C with the C++ grammar. Headers read as C++ use their original argument lists.
+
+The graph resolves without the files, so it stores these headers (`resolution/cpp_headers.rs`).
+
+- **Bare calls** are answered as in a `.cc` file, or with less certainty: a certain free function
+  becomes a possible target if a rival is seen (section above, with its gaps), when such a header
+  holds the call or a function of the name.
+  A `friend` with a body in the class counts as a free function here.
+- **C callers** see unqualified free functions of such a header, excluding function templates,
+  specializations and operators, if the C grammar inventories a definition with the same start line and
+  name span: at file scope, in a namespace, and for recovered definitions. Both grammars must agree whether it is
+  `static`. So C sees no definition that it did not see when the header was read as C. For these callers the
+  `static` names of the header and the count of `int f(int template) {` are those of the C grammar, and a macro of
+  the including file leaves the count open. For a call from C++ that count proves nothing for a target, only
+  against it. This limits the candidates; it does not
+  prove that every answer is that of a header read as C: a method and a function of one name on one line share one
+  identity, and C loses the function. A written `extern "C"` alone does not count (the definition can be in
+  a dead branch, renamed, internal or weak); a definition with C linkage that only the C++ grammar reads
+  (`extern "C" auto f(int x) -> int {`) stays a gap. The filter runs before direct and callback lookup.
+- **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
+  participate under the existing rules (#840).
+- **Nested classes of one name** (`A::Iterator`, `B::Iterator`): the graph knows a method by the last
+  name of its class, so a bare call in the one has the methods of both as possible targets, as in a
+  `.cc` file.
 
 ## Bare C++ calls of a method in the same file (#529)
 

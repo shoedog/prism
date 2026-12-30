@@ -123,7 +123,7 @@ fn owned_inputs(files: BTreeMap<String, ParsedFile>) -> Result<BTreeMap<String, 
     let mut out = BTreeMap::new();
     let mut bytes = 0usize;
     for (file, parsed) in files {
-        let detected = Language::from_path(&file);
+        let detected = Language::detect(&file, &parsed.source);
         // A forged language tag must not hide a TS source from the census.
         ensure(
             relative(&file) && parsed.path == file && detected == Some(parsed.language),

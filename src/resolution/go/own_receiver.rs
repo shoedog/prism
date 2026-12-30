@@ -50,7 +50,7 @@ impl CallGraph {
         let declared = self.go_method_declarations.get(&identity)?;
         declared.iter().find(|d| d.function_id == *caller)?;
 
-        let by_bare_name = self.owner_lookup(owner, name);
+        let by_bare_name = self.owner_lookup(caller, owner, name);
         let own: Vec<_> = declared
             .iter()
             .filter(|d| d.method_name == name)

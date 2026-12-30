@@ -37,8 +37,13 @@ impl<'file, 'tree> CallMembership<'file, 'tree> {
     /// what its signature names (`decltype(f())`, `noexcept(f())`), nor what a method of a class in
     /// the body calls, which is a function of its own.
     fn in_cpp_body(&self, call: Node<'_>) -> CallOwnerDecision {
-        let head = self.owner.child_by_field_name("declarator");
-        if head.is_none_or(|head| call.start_byte() < head.end_byte()) {
+        let body = self.owner.child_by_field_name("body");
+        let start = body.or_else(|| self.owner.child_by_field_name("declarator"));
+        let start = start.map(|part| match body {
+            Some(_) => part.start_byte(),
+            None => part.end_byte(),
+        });
+        if start.is_none_or(|start| call.start_byte() < start) {
             return CallOwnerDecision::Outside;
         }
         let around = std::iter::successors(call.parent(), Node::parent)

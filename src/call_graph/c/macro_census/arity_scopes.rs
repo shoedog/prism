@@ -115,6 +115,14 @@ impl<'a> ArityMacroScopes<'a> {
         if self.incomplete || !Self::is_source(path) {
             return self.whole_repo();
         }
+        self.of_includes(path)
+    }
+
+    /// The macros of the file and of what it includes. A header can have more where it is included.
+    pub(crate) fn of_includes(&mut self, path: &'a str) -> Arc<ArityMacros> {
+        if self.incomplete {
+            return self.whole_repo();
+        }
         if let Some(scope) = self.source_scopes.get(path) {
             return Arc::clone(scope);
         }
