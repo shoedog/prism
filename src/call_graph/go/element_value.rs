@@ -75,8 +75,12 @@ pub(super) struct Reader<'r, 'f> {
     /// The declarations and results that may still be read, the last one included.
     pub(super) left: usize,
     /// Whether anything is on the way that the older readers do not follow: an element, the result
-    /// of a call, a package variable, a value that writes its type, a third field in one path.
+    /// of a call, a package variable.
     pub(super) beyond_fields: bool,
+    /// Whether one path has a third written field.
+    pub(super) long_path: bool,
+    /// Whether a value on the way writes its type: `T(x)`, `new(T)`, `make(L)`, `(&T{}).f`.
+    pub(super) given: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,
     /// Whether an instance of a generic type or a generic function is on the way.
@@ -90,13 +94,15 @@ pub(super) struct Reader<'r, 'f> {
 
 impl CallGraph {
     /// The type of the receiver when its value comes out of an element, a result or an instance of
-    /// a generic type, and whether anything generic is on the way.
+    /// a generic type, whether anything generic is on the way, and whether it is known only by a
+    /// third field or by a type that a value writes. An interface at the end of such a path has to
+    /// pass `go_interface_answer_is_proved` too.
     pub(super) fn go_element_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
         var_local: bool,
-    ) -> Option<(GoSettledOwner, bool)> {
+    ) -> Option<(GoSettledOwner, bool, bool)> {
         let mut reader = Reader {
             graph: self,
             ctx,
@@ -104,6 +110,8 @@ impl CallGraph {
             var_local,
             left: MAX_ORIGINS,
             beyond_fields: false,
+            long_path: false,
+            given: false,
             package_variable: false,
             generic: false,
             imported: false,
@@ -127,10 +135,19 @@ impl CallGraph {
                 Struct { .. } | DefinedNonInterface { .. } | AliasToConcrete { .. }
             ) && closed()
         } else {
-            reader.beyond_fields && (!reader.package_variable || closed())
+            let beyond = reader.beyond_fields || reader.long_path || reader.given;
+            beyond && (!reader.package_variable || closed())
         };
-        read.then_some((owner, reader.generic))
+        let written_only = reader.given || reader.long_path && !reader.beyond_fields;
+        read.then_some((owner, reader.generic, written_only))
     }
+}
+
+/// Whether `owner` is an interface, or an alias of one.
+pub(super) fn names_interface(facts: &GoReceiverFacts<'_>, owner: &GoOwnerIdentity) -> bool {
+    use GoDeclarationKind::{AliasToInterface, Interface};
+    let declared = facts.declaration_kinds.get(owner);
+    declared.is_some_and(|d| matches!(d.kind, Interface { .. } | AliasToInterface { .. }))
 }
 
 impl<'r, 'f> Reader<'r, 'f> {
@@ -165,7 +182,7 @@ impl<'r, 'f> Reader<'r, 'f> {
             at = unparenthesized(below)?;
         }
         let fields = steps.iter().filter(|step| matches!(step, Step::Field(_)));
-        self.beyond_fields |= fields.count() > OLDER_FIELDS;
+        self.long_path |= fields.count() > OLDER_FIELDS;
         let mut value = match at.kind() {
             "identifier" => {
                 let imported = match steps.last() {
@@ -498,12 +515,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     fn is_interface(&self, value: &Value) -> bool {
-        use GoDeclarationKind::{AliasToInterface, Interface};
-        let Value::Owner(owner) = value else {
-            return false;
-        };
-        let declared = self.facts.declaration_kinds.get(owner.owner());
-        declared.is_some_and(|d| matches!(d.kind, Interface { .. } | AliasToInterface { .. }))
+        matches!(value, Value::Owner(owner) if names_interface(self.facts, owner.owner()))
     }
 
     /// `value`, when the package that declares its named type is read completely.
@@ -561,7 +573,7 @@ impl<'r, 'f> Reader<'r, 'f> {
             let at = declaration_root(parsed.tree.root_node(), at).map(|_| at);
             self.plain(parsed.node_text(&name), file, at)?
         };
-        self.beyond_fields = true;
+        self.given = true;
         self.in_whole_package(given)
     }
 

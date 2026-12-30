@@ -58,6 +58,13 @@ fn the_builtin_new_gives_the_type_that_it_writes() {
             ),
             ("func B() { new(q.T).Run() }", "new(q.T).Run()", T_RUN),
             (
+                "func B2() { new( /* zero */ q.T).Run() }",
+                "new( /* zero */ q.T).Run()",
+                T_RUN,
+            ),
+            // Known limit: the type in parentheses.
+            ("func B3() { new((q.T)).Run() }", "new((q.T)).Run()", KEPT),
+            (
                 "func C() { new(q.T).Sub.Go() }",
                 "new(q.T).Sub.Go()",
                 Is::Direct("Core q/q.go"),
@@ -382,18 +389,40 @@ fn control_a_misread_file_does_not_lose_the_parameter() {
     }
 }
 
-/// Known limit of every call on an interface (#1370): a generic implementer is not among the targets.
-/// A path of three fields answers as the shorter path and the parameter do.
+/// The methods of generic types are not among the targets of a call on an interface (#1370). The
+/// shorter path, the parameter and the package variable answer without them, as before; an interface that
+/// only a third field or a written type shows gets no answer then.
 #[test]
-fn an_interface_behind_three_fields_answers_as_a_parameter_does() {
-    let generic = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do() {}\n\nvar _ Doer = Gen[int]{}\n";
-    answers(
-        &[SHARED[0], SHARED[1], ("q/f.go", F), ("q/g.go", generic)],
-        &[""],
-        &[
+fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
+    let rows = |new: Is<'static>| {
+        [
             ("func A(d q.Doer) { d.Do() }", "d.Do()", DOERS),
             ("func B(b *q.B1) { b.C.D.Do() }", "b.C.D.Do()", DOERS),
-            ("func C(a *q.A1) { a.B.C.D.Do() }", "a.B.C.D.Do()", DOERS),
-        ],
-    );
+            ("func C(a *q.A1) { a.B.C.D.Do() }", "a.B.C.D.Do()", new),
+            (
+                "func D() {\n\tp := new(q.Doer)\n\t(*p).Do()\n}",
+                "(*p).Do()",
+                new,
+            ),
+            (
+                "func E() {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}",
+                "d.Do()",
+                new,
+            ),
+            (
+                "var kept = new(q.Doer)\n\nfunc G() { (*kept).Do() }",
+                "(*kept).Do()",
+                DOERS,
+            ),
+        ]
+    };
+    let shared = [SHARED[0], SHARED[1], ("q/f.go", F)];
+    answers(&shared, &[""], &rows(DOERS));
+    let generic = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do() {}\n\nvar _ Doer = Gen[int]{}\n";
+    let with = [shared[0], shared[1], shared[2], ("q/g.go", generic)];
+    answers(&with, &[""], &rows(KEPT));
+    // A generic type whose method has another signature is no implementer.
+    let other = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do(n int) {}\n";
+    let with = [shared[0], shared[1], shared[2], ("q/g.go", other)];
+    answers(&with, &[""], &rows(DOERS));
 }

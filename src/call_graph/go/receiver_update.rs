@@ -130,11 +130,23 @@ impl CallGraph {
             if let Some(admitted) = settled_method_result(ctx, facts, var_local)
                 .and_then(|owner| admit(owner, ReceiverRecovery::ReturnTyped))
                 .or_else(|| {
-                    let (owner, _) = self.go_element_owner(ctx, facts, var_local)?;
+                    let (owner, _, written_only) = self.go_element_owner(ctx, facts, var_local)?;
                     if self.go_is_generic(facts, &owner) {
                         return self.admit_instance(&owner, &classification, ctx, facts, site);
                     }
-                    field(owner)
+                    let interface = written_only.then(|| owner.owner().clone());
+                    field(owner).filter(|new| {
+                        interface.is_none_or(|owner| {
+                            self.go_interface_has_all_bodies(
+                                &owner,
+                                &classification,
+                                new,
+                                ctx,
+                                facts,
+                                site,
+                            )
+                        })
+                    })
                 })
             {
                 return Some((admitted, Default::default(), None));
