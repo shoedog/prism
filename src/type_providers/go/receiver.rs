@@ -3,7 +3,7 @@ use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
 /// `T` of `((T))`: Go lets a receiver write its type in parentheses.
-fn without_parentheses(mut ty: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn without_parentheses(mut ty: Node<'_>) -> Option<Node<'_>> {
     while ty.kind() == "parenthesized_type" {
         let mut cursor = ty.walk();
         let inner = ty

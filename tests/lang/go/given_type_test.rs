@@ -450,3 +450,58 @@ fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
     let with = [shared[0], shared[1], shared[2], ("q/g.go", other)];
     answers(&with, &[""], &rows(DOERS));
 }
+
+/// The generic type of the body need not be the implementer: a second one promotes the method, by
+/// an embedded instance or by an embedded alias of one. Go allows a pointer and parentheses in the
+/// alias, and comments between any two words.
+#[test]
+fn a_promoted_method_of_a_generic_type_withholds_the_new_answer() {
+    const JOB: Is = Is::Iface(&["Ok q/w.go"]);
+    let rows = |new: Is<'static>| {
+        [
+            ("func A(d q.Job) { d.Do() }", "d.Do()", JOB),
+            ("func B(a q.J1) { a.B.C.D.Do() }", "a.B.C.D.Do()", new),
+            (
+                "func C() {\n\tp := new(q.Job)\n\t(*p).Do()\n}",
+                "(*p).Do()",
+                new,
+            ),
+        ]
+    };
+    let base = "package q\n\ntype Job interface {\n\tDo()\n\tReady()\n}\n\ntype Ok struct{}\n\n\
+        func (Ok) Do() {}\n\nfunc (Ok) Ready() {}\n\ntype J1 struct{ B J2 }\n\n\
+        type J2 struct{ C J3 }\n\ntype J3 struct{ D Job }\n\ntype Work[K any] struct{}\n\n";
+    for (way, embed) in [
+        ("", "Work[K]"),
+        ("", "Work /* wrapped */ [K]"),
+        ("type P = Work[int]\n\n", "P"),
+        ("type P = *Work[int]\n\n", "P"),
+        ("type P = (Work[int])\n\n", "P"),
+        ("type P = *(Work[int])\n\n", "P"),
+        ("type P = ( /* c */ *((Work /* [ */ [int])))\n\n", "P"),
+        ("", "* /* c */ Work /* [ */ [K]"),
+        ("type P = Work[int]\n\ntype R = P\n\n", "R"),
+        ("type P = Work[int]\n\ntype R = *P\n\ntype U = (R)\n\n", "U"),
+        (
+            "type P Work[int]\n\nfunc (P) Do() {}\n\ntype R = *P\n\n",
+            "R",
+        ),
+    ] {
+        let text = format!(
+            "{base}func (Work[K]) Do() {{}}\n\n{way}type Gen[K any] struct{{ {embed} }}\n\n\
+             func (Gen[K]) Ready() {{}}\n\nvar _ Job = Gen[int]{{}}\n"
+        );
+        answers(
+            &[SHARED[0], SHARED[1], ("q/w.go", &text)],
+            &[""],
+            &rows(KEPT),
+        );
+    }
+    // The method of the generic type has another signature: nothing is missing.
+    let text = format!("{base}func (Work[K]) Do(n int) {{}}\n");
+    answers(
+        &[SHARED[0], SHARED[1], ("q/w.go", &text)],
+        &[""],
+        &rows(JOB),
+    );
+}
