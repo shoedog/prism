@@ -568,7 +568,22 @@ fn cpp_header_count_of_c_does_not_choose_for_cpp() {
         "real.cc",
         "namespace self { int api(int x, int y) { return x + y; } }\n",
     );
+    let stem = "namespace sdk { int api(int, int); }\n#ifndef __cplusplus\nint api(int template) { return template + 100; }\n#endif\n";
+    let main = (
+        "main.cc",
+        "#include \"sdk.h\"\nint run(int n) { return sdk::api(n, 1); }\n",
+    );
+    let body = (
+        "real.cc",
+        "#include \"sdk.h\"\nnamespace sdk { int api(int x, int y) { return x + y; } }\n",
+    );
     check(&[
+        (
+            "only against it",
+            &[main, ("sdk.h", stem), body],
+            "sdk::api(n, 1)",
+            &["sdk.h:3"],
+        ),
         (
             "header",
             &[("impl.h", source), real],

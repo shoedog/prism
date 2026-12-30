@@ -1043,7 +1043,8 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   name span: at file scope, in a namespace, and for recovered definitions. Both grammars must agree whether it is
   `static`. So C sees no definition that it did not see when the header was read as C. For these callers the
   `static` names of the header and the count of `int f(int template) {` are those of the C grammar, and a macro of
-  the including file leaves the count open; a caller in C++ gets neither. This limits the candidates; it does not
+  the including file leaves the count open. For a call from C++ that count proves nothing for a target, only
+  against it. This limits the candidates; it does not
   prove that every answer is that of a header read as C: a method and a function of one name on one line share one
   identity, and C loses the function. A written `extern "C"` alone does not count (the definition can be in
   a dead branch, renamed, internal or weak); a definition with C linkage that only the C++ grammar reads

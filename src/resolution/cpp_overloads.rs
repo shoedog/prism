@@ -57,7 +57,8 @@ impl Definition {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppOverloads {
     definitions: BTreeMap<FunctionId, Definition>,
-    /// For calls from C: headers read as C++ whose parameters only the grammar of C reads.
+    /// Headers read as C++ whose parameters only the grammar of C reads. The count is that of a call
+    /// from C. For a call from C++ it proves nothing for a target, only against it.
     c_definitions: BTreeMap<FunctionId, Definition>,
     templates: BTreeSet<FunctionId>,
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
@@ -154,7 +155,7 @@ fn call_for_arity<'a>(
 }
 
 /// The definition whose parameters are counted. For a call from C++ a header read as C++ speaks for
-/// itself, as a `.cc` file does; `other_definition` counts it for calls from C.
+/// itself, as a `.cc` file does; `other_definition` reads what only C can.
 fn definition_for_arity<'a>(
     parsed: &'a ParsedFile,
     trees: &'a OtherTrees<'_>,
@@ -416,8 +417,10 @@ impl CallGraph {
         {
             let target = callee.target;
             unique += 1;
-            let read_by_c = index.c_definitions.get(target).filter(|_| !cpp);
-            let definition = read_by_c.or_else(|| index.definitions.get(target));
+            let read_by_c = index.c_definitions.get(target);
+            let definition = read_by_c
+                .filter(|_| !cpp)
+                .or_else(|| index.definitions.get(target));
             match definition
                 .zip(arguments)
                 .map_or(Fit::Unknown, |(d, n)| d.fit(n, target.file.ends_with(".c")))
@@ -431,7 +434,7 @@ impl CallGraph {
                     unknown = true;
                     // A call from C is answered as before the header was read as C++.
                     let likely_count = index.likely_definitions.get(target).filter(|_| cpp);
-                    let definition = likely_count.or(definition);
+                    let definition = likely_count.or(read_by_c).or(definition);
                     unlikely |= definition.zip(likely).is_some_and(|(d, n)| {
                         matches!(d.fit(n, target.file.ends_with(".c")), Fit::DoesNotTake)
                     });
