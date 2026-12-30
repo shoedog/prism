@@ -5,6 +5,7 @@ mod assertion_locals;
 mod assertion_range;
 pub(crate) mod binding_memo;
 pub(crate) mod callback;
+mod clause_field;
 mod collection_receiver;
 pub(crate) mod element_value;
 mod field_local;

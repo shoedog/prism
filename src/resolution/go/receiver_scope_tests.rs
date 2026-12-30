@@ -732,9 +732,10 @@ fn a_clause_of_a_type_that_embeds_one_of_another_package_keeps_both_guesses() {
     );
 }
 
-/// A call through a field of the name keeps its guesses. The steps that prism does not follow: `M`
+/// A call through a field of the name keeps its guesses where prism does not follow a step: `M`
 /// is promoted, the field is promoted (hugo's `content_map_page_assembler.go`), `Size` is
-/// declared once per build, the field's type is generic.
+/// declared once per build, the field's type is generic. A written field whose type declares the
+/// method is followed (#1257).
 #[test]
 fn a_chain_that_starts_at_a_switch_name_keeps_its_guess() {
     let kit = "package kit
@@ -781,7 +782,7 @@ type P struct{ *T }";
         ("*T", "x.F.M", &m),
         ("*U", "x.G.F.M", &m),
         ("*P", "x.path.M", &m),
-        ("*T", "x.path.M", &m),
+        ("*T", "x.path.M", &["kit/kit.go:5 exact"]),
         ("*T", "x.info.Size", &sizes),
         ("*T", "x.g.Gn", &["kit/kit.go:11 nameonly"]),
     ];

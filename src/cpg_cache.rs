@@ -529,6 +529,8 @@ mod stream;
 /// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
 ///   in its function (#1259), and the recall statistics have a third part, its counters.
 /// - v324: Go interface targets include bodies reached through embedded interfaces (#1378).
+/// - v325: a Go method on a written field, or two, of the name of a type switch, in a clause of one
+///   concrete type (#1257). Same layout.
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
