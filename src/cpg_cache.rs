@@ -534,7 +534,8 @@ mod stream;
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
-const CACHE_VERSION: u32 = 326;
+/// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
+const CACHE_VERSION: u32 = 329;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1087,7 +1088,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 326);
+        assert_eq!(super::CACHE_VERSION, 329);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 
