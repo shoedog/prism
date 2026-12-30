@@ -657,7 +657,7 @@ fn map_store(store: &str, reader: &str) -> String {
 "#
         ),
         &format!(
-            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc pair2(s string) (string, string) {{ return s, s }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}\n\nfunc with(f func(string) string, _ map[string]bool) (string, bool) {{ return f(\"\"), true }}\n\ntype named struct{{ s string }}\n\nfunc made(n named, _ map[string]bool) (string, bool) {{ return n.s, true }}"
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc pair2(s string) (string, string) {{ return s, s }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}\n\nfunc with(f func(string) string, _ map[string]bool) (string, bool) {{ return f(\"\"), true }}\n\ntype named struct{{ s string }}\n\nfunc made(n named, _ map[string]bool, more ...string) (string, bool) {{ return n.s + more[0], true }}\n\nfunc nested(v any, _ map[string]bool) (string, bool) {{ x, _ := v.(string); return x, true }}"
         ),
     )
 }
@@ -748,6 +748,49 @@ row!(
         READ_KEY
     ),
     NotReached
+);
+row!(
+    /// `s` names a parameter.
+    store_input_index_of_another_target_in_a_signature_operand,
+    "m.go",
+    &map_store(
+        r#"m["k"], seen[s] = nested([]func(s string){}, seen)"#,
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// Go does not evaluate the operand of `len` here.
+    store_input_index_of_another_target_in_a_constant_operand,
+    "m.go",
+    &map_store(
+        r#"m["k"], seen[s] = nested(len([1]string{s}), seen)"#,
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// Go does not evaluate the right side of `&&` here.
+    store_input_index_of_another_target_in_a_skipped_operand,
+    "m.go",
+    &map_store(
+        r#"m["k"], seen[s] = nested(false && s != "", seen)"#,
+        READ_KEY
+    ),
+    NotReached
+);
+row!(
+    /// Truth: Reached. Only an argument that is `x` or `x[i]` shows that `s` is read.
+    store_input_known_limit_index_of_another_target_in_a_nested_operand,
+    "m.go",
+    &map_store(r#"m["k"], seen[s] = pair(s + "")"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_index_of_another_target_that_is_an_argument,
+    "m.go",
+    &map_store(r#"m["k"], seen[s] = made(named{}, seen, (s))"#, READ_KEY),
+    Reached
 );
 row!(
     /// Truth: Reached. `seen` could hold the value itself.

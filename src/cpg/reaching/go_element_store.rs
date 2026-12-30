@@ -237,54 +237,49 @@ fn store_statement<'tree>(
 }
 
 /// Whether the other targets of the assignment to `store` add no value to its line. The `s` of
-/// `m[k], n[s] = f()` is evaluated for `n` alone. A target `b[i]` of plain names is fine if the
-/// right side or `store` reads them too, as in `a[i], b[i] = f(a[i], b[i])`.
+/// `m[k], n[s] = f()` is evaluated for `n` alone. A target `b[i]` is fine if `store` or an argument
+/// of the call reads the same names, as in `a[i], b[i] = f(a[i], b[i])`. Only an operand that is
+/// itself `x` or `x[i]` counts: it is always evaluated, and in the scope of the targets.
 fn siblings_add_nothing(parsed: &ParsedFile, store: Node<'_>, right: Node<'_>) -> bool {
-    let Some(targets) = store.parent() else {
+    let (Some(targets), Some(value)) = (store.parent(), right.named_child(0)) else {
         return false;
     };
-    let plain = |node: Option<Node<'_>>| node.is_some_and(|n| n.kind() == "identifier");
+    let value = unparenthesized(value);
+    let arguments = value
+        .child_by_field_name("arguments")
+        .filter(|_| value.kind() == "call_expression");
+    let mut cursor = right.walk();
+    let mut read = plain_names(parsed, store).unwrap_or_default();
+    read.extend(plain_names(parsed, value).unwrap_or_default());
+    for argument in arguments
+        .into_iter()
+        .flat_map(|list| list.named_children(&mut cursor).collect::<Vec<_>>())
+    {
+        read.extend(plain_names(parsed, unparenthesized(argument)).unwrap_or_default());
+    }
     let mut cursor = targets.walk();
-    let siblings: Vec<_> = targets
+    let fine = targets
         .named_children(&mut cursor)
         .filter(|target| target.id() != store.id() && !target.is_extra())
         .map(unparenthesized)
-        .filter(|target| target.kind() != "identifier")
-        .collect();
-    let mut read = BTreeSet::new();
-    if !siblings.is_empty() {
-        names_read(parsed, store, &mut read);
-        names_read(parsed, right, &mut read);
-    }
-    siblings.into_iter().all(|target| {
-        let mut names = BTreeSet::new();
-        names_read(parsed, target, &mut names);
-        target.kind() == "index_expression"
-            && plain(target.child_by_field_name("operand"))
-            && plain(target.child_by_field_name("index"))
-            && names.is_subset(&read)
-    })
+        .all(|target| {
+            target.kind() == "identifier"
+                || plain_names(parsed, target).is_some_and(|names| names.is_subset(&read))
+        });
+    fine
 }
 
-/// The names that `node` reads itself. A function literal has names of its own, and the key in
-/// `T{s: v}` can be a field, so neither shows that the enclosing `s` is read.
-fn names_read<'a>(parsed: &'a ParsedFile, node: Node<'_>, into: &mut BTreeSet<&'a str>) {
-    match node.kind() {
-        "func_literal" => return,
-        "identifier" => {
-            into.insert(parsed.node_text(&node));
-        }
-        _ => {}
+/// The names of `x` or `x[i]`; nothing for any other expression.
+fn plain_names<'a>(parsed: &'a ParsedFile, node: Node<'_>) -> Option<BTreeSet<&'a str>> {
+    let name = |node: Node<'_>| {
+        (node.kind() == "identifier").then(|| BTreeSet::from([parsed.node_text(&node)]))
+    };
+    if node.kind() != "index_expression" {
+        return name(node);
     }
-    let label = (node.kind() == "keyed_element")
-        .then(|| node.named_child(0))
-        .flatten();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if label.is_none_or(|label| label.id() != child.id()) {
-            names_read(parsed, child, into);
-        }
-    }
+    let mut names = name(node.child_by_field_name("operand")?)?;
+    names.append(&mut name(node.child_by_field_name("index")?)?);
+    Some(names)
 }
 
 fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
