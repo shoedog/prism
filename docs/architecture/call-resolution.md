@@ -696,7 +696,7 @@ parameter of that name refuses. `new` and `make` must be the built-in ones, as a
 read completely. An interface at the end of such a path has its implementers, as a parameter of that type has; so has a variable
 that keeps a conversion to an interface (`t := Text(x)`). When only a third field or a written type shows the interface, the
 answer also has to pass the check of an embedded interface (`go_interface_answer_is_proved`): a generic type that may
-implement it withholds the answer, while the shorter paths still answer without that type (#1370). Not read: a call on such a conversion itself
+implement it withholds the answer, while the shorter paths and the elements of `make(L)` still answer without that type (#1370). Not read: a call on such a conversion itself
 (`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
 without a name (`[]*T(xs)`), `new((T))`, and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
 

@@ -79,7 +79,8 @@ pub(super) struct Reader<'r, 'f> {
     pub(super) beyond_fields: bool,
     /// Whether one path has a third written field.
     pub(super) long_path: bool,
-    /// Whether a value on the way writes its type: `T(x)`, `new(T)`, `make(L)`, `(&T{}).f`.
+    /// Whether a value on the way writes its type: `T(x)`, `new(T)`, `(&T{}).f`. The elements and
+    /// results of `make(L)` were read before.
     pub(super) given: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,

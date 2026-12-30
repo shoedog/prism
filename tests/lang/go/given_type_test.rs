@@ -390,7 +390,7 @@ fn control_a_misread_file_does_not_lose_the_parameter() {
 }
 
 /// The methods of generic types are not among the targets of a call on an interface (#1370). The
-/// shorter path, the parameter and the package variable answer without them, as before; an interface that
+/// shorter path, the parameter, the package variable and the element of `make(L)` answer without them, as before; an interface that
 /// only a third field or a written type shows gets no answer then.
 #[test]
 fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
@@ -408,6 +408,11 @@ fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
                 "func E() {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}",
                 "d.Do()",
                 new,
+            ),
+            (
+                "type L []q.Doer\n\nfunc H() {\n\tl := make(L, 1)\n\tl[0].Do()\n}",
+                "l[0].Do()",
+                DOERS,
             ),
             (
                 "var kept = new(q.Doer)\n\nfunc G() { (*kept).Do() }",
