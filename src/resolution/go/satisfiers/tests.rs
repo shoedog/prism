@@ -96,7 +96,7 @@ fn platform_proven_interface_outcome_preserves_the_sole_promoted_target() {
     let (consult, outcome) = graph.go_proven_interface_outcome(site, &owner("Pair"));
     assert_eq!(consult.route, GoProvenInterfaceRoute::Hit);
     assert_eq!(outcome.resolved.len(), 3);
-    let preserved = outcome.preserved_return_target.unwrap();
+    let preserved = outcome.preserved_returns.ordinary.unwrap();
     assert_eq!(
         (preserved.file.as_str(), preserved.start_line),
         ("p/api.go", 6)
@@ -107,7 +107,7 @@ fn platform_proven_interface_outcome_preserves_the_sole_promoted_target() {
     let (consult, outcome) = graph.go_proven_interface_outcome(&wrong_arity, &owner("Pair"));
     assert_eq!(consult.route, GoProvenInterfaceRoute::ArityDrop);
     assert!(outcome.resolved.is_empty());
-    assert!(outcome.preserved_return_target.is_none());
+    assert!(outcome.preserved_returns.ordinary.is_none());
 }
 
 #[test]
@@ -406,5 +406,57 @@ fn platform_direct_subset_requires_promoted_mode() {
         assert_eq!(targets(&result), ["p/a.go:4"]);
         assert_eq!(result.previous.len(), 1);
         assert_eq!(result.direct.len(), usize::from(include_promoted));
+    }
+}
+
+#[test]
+fn both_ends_of_a_forwarding_cycle_can_share_raw_entries() {
+    let source = "package p
+type I interface{ M(); A() }
+type J interface{ M(); B() }
+type ToJ struct{ J }
+func (ToJ) A() {}
+type ToI struct{ I }
+func (ToI) B() {}
+type Leaf struct{}
+func (Leaf) M() {}
+func (Leaf) B() {}
+";
+    let file = "p/cycle.go";
+    for has_leaf in [false, true] {
+        let source = if has_leaf {
+            source
+        } else {
+            source.split_once("type Leaf").unwrap().0
+        };
+        let files = BTreeMap::from([(
+            file.to_string(),
+            ParsedFile::parse(file, source, Language::Go).unwrap(),
+        )]);
+        let graph = CallGraph::build(&files);
+        let memo = GoSatisfierMemo::new(&graph);
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for name in ["I", "J"] {
+                let (memo, start) = (&memo, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    let result = memo.get(&owner(name), "M", file, true);
+                    let bodies = result
+                        .forwarded
+                        .iter()
+                        .map(|hit| hit.body.start_line)
+                        .collect::<BTreeSet<_>>();
+                    assert_eq!(
+                        bodies,
+                        if has_leaf {
+                            BTreeSet::from([9])
+                        } else {
+                            BTreeSet::new()
+                        }
+                    );
+                });
+            }
+        });
     }
 }

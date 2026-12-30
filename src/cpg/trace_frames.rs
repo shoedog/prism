@@ -173,7 +173,19 @@ fn descent_frame(
                 .resolved
                 .retain(|entry| entry.target == &variant.kept);
         }
-        let callee = super::go_returns::ordinary_return_target(&resolved)?;
+        // An old target keeps the frame of its existing singleton projection.
+        let projected_base = selected.is_some_and(|variant| {
+            resolved
+                .preserved_returns
+                .unforwarded
+                .as_ref()
+                .is_some_and(|base| base.contains(&&variant.kept))
+        });
+        let callee = if projected_base {
+            super::build::singleton_exact(&resolved)
+        } else {
+            super::go_returns::ordinary_return_target(&resolved)
+        }?;
         let frame = Frame {
             caller: site.caller.clone(),
             site: CrossingSite {
@@ -185,7 +197,7 @@ fn descent_frame(
         };
         Some((
             frame,
-            resolved.preserved_return_target == Some(callee.target),
+            resolved.preserved_returns.ordinary == Some(callee.target),
         ))
     };
     let mut build = |selected: Option<&super::go_returns::GoVariant>| {

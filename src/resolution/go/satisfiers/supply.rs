@@ -5,7 +5,8 @@ use crate::resolution::go::build_profile::{profile_allows_exact, profiles_share_
 use crate::resolution::go::concrete_receiver::GoDeclarationKind;
 use crate::resolution::go::owner_partition::{go_ignores, GoMethodDeclaration};
 use crate::resolution::go::promoted_snapshot::{
-    consult_promoted_snapshot_method, GoPromotedSnapshotMethodConsult,
+    consult_promoted_snapshot_method, GoEmbeddedInterfaceMethod, GoPromotedSnapshotMethod,
+    GoPromotedSnapshotMethodConsult,
 };
 use crate::resolution::{dir_of, GoOwnerIdentity, GoProvenPromotedSupplyTelemetry};
 use crate::type_providers::go::GoTypeProvider;
@@ -14,15 +15,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How a type has a method of an interface.
 pub(super) enum Supply<'a> {
     Method(&'a FunctionId),
-    /// By an embedded interface: the method that runs is not known.
-    Interface,
+    Promoted(GoPromotedSnapshotMethod<'a>),
+    Interface(Vec<&'a GoEmbeddedInterfaceMethod>),
 }
 
 impl<'a> Supply<'a> {
     pub(super) fn target(&self) -> Option<&'a FunctionId> {
         match self {
             Self::Method(target) => Some(*target),
-            Self::Interface => None,
+            Self::Promoted(hit) => Some(&hit.promoted.target),
+            Self::Interface(_) => None,
         }
     }
 }
@@ -77,10 +79,10 @@ impl CallGraph {
                     telemetry.signature_drop += 1;
                     return None;
                 }
-                Some(Supply::Method(&hit.promoted.target))
+                Some(Supply::Promoted(hit))
             }
             GoPromotedSnapshotMethodConsult::Interface(declared) => {
-                let mut paths = declared
+                let candidates = declared
                     .iter()
                     .filter(|declared| {
                         let (file, written) = (&declared.defining_file, &declared.signature);
@@ -94,8 +96,11 @@ impl CallGraph {
                             )
                             && !self.go_signature_names_two_types(file, interface, required)
                     })
+                    .collect::<Vec<_>>();
+                let mut paths = candidates
+                    .iter()
                     .map(|declared| &declared.required_profiles);
-                paths_match(&mut paths).then_some(Supply::Interface)
+                paths_match(&mut paths).then_some(Supply::Interface(candidates))
             }
             GoPromotedSnapshotMethodConsult::ConflictDrop => {
                 telemetry.conflict_drop += 1;

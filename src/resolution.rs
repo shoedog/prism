@@ -857,6 +857,7 @@ pub struct ResolutionTelemetry {
     pub go_promoted_snapshot_conflict_drop: usize,
     pub go_promoted_snapshot_variant_drop: usize,
     pub go_promoted_snapshot_invariant_drop: usize,
+    pub go_interface_forwarding_withheld: usize,
     pub go_concrete_receiver_no_selector_drop: usize,
     pub go_r2_on_demand_name_collision_bail: usize,
     pub go_external_receiver_new_recovery_drop: usize,
@@ -894,8 +895,8 @@ pub struct ResolutionOutcome<'a> {
     pub telemetry: ResolutionTelemetry,
     /// Positive producer evidence, never inferred from a route kind or singleton pool.
     pub(crate) anonymous_certificate: Option<js_ts::anonymous::Certificate>,
-    /// A previously unique Exact target that keeps ordinary return flow after expansion.
-    pub(crate) preserved_return_target: Option<&'a FunctionId>,
+    /// Ordinary return evidence and the base pool for expanded Go dispatch.
+    pub(crate) preserved_returns: go::satisfiers::PreservedReturns<'a>,
     /// The candidate came from a followed binding.
     pub via_alias_route: bool,
 }
@@ -907,7 +908,7 @@ impl<'a> ResolutionOutcome<'a> {
             drop: None,
             telemetry: ResolutionTelemetry::default(),
             anonymous_certificate: None,
-            preserved_return_target: None,
+            preserved_returns: Default::default(),
             via_alias_route: false,
         }
     }
@@ -928,7 +929,7 @@ impl<'a> ResolutionOutcome<'a> {
             drop: Some(reason),
             telemetry: ResolutionTelemetry::default(),
             anonymous_certificate: None,
-            preserved_return_target: None,
+            preserved_returns: Default::default(),
             via_alias_route: false,
         }
     }
@@ -1355,26 +1356,6 @@ impl CallGraph {
                 include_promoted,
             ),
         }
-    }
-
-    pub(crate) fn go_visible_s4_implementers<'a>(
-        &'a self,
-        recv_ty: &str,
-        proven_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        method_name: &str,
-        caller_file: &str,
-        include_promoted: bool,
-    ) -> go::owner_partition::GoPartitionSelection<Vec<&'a FunctionId>> {
-        self.go_visible_s4_implementers_with_memo(
-            recv_ty,
-            proven_owner,
-            interface_name,
-            method_name,
-            caller_file,
-            (include_promoted, None),
-        )
-        .selection
     }
 
     pub(crate) fn go_own_method_partition(

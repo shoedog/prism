@@ -643,3 +643,225 @@ fn go_embedded_return_cache_five_six_five() {
         }
     }
 }
+
+#[test]
+fn go_forwarded_leaf_removed_and_restored() {
+    let caller = "package p
+type I interface { M(string) string; Put() }
+type J interface { M(string) string }
+func run(i I, in string) string {
+  out := i.M(in)
+  return out
+}
+";
+    let carrier = "package p\ntype Wrap struct{ J }\nfunc (Wrap) Put() {}";
+    let leaf = "package p\ntype Leaf struct{}\nfunc (Leaf) M(in string) string { return in }";
+    let cache = TempDir::new().unwrap();
+    let parse = |file: &str, source: &str| ParsedFile::parse(file, source, Language::Go).unwrap();
+    let mut files = BTreeMap::from([
+        ("caller.go".to_string(), parse("caller.go", caller)),
+        ("wrap.go".to_string(), parse("wrap.go", carrier)),
+    ]);
+    for (round, present) in [true, false, true].into_iter().enumerate() {
+        files.insert(
+            "leaf.go".to_string(),
+            parse("leaf.go", if present { leaf } else { "package p" }),
+        );
+        let hashes = compute_file_hashes(
+            &files
+                .iter()
+                .map(|(file, parsed)| (file.clone(), parsed.source.clone()))
+                .collect(),
+        );
+        let cold = CodePropertyGraph::build(&files);
+        let partial = match load_cache(&hashes, false, cache.path()) {
+            CacheResult::Miss if round == 0 => None,
+            CacheResult::PartialHit {
+                cached_call_graph,
+                cached_dfg,
+                changed_files,
+            } if round > 0 => {
+                assert_eq!(changed_files, BTreeSet::from(["leaf.go".to_owned()]));
+                Some(CodePropertyGraph::build_incremental(
+                    cached_call_graph,
+                    cached_dfg,
+                    &changed_files,
+                    &files,
+                    None,
+                ))
+            }
+            _ => panic!("expected a cold miss followed by leaf-only partial hits"),
+        };
+        let saved = partial.as_ref().unwrap_or(&cold);
+        save_cache(saved, &hashes, false, cache.path()).unwrap();
+        let CacheResult::Hit(stored) = load_cache(&hashes, false, cache.path()) else {
+            panic!("expected a stored hit");
+        };
+        let project = |graph: &CodePropertyGraph| {
+            let site = graph
+                .call_graph
+                .calls
+                .values()
+                .flatten()
+                .find(|site| site.caller.name == "run")
+                .unwrap();
+            let outcome = graph.call_graph.resolve_call_site_full(site);
+            assert_eq!(
+                outcome.resolved.len(),
+                usize::from(present),
+                "leaf target in round {round}"
+            );
+            assert!(outcome
+                .resolved
+                .iter()
+                .all(|hit| hit.target.file == "leaf.go"
+                    && hit.confidence == prism::resolution::ResolutionConfidence::Exact));
+            assert_eq!(
+                graph.return_flow_stats.return_flow_edges,
+                usize::from(present)
+            );
+            let view = prism::reasoning::order::AstOrderView::new(graph, &files);
+            let mut frontier = Vec::new();
+            for seed in graph
+                .nodes_at("caller.go", 5)
+                .into_iter()
+                .chain(graph.nodes_at("leaf.go", 3))
+            {
+                let trace = graph.taint_trace_nodes_with_mode(
+                    &[seed],
+                    Some(&view),
+                    prism::cpg::ReturnFlowMode::On,
+                );
+                let Some(nodes) = trace.frontier_by_root.get(&seed) else {
+                    continue;
+                };
+                let mut reached: Vec<_> = nodes
+                    .iter()
+                    .map(|&node| format!("{:?}", graph.node(node)))
+                    .collect();
+                reached.sort();
+                frontier.push(reached);
+            }
+            frontier.sort();
+            frontier
+        };
+        let expected = project(&cold);
+        if let Some(partial) = &partial {
+            assert_eq!(project(partial), expected);
+        }
+        assert_eq!(project(&stored), expected);
+    }
+}
+
+#[test]
+fn go_forwarded_returns_keep_the_old_frontier_and_certificates() {
+    use std::fmt::Write;
+    let caller = "package p
+type I interface { M(string) string; Put() }
+type J interface { M(string) string; LeafMark() }
+func run(i I, in string) string {
+    out := i.M(in)
+    return out
+}
+func outer(i I, in string) string {
+    final := run(i,in)
+    return final
+}";
+    let parse = |file: &str, source: &str| ParsedFile::parse(file, source, Language::Go).unwrap();
+    let mut mismatches = Vec::new();
+    for old in [0, 1, 2] {
+        for leaves in [1, 6] {
+            let mut source = "package p\n".to_string();
+            for n in 0..old {
+                writeln!(source, "type A{n} struct{{}}\nfunc (A{n}) M(in string) string {{ return in }}\nfunc (A{n}) Put() {{}}").unwrap();
+            }
+            let mut forwarded =
+                "package p\ntype Wrap struct{ J }\nfunc (Wrap) Put() {}\n".to_string();
+            for n in 0..leaves {
+                writeln!(forwarded, "type F{n} struct{{}}\nfunc (F{n}) M(in string) string {{ return in }}\nfunc (F{n}) LeafMark() {{}}").unwrap();
+            }
+            let mut files = BTreeMap::from([
+                ("caller.go".to_string(), parse("caller.go", caller)),
+                ("old.go".to_string(), parse("old.go", &source)),
+            ]);
+            if old == 1 {
+                // Both methods are individually visible to the caller, but Decoy
+                // never implements I in one build. The base still has a single target.
+                files.insert(
+                    "decoy_linux.go".to_string(),
+                    parse(
+                        "decoy_linux.go",
+                        "package p
+type Decoy struct{}
+func (Decoy) M(in string) string { return in }",
+                    ),
+                );
+                files.insert(
+                    "decoy_windows.go".to_string(),
+                    parse(
+                        "decoy_windows.go",
+                        "package p
+func (Decoy) Put() {}",
+                    ),
+                );
+            }
+            let base = CodePropertyGraph::build(&files);
+            files.insert(
+                "forwarded.go".to_string(),
+                parse("forwarded.go", &forwarded),
+            );
+            let head = CodePropertyGraph::build(&files);
+            let want = base.return_flow_stats.return_flow_edges + usize::from(leaves == 1);
+            let got = head.return_flow_stats.return_flow_edges;
+            if got != want {
+                mismatches.push(format!(
+                    "{old} old and {leaves} forwarded: {got} return edges, expected {want}"
+                ));
+            }
+            if old > 0 {
+                assert_eq!(
+                    head.return_flow_stats.return_flow_suppression_certified,
+                    base.return_flow_stats.return_flow_suppression_certified,
+                    "certificates with {old} old and {leaves} forwarded"
+                );
+            }
+            let frontier = |g: &CodePropertyGraph, file: &str, line| {
+                let view = prism::reasoning::order::AstOrderView::new(g, &files);
+                g.nodes_at(file, line)
+                    .into_iter()
+                    .filter(|&node| matches!(g.node(node), prism::cpg::CpgNode::Variable { .. }))
+                    .map(|seed| {
+                        let trace = g.taint_trace_nodes_with_mode(
+                            &[seed],
+                            Some(&view),
+                            prism::cpg::ReturnFlowMode::On,
+                        );
+                        let reached = trace.frontier_by_root[&seed]
+                            .iter()
+                            .map(|&node| format!("{:?}", g.node(node)))
+                            .collect::<BTreeSet<_>>();
+                        (format!("{:?}", g.node(seed)), reached)
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            for (file, line) in [
+                ("caller.go", 5),
+                ("caller.go", 9),
+                ("old.go", 3),
+                ("old.go", 6),
+            ] {
+                let before = frontier(&base, file, line);
+                let after = frontier(&head, file, line);
+                for (seed, before) in before {
+                    let after = &after[&seed];
+                    assert!(
+                        before.is_subset(after),
+                        "lost frontier with {old} old and {leaves} forwarded from {seed}: {:?}",
+                        before.difference(after).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

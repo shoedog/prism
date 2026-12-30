@@ -1,4 +1,5 @@
 //! Join the files that supply an interface's methods in a single build.
+use super::forward::{BuildCondition, Supplied, SupplierProof};
 use super::supply::Supply;
 use super::*;
 use crate::resolution::go::build_profile::{active_profile_partitions, GoBuildProfile};
@@ -12,6 +13,8 @@ pub(super) struct SatisfierTargets<'a> {
     pub(super) current: BTreeSet<&'a FunctionId>,
     pub(super) previous: BTreeSet<&'a FunctionId>,
     pub(super) direct: BTreeSet<&'a FunctionId>,
+    pub(super) proofs: Vec<SupplierProof<'a>>,
+    pub(super) withheld: usize,
 }
 
 pub(super) struct GoSatisfierBuilds<'a, 'query> {
@@ -52,7 +55,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_owner(
         &mut self,
-        owner: &GoOwnerIdentity,
+        owner: &'a GoOwnerIdentity,
         visible: &VisibleMethods<'a>,
         constrained_own: bool,
         include_promoted: bool,
@@ -75,7 +78,8 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             };
             let mut constrained_path = false;
             let mut direct = true;
-            let mut target = None;
+            let mut called = None;
+            let mut called_path = None;
             let satisfies = self.required.iter().all(|(name, required)| {
                 let signature = required.signature.as_str();
                 let of_package = self.graph.go_may_supply_name(owner, &required.owner, name);
@@ -92,6 +96,9 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                             Iterator::any(&mut paths, |path| {
                                 let (visible, constrained) = path_visibility(path);
                                 constrained_path |= visible && constrained;
+                                if visible && name == self.called_method {
+                                    called_path = Some(path);
+                                }
                                 visible
                             })
                         },
@@ -101,17 +108,31 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                     None
                 };
                 if name == self.called_method {
-                    target = supply.as_ref().and_then(Supply::target);
+                    called = supply;
+                    called.is_some()
+                } else {
+                    supply.is_some()
                 }
-                supply.is_some()
             });
-            let target = target.filter(|_| satisfies);
+            let target = called
+                .as_ref()
+                .and_then(Supply::target)
+                .filter(|_| satisfies);
             targets.previous.extend(target);
             if include_promoted && direct {
                 targets.direct.extend(target);
             }
             if !constrained_own && (!satisfies || !constrained_path) {
                 targets.current.extend(target);
+                if let Some(supply) = called.as_ref().filter(|_| satisfies && include_promoted) {
+                    SatisfierTargets::record_proof(
+                        owner,
+                        supply,
+                        BuildCondition::default(),
+                        |path| called_path == Some(path),
+                        targets,
+                    );
+                }
                 return false;
             }
             target
@@ -172,7 +193,8 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             });
         }
 
-        let builds = if self.partitions.contains_key(&deciding) {
+        let deciding_files = &deciding;
+        let builds = if self.partitions.contains_key(deciding_files) {
             &self.partitions[&deciding]
         } else {
             let builds = active_profile_partitions(&self.graph.go_file_profiles, &deciding).map(
@@ -183,17 +205,18 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                         .collect()
                 },
             );
-            self.partitions.entry(deciding).or_insert(builds)
+            self.partitions.entry(deciding.clone()).or_insert(builds)
         };
         let Some(builds) = builds else {
             targets.current.extend(previous);
+            targets.withheld += usize::from(include_promoted);
             return duplicate;
         };
 
         let mut conflict = false;
         let mut has_valid_build = false;
         for build in builds {
-            let mut target = None;
+            let mut called = None;
             let satisfies = methods.iter().all(|method| {
                 let mut own = method.own.iter().filter(|(file, _)| build.contains(*file));
                 let first = own.next();
@@ -211,13 +234,24 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                         .filter(|_| method.paths.iter().any(|path| path.is_subset(build)))
                 };
                 if method.called {
-                    target = supply.and_then(Supply::target);
+                    called = supply;
                 }
                 supply.is_some()
             });
             if satisfies {
                 has_valid_build = true;
-                targets.current.extend(target);
+                targets.current.extend(called.and_then(Supply::target));
+                if let Some(supply) = called.filter(|_| include_promoted) {
+                    let condition = BuildCondition::partition(self.graph, deciding_files, build);
+                    // The partition already selected the supplier of every requirement.
+                    SatisfierTargets::record_proof(
+                        owner,
+                        supply,
+                        condition,
+                        |path| path.is_subset(build),
+                        targets,
+                    );
+                }
             }
         }
         conflict && !has_valid_build
@@ -242,4 +276,39 @@ struct BuildSuppliers<'a> {
     paths: Vec<&'a Files>,
     of_package: bool,
     called: bool,
+}
+
+impl<'a> SatisfierTargets<'a> {
+    fn record_proof(
+        carrier: &'a GoOwnerIdentity,
+        supply: &Supply<'a>,
+        condition: BuildCondition,
+        selected: impl Fn(&Files) -> bool,
+        targets: &mut Self,
+    ) {
+        let mut push = |supplied| {
+            targets.proofs.push(SupplierProof {
+                carrier,
+                supplied,
+                condition: condition.clone(),
+            })
+        };
+        match supply {
+            Supply::Method(body) => push(Supplied::Body(carrier, body)),
+            Supply::Promoted(hit) => {
+                push(Supplied::Body(
+                    &hit.promoted.target_owner,
+                    &hit.promoted.target,
+                ));
+            }
+            Supply::Interface(declarations) => {
+                for declaration in declarations
+                    .iter()
+                    .filter(|d| selected(&d.required_profiles))
+                {
+                    push(Supplied::Through(&declaration.interface));
+                }
+            }
+        }
+    }
 }

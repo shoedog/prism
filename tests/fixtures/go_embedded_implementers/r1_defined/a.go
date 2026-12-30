@@ -37,7 +37,7 @@ type Base struct{}
 func (Base) Name() string { return "" }
 
 type Mid struct{ Base }
-type Namer interface{ Name() string }
+type Namer interface{ Name() string; DefinedMark() }
 type DefinedInterface Namer
 type Ambiguous struct {
 	DefinedInterface

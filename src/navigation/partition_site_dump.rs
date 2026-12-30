@@ -117,7 +117,7 @@ mod tests {
             telemetry: ResolutionTelemetry::default(),
             via_alias_route: false,
             anonymous_certificate: None,
-            preserved_return_target: None,
+            preserved_returns: Default::default(),
         };
         let dump = partition_site_json(
             &site,
@@ -148,7 +148,7 @@ mod tests {
                 telemetry: ResolutionTelemetry::default(),
                 via_alias_route: false,
                 anonymous_certificate: None,
-                preserved_return_target: None,
+                preserved_returns: Default::default(),
             },
             GoOwnerPartitionTelemetry {
                 drops: 1,

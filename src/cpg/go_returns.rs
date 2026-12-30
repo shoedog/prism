@@ -12,6 +12,7 @@ use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
+use crate::resolution::go::satisfiers::PreservedReturns;
 use crate::resolution::{
     dir_of, ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee,
 };
@@ -47,10 +48,11 @@ pub(super) fn tracked_site<'a>(
     parsed: &ParsedFile,
     site: &'a CallSite,
     candidates: &[ResolvedCallee<'_>],
+    returns: &PreservedReturns<'_>,
 ) -> Option<&'a CallSite> {
     (parsed.language == Language::Go
         && site.origin == CallSiteOrigin::Source
-        && candidates.len() > 1
+        && (candidates.len() > 1 || returns.unforwarded.is_some())
         && candidates
             .iter()
             .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch))
@@ -60,8 +62,12 @@ pub(super) fn tracked_site<'a>(
 pub(super) fn ordinary_return_target<'a>(
     outcome: &'a ResolutionOutcome<'a>,
 ) -> Option<&'a ResolvedCallee<'a>> {
-    super::build::singleton_exact(outcome)
-        .or_else(|| preserved_target(&outcome.resolved, outcome.preserved_return_target))
+    if outcome.preserved_returns.unforwarded.is_none() {
+        super::build::singleton_exact(outcome)
+            .or_else(|| preserved_target(&outcome.resolved, outcome.preserved_returns.ordinary))
+    } else {
+        preserved_target(&outcome.resolved, outcome.preserved_returns.ordinary)
+    }
 }
 
 fn preserved_target<'a>(
@@ -110,18 +116,20 @@ impl<'a> ReturnPool<'a> {
         parsed: &ParsedFile,
         interface_site: Option<&CallSite>,
         candidates: &'a [ResolvedCallee<'a>],
-        preserved: Option<&FunctionId>,
+        preserved: &PreservedReturns<'_>,
     ) -> Self {
         use ResolutionConfidence::{Exact, NameOnly};
         if let [only] = candidates {
-            if only.confidence == Exact {
+            if preserved.unforwarded.is_none() && only.confidence == Exact {
                 return Self::Single(only);
             }
         }
         let has_exact = candidates.iter().any(|entry| entry.confidence == Exact);
         let mixed = has_exact && candidates.iter().any(|entry| entry.confidence == NameOnly);
-        let ordinary = preserved_target(candidates, preserved);
-        if let Some(site) = interface_site.and_then(|site| tracked_site(parsed, site, candidates)) {
+        let ordinary = preserved_target(candidates, preserved.ordinary);
+        if let Some(site) =
+            interface_site.and_then(|site| tracked_site(parsed, site, candidates, preserved))
+        {
             if source_call(parsed, site).is_none() {
                 return ordinary.map_or(Self::Skipped(Skipped::UnsupportedCall), Self::Single);
             }
@@ -136,36 +144,28 @@ impl<'a> ReturnPool<'a> {
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed);
             }
-            if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
-                let mut types = BTreeSet::new();
-                let distinct = targets.iter().filter(|entry| {
-                    let file = &entry.target.file;
-                    let package = graph
-                        .go_file_profiles
-                        .get(file)
-                        .map(|profile| profile.package_clause.as_str())
-                        .filter(|clause| !clause.is_empty());
-                    graph
-                        .method_owners
-                        .get(entry.target)
-                        .zip(package)
-                        .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+            if over_limit(graph, &targets) {
+                let kept = preserved.unforwarded.as_ref().map(|base| {
+                    targets
+                        .iter()
+                        .copied()
+                        .filter(|entry| base.contains(&entry.target))
+                        .collect::<Vec<_>>()
                 });
-                // Bodies with unknown owner or package identities count separately.
-                if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
-                    > MAX_GO_INTERFACE_RETURN_TYPES
-                {
-                    return match ordinary {
-                        Some(target) => Self::Interface {
-                            targets: vec![target],
-                            ordinary,
-                            capped: true,
-                        },
-                        None => Self::Skipped(Skipped::GoTargetLimit),
-                    };
-                }
+                let targets = kept
+                    .filter(|pool| !pool.is_empty() && !over_limit(graph, pool))
+                    .unwrap_or_else(|| ordinary.into_iter().collect());
+                return if targets.is_empty() {
+                    Self::Skipped(Skipped::GoTargetLimit)
+                } else {
+                    Self::Interface {
+                        targets,
+                        ordinary,
+                        capped: true,
+                    }
+                };
             }
-            if targets.len() > 1 {
+            if targets.len() > 1 || (preserved.unforwarded.is_some() && !targets.is_empty()) {
                 return Self::Interface {
                     targets,
                     ordinary,
@@ -181,6 +181,31 @@ impl<'a> ReturnPool<'a> {
             Skipped::NameOnly
         })
     }
+}
+
+fn over_limit(graph: &CallGraph, targets: &[&ResolvedCallee<'_>]) -> bool {
+    if targets.len() <= MAX_GO_INTERFACE_RETURN_TYPES {
+        return false;
+    }
+    let mut types = BTreeSet::new();
+    targets
+        .iter()
+        .filter(|entry| {
+            let file = &entry.target.file;
+            let package = graph
+                .go_file_profiles
+                .get(file)
+                .map(|profile| profile.package_clause.as_str())
+                .filter(|clause| !clause.is_empty());
+            graph
+                .method_owners
+                .get(entry.target)
+                .zip(package)
+                .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+        })
+        .take(MAX_GO_INTERFACE_RETURN_TYPES + 1)
+        .count()
+        > MAX_GO_INTERFACE_RETURN_TYPES
 }
 
 pub(super) type Owner = (String, String, usize);

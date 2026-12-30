@@ -12,6 +12,9 @@ pub(super) mod array_lengths;
 pub(crate) use array_lengths::is_length_literal;
 mod builds;
 mod compute;
+mod forward;
+mod outcome;
+pub(crate) use forward::PreservedReturns;
 #[cfg(test)]
 mod reference;
 mod supply;
@@ -163,218 +166,10 @@ pub(in crate::resolution) struct GoCallerScopedSatisfiers<'a> {
     previous: Vec<&'a FunctionId>,
     // The same selection restricted to types supplying every method directly.
     direct: Vec<&'a FunctionId>,
-}
-
-impl CallGraph {
-    pub(in crate::resolution) fn go_visible_s4_implementers_with_memo<'a>(
-        &'a self,
-        recv_ty: &str,
-        proven_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        method_name: &str,
-        caller_file: &str,
-        (include_promoted, memo): (bool, Option<&GoSatisfierMemo<'a>>),
-    ) -> GoCallerScopedSatisfiers<'a> {
-        let Some(receiver_owner) = self.go_receiver_owner(recv_ty, caller_file, proven_owner)
-        else {
-            return GoCallerScopedSatisfiers::default();
-        };
-        let interface_owner = GoOwnerIdentity {
-            package_dir: receiver_owner.package_dir,
-            package_clause: receiver_owner.package_clause,
-            name: interface_name.to_string(),
-        };
-        self.go_caller_scoped_satisfiers(
-            &interface_owner,
-            method_name,
-            caller_file,
-            include_promoted,
-            memo,
-        )
-    }
-
-    pub(in crate::resolution) fn go_interface_dispatch_outcome<'a>(
-        &'a self,
-        recv_ty: &str,
-        receiver_owner: Option<&GoOwnerIdentity>,
-        interface_name: &str,
-        site: &CallSite,
-        memo: Option<&GoSatisfierMemo<'a>>,
-        (asserted, mut evidence): (
-            Option<&GoOwnerIdentity>,
-            go::owner_partition::GoPartitionEvidence,
-        ),
-    ) -> ResolutionOutcome<'a> {
-        let method_name = site.callee_name.as_str();
-        let satisfiers = self.go_visible_s4_implementers_with_memo(
-            recv_ty,
-            receiver_owner,
-            interface_name,
-            method_name,
-            &site.caller.file,
-            (true, memo),
-        );
-        let GoCallerScopedSatisfiers {
-            selection: visible,
-            previous,
-            direct,
-            interface_selected,
-            ..
-        } = satisfiers;
-        if self.go_is_assertion_local(site) {
-            return asserted
-                .filter(|_| interface_selected)
-                .and_then(|asserted| self.go_local_assertion_targets(site, asserted, memo))
-                .map_or_else(
-                    || ResolutionOutcome::dropped(DropReason::ExternalReceiver),
-                    |targets| {
-                        ResolutionOutcome::hit_with_telemetry(
-                            targets,
-                            ResolutionTelemetry::with_go_owner_partition(evidence, 0),
-                        )
-                    },
-                );
-        }
-        evidence.merge(visible.evidence);
-        if evidence.uncertain || evidence.conflict {
-            return ResolutionOutcome::dropped_with_telemetry(
-                DropReason::ExternalReceiver,
-                ResolutionTelemetry::with_go_owner_partition(evidence, 1),
-            );
-        }
-        let kept =
-            self.go_admitted_implementers(site, asserted, visible.value.unwrap_or_default(), memo);
-        if kept.is_empty() {
-            ResolutionOutcome::dropped_with_telemetry(
-                DropReason::ExternalReceiver,
-                ResolutionTelemetry::with_go_owner_partition(evidence, 0),
-            )
-        } else {
-            let affected_edges = kept.len();
-            let mut outcome = ResolutionOutcome::hit_with_telemetry(
-                exact(kept, ResolutionKind::InterfaceDispatch),
-                ResolutionTelemetry::with_go_owner_partition(evidence, affected_edges),
-            );
-            if affected_edges > 1 {
-                let mut previous = self.go_admitted_implementers(site, asserted, previous, memo);
-                if asserted.is_none() && previous.len() != 1 {
-                    // The embedded-interface routes also kept a sole direct supplier.
-                    previous = self.go_admitted_implementers(site, asserted, direct, memo);
-                }
-                preserve_previous_target(&mut outcome, &previous);
-            }
-            outcome
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn go_proven_interface_consult<'a>(
-        &'a self,
-        owner: &GoOwnerIdentity,
-        method_name: &str,
-        caller_file: &str,
-        arg_count: Option<usize>,
-        arg_spread: bool,
-    ) -> GoProvenInterfaceConsult<'a> {
-        let satisfiers =
-            self.go_caller_scoped_satisfiers(owner, method_name, caller_file, true, None);
-        self.go_finish_proven_interface_consult(satisfiers, arg_count, arg_spread)
-    }
-
-    pub(in crate::resolution) fn go_finish_proven_interface_consult<'a>(
-        &'a self,
-        satisfiers: GoCallerScopedSatisfiers<'a>,
-        arg_count: Option<usize>,
-        arg_spread: bool,
-    ) -> GoProvenInterfaceConsult<'a> {
-        let GoCallerScopedSatisfiers {
-            interface_selected,
-            mut selection,
-            promoted,
-            ..
-        } = satisfiers;
-        let all_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
-        if let Some(targets) = selection.value.as_mut() {
-            targets.retain(|target| {
-                arity_admits(arg_count, arg_spread, self.method_arity.get(*target))
-            });
-        }
-        let final_satisfiers = selection.value.as_ref().map_or(0, Vec::len);
-        let route = if !interface_selected {
-            GoProvenInterfaceRoute::InvalidDrop
-        } else if all_satisfiers == 0 {
-            GoProvenInterfaceRoute::WalkDrop
-        } else if final_satisfiers == 0 {
-            GoProvenInterfaceRoute::ArityDrop
-        } else {
-            GoProvenInterfaceRoute::Hit
-        };
-        GoProvenInterfaceConsult {
-            route,
-            selection,
-            all_satisfiers,
-            final_satisfiers,
-            promoted,
-        }
-    }
-
-    pub(crate) fn go_proven_interface_outcome<'a>(
-        &'a self,
-        site: &CallSite,
-        owner: &GoOwnerIdentity,
-    ) -> (GoProvenInterfaceConsult<'a>, ResolutionOutcome<'a>) {
-        self.go_proven_interface_outcome_with_memo(site, owner, None)
-    }
-
-    pub(in crate::resolution) fn go_proven_interface_outcome_with_memo<'a>(
-        &'a self,
-        site: &CallSite,
-        owner: &GoOwnerIdentity,
-        memo: Option<&GoSatisfierMemo<'a>>,
-    ) -> (GoProvenInterfaceConsult<'a>, ResolutionOutcome<'a>) {
-        let mut satisfiers = self.go_caller_scoped_satisfiers(
-            owner,
-            &site.callee_name,
-            &site.caller.file,
-            true,
-            memo,
-        );
-        let mut previous = std::mem::take(&mut satisfiers.previous);
-        let consult =
-            self.go_finish_proven_interface_consult(satisfiers, site.arg_count, site.arg_spread);
-        let targets = consult.selection.value.clone().unwrap_or_default();
-        let outcome = if targets.is_empty() {
-            self.func_value_field_or_external_drop(
-                site.receiver_type.as_deref().unwrap_or_default(),
-                Some(owner),
-                &site.callee_name,
-                &site.caller.file,
-            )
-        } else {
-            let mut outcome =
-                ResolutionOutcome::hit(exact(targets, ResolutionKind::InterfaceDispatch));
-            if outcome.resolved.len() > 1 {
-                previous.retain(|target| {
-                    arity_admits(
-                        site.arg_count,
-                        site.arg_spread,
-                        self.method_arity.get(*target),
-                    )
-                });
-                preserve_previous_target(&mut outcome, &previous);
-            }
-            outcome
-        };
-        (consult, outcome)
-    }
-}
-
-fn preserve_previous_target<'a>(outcome: &mut ResolutionOutcome<'a>, previous: &[&'a FunctionId]) {
-    if let [only] = previous {
-        if outcome.resolved.iter().any(|entry| entry.target == *only) {
-            outcome.preserved_return_target = Some(*only);
-        }
-    }
+    proofs: Arc<[forward::SupplierProof<'a>]>,
+    reads: Arc<GoInterfaceReads<'a>>,
+    forwarded: Arc<[forward::ForwardedBody<'a>]>,
+    withheld: usize,
 }
 
 type Key = (GoOwnerIdentity, String, String, bool);
@@ -386,6 +181,7 @@ pub(crate) struct GoSatisfierMemo<'a> {
     graph: &'a CallGraph,
     pub(crate) method_values: Option<&'a GoMethodValueFacts>,
     entries: [Shard<'a>; SHARDS],
+    raw: [Shard<'a>; SHARDS],
     operand_methods: Mutex<OperandMethodCache>,
     #[cfg(test)]
     computations: std::sync::atomic::AtomicUsize,
@@ -413,6 +209,7 @@ impl<'a> GoSatisfierMemo<'a> {
             graph,
             method_values: None,
             entries: std::array::from_fn(|_| Mutex::new(BTreeMap::new())),
+            raw: std::array::from_fn(|_| Mutex::new(BTreeMap::new())),
             operand_methods: Mutex::new(OperandMethodCache::new()),
             #[cfg(test)]
             computations: std::sync::atomic::AtomicUsize::new(0),
@@ -460,43 +257,90 @@ impl<'a> GoSatisfierMemo<'a> {
         #[cfg(test)]
         self.requests[self.phase.load(std::sync::atomic::Ordering::Relaxed)]
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self::cached(
+            &self.entries,
+            owner,
+            method,
+            caller_file,
+            include_promoted,
+            || {
+                #[cfg(test)]
+                self.computations
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let raw = |owner: &GoOwnerIdentity| {
+                    self.get_raw(owner, method, caller_file, include_promoted)
+                };
+                self.graph
+                    .go_follow_interface_suppliers(owner, caller_file, raw(owner), raw)
+            },
+        )
+    }
+
+    pub(in crate::resolution) fn get_raw(
+        &self,
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller_file: &str,
+        include_promoted: bool,
+    ) -> GoCallerScopedSatisfiers<'a> {
+        Self::cached(
+            &self.raw,
+            owner,
+            method,
+            caller_file,
+            include_promoted,
+            || {
+                #[cfg(test)]
+                if self.reference {
+                    return self.graph.go_reference_raw_satisfiers(
+                        owner,
+                        method,
+                        caller_file,
+                        include_promoted,
+                    );
+                }
+                self.graph.go_raw_caller_scoped_satisfiers(
+                    owner,
+                    method,
+                    caller_file,
+                    include_promoted,
+                )
+            },
+        )
+    }
+
+    fn cached(
+        shards: &[Shard<'a>; SHARDS],
+        owner: &GoOwnerIdentity,
+        method: &str,
+        caller: &str,
+        promoted: bool,
+        compute: impl FnOnce() -> GoCallerScopedSatisfiers<'a>,
+    ) -> GoCallerScopedSatisfiers<'a> {
+        let mut hasher = DefaultHasher::new();
+        (
+            &owner.package_dir,
+            &owner.package_clause,
+            &owner.name,
+            method,
+            caller,
+            promoted,
+        )
+            .hash(&mut hasher);
         let key = (
             owner.clone(),
             method.to_string(),
-            caller_file.to_string(),
-            include_promoted,
+            caller.to_string(),
+            promoted,
         );
-        let mut hasher = DefaultHasher::new();
-        (
-            &key.0.package_dir,
-            &key.0.package_clause,
-            &key.0.name,
-            &key.1,
-            &key.2,
-            key.3,
-        )
-            .hash(&mut hasher);
-        let shard = hasher.finish() as usize % SHARDS;
-        let entry = self.entries[shard]
+        let entry = shards[hasher.finish() as usize % SHARDS]
             .lock()
             .expect("Go satisfier memo lock")
             .entry(key)
             .or_default()
             .clone();
-        // Release the shard lock before computing. Only identical keys wait on
-        // one another; distinct keys can initialize concurrently, even in a shard.
-        let result = entry.get_or_init(|| {
-            #[cfg(test)]
-            self.computations
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.graph.go_compute_caller_scoped_satisfiers(
-                owner,
-                method,
-                caller_file,
-                include_promoted,
-            )
-        });
-        result.clone()
+        // A final entry can wait on a raw entry, which never asks either table.
+        entry.get_or_init(compute).clone()
     }
 
     pub(crate) fn resolve_site_execution(&self, site: &CallSite) -> Vec<ResolvedCallee<'a>> {
