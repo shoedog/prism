@@ -53,6 +53,15 @@ pub(super) fn declaring_byte<'f>(
     None
 }
 
+/// The one type, other than `nil`, that the clause around the byte `at` lists, in the switch that
+/// declares its name at `alias`.
+pub(super) fn listed_type<'f>(file: &'f ParsedFile, at: usize, alias: usize) -> Option<Node<'f>> {
+    match clause_of(file, Descent::new(file).path(at), alias)? {
+        Clause::Type(ty) => Some(ty),
+        Clause::Operand(_) => None,
+    }
+}
+
 /// The clause of `path` in the switch that declares its name at `alias`; `None` for an operand
 /// that is no plain name.
 fn clause_of<'f>(file: &ParsedFile, path: &[Node<'f>], alias: usize) -> Option<Clause<'f>> {

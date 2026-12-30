@@ -66,6 +66,18 @@ fn clause_field_two() {
     proved(&built, "a/use.go", "", "v.B.F.Send(a)", LEAF);
 }
 
+/// With an import in the file, a bare type name that the file does not declare is still that of
+/// the package: Go refuses a package that also imports the name.
+#[test]
+fn clause_field_bare_name_of_another_file() {
+    let types = with_senders("type Box struct{ F Leaf }\n");
+    let caller = "package a\n\nimport \"strings\"\n\nfunc use(x any, a string) string {\n\
+        \tswitch v := x.(type) {\n\tcase *Box:\n\t\treturn strings.ToUpper(v.F.Send(a))\n\t}\n\
+        \treturn \"\"\n}\n";
+    let built = built(&[("a/types.go", &types), ("a/use.go", caller)]);
+    proved(&built, "a/use.go", "", "v.F.Send(a)", "a/types.go:5");
+}
+
 /// The caller's `q` is the package of `Box`; the `q` of the file that declares `Box` is another.
 #[test]
 fn clause_field_import_identity() {

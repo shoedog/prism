@@ -356,11 +356,13 @@ fn session(
 /// What the edge queries of `use` and of each `Send` say, compared whole.
 fn queried(session: &NavigationSession, step: &Step) -> Vec<String> {
     let forward = queries::callees(session, Some("use"), Some("a/use.go"), None, 1).unwrap();
+    // The items only: a warning may name a file that the query does not answer with.
+    let found = format!("{:?}", forward.items);
     let forward = format!("{forward:?}");
     let name = step.name;
     for file in TARGETS {
         assert_eq!(
-            forward.contains(file),
+            found.contains(file),
             step.target == Some(file),
             "{name}: callees: {forward}"
         );
@@ -368,9 +370,12 @@ fn queried(session: &NavigationSession, step: &Step) -> Vec<String> {
     let mut out = vec![forward];
     for file in TARGETS {
         let reverse = queries::callers(session, Some("Send"), Some(file), None, 1);
+        let found = reverse
+            .as_ref()
+            .is_ok_and(|evidence| format!("{:?}", evidence.items).contains("a/use.go"));
         let reverse = format!("{:?}", reverse.map_err(|e| format!("{e:?}")));
         assert_eq!(
-            reverse.contains("a/use.go"),
+            found,
             step.target == Some(file),
             "{name}: callers of {file}: {reverse}"
         );
@@ -422,5 +427,6 @@ fn cached_navigation_builds_equal_cold_builds() {
     assert_eq!(set_version(cache_dir.path(), sidecar, EARLIER_EDGES), 1);
     let repo = Arc::new(load_repo(repo_dir.path()).unwrap());
     let index = NavigationIndex::build_cached_under(&repo, cache_dir.path());
+    index.resolved_call_edges();
     assert_eq!(index.call_edges_loaded_from_cache(), Some(false));
 }

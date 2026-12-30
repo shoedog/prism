@@ -305,6 +305,50 @@ fn clause_field_build_partition() {
     proved(&built, "a/use.go", "", "v.F.Send(\"1\")", "q/q.go:5");
 }
 
+/// A type that prism cannot read as Go does: a package with a file that does not parse, an
+/// import that the strict facts cannot answer, and a generic type written without its arguments.
+#[test]
+fn clause_field_unreadable() {
+    let caller = |import: &str| {
+        format!(
+            "package a\n\nimport q \"{import}\"\n\nfunc use(x any) {{\n\tswitch v := x.(type) {{\n\
+             \tcase *q.Box:\n\t\tv.F.Send(\"1\")\n\t}}\n}}\n"
+        )
+    };
+    let q = format!("package q\n\n{LEAF}\n{BOX}\n{RIVAL}");
+
+    let built = program(&[
+        ("a/use.go", &caller("example/q")),
+        ("q/q.go", &q),
+        ("q/broken.go", "package q\n\nfunc (\n"),
+    ]);
+    keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+
+    // An unread `go.mod` leaves the import facts without a say. The strict check then refuses a
+    // qualified spelling, at the clause and at the field.
+    let unread = ("tools/go.mod", "module \"tools\n");
+    let built = vetted(
+        &[("a/use.go", &caller("example/q")), ("q/q.go", &q), unread],
+        &[""],
+    );
+    keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+    let local = "package a\n\nimport k \"example/k\"\n\ntype Box struct{ F k.Leaf }\n\n\
+        func use(x any) {\n\tswitch v := x.(type) {\n\tcase *Box:\n\t\tv.F.Send(\"1\")\n\t}\n}\n";
+    let leaf = format!("package k\n\n{LEAF}\n{RIVAL}");
+    let built = vetted(&[("a/use.go", local), ("k/k.go", &leaf), unread], &[""]);
+    keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+
+    // Not valid Go: neither the clause nor the field gives the type arguments.
+    let generic = "package q\n\ntype Leaf[T any] struct{}\n\nfunc (Leaf[T]) Send(s string) {}\n\n\
+        type Box struct{ F Leaf }\n";
+    let generic = format!("{generic}\n{RIVAL}");
+    let clause = format!("package q\n\n{LEAF}\n{RIVAL}\ntype Box[T any] struct{{ F Leaf }}\n");
+    for types in [&generic, &clause] {
+        let built = program(&[("a/use.go", &caller("example/q")), ("q/q.go", types)]);
+        keeps(&built, "a/use.go", "", "v.F.Send(\"1\")", DROPPED);
+    }
+}
+
 /// The answers of `assert`ed values and of a typed parameter stay as they are.
 #[test]
 fn clause_field_assertion_controls() {
