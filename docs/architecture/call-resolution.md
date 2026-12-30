@@ -693,8 +693,9 @@ has a reader of its own (`Reader::builtin_make`).
 The type is `T` or `q.T`, behind `*` or not; a conversion can have it in parentheses. `T` must be bound to no local and `q` to an import, and
 `T` must mean one declaration of a type in every build of the caller, so a function, a variable, a local type or a type
 parameter of that name refuses. `new` and `make` must be the built-in ones, as above. The package that declares the type is
-read completely. An interface at the end of such a path has its implementers, as a parameter of that type has. Not read: a conversion
-to an interface (`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
+read completely. An interface at the end of such a path has its implementers, as a parameter of that type has; so has a variable
+that keeps a conversion to an interface (`t := Text(x)`). Not read: a call on such a conversion itself
+(`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
 without a name (`[]*T(xs)`), `new((T))`, and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
 
 A type on such a path can be an instance of a generic type of the repository

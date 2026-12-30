@@ -181,7 +181,11 @@ impl<'r, 'f> Reader<'r, 'f> {
                 }
             }
             "composite_literal" => self.given_type(at.child_by_field_name("type")?)?,
-            _ => self.result(at, (0, 1))?,
+            _ => {
+                let value = self.result(at, (0, 1))?;
+                (!(self.is_interface(&value) && self.is_conversion(at))).then_some(())?;
+                value
+            }
         };
         while let Some(step) = steps.pop() {
             value = match (step, value) {
@@ -319,7 +323,7 @@ impl<'r, 'f> Reader<'r, 'f> {
                 }
                 // `T(x)`: no function has the name.
                 if let Some(converted) = self.given_type(callee) {
-                    return (!self.is_interface(&converted)).then_some(converted);
+                    return Some(converted);
                 }
                 (callee.kind() == "selector_expression").then_some(())?;
                 let method = callee.child_by_field_name("field")?;
@@ -485,8 +489,14 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.in_whole_package(value)
     }
 
-    /// An interface that a conversion writes says less than the converted value does: the one type
-    /// that `Text(time.Now())` holds is known there, and may stand outside the repository.
+    /// Whether `call` is `T(x)`. Used as it stands, an interface `T` says less than `x`: the one
+    /// type that `Text(time.Now())` holds is known there, and may stand outside the repository. A
+    /// variable that keeps the value has the type `T`, as one that is declared with it.
+    fn is_conversion(&mut self, call: Node<'_>) -> bool {
+        let callee = call.child_by_field_name("function");
+        callee.is_some_and(|callee| self.given_type(callee).is_some())
+    }
+
     fn is_interface(&self, value: &Value) -> bool {
         use GoDeclarationKind::{AliasToInterface, Interface};
         let Value::Owner(owner) = value else {

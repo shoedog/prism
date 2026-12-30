@@ -34,10 +34,12 @@ fn a_conversion_gives_the_type_that_it_writes() {
             ),
             // The method is promoted.
             ("func I(v q.W) {\n\tw := q.W(v)\n\tw.Run()\n}", "w.Run()", T_RUN),
-            // An interface does not say which type the converted value has.
-            ("func J() {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}", "d.Do()", KEPT),
+            // A variable of an interface type has the implementers, as a `var` of it has.
+            ("func J(v any) {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}", "d.Do()", DOERS),
+            // The conversion itself holds one known type, which the interface does not say.
             ("func L() { q.Doer(q.Impl{}).Do() }", "q.Doer(q.Impl{}).Do()", KEPT),
             ("func M() { q.Face(q.Impl{}).Do() }", "q.Face(q.Impl{}).Do()", KEPT),
+            ("func N() { (q.Doer(q.Impl{})).Do() }", "(q.Doer(q.Impl{})).Do()", KEPT),
             ("func K(v []*q.T) { q.List(v)[0].Run() }", "q.List(v)[0].Run()", T_RUN),
         ],
     );
