@@ -201,7 +201,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v167: Go interface calls include forwarded bodies proved in one build (#1378, CPG v324).
 // v168: calls on written fields of the name of a Go type switch (#1257, CPG v325).
 // v169: `.h` files whose text is C++ are read as C++ (#529, CPG v326).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 169;
+// v170: calls on Go values that write their type and behind three written fields (#1257, CPG v327).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 170;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -839,7 +840,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 169);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 170);
     }
 
     #[test]
