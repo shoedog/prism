@@ -390,8 +390,8 @@ fn control_a_misread_file_does_not_lose_the_parameter() {
 }
 
 /// The methods of generic types are not among the targets of a call on an interface (#1370). The
-/// shorter path, the parameter, the package variable and the element of `make(L)` answer without them, as before; an interface that
-/// only a third field or a written type shows gets no answer then.
+/// shorter path, the parameter, the package variable and the element of `make(L)` answer without them,
+/// as before; an interface that only a third field or a written type shows gets no answer then.
 #[test]
 fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
     let rows = |new: Is<'static>| {
@@ -410,6 +410,11 @@ fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
                 new,
             ),
             (
+                "type M []q.Doer\n\ntype N []q.Doer\n\nfunc I() {\n\tm := M(make(N, 1))\n\tm[0].Do()\n}",
+                "m[0].Do()",
+                new,
+            ),
+            (
                 "type L []q.Doer\n\nfunc H() {\n\tl := make(L, 1)\n\tl[0].Do()\n}",
                 "l[0].Do()",
                 DOERS,
@@ -424,8 +429,22 @@ fn an_interface_that_a_generic_type_implements_gets_no_new_answer() {
     let shared = [SHARED[0], SHARED[1], ("q/f.go", F)];
     answers(&shared, &[""], &rows(DOERS));
     let generic = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do() {}\n\nvar _ Doer = Gen[int]{}\n";
-    let with = [shared[0], shared[1], shared[2], ("q/g.go", generic)];
-    answers(&with, &[""], &rows(KEPT));
+    // Go accepts the receiver type in parentheses too.
+    for receiver in [
+        "Gen[K]",
+        "(Gen[K])",
+        "((Gen[K]))",
+        "*(Gen[K])",
+        "(*(Gen[K]))",
+    ] {
+        let generic = generic.replace("func (Gen[K])", &format!("func ({receiver})"));
+        let generic = match receiver.contains('*') {
+            true => generic.replace("= Gen[int]{}", "= &Gen[int]{}"),
+            false => generic,
+        };
+        let with = [shared[0], shared[1], shared[2], ("q/g.go", &*generic)];
+        answers(&with, &[""], &rows(KEPT));
+    }
     // A generic type whose method has another signature is no implementer.
     let other = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do(n int) {}\n";
     let with = [shared[0], shared[1], shared[2], ("q/g.go", other)];

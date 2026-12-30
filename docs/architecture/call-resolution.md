@@ -698,7 +698,8 @@ that keeps a conversion to an interface (`t := Text(x)`). When only a third fiel
 answer also has to pass the check of an embedded interface (`go_interface_answer_is_proved`): a generic type that may
 implement it withholds the answer, while the shorter paths and the elements of `make(L)` still answer without that type (#1370). Not read: a call on such a conversion itself
 (`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
-without a name (`[]*T(xs)`), `new((T))`, and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
+without a name (`[]*T(xs)`), `new((T))`, a comment
+right after the `*` or the `(` of the type (`(* /* c */ T)(x)`), and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
 
 A type on such a path can be an instance of a generic type of the repository
 (`src/call_graph/go/generic_type.rs`): `s.Add(x)` with a parameter or `var` of the type `q.Set[int]`, a
