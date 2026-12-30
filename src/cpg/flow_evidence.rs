@@ -79,6 +79,7 @@ struct Marks {
     weak: bool,
     has_notes: bool,
     added: bool,
+    /// The last stage: Python constructor arguments or Go element stores.
     constructor: bool,
     /// The way is one of [`FlowWalk::certain`].
     longer: bool,
@@ -106,7 +107,7 @@ pub(super) struct FlowWalk {
     pub(super) certain: BTreeMap<NodeIndex, NodeIndex>,
     /// Reached only once the cross-line hops of wrapped assignments count.
     pub(super) added: BTreeSet<NodeIndex>,
-    /// Reached only by constructor continuation.
+    /// Reached only in the final stage (Python constructors or Go element stores).
     pub(super) constructed: BTreeSet<NodeIndex>,
 }
 
@@ -134,7 +135,7 @@ impl FlowWitness {
         }
     }
 
-    /// The same without a witness for a target that only constructor continuation reaches.
+    /// The same without a witness for a target only the final stage reaches.
     pub fn unlabeled_constructor() -> Self {
         let mut witness = Self::unlabeled();
         witness.marks.added = true;
@@ -253,7 +254,7 @@ impl FlowEvidence {
         self.steps.steps.len()
     }
 
-    /// Whether a pair was reached by constructor continuation.
+    /// Whether a pair was reached in the final stage.
     pub fn has_constructors(&self) -> bool {
         self.pairs.values().any(|pair| pair.marks.constructor)
     }

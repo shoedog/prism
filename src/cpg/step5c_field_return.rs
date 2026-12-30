@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::ast::{ReturnInfo, ReturnValueInfo};
+use crate::cpg::element_store_edges::is_element_store;
 use crate::languages::Language;
 use petgraph::Direction;
 
@@ -178,7 +179,7 @@ fn base_read(
 }
 
 /// Whether a definition of a longer path of the read's own name flows into it: `e.f = v` into
-/// a whole `e`.
+/// a whole `e`. A store into the container `e` is none: it makes no field of `e` differ.
 pub(in crate::cpg) fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: NodeIndex) -> bool {
     let CpgNode::Variable { path: used, .. } = &graph[read] else {
         return false;
@@ -186,6 +187,7 @@ pub(in crate::cpg) fn takes_a_field(graph: &DiGraph<CpgNode, CpgEdge>, read: Nod
     graph
         .edges_directed(read, Direction::Incoming)
         .filter(|edge| matches!(edge.weight(), CpgEdge::DataFlow(_)))
+        .filter(|edge| !is_element_store(graph, edge.source(), read, edge.weight()))
         .any(|edge| {
             matches!(
                 &graph[edge.source()],

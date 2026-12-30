@@ -1018,9 +1018,7 @@ impl Producer {
                     // Task 5 owns loop-carried telemetry. Consume the
                     // classified set here without changing edge shape.
                     drop(result.loop_carried_edges);
-                    if let Some(recall) = result.recall {
-                        recall.emit(&mut uses, &mut edges, &mut labels, &mut rd_function_stats, func_node, &func_name);
-                    }
+                    result.recall.emit(&mut uses, &mut edges, &mut labels, &mut rd_function_stats, func_node, &func_name);
                 }
                 RdOutcome::Unavailable(reason) => {
                     if let Some(t) = element_trace.as_mut() { t.rd(parsed, &func_node, &rd_defs, function_edges, Some((reason, false))); }

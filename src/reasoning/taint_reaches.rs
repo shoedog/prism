@@ -552,11 +552,11 @@ fn visible_frontier_source<'a>(
         .min_by_key(|found| {
             let source = found.source.node;
             let added = trace.added.contains(source, node);
-            let constructor = trace.added.constructor(source, node);
+            let final_stage = trace.added.constructor(source, node);
             // An ordinary way always wins, also across roots.
             (
                 found.through_state,
-                constructor,
+                final_stage,
                 found.go_return.is_some(),
                 added,
                 found.depth,

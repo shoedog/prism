@@ -44,6 +44,7 @@ pub(crate) use capture::without_go_operands;
 #[cfg(test)]
 pub(crate) use go_literal_writes::without as without_go_literal_writes;
 use go_literal_writes::GoLiteralWrites;
+mod go_element_store;
 mod go_literal_mode;
 mod go_recall_scope;
 mod recall_stats;
@@ -135,7 +136,7 @@ pub(crate) struct RdResult {
     /// May-reaching facts, independent of confidence (including flagged CFG
     /// routes). Used only to admit implicit parameter-to-body entry copies.
     pub(crate) reaching_edges: BTreeSet<(VarLocation, VarLocation)>,
-    pub(crate) recall: Option<contribution::RecallResult>,
+    pub(crate) recall: contribution::Recall,
 }
 
 type RdFunctionKey = (String, usize);
@@ -362,7 +363,7 @@ fn reaching_definitions_impl(
             exact_labels: BTreeMap::new(),
             loop_carried_edges: BTreeSet::new(),
             reaching_edges: BTreeSet::new(),
-            recall: None,
+            recall: Default::default(),
         });
     }
 

@@ -17,15 +17,15 @@ pub(super) fn relations(
     included: &BTreeSet<usize>,
     original: &BTreeSet<String>,
     context: &BTreeSet<String>,
-) -> [Relations; 2] {
-    let mut relations = [Relations::default(), Relations::default()];
+) -> [Relations; super::PARTS] {
+    let mut relations = [(); super::PARTS].map(|_| Relations::default());
     for sink in &attribution.sinks {
         if !included.contains(&sink.finding_index) {
             continue;
         }
         for license in &sink.licensed {
             let key = (license.file.clone(), license.line);
-            let relations = &mut relations[usize::from(super::is_additive(&license.evidence))];
+            let relations = &mut relations[super::part(&license.evidence)];
             keep_best_evidence(&mut relations.evidence, key, license.evidence.clone());
             if sink.file == license.file || !allowed(&sink.file, original, context) {
                 continue;

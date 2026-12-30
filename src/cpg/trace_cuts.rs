@@ -500,9 +500,7 @@ impl CodePropertyGraph {
             .graph
             .edges(node)
             .filter_map(|edge| match edge.weight() {
-                CpgEdge::DataFlow(label)
-                    if self.constructor_argument(node, edge.target()).is_none() =>
-                {
+                CpgEdge::DataFlow(label) if !self.last_stage_edge(node, edge.target(), *label) => {
                     Some((edge.target(), Relation::DataFlow, Some(*label), false))
                 }
                 _ => None,

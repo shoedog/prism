@@ -564,10 +564,15 @@ pub(super) fn slice_attributed_impl(
     // The sinks that the first stage does not have, each with the first of the later ones that has it.
     let mut later_sinks: BTreeMap<(String, usize), usize> = BTreeMap::new();
     for (at, own) in later.iter().enumerate() {
-        let new = own
-            .sinks
-            .iter()
-            .filter(|line| at + 1 != go_return_stage || !exits.judged(line));
+        let new = own.sinks.iter().filter(|line| {
+            let defers = at + 1 == go_return_stage
+                || (at + 1 == constructor_stage
+                    && ctx
+                        .files
+                        .get(&line.0)
+                        .is_some_and(|p| p.language == Language::Go));
+            !defers || !exits.judged(line)
+        });
         let new = new.filter(|sink| sink_lines.insert((*sink).clone()));
         later_sinks.extend(new.map(|sink| (sink.clone(), at)));
     }
@@ -780,7 +785,18 @@ pub(super) fn slice_attributed_impl(
             }
             let additive_route = [
                 ("a wrapped assignment", wrapped),
-                ("a class call", &later_stages[constructor_stage - 1]),
+                (
+                    if ctx
+                        .files
+                        .get(file)
+                        .is_some_and(|p| p.language == Language::Go)
+                    {
+                        "a store into a container"
+                    } else {
+                        "a class call"
+                    },
+                    &later_stages[constructor_stage - 1],
+                ),
             ]
             .into_iter()
             .find(|(_, stage)| stage.touches_a_source(&sink, touch));
