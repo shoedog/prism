@@ -145,7 +145,7 @@ impl ParsedFile {
     /// Whether the site lies in a type, in a signature without a body
     /// (`function f({[new C().k]: v}: T): U;`) or in a `declare`: TypeScript removes these.
     fn js_ts_leaves_no_code(&self, site: Node<'_>) -> bool {
-        self.language.is_in_erased_type_context(site)
+        self.is_in_erased_type_context(site)
             || std::iter::successors(site.parent(), |n| n.parent()).any(|n| {
                 matches!(
                     n.kind(),

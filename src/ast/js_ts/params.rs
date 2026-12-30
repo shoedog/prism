@@ -81,7 +81,7 @@ impl ParsedFile {
 
     fn has_member_read_of(&self, node: Node<'_>, var_name: &str) -> bool {
         if node.kind() == "member_expression" {
-            if self.language.is_in_erased_type_context(node) {
+            if self.is_in_erased_type_context(node) {
                 // Erased TS positions (`typeof p.x`, interface members) are not reads.
                 return false;
             }
