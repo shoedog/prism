@@ -1038,11 +1038,10 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   becomes a possible target if a rival is seen (section above, with its gaps), when such a header
   holds the call or a function of the name.
   A `friend` with a body in the class counts as a free function here.
-- **C callers** see the functions of such a header except methods, function templates and
-  specializations, operators, and definitions with a qualified name (`int n::f(int x) {`). These are
-  excluded before lookup counts the candidates, and for callbacks too. A function in a namespace
-  stays, as when the header was read as C: another declaration can give it C linkage. The filter also
-  keeps definitions whose context the parser could not establish.
+- **C callers** see unqualified free functions of such a header, excluding function templates,
+  specializations and operators. At file scope or in a namespace, the innermost linkage specification
+  must say `extern "C"`, or the C grammar must inventory a definition with the same start line and
+  name span. This also applies to recovered definitions. The filter runs before direct and callback lookup.
 - **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
   participate under the existing rules (#840).
 - **Nested classes of one name** (`A::Iterator`, `B::Iterator`): the graph knows a method by the last

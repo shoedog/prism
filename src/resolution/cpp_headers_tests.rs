@@ -405,6 +405,26 @@ fn cpp_header_keeps_c_callable_definitions() {
             true,
         ),
         (
+            "linkage in an inline namespace",
+            "inline namespace n { extern \"C\" int api(int); int api(int x) { return x; } }",
+            true,
+        ),
+        (
+            "direct linkage with a trailing return",
+            "namespace n { extern \"C\" auto api(int x) -> int { return x; } }",
+            true,
+        ),
+        (
+            "inner C++ linkage overrides C",
+            "extern \"C\" { extern \"C++\" { auto api(int x) -> int { return x; } } }",
+            false,
+        ),
+        (
+            "method",
+            "struct S { static int api(int x) { return x; } };",
+            false,
+        ),
+        (
             "template",
             "template<class T> int api(T x) { return x; }",
             false,
@@ -424,6 +444,75 @@ fn cpp_header_keeps_c_callable_definitions() {
             (found != expected).then(|| format!("{row}: {found:?} != {expected:?}"))
         })
         .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    check(&[(
+        "linkage declared by the includer",
+        &[
+            ("use.c", c),
+            (
+                "bridge.cc",
+                "namespace n { extern \"C\" int api(int); }\n#include \"impl.h\"\n",
+            ),
+            ("impl.h", "namespace n {\nint api(int x) { return x; }\n}\n"),
+        ],
+        "api(data)",
+        &["impl.h:2!"],
+    )]);
+}
+
+#[test]
+fn cpp_header_c_calls_keep_main_candidates() {
+    let caller = (
+        "use.c",
+        "int api(int);\nint invoke(int data) { return api(data); }\n",
+    );
+    let real = (
+        "real.c",
+        "int api(int x) {\n int y = x + 1;\n return y;\n}\n",
+    );
+    let libc = (
+        "use.c",
+        "#include <stdio.h>\nint emit(void) { return puts(\"libc\"); }\n",
+    );
+    let mut failures = Vec::new();
+    for (scope, prefix, suffix) in [
+        ("namespace", "namespace n {\n", "}\n"),
+        ("file", "class Tag {};\n", ""),
+    ] {
+        for (row, definition, expected) in [
+            (
+                "trailing",
+                "auto api(int x) -> int { return x; }",
+                &["real.c:1!"][..],
+            ),
+            (
+                "decltype",
+                "decltype(0) api(int x) { return x; }",
+                &["real.c:1!"],
+            ),
+            (
+                "default",
+                "int api(int x = 0) { return x; }",
+                &["real.c:1!"],
+            ),
+            (
+                "plain",
+                "int api(int x) { return x; }",
+                &["impl.h:2", "real.c:1"],
+            ),
+        ] {
+            let header = format!("{prefix}{definition}\n{suffix}");
+            let found = targets(&[caller, ("impl.h", &header), real], "api(data)");
+            if found != expected {
+                failures.push(format!("{scope}/{row}: {found:?} != {expected:?}"));
+            }
+        }
+        let header = format!("{prefix}auto puts(const char *) -> int {{ return 7; }}\n{suffix}");
+        let found = targets(&[libc, ("impl.h", &header)], "puts(\"libc\")");
+        if !found.is_empty() {
+            failures.push(format!("{scope}/libc: {found:?} != []"));
+        }
+    }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 

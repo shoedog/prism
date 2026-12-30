@@ -1,6 +1,7 @@
-//! A `.h` newly read as C++ can add methods, templates and operators to name lookup. Keep those
-//! definitions out of C lookup. Every other function stays, in a namespace too: it can have C
-//! linkage from another declaration, and the grammar of C showed it before. Callers outside C and C++ cannot see these headers.
+//! A `.h` read as C++ exposes unqualified, non-template free functions to C if their innermost
+//! linkage specification says `extern "C"` or the C grammar inventories the same definition.
+//! This applies at file scope and in namespaces. Operators and specializations are excluded.
+//! Callers outside C and C++ cannot see these headers.
 //! Store these views in the graph so direct and indirect lookup can use them without the AST.
 
 use crate::ast::ParsedFile;
@@ -32,12 +33,40 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> C
             .collect(),
         ..Default::default()
     };
+    if out.files.is_empty() {
+        return out;
+    }
+    out.other = Visible::filtered(cg, |id| out.files.contains(&id.file));
+    if files.values().any(|file| file.language == Language::C)
+        && cg.calls.keys().any(|caller| {
+            files
+                .get(&caller.file)
+                .is_some_and(|file| file.language == Language::C)
+        })
+    {
+        out.c = c_view(cg, files, &out.files);
+    }
+    out
+}
+
+fn c_view(
+    cg: &CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    headers: &BTreeSet<String>,
+) -> Visible {
     let mut definitions = BTreeMap::new();
-    for path in &out.files {
+    for path in headers {
         let parsed = &files[path];
+        let mut c_places = None;
         for node in parsed.all_functions() {
             if let Some(id) = crate::anon_owner::identity(parsed, &node, path) {
-                let hidden = hidden_from_c(parsed, node);
+                let hidden = excluded_from_c(parsed, node)
+                    || !(has_c_linkage(parsed, node)
+                        || name_place(parsed, node).is_some_and(|place| {
+                            c_places
+                                .get_or_insert_with(|| c_function_places(parsed))
+                                .contains(&place)
+                        }));
                 definitions
                     .entry(id)
                     .and_modify(|all| *all &= hidden)
@@ -45,32 +74,39 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> C
             }
         }
     }
-    if !out.files.is_empty() {
-        out.c = Visible::filtered(cg, |id| definitions.get(id) == Some(&true));
-        out.other = Visible::filtered(cg, |id| out.files.contains(&id.file));
-    }
-    out
+    Visible::filtered(cg, |id| definitions.get(id) == Some(&true))
 }
 
-fn damaged_head(function: Node<'_>, body: Node<'_>) -> bool {
-    let mut cursor = function.walk();
-    let damaged = function
-        .children(&mut cursor)
-        .take_while(|n| *n != body)
-        .any(|n| n.has_error() || n.is_missing());
-    damaged
+fn has_c_linkage(parsed: &ParsedFile, function: Node<'_>) -> bool {
+    std::iter::successors(function.parent(), Node::parent)
+        .find(|node| node.kind() == "linkage_specification")
+        .and_then(|node| node.child_by_field_name("value"))
+        .is_some_and(|value| parsed.node_text(&value) == "\"C\"")
 }
 
-fn hidden_from_c(parsed: &ParsedFile, function: Node<'_>) -> bool {
-    if function
-        .child_by_field_name("body")
-        .is_none_or(|body| damaged_head(function, body))
-    {
-        return false;
-    }
-    if std::iter::successors(function.parent(), Node::parent).any(|n| n.is_error()) {
-        return false;
-    }
+fn c_function_places(parsed: &ParsedFile) -> BTreeSet<(usize, usize, usize)> {
+    let Ok(c) = ParsedFile::parse(&parsed.path, &parsed.source, Language::C) else {
+        return BTreeSet::new();
+    };
+    c.all_functions()
+        .into_iter()
+        .filter_map(|function| name_place(&c, function))
+        .collect()
+}
+
+fn name_place(parsed: &ParsedFile, function: Node<'_>) -> Option<(usize, usize, usize)> {
+    let name = parsed.language.function_name(&function)?;
+    // Both grammars read the same bytes. The same name span fixes the spelling and
+    // distinguishes definitions on one line. The start line anchors the definition
+    // even when the grammars recover different head or body extents.
+    Some((
+        function.start_position().row,
+        name.start_byte(),
+        name.end_byte(),
+    ))
+}
+
+fn excluded_from_c(parsed: &ParsedFile, function: Node<'_>) -> bool {
     let name = parsed.language.function_name(&function);
     let qualified = parsed.cpp_definition(function).is_some_and(|def| {
         matches!(

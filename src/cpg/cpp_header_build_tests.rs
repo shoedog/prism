@@ -146,3 +146,73 @@ fn cpp_header_c_linkage_keeps_the_argument_edge_and_taint() {
         ]
     );
 }
+
+#[test]
+fn cpp_header_cpp_only_rivals_leave_exact_c_flow() {
+    let caller = (
+        "use.c",
+        "int api(int);\nint invoke(int data) { return api(data); }\n",
+    );
+    let real = (
+        "real.c",
+        "int api(int x) {\n int y = x + 1;\n return y;\n}\n",
+    );
+    let at = |file: &str, line| SeedSpec::Loc {
+        file: file.into(),
+        line,
+    };
+    let mut failures = Vec::new();
+    for (scope, prefix, suffix) in [
+        ("namespace", "namespace n {\n", "}\n"),
+        ("file", "class Tag {};\n", ""),
+    ] {
+        for (row, definition) in [
+            ("trailing", "auto api(int x) -> int { return x; }"),
+            ("decltype", "decltype(0) api(int x) { return x; }"),
+            ("default", "int api(int x = 0) { return x; }"),
+            ("control", "int other(int x) { return x; }"),
+        ] {
+            let header = format!("{prefix}{definition}\n{suffix}");
+            let (_dir, root) = checkout(&[caller, real, ("impl.h", &header)]);
+            let session = nav_session(
+                &root,
+                &NavOptions {
+                    no_cache: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let cpg = &session.index.cpg;
+            let exact = cpg.graph.edge_indices().any(|edge| {
+                let CpgEdge::DataFlow(FlowConfidence::Exact) = cpg.graph[edge] else {
+                    return false;
+                };
+                let (from, to) = cpg.graph.edge_endpoints(edge).unwrap();
+                let (from, to) = (cpg.node(from), cpg.node(to));
+                matches!(from, CpgNode::Variable { path, access: VarAccess::Use, .. } if path.base == "data")
+                    && matches!(to, CpgNode::Variable { path, access: VarAccess::Def, .. } if path.base == "x")
+                    && (from.file(), from.line(), to.file(), to.line()) == ("use.c", 2, "real.c", 1)
+            });
+            let found =
+                taint_reaches(&session, &[at("use.c", 2)], Some(&[at("real.c", 2)])).unwrap();
+            let reached = found.reasoning.unwrap().reachability;
+            if !exact || reached != Some(Reachability::Reached) {
+                failures.push(format!(
+                    "{scope}/{row}: exact argument edge={exact}, walk={reached:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+
+    // The edit changes only C visibility. The header is C++ in both builds.
+    change(
+        &[
+            caller,
+            real,
+            ("impl.h", "namespace n {\nint api(int x) { return x; }\n}\n"),
+        ],
+        "impl.h",
+        "namespace n {\nauto api(int x) -> int { return x; }\n}\n",
+    );
+}
