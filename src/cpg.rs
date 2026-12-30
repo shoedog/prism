@@ -183,6 +183,7 @@ mod cpp_member_call_tests;
 mod cpp_operator_body_tests;
 #[cfg(test)]
 mod cpp_overload_build_tests;
+mod element_store_edges;
 pub(crate) mod go_returns;
 #[cfg(test)]
 mod python_constructor_argument_tests;

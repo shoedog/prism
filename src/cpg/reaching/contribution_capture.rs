@@ -1,11 +1,10 @@
 //! Capture, deferred-receiver and same-line classification of the contribution
 //! lane (#639 S2 fold 2). Liveness is computed at an evaluation point inside a
 //! collapsed node (`route::Pos`), not from the node's incoming set.
-use super::{BTreeMap, BTreeSet, BitSet, FlowConfidence, FlowDoubt, Lane};
+use super::CFG_INCOMPLETE;
+use super::{written, BTreeMap, BTreeSet, BitSet, FlowConfidence, FlowDoubt, Lane};
 use crate::cpg::reaching::go_aggregate::Mode;
 use crate::cpg::reaching::route::{order, Order, Pos};
-
-const CFG_INCOMPLETE: FlowConfidence = FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
 
 impl Lane<'_> {
     /// `k` is a genuine write that overwrites contribution `d`: the same
@@ -238,7 +237,7 @@ impl Lane<'_> {
     pub(super) fn classify_same_line(&mut self, d: usize, u: usize) -> Option<FlowConfidence> {
         let (defs, facts) = (self.defs, self.facts);
         let (def, read) = (&defs[d], &facts.reads[u]);
-        let meta = facts.write_meta.get(&(def.path.clone(), def.start_byte))?;
+        let (_, meta) = written(facts, self.elements, def)?;
         self.binding_uncertain(d, u)?;
         let forward = match order(&meta.pos, &read.pos) {
             Order::Before => true,

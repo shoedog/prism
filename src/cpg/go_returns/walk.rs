@@ -119,6 +119,7 @@ impl CodePropertyGraph {
         base: &ReturnVetoes,
         descent_cache: &mut DescentGates,
         proofs: &mut ProofCache,
+        final_stage: bool,
     ) {
         let (Some(view), Some(reached), Some(root_owner)) = (
             view,
@@ -145,7 +146,7 @@ impl CodePropertyGraph {
         if conservative {
             let local = prefixes
                 .entry(&root_start)
-                .or_insert_with(|| self.go_local_prefix(&root_start, mode, excluded));
+                .or_insert_with(|| self.go_local_prefix(&root_start, mode, excluded, final_stage));
             for &actual in local.iter() {
                 for (formal, relation, label, shortcut) in
                     self.wrapped_neighbors(actual, mode, false)
@@ -205,7 +206,9 @@ impl CodePropertyGraph {
                                 && self.node_owner(from) != self.node_owner(to)
                                 && prefixes
                                     .entry(starts)
-                                    .or_insert_with(|| self.go_local_prefix(starts, mode, excluded))
+                                    .or_insert_with(|| {
+                                        self.go_local_prefix(starts, mode, excluded, final_stage)
+                                    })
                                     .contains(&from)
                                 && !self.go_suffix_covered(
                                     to,
@@ -214,6 +217,7 @@ impl CodePropertyGraph {
                                     mode,
                                     excluded,
                                     owner == &root_owner,
+                                    final_stage,
                                 )
                                 && proofs.go_return_certificate(self, view, from, to).is_ok()
                         })
@@ -281,9 +285,30 @@ impl CodePropertyGraph {
                     (Some(view), proofs), descent_cache,
                     excluded, mode, policy, None,
                 );
+                if final_stage {
+                    self.add_feed_reach(
+                        crate::cpg::trace_feeds::FeedKind::Final,
+                        &mut stage,
+                        root,
+                        file,
+                        line,
+                        cfg_scope,
+                        has_cfg,
+                        order,
+                        (Some(view), proofs),
+                        descent_cache,
+                        excluded,
+                        mode,
+                        policy,
+                        None,
+                        &mut vetoes,
+                    );
+                }
                 let mut prefixes = BTreeMap::new();
                 for &node in stage.frontier_by_root.get(&root).into_iter().flatten() {
-                    if trace.frontier_by_root[&root].contains(&node) {
+                    if trace.frontier_by_root[&root].contains(&node)
+                        || (final_stage && !stage.added.constructor(root, node))
+                    {
                         continue;
                     }
                     let mut path = stage.witness_hops(root, node);
@@ -297,6 +322,9 @@ impl CodePropertyGraph {
                         trace
                             .added
                             .keep_path((root, node), &path, hop, &mut prefixes);
+                        if final_stage {
+                            trace.added.mark_final(root, node);
+                        }
                         trace.frontier_by_root.get_mut(&root).unwrap().insert(node);
                     }
                 }
@@ -316,6 +344,7 @@ impl CodePropertyGraph {
         mode: ReturnFlowMode,
         excluded: ExcludedHops<'_>,
         can_descend: bool,
+        final_stage: bool,
     ) -> bool {
         let allow_extra_inputs = can_descend;
         let mut pending = vec![(result, can_descend)];
@@ -328,7 +357,7 @@ impl CodePropertyGraph {
                 return false;
             }
             pending.extend(
-                self.go_local_neighbors(node, mode, excluded, allow_extra_inputs)
+                self.go_local_neighbors(node, mode, excluded, allow_extra_inputs, final_stage)
                     .map(|to| (to, can_descend)),
             );
             if can_descend {
@@ -358,12 +387,13 @@ impl CodePropertyGraph {
         starts: &BTreeSet<NodeIndex>,
         mode: ReturnFlowMode,
         excluded: ExcludedHops<'_>,
+        final_stage: bool,
     ) -> BTreeSet<NodeIndex> {
         let mut pending: Vec<_> = starts.iter().copied().collect();
         let mut reached = BTreeSet::new();
         while let Some(node) = pending.pop() {
             if reached.insert(node) {
-                pending.extend(self.go_local_neighbors(node, mode, excluded, true));
+                pending.extend(self.go_local_neighbors(node, mode, excluded, true, final_stage));
             }
         }
         reached
@@ -375,10 +405,15 @@ impl CodePropertyGraph {
         mode: ReturnFlowMode,
         excluded: ExcludedHops<'a>,
         extra_inputs: bool,
+        final_stage: bool,
     ) -> impl Iterator<Item = NodeIndex> + 'a {
         let owner = self.node_owner(node);
-        self.wrapped_neighbors(node, mode, false)
-            .into_iter()
+        let hops = if final_stage {
+            self.feed_neighbors(crate::cpg::trace_feeds::FeedKind::Final, node, mode, false)
+        } else {
+            self.wrapped_neighbors(node, mode, false)
+        };
+        hops.into_iter()
             .filter_map(move |(to, relation, label, shortcut)| {
                 (!shortcut
                     && relation != Relation::ReturnFlow

@@ -656,6 +656,7 @@ fn go_multi_return_conservative_entries_survive_an_unpublished_owner() {
             &base,
             &mut Default::default(),
             &mut crate::cpg::walk_proofs::ProofCache::default(),
+            false,
         );
     });
     assert!(trace.added.go_return(root, result).is_some());

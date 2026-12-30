@@ -17,6 +17,7 @@ pub(super) struct SourcePaths<'a> {
 }
 
 impl<'a> SourcePaths<'a> {
+    /// The first stage only: later paths cannot change the inline source decision.
     pub(super) fn new(paths: &'a [FlowPath], files: &BTreeMap<String, ParsedFile>) -> Self {
         let mut by_source = BTreeMap::<_, Vec<_>>::new();
         for (at, path) in paths.iter().enumerate() {

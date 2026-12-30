@@ -134,7 +134,7 @@ impl CodePropertyGraph {
     }
 
     /// Forward reachability from `from` grouped by the first stage to reach each target:
-    /// ordinary DFG, wrapped assignments, then Python constructor continuation.
+    /// ordinary DFG, wrapped assignments, then Python class calls and Go element stores.
     pub fn dfg_forward_reachable_by_stage(
         &self,
         from: &VarLocation,

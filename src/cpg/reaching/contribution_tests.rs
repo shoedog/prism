@@ -70,6 +70,7 @@ fn run_raw(flagged: bool, no_route: bool, unmapped: bool, duplicate: bool) -> Op
         &bindings,
         None,
     )
+    .fields
 }
 
 #[test]
@@ -203,6 +204,7 @@ fn run_graph(
         &bindings,
         None,
     )
+    .fields
 }
 
 /// `p` at 3, a use at 4, the field write at 5: the use precedes the write.

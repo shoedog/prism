@@ -509,11 +509,11 @@ fn element_recall_stats_on_cold_full_and_partial_hit() {
             "{label}: both counter views equal fresh cold"
         );
         assert_eq!(counters(&stats(g)), ledger(want), "new: {label} ledger");
-        assert_eq!(
-            element(g).len() as u64,
-            want[6],
-            "new: {label} element edges"
-        );
+        // The ledger is Python's. The store in c.go is counted apart (#1259).
+        let (go, python): (Vec<_>, Vec<_>) =
+            element(g).into_iter().partition(|e| e.from.file == "c.go");
+        assert_eq!(python.len() as u64, want[6], "new: {label} element edges");
+        assert_eq!(go.len(), 1, "{label}: the Go store");
     };
     assert_eq!(
         stats(&cold0)["dfg_recall_candidates"],
