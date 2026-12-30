@@ -723,7 +723,10 @@ row!(
     /// `n` holds the value, and it is not stored in `m`.
     store_input_container_of_another_target,
     "m.go",
-    &map_store("n = map[string]string{\"k\": s}\n\tm[\"k\"], n[\"k\"] = pair2(\"fixed\")", READ_KEY),
+    &map_store(
+        "n = map[string]string{\"k\": s}\n\tm[\"k\"], n[\"k\"] = pair2(\"fixed\")",
+        READ_KEY
+    ),
     NotReached
 );
 row!(
