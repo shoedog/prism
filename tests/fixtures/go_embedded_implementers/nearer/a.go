@@ -12,7 +12,7 @@ func Use(i I) {
 
 type base struct{}
 
-func (base) Name() string { return "" }
+func (base) Name() string { return "" } // target
 
 type mid struct{ base }
 

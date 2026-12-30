@@ -528,10 +528,11 @@ mod stream;
 ///   import index the module of each directory.
 /// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
 ///   in its function (#1259), and the recall statistics have a third part, its counters.
-/// - v323: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
+/// - v324: Go interface targets include bodies reached through embedded interfaces (#1378).
+/// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
-const CACHE_VERSION: u32 = 323;
+const CACHE_VERSION: u32 = 326;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1084,7 +1085,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 323);
+        assert_eq!(super::CACHE_VERSION, 326);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

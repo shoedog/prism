@@ -2,6 +2,7 @@
 use super::*;
 use crate::ast::PathSpan;
 use crate::cpg::go_returns::tracked_site;
+use crate::resolution::go::satisfiers::PreservedReturns;
 use crate::resolution::ResolvedCallee;
 use rayon::prelude::*;
 
@@ -17,7 +18,7 @@ pub(super) struct SiteMetadata<'a> {
     /// A collection-time snapshot. An off trace needs no per-site allocation.
     pub(super) traced: Option<Vec<&'a CallSite>>,
     /// Potential Go interface returns retain the source site and any preserved singleton.
-    pub(super) interface: BTreeMap<usize, (&'a CallSite, Option<&'a FunctionId>)>,
+    pub(super) interface: BTreeMap<usize, (&'a CallSite, PreservedReturns<'a>)>,
 }
 
 pub(super) fn collect<'a>(
@@ -63,10 +64,16 @@ pub(super) fn collect<'a>(
                                 continue;
                             };
                             let outcome = resolver.resolve_call_site_full(site);
-                            if let Some(site) = tracked_site(parsed, site, &outcome.resolved) {
+                            let singleton = singleton_exact(&outcome).is_some();
+                            if let Some(site) = tracked_site(
+                                parsed,
+                                site,
+                                &outcome.resolved,
+                                &outcome.preserved_returns,
+                            ) {
                                 metadata
                                     .interface
-                                    .insert(facts.len(), (site, outcome.preserved_return_target));
+                                    .insert(facts.len(), (site, outcome.preserved_returns));
                             }
                             if let Some(traced) = metadata.traced.as_mut() {
                                 traced.push(site);
@@ -74,7 +81,7 @@ pub(super) fn collect<'a>(
                             // The old path queried these reads only after admitting a
                             // singleton exact callee and simple LHS. Keep that gate so
                             // unresolved calls never trigger semantic-use walks.
-                            let rhs_uses = if (singleton_exact(&outcome).is_some()
+                            let rhs_uses = if (singleton
                                 || metadata.interface.contains_key(&facts.len()))
                                 && !assignment.lvalues.is_empty()
                                 && assignment

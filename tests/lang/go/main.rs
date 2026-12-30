@@ -30,6 +30,7 @@ mod embedded_interface_test;
 mod empty_struct_signature_test;
 mod field_local_test;
 mod foreign_embed_test;
+mod forwarded_interface_test;
 mod generic_call_shapes_test;
 mod generic_guess_test;
 mod generic_type_limits_test;

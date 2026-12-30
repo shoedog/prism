@@ -221,7 +221,7 @@ impl CodePropertyGraph {
                                 )
                                 && proofs.go_return_certificate(self, view, from, to).is_ok()
                         })
-                        .then_some(self.go_return_sites.bindings[call].as_slice())
+                        .then_some(call)
                 })
                 .collect();
             if !candidates.is_empty() {
@@ -232,11 +232,22 @@ impl CodePropertyGraph {
             let mut pools: Vec<_> = index.pools[owner].iter().collect();
             pools.sort_by_key(|pool| std::cmp::Reverse(pool.len()));
             let mut walked = BTreeSet::new();
-            for (pool, kept) in pools.into_iter().flat_map(|pool| {
-                pool.iter()
-                    .filter(move |kept| super::matches_owner(kept, owner))
-                    .map(move |kept| (pool, kept))
-            }) {
+            let multi = pools
+                .into_iter()
+                .filter(|pool| pool.len() > 1)
+                .flat_map(|pool| {
+                    pool.iter()
+                        .filter(move |kept| super::matches_owner(kept, owner))
+                        .map(move |kept| (pool.as_slice(), kept, None))
+                });
+            // A sole forwarded body has no competitor to remove. Its existing
+            // return certificate opens the projection for this physical call.
+            let single = candidates.iter().filter_map(|&call| {
+                let pool = self.go_return_sites.bindings[call].as_slice();
+                let [kept] = pool else { return None };
+                super::matches_owner(kept, owner).then_some((pool, kept, Some(call)))
+            });
+            for (pool, kept, singleton_site) in multi.chain(single) {
                 let variant = GoVariant {
                     kept: kept.clone(),
                     removed: pool
@@ -244,17 +255,21 @@ impl CodePropertyGraph {
                         .filter(|target| *target != kept)
                         .cloned()
                         .collect(),
+                    singleton_site: singleton_site.cloned(),
                     cache: cache.clone(),
                     cfg: cfg.clone(),
                 };
-                if !candidates.iter().any(|targets| variant.restricts(targets)) {
+                if !candidates
+                    .iter()
+                    .any(|&call| variant.restricts(call, &self.go_return_sites.bindings[call]))
+                {
                     continue;
                 }
                 // A larger removed set can suppress a shortcut at another call. Two
                 // projections are interchangeable only when they restrict the same sites.
                 let restricted: Vec<_> = index.dispatch[owner]
                     .iter()
-                    .filter(|call| variant.restricts(&self.go_return_sites.bindings[*call]))
+                    .filter(|call| variant.restricts(call, &self.go_return_sites.bindings[*call]))
                     .collect();
                 if !walked.insert((kept, restricted)) {
                     continue;

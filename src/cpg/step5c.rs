@@ -68,15 +68,16 @@ impl CodePropertyGraph {
                 rhs_uses,
             } = facts;
             let caller = &files[&caller_id.file];
-            let interface = metadata.interface.get(&index).copied();
-            let interface_site = interface.map(|(site, _)| site);
-            let preserved_return_target = interface.and_then(|(_, target)| target);
+            let none = Default::default();
+            let interface = metadata.interface.get(&index);
+            let interface_site = interface.map(|(site, _)| *site);
+            let preserved = interface.map_or(&none, |(_, preserved)| preserved);
             let pool = ReturnPool::classify(
                 go_satisfiers.graph(),
                 caller,
                 interface_site,
                 candidates,
-                preserved_return_target,
+                preserved,
             );
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
@@ -303,7 +304,7 @@ impl CodePropertyGraph {
                                 ret,
                                 value,
                                 rhs_uses,
-                                tracked,
+                                tracked: tracked && (additive || !preserved.was_single()),
                                 traced: metadata.traced.is_some(),
                             },
                             endpoint,
