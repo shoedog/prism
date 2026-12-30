@@ -502,6 +502,88 @@ fn cpp_header_facts_of_a_c_definition_are_those_of_c() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// What the reading as C++ adds to a file says nothing about the function that C calls.
+#[test]
+fn cpp_header_facts_of_cpp_do_not_change_a_call_from_c() {
+    let one = (
+        "use.c",
+        "int api(int);\nint run(int data) { return api(data); }\n",
+    );
+    let two = (
+        "use.c",
+        "int api(int, int);\nint run(int data) { return api(data, 1); }\n",
+    );
+    let class = "#ifdef ENABLE_CPP\nclass S { public:\n  static int NAME(int x) { return x + 100; }\n};\n#endif\nint api(int x) { return x; }\n";
+    let method = class.replace("NAME", "api");
+    let renamed = class.replace("NAME", "other");
+    let marker = "#if 0\nclass Marker {};\n#endif\n";
+    let of_c = format!("{marker}static int api(int x) {{ return x; }}\n");
+    let count = format!("{marker}int api(PARAMS) {{ return x + y; }}\n");
+    let own = format!("#define PARAMS int x, int y\n{count}");
+    let includer = (
+        "impl.c",
+        "#define PARAMS int x, int y\n#include \"impl.h\"\n",
+    );
+    let plain = ("impl.c", "#include \"impl.h\"\n");
+    check(&[
+        (
+            "static method",
+            &[one, ("impl.h", &method), plain],
+            "api(data)",
+            &["impl.h:6!"],
+        ),
+        (
+            "renamed method",
+            &[one, ("impl.h", &renamed), plain],
+            "api(data)",
+            &["impl.h:6!"],
+        ),
+        (
+            "static in C",
+            &[one, ("impl.h", &of_c), plain],
+            "api(data)",
+            &[],
+        ),
+        (
+            "count of the includer",
+            &[two, ("impl.h", &count), includer],
+            "api(data, 1)",
+            &["impl.h:4!"],
+        ),
+        (
+            "macro of the header",
+            &[two, ("impl.h", &own), plain],
+            "api(data, 1)",
+            &["impl.h:5!"],
+        ),
+    ]);
+}
+
+/// The count that only the grammar of C reads is none for a call from C++: `self::api` is in
+/// `real.cc`, and the function with `template` as a name is in a dead branch.
+#[test]
+fn cpp_header_count_of_c_does_not_choose_for_cpp() {
+    let source = "#if 0\nclass Marker {};\nint api(int template, int other) { return 99; }\n#endif\nint api(int a) { return a - 10; }\nnamespace self { int api(int, int); }\ninline int run(int n) { return self::api(n, 1); }\n";
+    let real = (
+        "real.cc",
+        "namespace self { int api(int x, int y) { return x + y; } }\n",
+    );
+    check(&[
+        (
+            "header",
+            &[("impl.h", source), real],
+            "self::api(n, 1)",
+            &["impl.h:3", "impl.h:5"],
+        ),
+        (
+            "source",
+            &[("impl.cc", source), real],
+            "self::api(n, 1)",
+            &["impl.cc:3", "impl.cc:5"],
+        ),
+    ]);
+}
+
 #[test]
 fn cpp_header_c_calls_keep_main_candidates() {
     let caller = (

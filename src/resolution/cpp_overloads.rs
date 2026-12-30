@@ -57,6 +57,8 @@ impl Definition {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CppOverloads {
     definitions: BTreeMap<FunctionId, Definition>,
+    /// For calls from C: headers read as C++ whose parameters only the grammar of C reads.
+    c_definitions: BTreeMap<FunctionId, Definition>,
     templates: BTreeSet<FunctionId>,
     proved_calls: BTreeMap<String, BTreeMap<Span, usize>>,
     /// In a C++ header: the counts that only a macro of another file can change. They prove nothing for
@@ -151,6 +153,8 @@ fn call_for_arity<'a>(
     (call.filter(|node| !node.has_error()), parsed.language)
 }
 
+/// The definition whose parameters are counted. For a call from C++ a header read as C++ speaks for
+/// itself, as a `.cc` file does; `other_definition` counts it for calls from C.
 fn definition_for_arity<'a>(
     parsed: &'a ParsedFile,
     trees: &'a OtherTrees<'_>,
@@ -158,15 +162,23 @@ fn definition_for_arity<'a>(
     name: &str,
 ) -> Option<CppDefinition<'a>> {
     let original = parsed.cpp_definition(node);
-    // `int f(int template) {` in a header that is read as C++ is a definition of C.
-    if !parsed.path.ends_with(".h")
-        || original
-            .as_ref()
-            .is_some_and(|def| !def.parameters.has_error())
-    {
+    if !header_read_as_c(parsed) || original.as_ref().is_some_and(readable) {
         return original;
     }
-    // Match the original graph definition by its body and name across the trees.
+    other_definition(parsed, trees, node, name)
+}
+
+fn readable(definition: &CppDefinition<'_>) -> bool {
+    !definition.parameters.has_error()
+}
+
+/// Match the original graph definition by its body and name across the trees.
+fn other_definition<'a>(
+    parsed: &'a ParsedFile,
+    trees: &'a OtherTrees<'_>,
+    node: Node<'a>,
+    name: &str,
+) -> Option<CppDefinition<'a>> {
     let body = node.child_by_field_name("body")?.byte_range();
     let root = other_tree(trees, parsed)?.root_node();
     let inner = root.descendant_for_byte_range(body.start, body.end)?;
@@ -178,7 +190,7 @@ fn definition_for_arity<'a>(
     })?;
     let found = parsed.cpp_definition(definition)?;
     let recovered_name = parsed.node_text(&last_name(found.name)?.0);
-    (recovered_name == name && !found.parameters.has_error()).then_some(found)
+    (recovered_name == name && readable(&found)).then_some(found)
 }
 
 fn unproved_arguments(list: Node<'_>) -> bool {
@@ -288,6 +300,7 @@ pub(crate) fn compute<'a>(
         }
         let mut definitions = BTreeMap::new();
         let mut likely_definitions = BTreeMap::new();
+        let mut c_definitions = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut scope = None;
         for node in parsed.all_functions() {
@@ -315,14 +328,24 @@ pub(crate) fn compute<'a>(
                 (all.for_file(file), own)
             });
             let name_changes = ArityMacroScopes::is_source(file) && macros.changes_name(&id.name);
-            let takes = |macros: &ArityMacros| {
-                let c_source = file.ends_with(".c");
+            let c_source = file.ends_with(".c");
+            let takes = |definition: &CppDefinition<'_>, macros: &ArityMacros| {
                 arity(definition.parameters, &parsed.source, c_source, macros)
             };
-            let arity = (!name_changes).then(|| takes(macros)).flatten();
+            // `int f(int template) {` in a header that is read as C++ is a definition of C.
+            if parsed.language == Language::Cpp && file.ends_with(".h") && !readable(&definition) {
+                if let Some(c) = other_definition(parsed, &trees, node, &id.name) {
+                    let arity = takes(&c, macros);
+                    let destructor = false;
+                    c_definitions.insert(id.clone(), Definition { arity, destructor });
+                }
+            }
+            let arity = (!name_changes)
+                .then(|| takes(&definition, macros))
+                .flatten();
             let destructor = definition.destructor && !name_changes;
             let likely = own_macros.as_ref().filter(|_| arity.is_none());
-            if let Some(arity) = likely.and_then(|own| takes(own)) {
+            if let Some(arity) = likely.and_then(|own| takes(&definition, own)) {
                 let arity = Some(arity);
                 likely_definitions.insert(id.clone(), Definition { arity, destructor });
             }
@@ -333,6 +356,8 @@ pub(crate) fn compute<'a>(
         out.definitions.extend(definitions);
         let likely = likely_definitions.into_iter().filter(|(id, _)| one(id));
         out.likely_definitions.extend(likely);
+        let read_by_c = c_definitions.into_iter().filter(|(id, _)| one(id));
+        out.c_definitions.extend(read_by_c);
     }
     out
 }
@@ -383,6 +408,7 @@ impl CallGraph {
         let (mut unique, mut takes) = (0, 0);
         let (mut unknown, mut misfit) = (false, false);
         let mut winner = None;
+        let cpp = language == Language::Cpp;
         for callee in outcome
             .resolved
             .iter()
@@ -390,9 +416,9 @@ impl CallGraph {
         {
             let target = callee.target;
             unique += 1;
-            match index
-                .definitions
-                .get(target)
+            let read_by_c = index.c_definitions.get(target).filter(|_| !cpp);
+            let definition = read_by_c.or_else(|| index.definitions.get(target));
+            match definition
                 .zip(arguments)
                 .map_or(Fit::Unknown, |(d, n)| d.fit(n, target.file.ends_with(".c")))
             {
@@ -403,15 +429,15 @@ impl CallGraph {
                 Fit::DoesNotTake => misfit = true,
                 Fit::Unknown => {
                     unknown = true;
-                    let definition = index.likely_definitions.get(target);
-                    let definition = definition.or_else(|| index.definitions.get(target));
+                    // A call from C is answered as before the header was read as C++.
+                    let likely_count = index.likely_definitions.get(target).filter(|_| cpp);
+                    let definition = likely_count.or(definition);
                     unlikely |= definition.zip(likely).is_some_and(|(d, n)| {
                         matches!(d.fit(n, target.file.ends_with(".c")), Fit::DoesNotTake)
                     });
                 }
             }
         }
-        let cpp = language == Language::Cpp;
         let keep = if unlikely {
             false
         } else if cpp && unique > 1 {

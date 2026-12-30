@@ -1886,10 +1886,7 @@ impl CallGraph {
                         // resolver's final filter): a `static` C/C++ function
                         // in another file is not callable from here.
                         .filter(|fid| {
-                            fid.file == caller.file
-                                || !self
-                                    .static_functions
-                                    .contains(&(fid.file.clone(), fn_name.to_string()))
+                            fid.file == caller.file || !self.static_for(caller, &fid.file, fn_name)
                         })
                         .collect();
                     return match matched.len() {
@@ -2592,9 +2589,7 @@ impl CallGraph {
                                 .filter(|fid| !self.method_owners.contains_key(*fid))
                                 .filter(|fid| {
                                     fid.file == caller.file
-                                        || !self
-                                            .static_functions
-                                            .contains(&(fid.file.clone(), name.to_string()))
+                                        || !self.static_for(caller, &fid.file, name)
                                 })
                                 .collect();
                             if free.len() == 1 {
@@ -2876,11 +2871,7 @@ impl CallGraph {
                 // R5: cross-file free functions only, preserving legacy static exclusion.
                 let nonstatic: Vec<&FunctionId> = free
                     .into_iter()
-                    .filter(|fid| {
-                        !self
-                            .static_functions
-                            .contains(&(fid.file.clone(), name.to_string()))
-                    })
+                    .filter(|fid| !self.static_for(caller, &fid.file, name))
                     .collect();
                 // S1b-3b (SPEC §3.8 (8), carry-forward 4 as narrowed 2026-09-29): a name bound
                 // in-file to a declaration that provably holds no function, a duplicate

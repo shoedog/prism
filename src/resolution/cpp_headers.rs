@@ -17,6 +17,8 @@ use tree_sitter::Node;
 pub(crate) struct CppHeaders {
     files: BTreeSet<String>,
     c: Visible,
+    /// The `static` names of these headers as the grammar of C lists them, by file.
+    c_static: BTreeSet<(String, String)>,
     other: Visible,
 }
 
@@ -46,7 +48,7 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> C
                 .is_some_and(|file| file.language == Language::C)
         })
     {
-        out.c = c_view(cg, files, &out.files);
+        (out.c, out.c_static) = c_view(cg, files, &out.files);
     }
     out
 }
@@ -55,8 +57,9 @@ fn c_view(
     cg: &CallGraph,
     files: &BTreeMap<String, ParsedFile>,
     headers: &BTreeSet<String>,
-) -> Visible {
+) -> (Visible, BTreeSet<(String, String)>) {
     let mut definitions = BTreeMap::new();
+    let mut statics = BTreeSet::new();
     for path in headers {
         let parsed = &files[path];
         let mut c_reading = None;
@@ -74,8 +77,14 @@ fn c_view(
                     .or_insert(hidden);
             }
         }
+        for (_, start, end, is_static) in c_reading.into_iter().flatten() {
+            if is_static {
+                statics.insert((path.clone(), parsed.source[start..end].to_string()));
+            }
+        }
     }
-    Visible::filtered(cg, |id| definitions.get(id) == Some(&true))
+    let view = Visible::filtered(cg, |id| definitions.get(id) == Some(&true));
+    (view, statics)
 }
 
 fn c_definitions(parsed: &ParsedFile) -> BTreeSet<Head> {
@@ -158,6 +167,19 @@ impl CallGraph {
         } else {
             Language::from_path(path)
         }
+    }
+
+    /// Whether `name` is `static` in `file` for a call in `caller`. For C the names count that the
+    /// grammar of C lists: a `static` method of a class does not hide a function.
+    pub(crate) fn static_for(&self, caller: &FunctionId, file: &str, name: &str) -> bool {
+        let headers = &self.js_anonymous.cpp_headers;
+        let c = headers.contains(file) && self.file_language(&caller.file) == Some(Language::C);
+        let statics = if c {
+            &headers.c_static
+        } else {
+            &self.static_functions
+        };
+        statics.contains(&(file.to_string(), name.to_string()))
     }
 
     fn cpp_header_view(&self, caller: &FunctionId) -> Option<&Visible> {

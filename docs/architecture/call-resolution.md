@@ -1041,8 +1041,11 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
 - **C callers** see unqualified free functions of such a header, excluding function templates,
   specializations and operators, if the C grammar inventories a definition with the same start line and
   name span: at file scope, in a namespace, and for recovered definitions. Both grammars must agree whether it is
-  `static`. So C sees no definition that it did not see when the header was read as C. If C++ reads the parameters
-  with an error and C does not (`int f(int template) {`), the argument count is that of C. A written `extern "C"` alone does not count (the definition can be in
+  `static`. So C sees no definition that it did not see when the header was read as C. For these callers the
+  `static` names of the header and the count of `int f(int template) {` are those of the C grammar, and a macro of
+  the including file leaves the count open; a caller in C++ gets neither. This limits the candidates; it does not
+  prove that every answer is that of a header read as C: a method and a function of one name on one line share one
+  identity, and C loses the function. A written `extern "C"` alone does not count (the definition can be in
   a dead branch, renamed, internal or weak); a definition with C linkage that only the C++ grammar reads
   (`extern "C" auto f(int x) -> int {`) stays a gap. The filter runs before direct and callback lookup.
 - **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
