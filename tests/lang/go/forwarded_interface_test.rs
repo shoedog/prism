@@ -724,3 +724,56 @@ func F(x Op) string {{
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn forwarding_commands_must_share_one_entry_point() {
+    let caller = "package main
+type I interface { M() string; Put() }
+type J interface { M() string }
+type Wrap struct{ J }
+func (Wrap) Put() {}
+type Own struct{}
+func (Own) M() string { return \"own\" }
+func (Own) Put() {}
+func Call(x I) string { return x.M() }
+func Assert(x any) string { return x.(I).M() }
+func main() { println(Call(Wrap{Own{}}), Assert(Wrap{Own{}})) }
+";
+    let helper = "package main
+type Leaf struct{}
+func (Leaf) M() string { return \"leaf\" }
+";
+    let tag = "//go:build ignore\n\n";
+    let caller = format!("{tag}{caller}");
+    let mut mismatches = Vec::new();
+    for (name, second_entry, expected) in [
+        (
+            "two standalone commands",
+            "func main() { println(Leaf{}.M()) }\n",
+            vec!["Own"],
+        ),
+        ("one two-file command", "", vec!["Leaf", "Own"]),
+    ] {
+        let helper = format!("{tag}{helper}{second_entry}");
+        let p = program(&[("gen_a.go", &caller), ("gen_b.go", &helper)]);
+        let targets: Vec<_> = expected
+            .iter()
+            .map(|owner| {
+                let file = if *owner == "Leaf" {
+                    "gen_b.go"
+                } else {
+                    "gen_a.go"
+                };
+                format!("{owner} {file} exact")
+            })
+            .collect();
+        let manifest: Vec<_> = expected.iter().map(|owner| owner.to_string()).collect();
+        for call in ["x.M()", "x.(I).M()"] {
+            let got = p.ask("gen_a.go", call);
+            if got != (targets.clone(), manifest.clone()) {
+                mismatches.push(format!("{name}, {call}: {got:?}"));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

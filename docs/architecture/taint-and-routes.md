@@ -26,8 +26,8 @@
   types and byte-matched result definitions. A sole forwarded body can also supply a return
   at its certified call site (#1378). A sole call can supply the tuple. A call among
   several right-hand values supplies its corresponding slot. Step 5c uses the same operands as
-  for a singleton, including its usual CFG rules and Go blank slots. Call statistics count
-  cap refusals, mixed pools, and partial return sets.
+  for a singleton, including its usual CFG rules and Go blank slots. The CPG return-flow
+  statistics count cap refusals, mixed pools, and partial return sets.
 
   The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
   singleton projections for methods the root reached. A projected return can leave a method

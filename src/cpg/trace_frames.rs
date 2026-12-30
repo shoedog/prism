@@ -8,12 +8,13 @@
 //! `(node, call-frame stack)` keyed with whether the depth is zero (the depth-0 CFG gate), a
 //! revision replaces its key's only for a strictly lower depth, and the revisions the walk keeps
 //! are projected at the end onto the node-keyed `parents`/`frontier`. The one hop a frame vetoes
-//! is a certified return into a call other than the one the stack's top frame entered (the frame
-//! rule, `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
+//! is a return into a call other than the one the stack's top frame entered (the frame rule,
+//! `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
 //! Values that leave in a response and come back in a later request are beyond this walk
 //! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
-//! stacks, name-only or multiple-target entry sites, recursion across a frame, and returns
-//! without a certificate to the ordinary gates. There are no dedicated counters for these cases
+//! stacks, name-only or ordinary multiple-target entry sites, recursion across a frame, and
+//! uncertified returns from ordinary entries to the ordinary gates. A forwarded Go entry requires
+//! proof of its return site. There are no dedicated counters for these cases
 //! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
 //! stop one arrival from hiding another. A cut or boundary buffered by an expansion is published
@@ -51,7 +52,8 @@ use super::{
     CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
     Trace,
 };
-use crate::call_graph::{CallSite, FunctionId};
+use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
+use crate::resolution::ResolutionConfidence;
 
 #[path = "trace_frames/constructor_resume.rs"]
 mod constructor_resume;
@@ -70,12 +72,18 @@ pub(super) struct Frame {
     pub callee: FunctionId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct EntryFrame {
+    frame: Frame,
+    forwarded: bool,
+}
+
 /// The stack interner of one root's walk. Two empty bases: `ROOT` (known) and `UNKNOWN` (after
 /// an admitted descent with no recorded site); frames push above either.
 #[derive(Debug, Default)]
 pub(super) struct Stacks {
-    frames: Vec<(StackId, Frame)>, // id - 2 -> (base, top frame)
-    ids: BTreeMap<(StackId, Frame), StackId>,
+    frames: Vec<(StackId, EntryFrame)>, // id - 2 -> (base, top frame)
+    ids: BTreeMap<(StackId, EntryFrame), StackId>,
 }
 
 fn same_function(a: &FunctionId, b: &FunctionId) -> bool {
@@ -85,7 +93,18 @@ fn same_function(a: &FunctionId, b: &FunctionId) -> bool {
 impl Stacks {
     pub(super) const ROOT: StackId = 0;
     pub(super) const UNKNOWN: StackId = 1;
+    #[cfg(test)]
     pub(super) fn push(&mut self, base: StackId, frame: Frame) -> StackId {
+        self.push_entry(
+            base,
+            EntryFrame {
+                frame,
+                forwarded: false,
+            },
+        )
+    }
+
+    fn push_entry(&mut self, base: StackId, frame: EntryFrame) -> StackId {
         let Self { frames, ids } = self;
         *ids.entry((base, frame.clone())).or_insert_with(|| {
             frames.push((base, frame));
@@ -93,7 +112,7 @@ impl Stacks {
         })
     }
     /// The top frame of `id` (`None` for a base).
-    fn top(&self, id: StackId) -> Option<&Frame> {
+    fn top(&self, id: StackId) -> Option<&EntryFrame> {
         let i = id.checked_sub(2)?;
         self.frames.get(i as usize).map(|(_, top)| top)
     }
@@ -103,6 +122,7 @@ impl Stacks {
         let Some((base, top)) = id.checked_sub(2).and_then(|i| self.frames.get(i as usize)) else {
             return id;
         };
+        let top = &top.frame;
         let span = |f: &Frame| (f.site.start_byte, f.site.end_byte);
         let same = same_function(&top.caller, &ret.caller)
             && same_function(&top.callee, &ret.callee)
@@ -133,9 +153,7 @@ impl FramedState {
     }
 }
 
-/// The frame an admitted descent pushes; `None` is an unframed (unknown) descent. It needs the
-/// parsed view (never the ledger), an Exact edge and the gate's call site (one source call node of
-/// its exact span) that resolves to exactly one Exact callee; the slot is not required.
+/// The frame an admitted Exact descent pushes at the gate's source call site.
 #[cfg(test)]
 pub(super) fn frame_for_descent(
     cpg: &CodePropertyGraph,
@@ -143,13 +161,18 @@ pub(super) fn frame_for_descent(
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
 ) -> Option<Frame> {
     descent_frame(cpg, view, (from, to, label), None, &mut SiteFrames::new())
+        .map(|entry| entry.frame)
 }
 
-/// The frame of a call, by the address of its record in the graph of the walk: a call on an
-/// interface has a hop into each of its targets, and each one asks. It depends on the call alone.
-/// The flag says that its callee was kept from several targets (`preserved_return_target`), so a
-/// hop into another one gets no frame.
-type SiteFrames = HashMap<*const CallSite, Option<(Frame, bool)>>;
+/// Cache the site's candidates once, then choose its frame using the hop's actual destination.
+type SiteFrames = HashMap<*const CallSite, DescentTargets>;
+
+#[derive(Debug, Default)]
+struct DescentTargets {
+    ordinary: Option<FunctionId>,
+    preserved: bool,
+    forwarded: Vec<FunctionId>,
+}
 
 fn descent_frame(
     cpg: &CodePropertyGraph,
@@ -157,16 +180,30 @@ fn descent_frame(
     (from, to, label): (NodeIndex, NodeIndex, Option<FlowConfidence>),
     variant: Option<&super::go_returns::GoVariant>,
     site_frames: &mut SiteFrames,
-) -> Option<Frame> {
+) -> Option<EntryFrame> {
     if label != Some(FlowConfidence::Exact) {
         return None;
     }
     if let Some(binding) = cpg.constructor_argument(from, to) {
-        return cpg.constructor_frame(binding);
+        return cpg.constructor_frame(binding).map(|frame| EntryFrame {
+            frame,
+            forwarded: false,
+        });
     }
-    let frame_of = |site: &CallSite, selected: Option<&super::go_returns::GoVariant>| {
-        let caller = view?.ledger_file(&site.caller.file)?;
-        super::go_returns::source_call(caller, site)?;
+    let targets_of = |site: &CallSite, selected: Option<&super::go_returns::GoVariant>| {
+        let source = view
+            .and_then(|view| view.ledger_file(&site.caller.file))
+            .and_then(|caller| super::go_returns::source_call(caller, site))
+            .is_some();
+        if !source
+            && (site.origin != CallSiteOrigin::Source
+                || !cpg
+                    .call_graph
+                    .go_file_profiles
+                    .contains_key(&site.caller.file))
+        {
+            return DescentTargets::default();
+        }
         let mut resolved = cpg.call_graph.resolve_call_site_binding(site);
         if let Some(variant) = selected {
             resolved
@@ -174,43 +211,51 @@ fn descent_frame(
                 .retain(|entry| entry.target == &variant.kept);
         }
         // An old target keeps the frame of its existing singleton projection.
-        let projected_base = selected.is_some_and(|variant| {
-            resolved
-                .preserved_returns
-                .unforwarded
-                .as_ref()
-                .is_some_and(|base| base.contains(&&variant.kept))
-        });
-        let callee = if projected_base {
-            super::build::singleton_exact(&resolved)
-        } else {
-            super::go_returns::ordinary_return_target(&resolved)
-        }?;
-        let frame = Frame {
-            caller: site.caller.clone(),
-            site: CrossingSite {
-                start_byte: site.start_byte,
-                end_byte: site.end_byte,
-                slot: None,
-            },
-            callee: callee.target.clone(),
+        let base = resolved.preserved_returns.unforwarded.as_deref();
+        let projected_base =
+            selected.is_some_and(|variant| base.is_some_and(|base| base.contains(&&variant.kept)));
+        let ordinary = source
+            .then(|| {
+                if projected_base {
+                    super::build::singleton_exact(&resolved)
+                } else {
+                    super::go_returns::ordinary_return_target(&resolved)
+                }
+            })
+            .flatten()
+            .map(|entry| entry.target);
+        // The Exact descent gate bound the actual to this source call. A forwarded entry
+        // needs that span even when the call discards its result or lacks a parsed view.
+        let forwarded = match base {
+            Some(base) => resolved
+                .resolved
+                .iter()
+                .filter(|entry| {
+                    entry.confidence == ResolutionConfidence::Exact && !base.contains(&entry.target)
+                })
+                .map(|entry| entry.target.clone())
+                .collect(),
+            _ => Vec::new(),
         };
-        Some((
-            frame,
-            resolved.preserved_returns.ordinary == Some(callee.target),
-        ))
+        DescentTargets {
+            ordinary: ordinary.cloned(),
+            preserved: ordinary.is_some() && resolved.preserved_returns.ordinary == ordinary,
+            forwarded,
+        }
     };
     let mut build = |selected: Option<&super::go_returns::GoVariant>| {
         let site = cpg.binding_site(from, to).ok()?;
-        let (frame, preserved) = match selected {
-            Some(_) => frame_of(site, selected)?,
+        let projected;
+        let targets = match selected {
+            Some(_) => {
+                projected = targets_of(site, selected);
+                &projected
+            }
             None => site_frames
                 .entry(std::ptr::from_ref(site))
-                .or_insert_with(|| frame_of(site, None))
-                .clone()?,
+                .or_insert_with(|| targets_of(site, None)),
         };
-        let callee = &frame.callee;
-        let enters = || {
+        let enters = |callee: &FunctionId| {
             let callee = (
                 callee.file.as_str(),
                 callee.name.as_str(),
@@ -218,7 +263,28 @@ fn descent_frame(
             );
             cpg.node_owner(to).is_some_and(|owner| owner == callee)
         };
-        (!preserved || enters()).then_some(frame)
+        let (callee, forwarded) = match targets.forwarded.iter().find(|callee| enters(callee)) {
+            Some(callee) => (callee, true),
+            None => (
+                targets
+                    .ordinary
+                    .as_ref()
+                    .filter(|callee| !targets.preserved || enters(callee))?,
+                false,
+            ),
+        };
+        Some(EntryFrame {
+            frame: Frame {
+                caller: site.caller.clone(),
+                site: CrossingSite {
+                    start_byte: site.start_byte,
+                    end_byte: site.end_byte,
+                    slot: None,
+                },
+                callee: callee.clone(),
+            },
+            forwarded,
+        })
     };
     let Some(variant) = variant else {
         return build(None);
@@ -283,7 +349,7 @@ fn return_step(stacks: &mut Stacks, stack: StackId, ret: Option<&Frame>) -> Retu
     let Some(top) = stacks.top(stack) else {
         return ReturnStep::Next(stack);
     };
-    if !same_function(&top.callee, &ret.callee) {
+    if !same_function(&top.frame.callee, &ret.callee) {
         return ReturnStep::Next(Stacks::UNKNOWN);
     }
     match stacks.pop_matching(stack, ret) {
@@ -425,7 +491,7 @@ impl WalkRun for FramedRun {
         if self
             .stacks
             .top(key.1)
-            .is_some_and(|top| cpg.constructor_return_blocked(top, hop.0))
+            .is_some_and(|top| cpg.constructor_return_blocked(&top.frame, hop.0))
         {
             self.vetoes.record(hop, ReturnStep::Mismatch);
             return Some(ReturnStep::Mismatch);
@@ -456,7 +522,22 @@ impl WalkRun for FramedRun {
                 .or_insert_with(|| frame_for_return(cpg, view, hop))
                 .clone()
         };
-        let step = return_step(&mut self.stacks, key.1, ret.as_ref());
+        let uncertified_forwarded_return = ret.is_none()
+            && self.stacks.top(key.1).is_some_and(|top| {
+                let callee = &top.frame.callee;
+                top.forwarded
+                    && cpg.node_owner(hop.0)
+                        == Some((
+                            callee.file.as_str(),
+                            callee.name.as_str(),
+                            callee.start_line,
+                        ))
+            });
+        let step = if uncertified_forwarded_return {
+            ReturnStep::Mismatch
+        } else {
+            return_step(&mut self.stacks, key.1, ret.as_ref())
+        };
         self.vetoes.record(hop, step);
         Some(step)
     }
@@ -527,6 +608,10 @@ impl WalkState for FramedState {
                     .direct_results
                     .crossing(hop.from, hop.to, hop.relation)
                     .cloned()
+                    .map(|frame| EntryFrame {
+                        frame,
+                        forwarded: false,
+                    })
                     .or_else(|| {
                         descent_frame(
                             hop.cpg,
@@ -538,7 +623,7 @@ impl WalkState for FramedState {
                     });
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
-                    Some(frame) => run.stacks.push(self.stack, frame),
+                    Some(frame) => run.stacks.push_entry(self.stack, frame),
                     None => Stacks::UNKNOWN,
                 }
             }

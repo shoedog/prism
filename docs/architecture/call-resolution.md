@@ -774,7 +774,8 @@ embedded repository interface forwards to the bodies of that interface's impleme
 (#1378). The caller, each carrier and its selected field path, the final receiver declaration
 and the body must coexist in one build. Build exclusions that decide a selector stay with the
 path. The packages of that build can include at most one command and one package clause per
-directory. A test caller can also use its directory's package together with its external test
+directory. The command can include at most one file declaring a package-level `main` function.
+A test caller can also use its directory's package together with its external test
 package. Array lengths must agree by identity in every required method along a forwarded path.
 At a direct assertion, the asserted and operand interfaces constrain the outer carrier,
 and arity constrains the body. For a local assertion the manifest lists the resolver's bodies.
@@ -782,13 +783,14 @@ Local assertion forwarding is pending. The proof says which bodies can run for a
 type and does not track whether the program constructs such a value at the call.
 
 Missing files, unread selectors, and paths that exceed the build proof budget keep the base
-answer. `go_interface_forwarding_withheld` in `nav call-stats` counts refusals in the build
-and declaration checks that join a forwarding path. It also counts supplier partition
-budget failures for direct-only owners. Selector, array-length, and call-site assertion
-checks can refuse an edge without incrementing it. Library bodies and carriers whose
-method sets the graph cannot read (including anonymous, local, and
-generic carriers) are outside this search. A declared method on an unread receiver can still
-be a base target of a direct interface call.
+answer. `go_interface_forwarding_withheld` in `nav call-stats` counts undecidable build
+checks and refusals when the search cannot establish the declarations or method supply
+needed to join a forwarding path. It also counts supplier partition budget failures for
+direct-only owners. Package-coexistence refusals do not increment it. Selector, array-length,
+and call-site assertion checks can also refuse an edge without incrementing it. Library
+bodies and carriers whose method sets the graph cannot read (including anonymous, local,
+and generic carriers) are outside this search. A declared method on an unread receiver
+can still be a base target of a direct interface call.
 
 A call `x.M()` on a struct that has `M` from an embedded interface `I` runs `x.I.M()`. On the method's
 own receiver, and on one or two written fields of it, it has the targets of a call through a named
