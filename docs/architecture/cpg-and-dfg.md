@@ -37,6 +37,37 @@ cannot be counted, so they contribute only to their owner skip counter.
 These counters appear in dfg-stats and call-stats.dfg_labels and persist through cache hits.
 The lane ignores Go return/break to defer dispatch. Range, select-receive and type-switch rebinding, including selector and dereference header targets, kill the comparable contributions of the root (range on iteration entry only). Package-level roots apply overwrite kills. A use before its def is emitted only with an Exact cyclic route; uncertain backward pairs are dropped (a recall loss, e.g. loop-carried flow of package-level roots). Other uncertain routes carry cfg_incomplete.
 
+Go stores into a container (#1259, `src/cpg/reaching/go_element_store.rs`): `C[k] = v`, `C` a plain name and
+the target exactly `C[k]` of an assignment (`+=` and several targets too), reaches the whole reads of `C`
+admitted by the element-store lane. The edge is `Def(C.[]) -> Use(C)` with `nameonly/cfg_incomplete`,
+including on the store line. The edge does not identify which element a use takes. The store ends
+nothing and neither does `delete(C, k)` or a second store to `k`; a replacement of `C` ends it on its paths. A
+replacement inside a call (`m.Reset()`, or a function that assigns a package variable) ends nothing, as for a field
+store. The graph has one node per line and path, so a line is
+refused when it has several stores into one container, or several other occurrences of the name. Refused as
+well: a name that a function literal of the owner mentions or whose address is taken, a statement that also
+writes `C` or `*C` in the same assignment, arguments of `len`, `cap`, `delete` and `clear`
+(by spelling, with parenthesized callees and arguments allowed), and generated files: a line of a comment before the
+package clause starts with `// Code generated ` and ends with ` DO NOT EDIT.`, as `go/ast.IsGenerated` reads it.
+An assignment with multiple RHS expressions is refused, and so is one with a name that only another
+target brings in (`m[k], n[s] = f()` evaluates `s` for `n`). Another target must be a plain name, or `b[i]` with two
+plain names that stand in the store or in an argument of the call that is itself `x` or `x[i]`
+(`a[i], b[i] = f(a[i], b[i])`). A name inside any other argument is no proof that it is read, and `n["k"]` is refused.
+One call with multiple results is still eligible (`m[k], err = f(s)`); which result carries `s` is not asked.
+Another name on the store line outside the assignment, except that of a called function, also refuses the store, because the
+walks can feed a definition from any read on its line. Syntax refusals do not enter the counters.
+The edge carries map keys on purpose and also carries slice and array indices, which gives a false flow for an
+index and is always uncertain. Unsupported stores include `x.f[k] = v`, `m[a][b] = v`, `(*p)[k] = v`,
+`m[k].f = v` and `m[k]++`. Unsupported reads include `range C` and `C[a:b]`. Fields and containers have a recall budget of
+1,000,000 candidates for each owner, one for each kind; the counters are `RecallStats::elements*` and are not in the output of `call-stats`.
+Steps 5b and 5c ask whether a whole read `takes a field`: a store into an element is none for them.
+The taint walks defer these edges to the final stage shared with Python class calls. The index uses
+the indexed Def's retained span, the Go owner, and the whole-name Use. An ordinary pair keeps its
+original label and stage. The index is derived after graph assembly and after a cache load.
+With `--taint-context imports` a call that only an element store reaches asks for no context file: it would
+spend the limits that other flows need. The union of the two runs keeps three parts apart (ordinary walks, Go
+interface returns, the final stage), and a later part takes no line and no source from an earlier one.
+
 Go recall S2 (#639) adds three consumer shapes to the same lane, still `Def(p.f…) → Use(strict prefix)`, counted in the same per-owner
 1,000,000 budget (one survivor iterator). Receiver: `R.M(..)` with a static path `R` (`p`, `p.a`, `*p`,
 parenthesized) is a consumer of `R`, a real Use is created at the receiver span only when an edge is admitted into it; in

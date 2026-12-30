@@ -1,6 +1,7 @@
 //! Independent field-contribution RD. Ordinary gen/kill and labels are immutable.
 use super::{
-    go_aggregate::{Facts, Occurrence},
+    go_aggregate::{Facts, Occurrence, WriteMeta},
+    go_element_store::{self, Elements},
     graph::BitSet,
     recall_stats::{ReceiverEdge, ReceiverKey, Status},
     route::{order, Order, Pos},
@@ -53,12 +54,96 @@ type Locations = BTreeMap<(String, String, usize, AccessPath), Vec<VarLocation>>
 type LaneGraph = (Vec<Vec<(usize, bool)>>, Vec<Vec<usize>>);
 type Labels = BTreeMap<(VarLocation, VarLocation), FlowConfidence>;
 
+const CFG_INCOMPLETE: FlowConfidence = FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete);
+
+/// What one owner adds: field contributions, and stores into containers. Each has its own budget
+/// and its own counters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Recall {
+    pub(super) fields: Option<RecallResult>,
+    pub(super) elements: Option<RecallResult>,
+}
+impl Recall {
+    pub(crate) fn emit(
+        self,
+        uses: &mut Locations,
+        edges: &mut Vec<FlowEdge>,
+        labels: &mut Labels,
+        stats: &mut RdFileStats,
+        owner: Node<'_>,
+        name: &str,
+    ) {
+        if let Some(fields) = self.fields {
+            fields.emit(uses, edges, labels, stats, owner, name);
+        }
+        if let Some(elements) = self.elements {
+            elements.emit_elements(uses, edges, labels, stats, owner, name);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RecallResult {
     status: Status,
     edges: Vec<(FlowEdge, FlowConfidence, Option<String>)>,
 }
 impl RecallResult {
+    /// Adds an edge only to a Use that is there and alone on its line: the graph has one node per
+    /// line and path of a Go name.
+    fn emit_elements(
+        self,
+        uses: &Locations,
+        edges: &mut Vec<FlowEdge>,
+        labels: &mut Labels,
+        stats: &mut RdFileStats,
+        owner: Node<'_>,
+        name: &str,
+    ) {
+        let (mut added, mut refused) = (0, 0);
+        for (edge, _, _) in self.edges {
+            let to = &edge.to;
+            let key = (
+                to.file.clone(),
+                to.function.clone(),
+                to.function_start_line,
+                to.path.clone(),
+            );
+            // An empty span is the statement itself: an occurrence without bytes of its own.
+            let here = |u: &&VarLocation| {
+                u.start_byte == u.end_byte
+                    || (u.start_byte, u.end_byte) == (to.start_byte, to.end_byte)
+            };
+            let mut on_line = uses
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .filter(|u| u.line == to.line)
+                .peekable();
+            if on_line.peek().is_none() || !on_line.all(|u| here(&u)) {
+                refused += 1;
+                continue;
+            }
+            // A line-keyed pair already published by an earlier producer keeps its label.
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                labels.entry((edge.from.clone(), edge.to.clone()))
+            {
+                slot.insert(CFG_INCOMPLETE);
+                edges.push(edge);
+                added += 1;
+            }
+        }
+        let status = match self.status {
+            Status::Admitted(_) => Status::Admitted(added),
+            other => other,
+        };
+        let key = (
+            name.to_owned(),
+            owner.start_position().row + 1,
+            owner.start_byte(),
+        );
+        stats.recall.record_elements(key, status, refused);
+    }
+
     /// Admission already succeeded before either edges or supplemental Uses
     /// were allocated. Reuse existing occurrences whenever the consumer has one.
     pub(crate) fn emit(
@@ -136,6 +221,20 @@ pub(crate) fn record_skip(
         return;
     }
     let facts = Facts::new(parsed, owner);
+    let key = || {
+        (
+            parsed.dfg_owner_name(&owner).unwrap(),
+            owner.start_position().row + 1,
+            owner.start_byte(),
+        )
+    };
+    let status = match reason {
+        RdUnavailable::NoCfgEdges => Status::NoCfg,
+        _ => Status::DefinitionsOrStatementsCap,
+    };
+    if go_element_store::admit(parsed, owner, defs, &facts).is_some() {
+        stats.recall.record_elements(key(), status, 0);
+    }
     if !defs.iter().any(|d| {
         !d.alias_derived
             && d.path.has_fields()
@@ -149,23 +248,14 @@ pub(crate) fn record_skip(
     }) {
         return;
     }
-    let status = match reason {
-        RdUnavailable::NoCfgEdges => Status::NoCfg,
-        _ => Status::DefinitionsOrStatementsCap,
-    };
-    stats.recall.record(
-        (
-            parsed.dfg_owner_name(&owner).unwrap(),
-            owner.start_position().row + 1,
-            owner.start_byte(),
-        ),
-        status,
-    );
+    stats.recall.record(key(), status);
 }
 
 struct Lane<'a> {
     defs: &'a [DefSite],
     facts: &'a Facts,
+    /// The stores into containers this lane follows; `None` for the field lane.
+    elements: Option<&'a Elements>,
     reads: &'a [Occurrence],
     mapped_defs: &'a [Option<usize>],
     mapped_reads: Vec<Option<usize>>,
@@ -225,6 +315,9 @@ impl<'l> Lane<'l> {
         }
         let def = &self.defs[d];
         let read = &self.reads[u];
+        if self.elements.is_some_and(|e| !e.joins(def, read)) {
+            return None;
+        }
         if def.line == read.line {
             return self.classify_same_line(d, u);
         }
@@ -240,8 +333,7 @@ impl<'l> Lane<'l> {
         }
         let binding_uncertain = self.binding_uncertain(d, u)?;
         let (Some(from), Some(to)) = mapped else {
-            return (def.line < read.line)
-                .then_some(FlowConfidence::NameOnly(FlowDoubt::CfgIncomplete));
+            return (def.line < read.line && self.elements.is_none()).then_some(CFG_INCOMPLETE);
         };
         let exact = !binding_uncertain
             && !self
@@ -254,7 +346,10 @@ impl<'l> Lane<'l> {
                 .bindings
                 .unclassified_binding_lines(&read.path.base)
                 .is_empty();
-        if exact {
+        if exact && self.elements.is_some() {
+            // The slot may have been written again, deleted or cleared.
+            Some(CFG_INCOMPLETE)
+        } else if exact {
             Some(FlowConfidence::Exact)
         } else if read.line < def.line {
             // A use that precedes its def needs a proven cyclic route (a loop
@@ -296,6 +391,23 @@ impl<'l> Lane<'l> {
     }
 }
 
+/// End and position of the write `d`: a field write, or a followed store into a container.
+fn written<'a>(
+    facts: &'a Facts,
+    elements: Option<&Elements>,
+    d: &DefSite,
+) -> Option<(usize, &'a WriteMeta)> {
+    let key = (d.path.clone(), d.start_byte);
+    if let Some(elements) = elements {
+        let (end, meta) = facts
+            .elements
+            .get(&key)
+            .filter(|_| elements.stores.contains(&key))?;
+        return Some((*end, meta));
+    }
+    Some((*facts.writes.get(&key)?, &facts.write_meta[&key]))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn analyze(
     parsed: &ParsedFile,
@@ -310,13 +422,54 @@ pub(super) fn analyze(
     reachable: &BitSet,
     bindings: &BindingFacts,
     literal_writes: Option<&super::go_literal_writes::GoLiteralWrites<'_>>,
-) -> Option<RecallResult> {
+) -> Recall {
     if parsed.language != Language::Go
         || !defs.iter().any(|d| d.path.has_fields() && !d.alias_derived)
     {
-        return None;
+        return Recall::default();
     }
     let facts = Facts::new(parsed, owner);
+    let mut solve = |elements: Option<&Elements>| {
+        solve(
+            parsed,
+            owner,
+            raw_defs,
+            defs,
+            mapped_defs,
+            line_index,
+            statements,
+            successors,
+            predecessors,
+            reachable,
+            bindings,
+            literal_writes,
+            &facts,
+            elements,
+        )
+    };
+    let fields = solve(None);
+    let elements = go_element_store::admit(parsed, owner, defs, &facts)
+        .and_then(|elements| solve(Some(&elements)));
+    Recall { fields, elements }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve(
+    parsed: &ParsedFile,
+    owner: Node<'_>,
+    raw_defs: &[DefSite],
+    defs: &[DefSite],
+    mapped_defs: &[Option<usize>],
+    line_index: &BTreeMap<Line, usize>,
+    statements: &mut StatementLookup<'_>,
+    successors: &[Vec<(usize, bool)>],
+    predecessors: &[Vec<usize>],
+    reachable: &BitSet,
+    bindings: &BindingFacts,
+    literal_writes: Option<&super::go_literal_writes::GoLiteralWrites<'_>>,
+    facts: &Facts,
+    elements: Option<&Elements>,
+) -> Option<RecallResult> {
     let mut sources = BTreeMap::<AccessPath, Vec<usize>>::new();
     let mut multiplicity = BTreeMap::new();
     for raw in raw_defs.iter().filter(|d| !d.alias_derived) {
@@ -327,10 +480,10 @@ pub(super) fn analyze(
     let mut later_killed = BTreeSet::new();
     let pos_of = |path: &AccessPath, start: usize| &facts.write_meta[&(path.clone(), start)].pos;
     for (i, d) in defs.iter().enumerate() {
-        if !d.alias_derived
-            && d.path.has_fields()
-            && facts.writes.contains_key(&(d.path.clone(), d.start_byte))
-        {
+        if d.alias_derived || !d.path.has_fields() {
+            continue;
+        }
+        if let Some((_, meta)) = written(facts, elements, d) {
             // A write of the same node that runs after (or in the statement
             // of) this one kills this field before the node ends (never
             // regenerate it past its own line); an earlier one
@@ -344,7 +497,7 @@ pub(super) fn analyze(
                     && d.path.fields.starts_with(&w.path.fields)
                     && facts.writes.contains_key(&(w.path.clone(), w.start_byte))
                     && matches!(
-                        order(pos_of(&d.path, d.start_byte), pos_of(&w.path, w.start_byte)),
+                        order(&meta.pos, pos_of(&w.path, w.start_byte)),
                         Order::Before | Order::Same
                     )
                     && bindings.same_def_binding(i, k)
@@ -359,7 +512,9 @@ pub(super) fn analyze(
     }
     let mut read_buckets = BTreeMap::<AccessPath, Vec<usize>>::new();
     for (i, read) in facts.reads.iter().enumerate() {
-        read_buckets.entry(read.path.clone()).or_default().push(i);
+        if elements.is_none_or(|e| e.reads(read)) {
+            read_buckets.entry(read.path.clone()).or_default().push(i);
+        }
     }
     let mut jobs = Vec::new();
     for (path, indices) in &sources {
@@ -549,7 +704,8 @@ pub(super) fn analyze(
     }
     let mut lane = Lane {
         defs,
-        facts: &facts,
+        facts,
+        elements,
         gen: &gen,
         kill: &kill,
         successors,
@@ -605,7 +761,9 @@ pub(super) fn analyze(
                     &def.path,
                     def.line,
                     def.start_byte,
-                    facts.writes[&(def.path.clone(), def.start_byte)],
+                    written(facts, elements, def)
+                        .expect("a source is a write")
+                        .0,
                     VarAccessKind::Def,
                 ),
                 to: make_loc(

@@ -321,7 +321,7 @@ impl CodePropertyGraph {
             let hops = if go_cfg.is_some() {
                 proof_cache
                     .go_neighbors
-                    .entry((node, feeds.as_ref().map(|_| resumed)))
+                    .entry((node, feeds.as_ref().map(|stage| (stage.kind, resumed))))
                     .or_insert_with(neighbors)
                     .clone()
             } else {

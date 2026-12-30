@@ -248,11 +248,27 @@
   },
   {
     "case": "23_map",
-    "edges": []
+    "edges": [
+      [
+        "m[]",
+        7,
+        "m",
+        8,
+        "CfgIncomplete"
+      ]
+    ]
   },
   {
     "case": "24_slice",
-    "edges": []
+    "edges": [
+      [
+        "s[]",
+        7,
+        "s",
+        8,
+        "CfgIncomplete"
+      ]
+    ]
   },
   {
     "case": "25_alias",
@@ -371,7 +387,22 @@
   },
   {
     "case": "38_index_controls",
-    "edges": []
+    "edges": [
+      [
+        "m[]",
+        3,
+        "m",
+        7,
+        "CfgIncomplete"
+      ],
+      [
+        "s[]",
+        4,
+        "s",
+        8,
+        "CfgIncomplete"
+      ]
+    ]
   },
   {
     "case": "39_sibling_with_bare",

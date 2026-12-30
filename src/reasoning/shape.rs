@@ -79,6 +79,7 @@ fn first_boundary_to<'a>(
     ordering_warnings: &mut Vec<OrderingWarning>,
 ) -> Option<&'a BoundaryEdge> {
     let of_root = |edge: &&BoundaryEdge| root.is_none_or(|root| edge.root == root);
+    let stores = cpg.has_element_stores() && cpg.node(sink).file().ends_with(".go");
     let mut undecided = Vec::new();
     for edge in trace.boundary.iter().filter(of_root) {
         if edge.to == sink {
@@ -88,7 +89,7 @@ fn first_boundary_to<'a>(
         if line.contains(&sink) {
             return Some(edge);
         }
-        if cpg.value_feeds {
+        if cpg.value_feeds || stores {
             undecided.push((edge, line));
         }
     }
@@ -111,10 +112,37 @@ fn first_boundary_to<'a>(
             .iter()
             .chain(&trace.added.state_boundary)
             .filter(of_root)
+            .filter(|edge| !stores || !trace.added.constructor(edge.root, edge.from))
             .find(|edge| {
                 let mut ignored = Vec::new();
                 let line = cpg.forward_reachable_in_function_ordered(edge.to, order, &mut ignored);
                 edge.to == sink || line.contains(&sink) || across(edge, &line)
+            });
+    }
+    if found.is_none() && stores {
+        found = trace
+            .boundary
+            .iter()
+            .chain(&trace.added.boundary)
+            .filter(of_root)
+            .find(|edge| {
+                let mut local_warnings = Vec::new();
+                let local =
+                    cpg.forward_reachable_in_function_ordered(edge.to, order, &mut local_warnings);
+                let reaches = edge.to == sink
+                    || local.contains(&sink)
+                    || cpg
+                        .forward_reachable_through_element_stores(
+                            edge.to,
+                            &local,
+                            order,
+                            &mut local_warnings,
+                        )
+                        .contains(&sink);
+                if reaches {
+                    warnings.extend(local_warnings);
+                }
+                reaches
             });
     }
     if found.is_some() {

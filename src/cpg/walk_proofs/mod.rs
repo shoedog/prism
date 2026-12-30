@@ -185,8 +185,10 @@ pub(super) struct ProofCache {
     return_targets: return_flow::ReturnTargets,
     // These projection decisions depend on the graph and view, independent of the root.
     pub(super) go_projection: Option<std::rc::Rc<super::go_returns::ProjectionCache>>,
-    pub(super) go_neighbors:
-        BTreeMap<(NodeIndex, Option<bool>), Vec<super::trace_feeds::NeighborHop>>,
+    pub(super) go_neighbors: BTreeMap<
+        (NodeIndex, Option<(super::trace_feeds::FeedKind, bool)>),
+        Vec<super::trace_feeds::NeighborHop>,
+    >,
     pub(super) go_return_frames:
         BTreeMap<(NodeIndex, NodeIndex), Option<super::trace_frames::Frame>>,
     pub(super) go_ascent: BTreeMap<(NodeIndex, NodeIndex), Result<(), LossReason>>,

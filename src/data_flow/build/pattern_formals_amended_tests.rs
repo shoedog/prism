@@ -187,10 +187,11 @@ fn assert_legacy_replay(live: FileRefs) {
         );
     }
     // Both cap configurations produce this whole-owner snapshot from the
-    // 4138d8b9f4af producer compiled with the same runtime and test limits.
+    // 4138d8b9f4af producer compiled with the same runtime and test limits, plus the eight zero
+    // bytes of the empty row of Go element stores (#1259).
     assert_eq!(
         seam_digest(&live),
-        "9e9b3fca545d8ed72fffa3d1e2fc801feef73ce46d452e5ea503755b5f93eaf7"
+        "e2eeb9d659d4dff5f20745305ee6a096d0ac42565c921190eaa4fb85483c0106"
     );
 }
 

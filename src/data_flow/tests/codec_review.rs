@@ -30,6 +30,8 @@ fn raw_rd(rows: Vec<(&str, Stats)>) -> Vec<u8> {
         bytes.extend(bincode::serialize(&0usize).unwrap());
         // Receiver-edge ledger (fold 1): empty.
         bytes.extend(bincode::serialize(&0usize).unwrap());
+        // Go element stores (#1259): empty.
+        bytes.extend(bincode::serialize(&0usize).unwrap());
         // Element-recall ledger (lane 10, I2): nine zero u64 counters.
         bytes.extend([0u8; 9 * 8]);
         // Loop-plan counter map (#693 slice 2): empty.
@@ -293,19 +295,33 @@ fn go_field_recall_codec_rejects_raw_duplicates_order_and_overflow() {
             "DFG recall count overflow",
         ),
     ] {
-        let mut raw = raw_rd(vec![("a.go", stats(vec![]))]);
-        // Drop the recall rows, the receiver ledger, the element ledger (72 bytes), the loop-plan map and
-        // the two empty census digests (112 bytes), then re-append them.
-        raw.truncate(raw.len() - 112);
-        raw.extend(bincode::serialize(&keys).unwrap());
-        raw.extend(bincode::serialize(&0usize).unwrap());
-        raw.extend([0u8; 9 * 8]);
-        raw.extend(bincode::serialize(&0usize).unwrap());
-        raw.extend(bincode::serialize("").unwrap());
-        raw.extend(bincode::serialize("").unwrap());
-        let error = bincode::deserialize::<CompactDfg>(&raw)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(expected), "{error}");
+        let raw = raw_rd(vec![("a.go", stats(vec![]))]);
+        // The rows of Go element stores also hold how many edges were refused.
+        let elements: Vec<_> = keys
+            .iter()
+            .map(|&(key, status)| (key, (status, 0usize)))
+            .collect();
+        let refused: Vec<_> = keys
+            .iter()
+            .map(|&(key, (_, n))| (key, ((0u32, 0usize), n)))
+            .collect();
+        // From the end: two empty census digests, the loop-plan map, the element ledger (72 bytes), the
+        // Go element stores (behind them 96 bytes), the receiver ledger and the recall rows (behind
+        // them 112). The bad rows take the place of the empty map.
+        for (tail, keys) in [
+            (112, bincode::serialize(&keys).unwrap()),
+            (96, bincode::serialize(&elements).unwrap()),
+            (96, bincode::serialize(&refused).unwrap()),
+        ] {
+            let mut raw = raw.clone();
+            let rest = raw.split_off(raw.len() - tail);
+            raw.truncate(raw.len() - 8);
+            raw.extend(keys);
+            raw.extend(rest);
+            let error = bincode::deserialize::<CompactDfg>(&raw)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{tail}: {error}");
+        }
     }
 }

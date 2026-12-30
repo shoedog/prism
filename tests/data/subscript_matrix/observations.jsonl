@@ -55,7 +55,7 @@
 {"id":"T05.py","verdict":"NotReached","edges":[{"from":{"access":"Def","bytes":[50,56]},"to":{"access":"Use","bytes":[83,89],"node_count":0},"labels":[]},{"from":{"access":"Def","bytes":[50,56]},"to":{"access":"Use","bytes":[83,84]},"labels":[]}],"truth":"reaches"}
 {"id":"X01.js","verdict":"NotReached","edges":[{"from":{"access":"Def","bytes":[72,78]},"to":{"access":"Use","bytes":[117,118]},"labels":[]}],"truth":"not"}
 {"id":"X02.py","verdict":"NotReached","edges":[{"from":{"access":"Def","bytes":[50,56]},"to":{"access":"Use","bytes":[89,90]},"labels":[]}],"truth":"not"}
-{"id":"X03.go","verdict":"NotReached","edges":[{"from":{"access":"Def","bytes":[86,92]},"to":{"access":"Use","bytes":[130,131]},"labels":[]}],"truth":"not"}
+{"id":"X03.go","verdict":"Reached","edges":[{"from":{"access":"Def","bytes":[86,92]},"to":{"access":"Use","bytes":[130,131]},"labels":["nameonly_cfg_incomplete"]}],"truth":"not"}
 {"id":"Y09.go","verdict":"NotReached","reads":[{"role":"argument","line":6,"bytes":[103,105]}],"edges":[{"from":{"access":"Def","bytes":[79,84]},"to":{"access":"Use","bytes":[103,105]},"labels":["nameonly_cfg_incomplete"]}]}
 {"id":"Y09.js","verdict":"NotReached","reads":[{"role":"argument","line":5,"bytes":[99,101]}],"edges":[{"from":{"access":"Def","bytes":[74,79]},"to":{"access":"Use","bytes":[99,101]},"labels":["nameonly_cfg_incomplete"]}]}
 {"id":"Y09.py","verdict":"NotReached","reads":[{"role":"argument","line":5,"bytes":[75,77]}],"edges":[{"from":{"access":"Def","bytes":[52,57]},"to":{"access":"Use","bytes":[75,77]},"labels":["nameonly_cfg_incomplete"]}]}

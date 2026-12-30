@@ -22,6 +22,13 @@ pub(super) struct Occurrence {
     pub deferred: bool,
 }
 
+impl Occurrence {
+    /// Read where it stands: no receiver, and outside every function literal.
+    pub fn is_plain(&self) -> bool {
+        self.receiver.is_none() && self.closure.is_none()
+    }
+}
+
 /// Evaluation-order facts of one genuine write.
 #[derive(Clone, Debug)]
 pub(super) struct WriteMeta {
@@ -66,6 +73,9 @@ pub(super) struct Closure {
 pub(super) struct Facts {
     pub writes: BTreeMap<(AccessPath, usize), usize>,
     pub write_meta: BTreeMap<(AccessPath, usize), WriteMeta>,
+    /// Stores `C[k] = v` outside function literals: the end of the target and its position.
+    /// They are no `writes`: no one ends another contribution (`go_element_store`).
+    pub elements: BTreeMap<(AccessPath, usize), (usize, WriteMeta)>,
     pub reads: Vec<Occurrence>,
     pub closures: Vec<Closure>,
     /// Line span of each `for` statement, by start byte.
@@ -130,6 +140,14 @@ impl Facts {
                     self.writes.insert((p, node.start_byte()), node.end_byte());
                 }
             }
+        }
+        if let (Some(p), None) = (
+            super::go_element_store::target(parsed, node),
+            self.cur_closure,
+        ) {
+            let meta = WriteMeta { pos: self.pos() };
+            self.elements
+                .insert((p, node.start_byte()), (node.end_byte(), meta));
         }
         // An LHS map key is evaluated; the storage operand is not an aggregate read.
         if node.kind() == "index_expression" {
