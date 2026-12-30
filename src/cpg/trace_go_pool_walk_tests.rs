@@ -57,15 +57,27 @@ fn a_projection_answers_the_same_whichever_depth_asks_first() {
     }
 }
 
+/// `walk` as it was before #1382; the switch goes back also when `walk` panics.
+pub(super) fn without_pools<T>(walk: impl FnOnce() -> T) -> T {
+    use crate::cpg::trace_vetoes::NO_POOLS;
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) {
+            NO_POOLS.with(|off| off.set(false));
+        }
+    }
+    let _back = Back;
+    NO_POOLS.with(|off| off.set(true));
+    walk()
+}
+
 /// The walk from `root` as it is, as it was before #1382, and how often `root` was walked again.
 fn both(case: &Case, root: NodeIndex) -> (Trace, Trace, usize) {
-    use crate::cpg::trace_vetoes::{NO_POOLS, SECOND_WALKS};
+    use crate::cpg::trace_vetoes::SECOND_WALKS;
     SECOND_WALKS.with(|n| n.set(0));
     let new = case.walk(true, true, &[root]);
     let again = SECOND_WALKS.with(|n| n.get());
-    NO_POOLS.with(|off| off.set(true));
-    let old = case.walk(true, true, &[root]);
-    NO_POOLS.with(|off| off.set(false));
+    let old = without_pools(|| case.walk(true, true, &[root]));
     (new, old, again)
 }
 

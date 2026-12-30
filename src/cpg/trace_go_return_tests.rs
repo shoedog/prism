@@ -702,6 +702,8 @@ func Run(i I, j J) {
 mod platform;
 #[path = "trace_go_pool_frame_tests.rs"]
 mod pool_frames;
+#[path = "trace_go_pool_store_tests.rs"]
+mod pool_stores;
 #[path = "trace_go_pool_walk_tests.rs"]
 mod pool_walks;
 
