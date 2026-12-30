@@ -657,7 +657,7 @@ fn map_store(store: &str, reader: &str) -> String {
 "#
         ),
         &format!(
-            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\nfunc pair2(s string) (string, string) {{ return s, s }}\n\nfunc both(a, b string) (string, string) {{ return a + b, b }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
         ),
     )
 }
@@ -720,11 +720,10 @@ row!(
     NotReached
 );
 row!(
-    /// `n` can hold the value, and it is not stored in `m`.
+    /// `n` holds the value, and it is not stored in `m`.
     store_input_container_of_another_target,
     "m.go",
-    &map_store(r#"n["k"] = s; use()
-    m["k"], n["k"] = pair("fixed")"#, READ_KEY),
+    &map_store("n = map[string]string{\"k\": s}\n\tm[\"k\"], n[\"k\"] = pair2(\"fixed\")", READ_KEY),
     NotReached
 );
 row!(
