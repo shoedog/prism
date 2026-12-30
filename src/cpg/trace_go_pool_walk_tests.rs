@@ -47,6 +47,7 @@ fn a_projection_answers_the_same_whichever_depth_asks_first() {
                     label: Some(FlowConfidence::Exact),
                     crossed: true,
                     pools: true,
+                    storeless: &Default::default(),
                     ret: None,
                     zero_gate: &|_| true,
                 },

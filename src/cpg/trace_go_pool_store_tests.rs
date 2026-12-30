@@ -1,5 +1,5 @@
-//! A frame of a pool ends where the value is stored outside plain local variables (#1382): a later
-//! call of the same method can return it.
+//! A body that stores something itself gets no frame of a pool (#1382): a later call of the same
+//! method can return the value.
 use super::pool_walks::without_pools;
 use super::*;
 
@@ -8,7 +8,7 @@ fn program(body: &str, more: &str) -> String {
     format!(
         "package p
 type I interface {{ M(v string, p *string, c bool) (string, error) }}
-type A struct{{ buf string; in *A }}
+type A struct{{ buf string; raw []byte; n int; in *A; ch chan string; saved *string; hook func() string }}
 type B struct{{}}
 var kept string
 func id(q string) string {{ return q }}
@@ -101,6 +101,35 @@ fn a_promoted_method_stores_as_the_method_itself() {
 }
 
 #[test]
+fn a_local_whose_address_is_stored_leaves_at_a_later_call() {
+    check_reached("var cell string\n    a.saved = &cell\n    cell = v\n    return cell, nil");
+}
+
+#[test]
+fn a_local_that_a_stored_closure_captures_leaves_at_a_later_call() {
+    check_reached("cell := \"\"\n    a.hook = func() string { return cell }\n    cell = v\n    return cell, nil");
+}
+
+#[test]
+fn a_value_sent_on_a_channel_leaves_at_a_later_call() {
+    check_reached("a.ch <- v\n    return v, nil");
+    check_reached("select {\n    case a.ch <- v:\n    default:\n    }\n    return v, nil");
+}
+
+#[test]
+fn any_other_direct_store_gets_no_frame() {
+    for store in [
+        "copy(a.raw, v)",
+        "a.n++",
+        "for _, a.buf = range []string{v} {\n    }",
+        "select {\n    case a.buf = <-a.ch:\n    default:\n    }",
+        "defer func() { a.buf = v }()",
+    ] {
+        check_reached(&format!("{store}\n    return v, nil"));
+    }
+}
+
+#[test]
 fn a_local_name_does_not_cover_the_package_variable_outside_its_block() {
     check_reached(
         "if c {\n        kept := \"\"\n        _ = kept\n    }\n    kept = v\n    return kept, nil",
@@ -115,8 +144,8 @@ fn a_store_changes_nothing_for_a_call_with_one_target() {
 }
 
 #[test]
-fn a_store_inside_a_call_of_the_body_is_not_seen() {
-    // Known limit: the value does not pass a write of `M` itself. The later call does return it.
+fn a_store_by_a_function_that_the_body_calls_keeps_the_frame() {
+    // Known limit: `M` itself stores nothing, but `set` does, and the later call returns it.
     let set =
         "func (a *A) set(q string) string {\n    if q != \"\" { a.buf = q }\n    return a.buf\n}\n";
     let source = program("return a.set(v), nil", set);
@@ -124,7 +153,15 @@ fn a_store_inside_a_call_of_the_body_is_not_seen() {
 }
 
 #[test]
-fn plain_local_writes_keep_the_frame() {
+fn a_result_that_the_caller_stores_keeps_the_frame() {
+    // Known limit: `M` stores nothing, but its caller does, and the later call returns it.
+    let source = program("if c { return v, nil }\n    return kept, nil", "")
+        .replace("    x.M(s", "    kept, _ = x.M(s");
+    assert_eq!(later_call(&source), (false, true));
+}
+
+#[test]
+fn a_body_that_stores_nothing_keeps_the_frame() {
     check_refused("return v, nil");
     for write in [
         "t := v",
@@ -138,7 +175,18 @@ fn plain_local_writes_keep_the_frame() {
     ] {
         check_refused(&format!("{write}\n    return t, nil"));
     }
-    check_refused("v = v + \"x\"\n    return v, nil");
+    for kept in [
+        "v = v + \"x\"",
+        "_, _ = v, c",
+        "t := 0\n    t++",
+        "t := \"\"\n    defer func() { t = v }()",
+        "p2 := &v\n    _ = p2",
+        "if a.buf == \"\" {\n        return \"\", nil\n    }",
+        "for range a.raw {\n    }",
+        "select {\n    case t := <-a.ch:\n        _ = t\n    case <-a.ch:\n    default:\n    }",
+    ] {
+        check_refused(&format!("{kept}\n    return v, nil"));
+    }
 }
 
 #[test]

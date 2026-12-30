@@ -152,22 +152,6 @@ pub(crate) fn binding_at(file: &ParsedFile, name: &str, byte: usize) -> GoBindin
     GoFileBindings::new(file).binding(name, byte, descent.path(byte))
 }
 
-impl ParsedFile {
-    /// Whether the write target at `span` is a name that its function declares, there or before.
-    /// The text of a field, an element or a dereference is no name, and what cannot be read is
-    /// not local.
-    pub(crate) fn go_writes_local(&self, (start, end): (usize, usize)) -> bool {
-        let root = self.tree.root_node();
-        let Some(target) = root.descendant_for_byte_range(start, end) else {
-            return false;
-        };
-        let list = target.parent().filter(|n| n.kind() == "expression_list");
-        let declared = list.unwrap_or(target).parent();
-        declared.is_some_and(|n| DECLARING_KINDS.contains(&n.kind()) || declares(n))
-            || binding_at(self, self.node_text(&target), start).is_local()
-    }
-}
-
 fn unbound(kind: GoBindingKind) -> GoBinding {
     GoBinding { kind, decl: None }
 }
@@ -443,13 +427,6 @@ fn line_break() -> GoBinding {
 /// names Tree-sitter gives a node kind of its own (Go lets a local shadow them).
 const BINDER_KINDS: [&str; 5] = ["identifier", "nil", "true", "false", "iota"];
 
-/// Nodes that declare the names they hold as direct children.
-const DECLARING_KINDS: [&str; 3] = [
-    "var_spec",
-    "parameter_declaration",
-    "variadic_parameter_declaration",
-];
-
 /// Statements of a block or case clause, through `statement_list` and labels.
 fn statements(scope: Node<'_>) -> Vec<Node<'_>> {
     fn push<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
@@ -484,7 +461,7 @@ fn statements(scope: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// A range clause or receive statement whose operator is `:=`.
-fn declares(node: Node<'_>) -> bool {
+pub(super) fn declares(node: Node<'_>) -> bool {
     let mut cursor = node.walk();
     let found = node.children(&mut cursor).any(|c| c.kind() == ":=");
     found

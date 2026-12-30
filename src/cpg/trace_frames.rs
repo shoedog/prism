@@ -15,10 +15,10 @@
 //! stacks, name-only and mixed entry sites, recursion across a frame, and
 //! uncertified returns from ordinary entries to the ordinary gates. A Go interface call with
 //! several certain targets enters each as a call with that one target would (#1382), except at
-//! the last crossing, after which no return can follow, and it forgets the call where the value is
-//! written to anything but a plain local variable: a later call can return it. A root that falls
-//! back after such a frame is walked again without them (`trace_vetoes::Pools`). Several certain
-//! targets in other languages leave the stack unknown. A forwarded Go entry requires
+//! the last crossing, after which no return can follow, and into a body that stores something
+//! itself, which a later call could return. A root that falls back after such a frame is walked
+//! again without them (`trace_vetoes::Pools`). Several certain targets in other languages leave
+//! the stack unknown. A forwarded Go entry requires
 //! proof of its return site. There are no dedicated counters for these cases
 //! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
@@ -54,8 +54,8 @@ use super::trace_vetoes::ReturnVetoes;
 use super::trace_walk::{Hop, ReturnStep, WalkRun, WalkState};
 use super::walk_proofs::{prove_return_flow, Verdict};
 use super::{
-    CodePropertyGraph, CpgNode, FlowConfidence, LossReason, OrderingWarning, Relation,
-    SameLineOrderView, Trace, VarAccess,
+    CodePropertyGraph, FlowConfidence, LossReason, OrderingWarning, Relation, SameLineOrderView,
+    Trace,
 };
 use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
 use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
@@ -505,10 +505,21 @@ pub(super) struct FramedRun {
     site_frames: SiteFrames,
     /// The walk pushed a frame of a [`go_pool`].
     pooled: bool,
-    /// The writes met under such a frame: whether each stays in a plain local variable.
-    local_writes: HashMap<NodeIndex, bool>,
     /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
     vetoes: ReturnVetoes,
+}
+
+/// Whether `callee`, one of a [`go_pool`], keeps no value for a later call by a store of its
+/// own (`go_stores_nothing`). Then what enters it leaves at the entered call only (#1382).
+fn stores_nothing(hop: &Hop<'_>, callee: &FunctionId) -> bool {
+    let mut known = hop.storeless.borrow_mut();
+    *known.entry(callee.clone()).or_insert_with(|| {
+        hop.view
+            .and_then(|view| view.ledger_file(&callee.file))
+            .is_some_and(|file| {
+                file.go_stores_nothing(&callee.name, (callee.start_line, callee.end_line))
+            })
+    })
 }
 
 impl WalkRun for FramedRun {
@@ -578,29 +589,6 @@ impl WalkRun for FramedRun {
 }
 
 impl FramedRun {
-    /// Whether `hop` writes, under a frame of a [`go_pool`], to anything but a plain local
-    /// variable of the entered body; a write that cannot be read counts as one.
-    fn leaves_pool(&mut self, stack: StackId, hop: &Hop<'_>) -> bool {
-        let CpgNode::Variable {
-            file,
-            access: VarAccess::Def,
-            start_byte,
-            end_byte,
-            ..
-        } = hop.cpg.node(hop.to)
-        else {
-            return false;
-        };
-        if !self.stacks.top(stack).is_some_and(|top| top.pool) {
-            return false;
-        }
-        !*self.local_writes.entry(hop.to).or_insert_with(|| {
-            hop.view
-                .and_then(|view| view.ledger_file(file))
-                .is_some_and(|parsed| parsed.go_writes_local((*start_byte, *end_byte)))
-        })
-    }
-
     /// Appends a visit of `node` entered from `pred` (`None` for the root) and makes it its
     /// key's best.
     fn visit(
@@ -655,8 +643,6 @@ impl WalkState for FramedState {
     }
     fn advance(&self, run: &mut FramedRun, hop: &Hop<'_>) -> Self {
         let stack = match (hop.crossed, hop.relation) {
-            // A value stored outside the entered body can leave it at a later call (#1382).
-            (false, _) if run.leaves_pool(self.stack, hop) => Stacks::UNKNOWN,
             (false, _) => self.stack,
             // An admitted crossing return always carries the rule's stack: the walk loop cuts a
             // mismatch before here and only a cross-function return reaches the rule's gate.
@@ -683,7 +669,10 @@ impl WalkState for FramedState {
                             hop.go_variant,
                             &mut run.site_frames,
                         )
-                        .filter(|entry| !entry.pool || (hop.pools && !last))
+                        .filter(|entry| {
+                            let callee = &entry.frame.callee;
+                            !entry.pool || (hop.pools && !last && stores_nothing(hop, callee))
+                        })
                     });
                 run.pooled |= frame.as_ref().is_some_and(|entry| entry.pool);
                 run.descents.insert((hop.from, hop.to), frame.is_some());

@@ -31,12 +31,15 @@
 
   A Go interface call whose targets are all certain, two or more, enters each body as a call with
   that one target would (#1382): the value leaves the body only at the call it entered. This
-  applies to returns with a certificate in a parsed file. The walk forgets the call when the value
-  is stored outside local variables: in a field, an element, through a pointer, or in a package
-  variable. A later call of the method can then return it, so from that write on the walk treats
-  the call as it did before. A write to a field or an element of a local variable counts as such a
-  store; reading a field does not. Known limit: a store inside a further call that the body makes
-  is not seen. A body that shares its file, name and start line with another target gets no such
+  applies to returns with a certificate in a parsed file. The body must hold no direct store,
+  function literals included: every `=`, `op=`, `++`, `--`, range clause and receive case without
+  `:=` writes to a plain name that the function declares (or `_`), and there is no send and no call
+  of the builtin `copy`. A later call could return what such a body stores, so it gets no frame and
+  the walk is as before; the same holds for a body that cannot be read. Known limits: a value that
+  an inner call stores (`return a.set(v)`, `a.save(&local)`, `append` into a shared array) and that
+  a later call of the method returns: the body itself stores nothing, but a function that it calls
+  does. The same goes for a result that the caller stores where a later call reads it, as in
+  `last = x.M(v)`. A body that shares its file, name and start line with another target gets no such
   frame, nor does the last crossing the cap admits. A root whose framed walk falls back after such
   a frame is walked again without them, so its answer is the one of a walk that never had them. A
   call with a possible target among the certain ones gets no new frame; neither does a call with
