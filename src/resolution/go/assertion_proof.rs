@@ -182,11 +182,21 @@ impl AssertionSearch<'_> {
             caller: self.caller,
             build,
         };
-        let mut result = match selector.select(owner, self.namespace, self.name, true, false) {
+        let result = match selector.select(owner, self.namespace, self.name, true, false) {
             Selection::Method(method) if method.function_id == *target => Proven,
             Selection::Unread(_) => Unknown,
             _ => return Disproven,
         };
+        self.prove_requirements(&selector, owner, result)
+    }
+
+    fn prove_requirements(
+        &self,
+        selector: &Selector<'_, '_>,
+        owner: &GoOwnerIdentity,
+        mut result: AssertionVerdict,
+    ) -> AssertionVerdict {
+        use AssertionVerdict::*;
         for required in self.required {
             let supply = selector.select(owner, &required.owner, &required.name, true, false);
             let same = match supply {
@@ -206,6 +216,50 @@ impl AssertionSearch<'_> {
             }
         }
         result
+    }
+
+    pub(super) fn proves_carrier(
+        &self,
+        owner: &GoOwnerIdentity,
+        target: &FunctionId,
+        active: &BTreeSet<String>,
+        inactive: &BTreeSet<String>,
+        packages_coexist: impl Fn(&BTreeSet<String>) -> bool,
+    ) -> bool {
+        let Some(mut files) = self.files(owner, target) else {
+            return false;
+        };
+        files.extend(active.iter().chain(inactive).cloned());
+        files.extend(self.required.iter().map(|req| req.file.clone()));
+        let proves = |build: Option<&BTreeSet<String>>| {
+            if !packages_coexist(build.unwrap_or(&files)) {
+                return false;
+            }
+            let selector = Selector {
+                graph: self.graph,
+                caller: self.caller,
+                build,
+            };
+            self.prove_requirements(&selector, owner, AssertionVerdict::Proven)
+                == AssertionVerdict::Proven
+        };
+        if files.iter().all(|file| {
+            self.graph
+                .go_file_profiles
+                .get(file)
+                .is_some_and(|profile| !profile.is_constrained() && !profile.build_unparsed)
+        }) {
+            return proves(None);
+        }
+        active_profile_partitions(&self.graph.go_file_profiles, &files).is_some_and(|builds| {
+            builds.iter().any(|build| {
+                build.contains(self.caller)
+                    && build.contains(&target.file)
+                    && active.is_subset(build)
+                    && inactive.is_disjoint(build)
+                    && proves(Some(build))
+            })
+        })
     }
 
     /// Include method and shape files along the same paths selection reads.

@@ -358,9 +358,24 @@ pub(super) fn profiles_share_build(profiles: &[&GoBuildProfile]) -> bool {
     result.compatible && result.certain
 }
 
+pub(super) fn profiles_match_build(
+    active: &[&GoBuildProfile],
+    inactive: &[&GoBuildProfile],
+) -> Option<bool> {
+    let result = build_sat_with_exclusions(active, inactive);
+    result.certain.then_some(result.compatible)
+}
+
 fn build_sat(profiles: &[&GoBuildProfile]) -> SatResult {
+    build_sat_with_exclusions(profiles, &[])
+}
+
+fn build_sat_with_exclusions(
+    profiles: &[&GoBuildProfile],
+    inactive: &[&GoBuildProfile],
+) -> SatResult {
     let mut tags = BTreeSet::new();
-    for profile in profiles {
+    for profile in profiles.iter().chain(inactive) {
         collect_profile_tags(profile, &mut tags);
     }
     let free: Vec<String> = tags
@@ -382,6 +397,9 @@ fn build_sat(profiles: &[&GoBuildProfile]) -> SatResult {
                 if profiles
                     .iter()
                     .all(|profile| profile_satisfied(profile, goos, goarch, &free, mask))
+                    && inactive
+                        .iter()
+                        .all(|profile| !profile_satisfied(profile, goos, goarch, &free, mask))
                 {
                     return SatResult {
                         compatible: true,

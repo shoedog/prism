@@ -125,8 +125,8 @@ pub(super) fn read_direct_operand(
     var_local: bool,
 ) -> Option<Option<GoOwnerIdentity>> {
     direct_operand_type(scope, operand, facts, classifier, var_local).or_else(|| {
-        let owner = operand_type(scope, operand, facts, classifier, var_local)??;
-        Some(Some(direct_proof_only_operand(owner)))
+        operand_type(scope, operand, facts, classifier, var_local)
+            .map(|owner| owner.map(direct_proof_only_operand))
     })
 }
 

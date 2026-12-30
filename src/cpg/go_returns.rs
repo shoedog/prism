@@ -12,6 +12,7 @@ use super::{CodePropertyGraph, CpgEdge, ReturnFlowStats};
 use crate::ast::ParsedFile;
 use crate::call_graph::{CallGraph, CallSite, CallSiteOrigin, FunctionId};
 use crate::languages::Language;
+use crate::resolution::go::satisfiers::PreservedReturns;
 use crate::resolution::{
     dir_of, ResolutionConfidence, ResolutionKind, ResolutionOutcome, ResolvedCallee,
 };
@@ -47,10 +48,11 @@ pub(super) fn tracked_site<'a>(
     parsed: &ParsedFile,
     site: &'a CallSite,
     candidates: &[ResolvedCallee<'_>],
+    returns: &PreservedReturns<'_>,
 ) -> Option<&'a CallSite> {
     (parsed.language == Language::Go
         && site.origin == CallSiteOrigin::Source
-        && candidates.len() > 1
+        && (candidates.len() > 1 || returns.unforwarded.is_some())
         && candidates
             .iter()
             .any(|entry| entry.kind == ResolutionKind::InterfaceDispatch))
@@ -60,8 +62,12 @@ pub(super) fn tracked_site<'a>(
 pub(super) fn ordinary_return_target<'a>(
     outcome: &'a ResolutionOutcome<'a>,
 ) -> Option<&'a ResolvedCallee<'a>> {
-    super::build::singleton_exact(outcome)
-        .or_else(|| preserved_target(&outcome.resolved, outcome.preserved_return_target))
+    if outcome.preserved_returns.unforwarded.is_none() {
+        super::build::singleton_exact(outcome)
+            .or_else(|| preserved_target(&outcome.resolved, outcome.preserved_returns.ordinary))
+    } else {
+        preserved_target(&outcome.resolved, outcome.preserved_returns.ordinary)
+    }
 }
 
 fn preserved_target<'a>(
@@ -110,18 +116,20 @@ impl<'a> ReturnPool<'a> {
         parsed: &ParsedFile,
         interface_site: Option<&CallSite>,
         candidates: &'a [ResolvedCallee<'a>],
-        preserved: Option<&FunctionId>,
+        preserved: &PreservedReturns<'_>,
     ) -> Self {
         use ResolutionConfidence::{Exact, NameOnly};
         if let [only] = candidates {
-            if only.confidence == Exact {
+            if preserved.unforwarded.is_none() && only.confidence == Exact {
                 return Self::Single(only);
             }
         }
         let has_exact = candidates.iter().any(|entry| entry.confidence == Exact);
         let mixed = has_exact && candidates.iter().any(|entry| entry.confidence == NameOnly);
-        let ordinary = preserved_target(candidates, preserved);
-        if let Some(site) = interface_site.and_then(|site| tracked_site(parsed, site, candidates)) {
+        let ordinary = preserved_target(candidates, preserved.ordinary);
+        if let Some(site) =
+            interface_site.and_then(|site| tracked_site(parsed, site, candidates, preserved))
+        {
             if source_call(parsed, site).is_none() {
                 return ordinary.map_or(Self::Skipped(Skipped::UnsupportedCall), Self::Single);
             }
@@ -136,36 +144,35 @@ impl<'a> ReturnPool<'a> {
             if !dispatch_only || candidates.iter().any(|entry| entry.confidence != Exact) {
                 return Self::Skipped(Skipped::Mixed);
             }
-            if targets.len() > MAX_GO_INTERFACE_RETURN_TYPES {
-                let mut types = BTreeSet::new();
-                let distinct = targets.iter().filter(|entry| {
-                    let file = &entry.target.file;
-                    let package = graph
-                        .go_file_profiles
-                        .get(file)
-                        .map(|profile| profile.package_clause.as_str())
-                        .filter(|clause| !clause.is_empty());
-                    graph
-                        .method_owners
-                        .get(entry.target)
-                        .zip(package)
-                        .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+            if over_limit(graph, &targets) {
+                let kept = preserved.unforwarded.as_ref().map(|base| {
+                    targets
+                        .iter()
+                        .copied()
+                        .filter(|entry| base.contains(&entry.target))
+                        .collect::<Vec<_>>()
                 });
-                // Bodies with unknown owner or package identities count separately.
-                if distinct.take(MAX_GO_INTERFACE_RETURN_TYPES + 1).count()
-                    > MAX_GO_INTERFACE_RETURN_TYPES
+                if let Some(targets) =
+                    kept.filter(|pool| !pool.is_empty() && !over_limit(graph, pool))
                 {
-                    return match ordinary {
-                        Some(target) => Self::Interface {
-                            targets: vec![target],
-                            ordinary,
-                            capped: true,
-                        },
-                        None => Self::Skipped(Skipped::GoTargetLimit),
+                    return Self::Interface {
+                        targets,
+                        ordinary,
+                        capped: false,
                     };
                 }
+                let targets: Vec<_> = ordinary.into_iter().collect();
+                return if targets.is_empty() {
+                    Self::Skipped(Skipped::GoTargetLimit)
+                } else {
+                    Self::Interface {
+                        targets,
+                        ordinary,
+                        capped: true,
+                    }
+                };
             }
-            if targets.len() > 1 {
+            if targets.len() > 1 || (preserved.unforwarded.is_some() && !targets.is_empty()) {
                 return Self::Interface {
                     targets,
                     ordinary,
@@ -181,6 +188,31 @@ impl<'a> ReturnPool<'a> {
             Skipped::NameOnly
         })
     }
+}
+
+fn over_limit(graph: &CallGraph, targets: &[&ResolvedCallee<'_>]) -> bool {
+    if targets.len() <= MAX_GO_INTERFACE_RETURN_TYPES {
+        return false;
+    }
+    let mut types = BTreeSet::new();
+    targets
+        .iter()
+        .filter(|entry| {
+            let file = &entry.target.file;
+            let package = graph
+                .go_file_profiles
+                .get(file)
+                .map(|profile| profile.package_clause.as_str())
+                .filter(|clause| !clause.is_empty());
+            graph
+                .method_owners
+                .get(entry.target)
+                .zip(package)
+                .is_none_or(|(owner, clause)| types.insert((dir_of(file), clause, owner)))
+        })
+        .take(MAX_GO_INTERFACE_RETURN_TYPES + 1)
+        .count()
+        > MAX_GO_INTERFACE_RETURN_TYPES
 }
 
 pub(super) type Owner = (String, String, usize);
@@ -299,6 +331,7 @@ impl CodePropertyGraph {
 pub(super) struct GoVariant {
     pub(super) kept: FunctionId,
     pub(super) removed: Vec<FunctionId>,
+    pub(super) singleton_site: Option<GoCall>,
     pub(super) cache: std::rc::Rc<ProjectionCache>,
     pub(super) cfg: std::rc::Rc<std::cell::RefCell<BTreeMap<(usize, NodeIndex), bool>>>,
 }
@@ -307,7 +340,7 @@ pub(super) struct GoVariant {
 pub(super) struct ProjectionCache {
     bindings: std::cell::RefCell<BTreeMap<(NodeIndex, NodeIndex), Option<GoCall>>>,
     pub(super) frames: std::cell::RefCell<
-        BTreeMap<(NodeIndex, NodeIndex, bool), Option<super::trace_frames::Frame>>,
+        BTreeMap<(NodeIndex, NodeIndex, bool), Option<super::trace_frames::EntryFrame>>,
     >,
 }
 
@@ -332,7 +365,10 @@ impl ProjectionCache {
 }
 
 impl GoVariant {
-    fn restricts(&self, targets: &[FunctionId]) -> bool {
+    fn restricts(&self, call: &GoCall, targets: &[FunctionId]) -> bool {
+        if let Some(site) = &self.singleton_site {
+            return call == site;
+        }
         targets.contains(&self.kept) && targets.iter().any(|target| self.removed.contains(target))
     }
 
@@ -343,7 +379,7 @@ impl GoVariant {
         to: NodeIndex,
     ) -> bool {
         self.cache.with_binding(cpg, from, to, |call| {
-            call.is_some_and(|call| self.restricts(&cpg.go_return_sites.bindings[call]))
+            call.is_some_and(|call| self.restricts(call, &cpg.go_return_sites.bindings[call]))
         })
     }
 
@@ -365,8 +401,8 @@ impl GoVariant {
         from: NodeIndex,
         to: NodeIndex,
     ) -> bool {
-        sites.result_binding(to).is_some_and(|(_, targets)| {
-            self.restricts(targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
+        sites.result_binding(to).is_some_and(|(call, targets)| {
+            self.restricts(call, targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
         })
     }
 
@@ -386,7 +422,7 @@ impl GoVariant {
     ) -> Option<bool> {
         let (call, targets) = sites.result_binding(to)?;
         let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
-        (self.restricts(targets) && call.span.0 <= start && end <= call.span.1)
+        (self.restricts(call, targets) && call.span.0 <= start && end <= call.span.1)
             .then(|| sites.certified(call, &self.kept))
     }
 
@@ -398,8 +434,9 @@ impl GoVariant {
     ) -> bool {
         cpg.go_return_sites
             .result_binding(to)
-            .is_some_and(|(_, targets)| {
-                self.restricts(targets) && cpg.node_owner(from) != Some(borrow_owner(&self.kept))
+            .is_some_and(|(call, targets)| {
+                self.restricts(call, targets)
+                    && cpg.node_owner(from) != Some(borrow_owner(&self.kept))
             })
     }
 }

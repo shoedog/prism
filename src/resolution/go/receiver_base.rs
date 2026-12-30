@@ -375,13 +375,10 @@ impl CallGraph {
         site: &CallSite,
     ) -> bool {
         let graph = facts.satisfiers.graph();
-        let satisfiers = graph.go_caller_scoped_satisfiers(
-            interface,
-            &site.callee_name,
-            ctx.caller_file,
-            true,
-            Some(&facts.satisfiers),
-        );
+        let satisfiers =
+            facts
+                .satisfiers
+                .get_raw(interface, &site.callee_name, ctx.caller_file, true);
         let consult =
             graph.go_finish_proven_interface_consult(satisfiers, site.arg_count, site.arg_spread);
         consult.route == GoProvenInterfaceRoute::Hit

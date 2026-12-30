@@ -129,7 +129,7 @@ impl CallGraph {
             .get(&(site.start_byte, site.end_byte))
     }
 
-    fn go_assertion_methods(
+    pub(super) fn go_assertion_methods(
         &self,
         owner: &GoOwnerIdentity,
         caller: &str,
