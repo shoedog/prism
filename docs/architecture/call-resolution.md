@@ -688,12 +688,14 @@ parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring 
 function and channel elements have no name to read.
 
 A value can write its type (`Reader::given_type`, #1257): a conversion `T(x)`, `q.T(x)`, `(*q.T)(x)`, the built-in
-`new(T)`, `make(L)`, and a literal where the older readers do not take it (`(&T{}).M()`, `T{}.f.M()`, `a, b := 1, T{}`).
-The type is `T` or `q.T`, behind `*` or not, in parentheses or not. `T` must be bound to no local and `q` to an import, and
+`new(T)`, and a literal where the older readers do not take it (`(&T{}).M()`, `T{}.f.M()`, `a, b := 1, T{}`). `make(L)`
+has a reader of its own (`Reader::builtin_make`).
+The type is `T` or `q.T`, behind `*` or not; a conversion can have it in parentheses. `T` must be bound to no local and `q` to an import, and
 `T` must mean one declaration of a type in every build of the caller, so a function, a variable, a local type or a type
 parameter of that name refuses. `new` and `make` must be the built-in ones, as above. The package that declares the type is
-read completely. A conversion to an interface has the implementers, not the type of the converted value. Not read: a type
-without a name (`[]*T(xs)`), and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
+read completely. An interface at the end of such a path has its implementers, as a parameter of that type has. Not read: a conversion
+to an interface (`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
+without a name (`[]*T(xs)`), `new((T))`, and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
 
 A type on such a path can be an instance of a generic type of the repository
 (`src/call_graph/go/generic_type.rs`): `s.Add(x)` with a parameter or `var` of the type `q.Set[int]`, a

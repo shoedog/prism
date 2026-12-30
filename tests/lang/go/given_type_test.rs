@@ -7,7 +7,7 @@ use super::element_receiver_test::{answers, write, KEPT, OTHER, OTHER_RUN, Q, SH
 use super::promoted_result_test::{all, vetted, Is};
 
 const F: &str = "package q\n\ntype Num int\n\nfunc (Num) Run() {}\n\nfunc (n Num) Next() Num { return n }\n\n\
-    type Fn func(int) int\n\nfunc (Fn) Run() {}\n\ntype Alias = T\n\ntype W struct{ T }\n\n\
+    type Fn func(int) int\n\nfunc (Fn) Run() {}\n\ntype Alias = T\n\ntype Face = Doer\n\ntype W struct{ T }\n\n\
     type A1 struct{ B *B1 }\n\ntype B1 struct {\n\tC C1\n\tL []C1\n}\n\ntype C1 struct {\n\tT *T\n\tD Doer\n\tH hold\n}\n\n\
     type hold struct{ E *Deep }\n\ntype Mid struct{ B1 }\n";
 const WITH_F: &[(&str, &str)] = &[SHARED[0], SHARED[1], ("q/f.go", F)];
@@ -34,8 +34,10 @@ fn a_conversion_gives_the_type_that_it_writes() {
             ),
             // The method is promoted.
             ("func I(v q.W) {\n\tw := q.W(v)\n\tw.Run()\n}", "w.Run()", T_RUN),
-            // A type that is an interface has its implementers, as a `var` of it has.
-            ("func J(v any) {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}", "d.Do()", DOERS),
+            // An interface does not say which type the converted value has.
+            ("func J() {\n\td := q.Doer(q.Impl{})\n\td.Do()\n}", "d.Do()", KEPT),
+            ("func L() { q.Doer(q.Impl{}).Do() }", "q.Doer(q.Impl{}).Do()", KEPT),
+            ("func M() { q.Face(q.Impl{}).Do() }", "q.Face(q.Impl{}).Do()", KEPT),
             ("func K(v []*q.T) { q.List(v)[0].Run() }", "q.List(v)[0].Run()", T_RUN),
         ],
     );
@@ -376,4 +378,20 @@ fn control_a_misread_file_does_not_lose_the_parameter() {
             );
         }
     }
+}
+
+/// Known limit of every call on an interface (#1370): a generic implementer is not among the targets.
+/// A path of three fields answers as the shorter path and the parameter do.
+#[test]
+fn an_interface_behind_three_fields_answers_as_a_parameter_does() {
+    let generic = "package q\n\ntype Gen[K any] struct{}\n\nfunc (Gen[K]) Do() {}\n\nvar _ Doer = Gen[int]{}\n";
+    answers(
+        &[SHARED[0], SHARED[1], ("q/f.go", F), ("q/g.go", generic)],
+        &[""],
+        &[
+            ("func A(d q.Doer) { d.Do() }", "d.Do()", DOERS),
+            ("func B(b *q.B1) { b.C.D.Do() }", "b.C.D.Do()", DOERS),
+            ("func C(a *q.A1) { a.B.C.D.Do() }", "a.B.C.D.Do()", DOERS),
+        ],
+    );
 }

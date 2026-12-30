@@ -319,7 +319,7 @@ impl<'r, 'f> Reader<'r, 'f> {
                 }
                 // `T(x)`: no function has the name.
                 if let Some(converted) = self.given_type(callee) {
-                    return Some(converted);
+                    return (!self.is_interface(&converted)).then_some(converted);
                 }
                 (callee.kind() == "selector_expression").then_some(())?;
                 let method = callee.child_by_field_name("field")?;
@@ -483,6 +483,17 @@ impl<'r, 'f> Reader<'r, 'f> {
     ) -> Option<Value> {
         let value = self.written(raw, file, at)?;
         self.in_whole_package(value)
+    }
+
+    /// An interface that a conversion writes says less than the converted value does: the one type
+    /// that `Text(time.Now())` holds is known there, and may stand outside the repository.
+    fn is_interface(&self, value: &Value) -> bool {
+        use GoDeclarationKind::{AliasToInterface, Interface};
+        let Value::Owner(owner) = value else {
+            return false;
+        };
+        let declared = self.facts.declaration_kinds.get(owner.owner());
+        declared.is_some_and(|d| matches!(d.kind, Interface { .. } | AliasToInterface { .. }))
     }
 
     /// `value`, when the package that declares its named type is read completely.
