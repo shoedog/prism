@@ -80,11 +80,19 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             let mut direct = true;
             let mut called = None;
             let mut called_path = None;
+            let mut forwarding_matches = true;
+            let mut companion_files = Vec::new();
             let satisfies = self.required.iter().all(|(name, required)| {
+                let is_called = name == self.called_method;
                 let signature = required.signature.as_str();
                 let of_package = self.graph.go_may_supply_name(owner, &required.owner, name);
                 let supply = if let Some(method) = visible.get(name.as_str()).filter(|_| of_package)
                 {
+                    forwarding_matches &=
+                        !include_promoted || self.forwarding_own_matches(name, method[0], required);
+                    if include_promoted && !is_called {
+                        companion_files.push(method[0].defining_file.as_str());
+                    }
                     self.own_supply(method[0], required)
                 } else if include_promoted {
                     direct = false;
@@ -96,8 +104,12 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                             Iterator::any(&mut paths, |path| {
                                 let (visible, constrained) = path_visibility(path);
                                 constrained_path |= visible && constrained;
-                                if visible && name == self.called_method {
-                                    called_path = Some(path);
+                                if visible {
+                                    if is_called {
+                                        called_path = Some(path);
+                                    } else {
+                                        companion_files.extend(path.iter().map(String::as_str));
+                                    }
                                 }
                                 visible
                             })
@@ -107,7 +119,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                 } else {
                     None
                 };
-                if name == self.called_method {
+                if is_called {
                     called = supply;
                     called.is_some()
                 } else {
@@ -124,14 +136,15 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             }
             if !constrained_own && (!satisfies || !constrained_path) {
                 targets.current.extend(target);
-                if let Some(supply) = called.as_ref().filter(|_| satisfies && include_promoted) {
-                    SatisfierTargets::record_proof(
-                        owner,
-                        supply,
-                        BuildCondition::default(),
-                        |path| called_path == Some(path),
-                        targets,
-                    );
+                if let Some(supply) = called
+                    .as_ref()
+                    .filter(|_| satisfies && include_promoted && forwarding_matches)
+                {
+                    let mut condition = BuildCondition::default();
+                    condition.packages.include(self.graph, companion_files);
+                    targets.record_proof(self.graph, owner, supply, condition, |path| {
+                        called_path == Some(path)
+                    });
                 }
                 return false;
             }
@@ -181,6 +194,7 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                         of_package
                             .then(|| self.own_supply(method, required))
                             .flatten(),
+                        !include_promoted || self.forwarding_own_matches(name, method, required),
                     )
                 })
                 .collect();
@@ -217,22 +231,30 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
         let mut has_valid_build = false;
         for build in builds {
             let mut called = None;
+            let mut forwarding_matches = true;
+            let mut companion_files = Vec::new();
             let satisfies = methods.iter().all(|method| {
-                let mut own = method.own.iter().filter(|(file, _)| build.contains(*file));
+                let mut own = method.own.iter().filter(|(file, ..)| build.contains(*file));
                 let first = own.next();
                 if own.next().is_some() {
                     conflict = true;
                     return false;
                 }
-                let supply = if let Some((_, supply)) = first.filter(|_| method.of_package) {
-                    // A declaration shadows a promotion even if its signature disagrees.
-                    supply.as_ref()
-                } else {
-                    method
-                        .promoted
-                        .as_ref()
-                        .filter(|_| method.paths.iter().any(|path| path.is_subset(build)))
-                };
+                let supply =
+                    if let Some((file, supply, matches)) = first.filter(|_| method.of_package) {
+                        // A declaration shadows a promotion even if its signature disagrees.
+                        forwarding_matches &= matches;
+                        if include_promoted && !method.called {
+                            companion_files.push(*file);
+                        }
+                        supply.as_ref()
+                    } else {
+                        let path = method.paths.iter().find(|path| path.is_subset(build));
+                        if let Some(path) = path.filter(|_| !method.called) {
+                            companion_files.extend(path.iter().map(String::as_str));
+                        }
+                        method.promoted.as_ref().filter(|_| path.is_some())
+                    };
                 if method.called {
                     called = supply;
                 }
@@ -241,16 +263,13 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
             if satisfies {
                 has_valid_build = true;
                 targets.current.extend(called.and_then(Supply::target));
-                if let Some(supply) = called.filter(|_| include_promoted) {
-                    let condition = BuildCondition::partition(self.graph, deciding_files, build);
-                    // The partition already selected the supplier of every requirement.
-                    SatisfierTargets::record_proof(
-                        owner,
-                        supply,
-                        condition,
-                        |path| path.is_subset(build),
-                        targets,
-                    );
+                if let Some(supply) = called.filter(|_| include_promoted && forwarding_matches) {
+                    let mut condition =
+                        BuildCondition::partition(self.graph, deciding_files, build);
+                    condition.packages.include(self.graph, companion_files);
+                    targets.record_proof(self.graph, owner, supply, condition, |path| {
+                        path.is_subset(build)
+                    });
                 }
             }
         }
@@ -268,10 +287,33 @@ impl<'a, 'query> GoSatisfierBuilds<'a, 'query> {
                 .go_method_supplies(method, &required.owner, &required.signature))
         .then_some(Supply::Method(&method.function_id))
     }
+
+    fn forwarding_own_matches(
+        &self,
+        name: &str,
+        method: &GoMethodDeclaration,
+        required: &GoRequirement,
+    ) -> bool {
+        let Some(written) = method.signature.as_deref() else {
+            return false;
+        };
+        let files = self.promoted_files[name].as_ref();
+        // Promoted suppliers already use the declaration-scoped comparison.
+        // Declared suppliers need it for forwarding only.
+        !method.alias_array_length
+            && files.is_some()
+            && (!(written.contains('[') || required.signature.contains('['))
+                || self.graph.go_promoted_signatures_match(
+                    written,
+                    &method.defining_file,
+                    &required.signature,
+                    files,
+                ))
+    }
 }
 
 struct BuildSuppliers<'a> {
-    own: Vec<(&'a str, Option<Supply<'a>>)>,
+    own: Vec<(&'a str, Option<Supply<'a>>, bool)>,
     promoted: Option<Supply<'a>>,
     paths: Vec<&'a Files>,
     of_package: bool,
@@ -280,33 +322,51 @@ struct BuildSuppliers<'a> {
 
 impl<'a> SatisfierTargets<'a> {
     fn record_proof(
+        &mut self,
+        graph: &CallGraph,
         carrier: &'a GoOwnerIdentity,
         supply: &Supply<'a>,
         condition: BuildCondition,
         selected: impl Fn(&Files) -> bool,
-        targets: &mut Self,
     ) {
-        let mut push = |supplied| {
-            targets.proofs.push(SupplierProof {
+        let mut push = |supplied, files: &Files| {
+            let mut condition = condition.clone();
+            condition
+                .packages
+                .include(graph, files.iter().map(String::as_str));
+            self.proofs.push(SupplierProof {
                 carrier,
                 supplied,
-                condition: condition.clone(),
+                condition,
             })
         };
         match supply {
-            Supply::Method(body) => push(Supplied::Body(carrier, body)),
+            Supply::Method(body) => push(
+                Supplied::Body(carrier, body),
+                &BTreeSet::from([body.file.clone()]),
+            ),
             Supply::Promoted(hit) => {
-                push(Supplied::Body(
-                    &hit.promoted.target_owner,
-                    &hit.promoted.target,
-                ));
+                for path in hit
+                    .promoted
+                    .profile_paths
+                    .iter()
+                    .filter(|path| selected(path))
+                {
+                    push(
+                        Supplied::Body(&hit.promoted.target_owner, &hit.promoted.target),
+                        path,
+                    );
+                }
             }
             Supply::Interface(declarations) => {
                 for declaration in declarations
                     .iter()
                     .filter(|d| selected(&d.required_profiles))
                 {
-                    push(Supplied::Through(&declaration.interface));
+                    push(
+                        Supplied::Through(&declaration.interface),
+                        &declaration.required_profiles,
+                    );
                 }
             }
         }

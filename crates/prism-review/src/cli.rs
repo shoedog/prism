@@ -235,7 +235,7 @@ pub struct ReviewArgs {
     #[arg(long)]
     pub taint_source: Vec<String>,
 
-    /// Taint: follow singleton-Exact returns and certified Go interface returns (2–5 exact targets) to caller assignments.
+    /// Taint: follow singleton-Exact returns and certified Go interface returns to caller assignments.
     #[arg(long, default_value_t = false)]
     pub taint_return_flow: bool,
 

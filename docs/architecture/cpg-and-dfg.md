@@ -193,8 +193,10 @@ provenance, direct call result bindings, and Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. For Go forwarded interface calls, the pre-forwarding
 ordinary target still governs ordinary return flow and certification. New bodies can add
-returns within the five-type budget. If the expanded pool exceeds it, return flow uses the
-base pool and its original limit decision. The B8 rule that capture reads in deferred or nested callables become
+returns within the five-type budget. A single forwarded return can be walked at its certified
+call site. If the expanded pool exceeds the budget, return flow discards the added targets and
+uses the returns admitted by the base pool. `return_flow_skipped_go_target_limit` records a cap
+when the base pool is also over the limit or is empty. The B8 rule that capture reads in deferred or nested callables become
 `NameOnly(CfgIncomplete)` is **PROVISIONAL** pending callable-timing work.
 
 Python and Go later bare arguments (#1232) reuse the first graph read's incoming definitions

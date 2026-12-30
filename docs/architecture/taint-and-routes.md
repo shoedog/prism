@@ -22,18 +22,20 @@
   asynchronous or generator functions, and Go tuples stay outside this rule. A sink with no
   analyzable body would need an explicit sink-operand rule.
 
-  Go interface returns (#1172) use calls with multiple exact interface-dispatch bodies from at most
-  five declaring types and byte-matched result definitions. A sole call can supply the tuple. A call among
+  Go interface returns (#1172) use exact interface-dispatch bodies from at most five declaring
+  types and byte-matched result definitions. A sole forwarded body can also supply a return
+  at its certified call site (#1378). A sole call can supply the tuple. A call among
   several right-hand values supplies its corresponding slot. Step 5c uses the same operands as
   for a singleton, including its usual CFG rules and Go blank slots. Call statistics count
-  sites above the limit, mixed pools, and partial return sets.
+  cap refusals, mixed pools, and partial return sets.
 
   The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
   singleton projections for methods the root reached. A projected return can leave a method
   where the source started or go back to the exact call the value entered. The step keeps
   complete paths to additional nodes while preserving the ordinary walk's reachability,
   boundaries and diagnostics. A projection narrows dispatch at recorded interface calls whose
-  pool contains the kept method and an alternate from the selected pool. Concrete and free
+  pool contains the kept method and an alternate from the selected pool. A projection for a
+  sole forwarded body applies only at the certified physical call. Concrete and free
   calls retain their bindings, including calls to an alternate method. The caller or root
   can be an alternate target. Calls through interface-typed receiver fields await ordinary
   call resolution in #1180.

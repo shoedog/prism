@@ -1,0 +1,60 @@
+//! Package membership of the files needed by a forwarding witness.
+use super::*;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PathPackages {
+    // True when this clause is needed only by test files.
+    clauses: BTreeMap<(String, String), bool>,
+}
+
+impl PathPackages {
+    pub(super) fn include<'a>(
+        &mut self,
+        graph: &CallGraph,
+        files: impl IntoIterator<Item = &'a str>,
+    ) {
+        for file in files {
+            let profile = &graph.go_file_profiles[file];
+            self.insert(dir_of(file), &profile.package_clause, profile.is_test_file);
+        }
+    }
+
+    fn insert(&mut self, dir: &str, clause: &str, test_only: bool) {
+        self.clauses
+            .entry((dir.to_owned(), clause.to_owned()))
+            .and_modify(|only| *only &= test_only)
+            .or_insert(test_only);
+    }
+
+    pub(super) fn join(&self, other: &Self) -> Self {
+        let mut combined = self.clone();
+        for ((dir, clause), test_only) in &other.clauses {
+            combined.insert(dir, clause, *test_only);
+        }
+        combined
+    }
+
+    pub(super) fn coexist(&self, graph: &CallGraph, caller: &str) -> bool {
+        let profile = &graph.go_file_profiles[caller];
+        let mut command = None;
+        let mut previous = None;
+        for ((dir, clause), test_only) in &self.clauses {
+            if clause == "main" && command.replace(dir).is_some() {
+                return false;
+            }
+            if let Some((last_dir, last_clause)) = previous {
+                if dir == last_dir
+                    && !(*test_only
+                        && profile.is_test_file
+                        && dir == dir_of(caller)
+                        && *clause == profile.package_clause
+                        && clause.strip_suffix("_test") == Some(last_clause))
+                {
+                    return false;
+                }
+            }
+            previous = Some((dir, clause.as_str()));
+        }
+        true
+    }
+}

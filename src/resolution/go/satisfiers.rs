@@ -14,6 +14,7 @@ mod builds;
 mod compute;
 mod forward;
 mod outcome;
+mod packages;
 pub(crate) use forward::PreservedReturns;
 #[cfg(test)]
 mod reference;

@@ -224,12 +224,17 @@ impl AssertionSearch<'_> {
         target: &FunctionId,
         active: &BTreeSet<String>,
         inactive: &BTreeSet<String>,
+        packages_coexist: impl Fn(&BTreeSet<String>) -> bool,
     ) -> bool {
         let Some(mut files) = self.files(owner, target) else {
             return false;
         };
         files.extend(active.iter().chain(inactive).cloned());
+        files.extend(self.required.iter().map(|req| req.file.clone()));
         let proves = |build: Option<&BTreeSet<String>>| {
+            if !packages_coexist(build.unwrap_or(&files)) {
+                return false;
+            }
             let selector = Selector {
                 graph: self.graph,
                 caller: self.caller,

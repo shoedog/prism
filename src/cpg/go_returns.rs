@@ -152,9 +152,16 @@ impl<'a> ReturnPool<'a> {
                         .filter(|entry| base.contains(&entry.target))
                         .collect::<Vec<_>>()
                 });
-                let targets = kept
-                    .filter(|pool| !pool.is_empty() && !over_limit(graph, pool))
-                    .unwrap_or_else(|| ordinary.into_iter().collect());
+                if let Some(targets) =
+                    kept.filter(|pool| !pool.is_empty() && !over_limit(graph, pool))
+                {
+                    return Self::Interface {
+                        targets,
+                        ordinary,
+                        capped: false,
+                    };
+                }
+                let targets: Vec<_> = ordinary.into_iter().collect();
                 return if targets.is_empty() {
                     Self::Skipped(Skipped::GoTargetLimit)
                 } else {
@@ -324,6 +331,7 @@ impl CodePropertyGraph {
 pub(super) struct GoVariant {
     pub(super) kept: FunctionId,
     pub(super) removed: Vec<FunctionId>,
+    pub(super) singleton_site: Option<GoCall>,
     pub(super) cache: std::rc::Rc<ProjectionCache>,
     pub(super) cfg: std::rc::Rc<std::cell::RefCell<BTreeMap<(usize, NodeIndex), bool>>>,
 }
@@ -357,7 +365,10 @@ impl ProjectionCache {
 }
 
 impl GoVariant {
-    fn restricts(&self, targets: &[FunctionId]) -> bool {
+    fn restricts(&self, call: &GoCall, targets: &[FunctionId]) -> bool {
+        if let Some(site) = &self.singleton_site {
+            return call == site;
+        }
         targets.contains(&self.kept) && targets.iter().any(|target| self.removed.contains(target))
     }
 
@@ -368,7 +379,7 @@ impl GoVariant {
         to: NodeIndex,
     ) -> bool {
         self.cache.with_binding(cpg, from, to, |call| {
-            call.is_some_and(|call| self.restricts(&cpg.go_return_sites.bindings[call]))
+            call.is_some_and(|call| self.restricts(call, &cpg.go_return_sites.bindings[call]))
         })
     }
 
@@ -390,8 +401,8 @@ impl GoVariant {
         from: NodeIndex,
         to: NodeIndex,
     ) -> bool {
-        sites.result_binding(to).is_some_and(|(_, targets)| {
-            self.restricts(targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
+        sites.result_binding(to).is_some_and(|(call, targets)| {
+            self.restricts(call, targets) && cpg.node_owner(from) == Some(borrow_owner(&self.kept))
         })
     }
 
@@ -411,7 +422,7 @@ impl GoVariant {
     ) -> Option<bool> {
         let (call, targets) = sites.result_binding(to)?;
         let (start, end) = super::trace_cuts::byte_span(cpg.node(from));
-        (self.restricts(targets) && call.span.0 <= start && end <= call.span.1)
+        (self.restricts(call, targets) && call.span.0 <= start && end <= call.span.1)
             .then(|| sites.certified(call, &self.kept))
     }
 
@@ -423,8 +434,9 @@ impl GoVariant {
     ) -> bool {
         cpg.go_return_sites
             .result_binding(to)
-            .is_some_and(|(_, targets)| {
-                self.restricts(targets) && cpg.node_owner(from) != Some(borrow_owner(&self.kept))
+            .is_some_and(|(call, targets)| {
+                self.restricts(call, targets)
+                    && cpg.node_owner(from) != Some(borrow_owner(&self.kept))
             })
     }
 }

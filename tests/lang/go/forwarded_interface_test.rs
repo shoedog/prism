@@ -549,3 +549,178 @@ func (Mid) Extra() {}
     ])
     .certain("call.go", "x.M()", &["Own own.go"]);
 }
+
+#[test]
+fn forwarding_requires_array_identity_for_every_method() {
+    let mut mismatches = Vec::new();
+    for (name, outer, inner, leaf_method, carrier_method) in [
+        (
+            "called",
+            "M() [Size]byte; Put()",
+            "M() [Size]byte",
+            "func (Leaf) M() [Size]byte { return [Size]byte{} }",
+            "",
+        ),
+        (
+            "leaf companion",
+            "M(); Put()",
+            "M(); Key() [Size]byte",
+            "func (Leaf) M() {}\nfunc (Leaf) Key() [Size]byte { return [Size]byte{} }",
+            "",
+        ),
+        (
+            "carrier companion",
+            "M(); Put(); Key() [Size]byte",
+            "M()",
+            "func (Leaf) M() {}",
+            "func (Wrap) Key() [Size]byte { return [Size]byte{} }",
+        ),
+    ] {
+        for same in [false, true] {
+            let qualified = |text: &str| text.replace("Size", "size.Size");
+            let call = if name == "called" { "return " } else { "" };
+            let result = if name == "called" {
+                " [size.Size]byte"
+            } else {
+                ""
+            };
+            let source = format!(
+                "package p\nimport \"example/wide\"\nvar _ = size.Size\n\
+                 type I interface {{ {} }}\nfunc Param(x I){result} {{ {call}x.M() }}\n\
+                 func Assert(x any){result} {{ {call}x.(I).M() }}\n",
+                qualified(outer)
+            );
+            let imported = if same { "wide" } else { "short" };
+            let implementation = format!(
+                "package ext\nimport \"example/{imported}\"\nvar _ = size.Size\n\
+                 type Wrap struct{{ J }}\nfunc (Wrap) Put() {{}}\n\
+                 type Leaf struct{{}}\n{}\n{}\n",
+                qualified(leaf_method),
+                qualified(carrier_method)
+            );
+            // Keep J's required length wide in the leaf rows. The outer and
+            // embedded method can then agree even when the leaf cannot supply it.
+            let inner_file = format!(
+                "package ext\nimport \"example/wide\"\nvar _ = size.Size\ntype J interface {{ {} }}\n",
+                qualified(inner)
+            );
+            let p = program(&[
+                ("call.go", &source),
+                ("ext/body.go", &implementation),
+                ("ext/inner.go", &inner_file),
+                ("wide/size.go", "package size\nconst Size = 32"),
+                ("short/size.go", "package size\nconst Size = 16"),
+            ]);
+            let expected = if same {
+                (vec!["Leaf ext/body.go exact".into()], vec!["Leaf".into()])
+            } else {
+                (vec!["drop ExternalReceiver".into()], Vec::new())
+            };
+            for call in ["x.M()", "x.(I).M()"] {
+                let got = p.ask("call.go", call);
+                if got != expected {
+                    mismatches.push(format!("{name}, same={same}, {call}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn forwarding_packages_must_fit_one_program() {
+    let mut mismatches = Vec::new();
+    let calls = format!("{ROOT}\nfunc Assert(v any) string {{ return v.(I).M() }}\n");
+    let same_directory = "app/leaf.go";
+    let other_directory = "tool/leaf.go";
+    for (name, caller, file, leaf, expected) in [
+        (
+            "two commands",
+            "main",
+            other_directory,
+            LEAF.replace("package p", "package main"),
+            false,
+        ),
+        (
+            "library and command",
+            "p",
+            other_directory,
+            LEAF.replace("package p", "package main"),
+            true,
+        ),
+        (
+            "two clauses",
+            "p",
+            same_directory,
+            format!(
+                "//go:build ignore\n\n{}",
+                LEAF.replace("package p", "package main")
+            ),
+            false,
+        ),
+        ("same clause", "p", same_directory, LEAF.into(), true),
+    ] {
+        let src = format!("{calls}{}", WRAP.trim_start_matches("package p\n"))
+            .replace("package p", &format!("package {caller}"));
+        let own = OWN.replace("package p", &format!("package {caller}"));
+        let p = program(&[("app/call.go", &src), ("app/own.go", &own), (file, &leaf)]);
+        let mut targets = vec!["Own app/own.go exact".into()];
+        let mut listed = vec!["Own".into()];
+        if expected {
+            targets.insert(0, format!("Leaf {file} exact"));
+            listed.insert(0, "Leaf".into());
+        }
+        for call in ["x.M()", "v.(I).M()"] {
+            let got = p.ask("app/call.go", call);
+            if got != (targets.clone(), listed.clone()) {
+                mismatches.push(format!("{name}, {call}: {got:?}"));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn an_external_test_can_use_its_package() {
+    let source = format!(
+        "{ROOT}{}{}",
+        WRAP.trim_start_matches("package p\n"),
+        LEAF.trim_start_matches("package p\n")
+    );
+    let test = "package p_test
+import \"example/app\"
+func Param(x p.I) string { return x.M() }
+func Assert(x any) string { return x.(p.I).M() }
+";
+    let p = program(&[("app/call.go", &source), ("app/call_test.go", test)]);
+    for call in ["x.M()", "x.(p.I).M()"] {
+        p.certain("app/call_test.go", call, &["Leaf app/call.go"]);
+    }
+}
+
+#[test]
+fn local_assertion_manifest_reports_the_resolvers_bodies() {
+    let mut mismatches = Vec::new();
+    for forwarded in [false, true] {
+        let source = format!(
+            "{ROOT}
+type Op interface {{ Extra() }}
+func (Own) Extra() {{}}
+func F(x Op) string {{
+    if v, ok := x.(I); ok {{ return v.M() }}
+    return \"\"
+}}
+"
+        );
+        let mut files = vec![("call.go", source.as_str()), ("own.go", OWN)];
+        if forwarded {
+            files.extend([("wrap.go", WRAP), ("leaf.go", LEAF)]);
+            files.push(("extra.go", "package p\nfunc (Wrap) Extra() {}"));
+        }
+        let got = program(&files).ask("call.go", "v.M()");
+        if got != (vec!["Own own.go exact".into()], vec!["Own".into()]) {
+            mismatches.push(format!("forwarded={forwarded}: {got:?}"));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

@@ -1,4 +1,5 @@
 //! Build witnesses for bodies behind embedded interfaces.
+use super::packages::PathPackages;
 use super::*;
 use crate::resolution::go::build_profile::profiles_match_build;
 use crate::resolution::go::owner_partition::exact_cross_package_visibility;
@@ -7,6 +8,7 @@ use crate::resolution::go::owner_partition::exact_cross_package_visibility;
 pub(super) struct BuildCondition {
     active: BTreeSet<String>,
     inactive: BTreeSet<String>,
+    pub(super) packages: PathPackages,
 }
 
 impl BuildCondition {
@@ -51,6 +53,7 @@ impl BuildCondition {
         Self {
             active: join(&self.active, &other.active),
             inactive: join(&self.inactive, &other.inactive),
+            packages: self.packages.join(&other.packages),
         }
     }
 
@@ -115,6 +118,9 @@ struct ForwardSearch<'a, 'q> {
 
 impl ForwardSearch<'_, '_> {
     fn viable(&mut self, condition: &BuildCondition) -> bool {
+        if !condition.packages.coexist(self.graph, self.caller) {
+            return false;
+        }
         if condition.active.is_empty() && condition.inactive.is_empty() {
             return true;
         }
@@ -134,7 +140,7 @@ impl ForwardSearch<'_, '_> {
     // The type must have exactly one visible declaration in this build.
     fn declarations<'a>(
         &mut self,
-        conditions: Vec<BuildCondition>,
+        mut conditions: Vec<BuildCondition>,
         files: impl IntoIterator<Item = &'a str>,
     ) -> Vec<BuildCondition> {
         let mut visible = BTreeSet::new();
@@ -153,6 +159,12 @@ impl ForwardSearch<'_, '_> {
         if visible.len() == 1
             && !self.graph.go_file_profiles[visible.first().unwrap()].is_constrained()
         {
+            for condition in &mut conditions {
+                condition
+                    .packages
+                    .include(self.graph, visible.iter().map(String::as_str));
+            }
+            conditions.retain(|condition| condition.packages.coexist(self.graph, self.caller));
             return conditions;
         }
         if visible.is_empty() {
@@ -162,7 +174,13 @@ impl ForwardSearch<'_, '_> {
         let choices = visible
             .iter()
             .map(|file| {
-                BuildCondition::partition(self.graph, &visible, &BTreeSet::from([file.clone()]))
+                let mut choice = BuildCondition::partition(
+                    self.graph,
+                    &visible,
+                    &BTreeSet::from([file.clone()]),
+                );
+                choice.packages.include(self.graph, [file.as_str()]);
+                choice
             })
             .collect::<Vec<_>>();
         let mut combined = Vec::new();
@@ -314,7 +332,8 @@ impl CallGraph {
             withheld: 0,
         };
         let caller_files = BTreeSet::from([caller.to_string()]);
-        let initial = BuildCondition::partition(self, &caller_files, &caller_files);
+        let mut initial = BuildCondition::partition(self, &caller_files, &caller_files);
+        initial.packages.include(self, [caller]);
         let mut pending = Vec::new();
         for condition in search.requirements(&answer, initial) {
             for proof in answer.proofs.iter() {
@@ -429,6 +448,17 @@ impl CallGraph {
                     hit.body,
                     &hit.condition.active,
                     &hit.condition.inactive,
+                    |files| {
+                        let mut packages = hit.condition.packages.clone();
+                        packages.include(
+                            self,
+                            files.iter().map(String::as_str).filter(|file| {
+                                exact_cross_package_visibility(caller, file, &self.go_file_profiles)
+                                    .0
+                            }),
+                        );
+                        packages.coexist(self, caller)
+                    },
                 ) {
                     add(targets, hit);
                 }
@@ -450,6 +480,14 @@ impl CallGraph {
         site: &CallSite,
         asserted: Option<&GoOwnerIdentity>,
     ) -> Vec<&'a FunctionId> {
+        if self.go_is_assertion_local(site) {
+            return self
+                .resolve_call_site_full(site)
+                .resolved
+                .into_iter()
+                .map(|callee| callee.target)
+                .collect();
+        }
         let answer = self.go_visible_s4_implementers_with_memo(
             recv_ty,
             owner,

@@ -818,6 +818,13 @@ func (Decoy) Put() {}",
                     "{old} old and {leaves} forwarded: {got} return edges, expected {want}"
                 ));
             }
+            let skipped = head.return_flow_stats.return_flow_skipped_go_target_limit;
+            let want_skipped = usize::from(old == 0 && leaves == 6);
+            if skipped != want_skipped {
+                mismatches.push(format!(
+                    "{old} old and {leaves} forwarded: {skipped} cap skips, expected {want_skipped}"
+                ));
+            }
             if old > 0 {
                 assert_eq!(
                     head.return_flow_stats.return_flow_suppression_certified,
@@ -864,4 +871,74 @@ func (Decoy) Put() {}",
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[test]
+fn go_only_forwarded_return_is_walked_at_its_call() {
+    let caller = "package p
+type I interface { M(string) string; Put() }
+type J interface { M(string) string }
+type Wrap struct{ J }
+func (Wrap) Put() {}
+func Call(x I, s string) string {
+    result := x.M(s)
+    return result
+}
+func Other(l Leaf, s string) string {
+    unrelated := l.M(s)
+    return unrelated
+}
+";
+    let leaf = "package p
+type Leaf struct{}
+func (Leaf) M(s string) string {
+    return s
+}
+";
+    let mut misses = Vec::new();
+    for (asserted, extra) in [(false, false), (false, true), (true, false), (true, true)] {
+        let caller = if asserted {
+            caller
+                .replace("x I", "x any")
+                .replace("x.M(s)", "x.(I).M(s)")
+        } else {
+            caller.to_owned()
+        };
+        let parse = |file, source| ParsedFile::parse(file, source, Language::Go).unwrap();
+        let mut files = BTreeMap::from([
+            ("caller.go".into(), parse("caller.go", &caller)),
+            ("leaf.go".into(), parse("leaf.go", leaf)),
+        ]);
+        if extra {
+            files.insert(
+                "extra.go".into(),
+                parse(
+                    "extra.go",
+                    "package p\ntype Extra struct{}\nfunc (Extra) M(s string) string { return s }",
+                ),
+            );
+        }
+        let graph = CodePropertyGraph::build(&files);
+        assert_eq!(
+            graph.return_flow_stats.return_flow_edges,
+            2 + usize::from(extra)
+        );
+        let seed = graph.nodes_at("leaf.go", 4).into_iter().find(|&node| {
+            matches!(graph.node(node), prism::cpg::CpgNode::Variable { access: prism::cpg::VarAccess::Use, path, .. } if path.base == "s")
+        }).unwrap();
+        let view = prism::reasoning::order::AstOrderView::new(&graph, &files);
+        let walked =
+            graph.taint_trace_nodes_with_mode(&[seed], Some(&view), prism::cpg::ReturnFlowMode::On);
+        let result = graph
+            .nodes_at("caller.go", 8)
+            .into_iter()
+            .any(|node| walked.frontier_by_root[&seed].contains(&node));
+        if !result || walked.go_return_hops.len() != 1 {
+            misses.push(format!(
+                "asserted={asserted}, extra={extra}: reached={result}, added hops={}",
+                walked.go_return_hops.len()
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
