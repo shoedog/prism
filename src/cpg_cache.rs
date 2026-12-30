@@ -529,7 +529,9 @@ mod stream;
 /// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
 ///   in its function (#1259), and the recall statistics have a third part, its counters.
 /// - v324: Go interface targets include bodies reached through embedded interfaces (#1378).
-const CACHE_VERSION: u32 = 324;
+/// - v325: a Go method on a written field, or two, of the name of a type switch, in a clause of one
+///   concrete type (#1257). Same layout.
+const CACHE_VERSION: u32 = 325;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1082,7 +1084,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 324);
+        assert_eq!(super::CACHE_VERSION, 325);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

@@ -4,6 +4,7 @@ mod alias_fail_closed_test;
 mod alias_local_local_test;
 mod build_profile_test;
 mod call_answers;
+mod clause_field_test;
 mod collection_element_receiver_test;
 #[allow(dead_code)]
 #[path = "../../common/mod.rs"]

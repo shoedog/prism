@@ -139,6 +139,14 @@ impl CallGraph {
             {
                 return Some((admitted, Default::default(), None));
             }
+            // A written field of the name of a type switch, in a clause of one concrete type.
+            if let Some(admitted) = self
+                .go_clause_field_owner(ctx, facts, site)
+                .filter(|_| prereq_drop.is_none() && withheld.is_none())
+                .and_then(field)
+            {
+                return Some((admitted, Default::default(), None));
+            }
         }
         if !same_scope_reuse && !classification.proof_shadowed {
             if let Some(replaced) =

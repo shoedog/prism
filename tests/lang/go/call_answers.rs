@@ -1,7 +1,7 @@
 //! What prism says of one call of a Go program, compared whole: every target with its grade,
 //! the drop reason, and the implementers of the manifest.
 
-use super::test_support::build_go_with_module;
+use super::test_support::{build_go_with_module, load_graph};
 use prism::api::{build_context, load_review_inputs, ReviewOptions};
 use prism::call_graph::CallGraph;
 use prism::navigation::queries;
@@ -30,6 +30,22 @@ pub(crate) fn program(files: Files) -> Program {
             .map(|(path, source)| (path.to_string(), source.to_string()))
             .collect(),
         graph: build_go_with_module(files, "example"),
+    }
+}
+
+/// The program of `files`, with its own `go.mod` files, written under `root`.
+pub(crate) fn loaded(root: &Path, files: Files) -> Program {
+    for (path, source) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, source).expect("fixture");
+    }
+    Program {
+        sources: files
+            .iter()
+            .map(|(path, source)| (path.to_string(), source.to_string()))
+            .collect(),
+        graph: load_graph(root),
     }
 }
 

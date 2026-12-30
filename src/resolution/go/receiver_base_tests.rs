@@ -76,8 +76,7 @@ fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
 }
 
 /// Shadowed receivers, promoted fields, aliases, fields of a type parameter, three hops, types declared
-/// per platform, chains on the name of a type switch and everything else that is no field chain on
-/// the receiver.
+/// per platform and everything else that is no field chain on the receiver.
 #[test]
 fn control_every_other_call_keeps_its_outcome() {
     let (expected, actual) = table("STAY");
@@ -130,6 +129,15 @@ func (s *S) F() { s.h.M() }
         "s.h.M",
     );
     assert_eq!(found, every.join(";"));
+}
+
+/// A field of the name of a type switch, in two clauses of one type each (#1257). The call after
+/// the switch has the same spelling and the receiver.
+#[test]
+fn rb13_a_field_of_a_clause_variable_has_the_type_of_its_clause() {
+    let (expected, actual) = table("CLAUSE-RED");
+    assert_eq!(expected.len(), 2);
+    assert_eq!(actual, expected);
 }
 
 #[test]

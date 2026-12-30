@@ -309,8 +309,8 @@ local that hides it. The name of a type switch has the clause's type for one for
 one type, `T`, `q.T` or a pointer to one, that the repository declares by that name as a struct or a defined
 type over a concrete one, and the call `x.M()` is of a method declared on that type itself, once. For every
 other call in a clause of one type the name has none here: an alias, an interface, a type from outside the
-repository, a generic, parenthesised, dot-imported or function-local type or one declared per platform, a
-promoted method, and a chain `x.f.M()`. In `default`, `case nil` and a clause of several types it has the type
+repository, a generic, parenthesised, dot-imported or function-local type or one declared per platform and a
+promoted method. A chain `x.f.M()` is read by the rule on written fields below. In `default`, `case nil` and a clause of several types it has the type
 that the operand's declaration gives, if the operand is a plain name of a local
 (`src/call_graph/go/type_switch.rs`). A type that prism cannot follow further (generic, external, or a
 promoted method it does not find) closes the lookup by the method's name, for a named result as for a
@@ -326,6 +326,21 @@ unread (#1180). Known limits: an alias of a type under a version path is not fol
 type and keeps the lookup by the method's name; a syntax error in the caller's own file drops the type of
 `x := q.F()`, and beside an import of a version path the older scan can type a receiver there by a wrong
 declaration.
+
+A written field of the name of a type switch, `v.F.M()` or `v.B.F.M()`, has the type that the structs
+write, in a clause that lists one concrete type (`src/call_graph/go/clause_field.rs`, #1257). The clause
+type is a struct, a middle type is a struct, and the last type is a struct or a defined type over a
+concrete one that declares `M` itself. Each is a `T` or `*T` that one declaration gives in every build of
+the caller, without type parameters, in a package read in whole; the qualifier of a field's type is read
+in the file that declares the struct, and an unexported field or method counts only in its own package.
+The call then is `FieldTyped` with an `Exact` target, or it keeps the answer it had; a method value `v.F.M`
+is registered for the same target. The answer is that of the same field on a parameter of the clause's type,
+`func f(v T) { v.F.M() }`, with the limits which that one has (two methods of one name on one line share an
+identity), or it is refused. A declaration in a file that imports `C`, or has an import that is not read
+plainly, is refused here: the tag `cgo` can be set while cgo is off. Limits: the caller and all of those declarations belong to one module (a `replace` can take
+another copy of an import path, and the module graph does not read a versioned one); no alias, no
+promoted field or method, no interface field or method of one, no embedded field, no third field, and no
+field of a type in another form (`**T`, slice, map, func, instance).
 
 A call on an element of a slice, array or map whose type is written takes the element's interface
 (`src/call_graph/go/collection_receiver.rs`, #1180): `xs[i].M()`, and `v.M()` where `v` is declared by
