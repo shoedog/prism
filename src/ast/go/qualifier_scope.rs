@@ -461,7 +461,7 @@ fn statements(scope: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// A range clause or receive statement whose operator is `:=`.
-fn declares(node: Node<'_>) -> bool {
+pub(super) fn declares(node: Node<'_>) -> bool {
     let mut cursor = node.walk();
     let found = node.children(&mut cursor).any(|c| c.kind() == ":=");
     found

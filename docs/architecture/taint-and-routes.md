@@ -29,6 +29,24 @@
   for a singleton, including its usual CFG rules and Go blank slots. The CPG return-flow
   statistics count cap refusals, mixed pools, and partial return sets.
 
+  A Go interface call whose targets are all certain, two or more, enters each body as a call with
+  that one target would (#1382): the value leaves the body only at the call it entered. This
+  applies to returns with a certificate in a parsed file. The body must hold no direct store,
+  function literals included: every `=`, `op=`, `++`, `--`, range clause and receive case without
+  `:=` writes to a plain name that the function declares (or `_`). It has no send, no receive, no
+  range with fewer than two names (it can take from a channel), and no name `copy`, `close`,
+  `delete` or `clear`. A later call could return what such a body stores, so it gets no frame and
+  the walk is as before; the same holds for a body that cannot be read. Known limits: a value that
+  an inner call stores (`return a.set(v)`, `a.save(&local)`, `append` into a shared array) and that
+  a later call of the method returns: the body itself stores nothing, but a function that it calls
+  does. The same goes for a result that the caller stores where a later call reads it, as in
+  `last = x.M(v)`. A body that shares its file, name and start line with another target gets no such
+  frame, nor does the last crossing the cap admits. A root whose framed walk falls back after such
+  a frame is walked again without them, so its answer is the one of a walk that never had them. A
+  call with a possible target among the certain ones gets no new frame; neither does a call with
+  several certain targets in other languages. A value that comes back to another call by a longer
+  way, up through several callers, is shown there only if the walk gets that far.
+
   The Go step runs after the ordinary framed walk and wrapped-assignment stage. It considers
   singleton projections for methods the root reached. A projected return can leave a method
   where the source started or go back to the exact call the value entered. The step keeps
