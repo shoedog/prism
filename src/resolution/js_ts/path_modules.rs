@@ -1,10 +1,11 @@
 //! The non-relative modules an ESM named or default import may bind through, and the export
 //! table each one is read with (moved out of `call_graph.rs`; `Certified` rows: #352).
 //!
-//! Two proofs fill the table. `Project` rows are the merged paths lane's: the owning config's
-//! own resolution, whose options apply to every hop. `Certified` rows are certificate A's
-//! (`routes/alias.rs`), added only where no `Project` row exists; their export table takes the
-//! merged lane's strict relative step, so a hop counts only when its target has one occupant.
+//! Two kinds of proof fill the table. `Project` rows are the merged paths lane's: the owning
+//! config's own resolution, whose options apply to every hop. `Certified` rows are certificate
+//! A's (`routes/alias.rs`) and certificate E's (`routes/entry.rs`), added only where no
+//! `Project` row exists; their export table takes the merged lane's strict relative step, so a
+//! hop counts only when its target has one occupant.
 use super::paths::Resolver;
 use super::paths_snapshot::JsPathsSnapshot;
 use super::routes::{is_relative, JsModuleRoute, RouteProof};
@@ -114,7 +115,7 @@ impl CallGraph {
         self.js_ts_path_exports.insert(via, table);
     }
 
-    /// Certificate A's rows beside the merged ones, and their export table (C8).
+    /// The rows of certificates A and E beside the merged ones, and their export table (C8).
     pub(crate) fn certify_path_modules(&mut self, snapshot: &JsPathsSnapshot) {
         let mut certified = Vec::new();
         for (file, b) in self.esm_member_imports() {
@@ -122,7 +123,7 @@ impl CallGraph {
             let route = self.js_module_routes.rows.get(&key).map(|r| &r.route);
             if let Some(JsModuleRoute::File {
                 file,
-                proof: RouteProof::Alias,
+                proof: RouteProof::Alias | RouteProof::PackageSource,
             }) = route
             {
                 if !self.js_ts_path_modules.contains_key(&key) {
@@ -193,7 +194,21 @@ impl CallGraph {
         Some((row.file.clone(), self.js_ts_path_exports.get(&row.via)?))
     }
 
-    /// Whether `(importer, module)` is answered by certificate A alone.
+    /// Whether `(importer, module)` is answered by certificate E. A walk that follows a hop on
+    /// its own (`super.m()`) does not take such a row.
+    pub(crate) fn js_ts_package_module(&self, module: &str, importer: &str) -> bool {
+        let route = self.js_module_route(importer, module);
+        let entry = matches!(
+            route,
+            Some(JsModuleRoute::File {
+                proof: RouteProof::PackageSource,
+                ..
+            })
+        );
+        entry && self.js_ts_certified_module(module, importer)
+    }
+
+    /// Whether `(importer, module)` is answered by a certificate alone.
     pub(crate) fn js_ts_certified_module(&self, module: &str, importer: &str) -> bool {
         self.js_ts_path_modules
             .get(&(importer.to_owned(), module.to_owned()))

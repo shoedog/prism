@@ -91,8 +91,21 @@ impl JsModuleRouter<'_> {
     fn certify(&self, importer: &str, spec: &str) -> Certified {
         let participants = self.configs.participants(importer);
         let file = self.agreement(&participants, spec)?;
+        let limits = self.unrivalled(importer, spec, &file, &participants)?;
+        Ok((file, limits))
+    }
+
+    /// C6 and C7: no other route a tool takes for `spec` names another file than `file`. The
+    /// package entry (`entry.rs`) asks the same.
+    pub(super) fn unrivalled(
+        &self,
+        importer: &str,
+        spec: &str,
+        file: &str,
+        participants: &Participants,
+    ) -> Result<AliasLimits, UnknownReason> {
         let occupancy = self.occupancy();
-        if browser_swaps(self.snapshot, &file)
+        if browser_swaps(self.snapshot, file)
             || browser_map(self.snapshot, importer, |_, key| key == spec)
         {
             return Err(UnknownReason::BrowserMap);
@@ -130,27 +143,26 @@ impl JsModuleRouter<'_> {
         let question = package::Question {
             importer,
             spec,
-            answer: &file,
-            participants: &participants,
+            answer: file,
+            participants,
         };
         if let Some(reason) = package::conflict(inv, &question, &occupancy, &link) {
             return Err(reason);
         }
         let ask = Ask {
             spec,
-            answer: &file,
+            answer: file,
             occupancy: &occupancy,
             link: &link,
         };
         self.bundlers.certify(importer, &ask)?;
-        let limits = AliasLimits {
-            reference_output: self.referenced(&participants, &file),
+        Ok(AliasLimits {
+            reference_output: self.referenced(participants, file),
             bundler_elsewhere: self.bundlers.elsewhere(importer, &ask),
             types_uninstalled: participants.iter().any(|(_, e)| e.types.is_none())
                 && self.types_uninstalled(dir(importer)),
             bundler_computed: self.bundlers.computed(importer, &ask),
-        };
-        Ok((file, limits))
+        })
     }
 
     /// C5 over what every participant says.

@@ -216,7 +216,15 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - suffix fallbacks that TypeScript has: a target `x.jsx` or `x.tsx` with only `x.ts`, and `x.ts` with only `x.tsx`;
   - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
-- **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
+- **Packages** (#352). Bare specifiers resolve through tsconfig `paths` and, for a linked workspace package, through an exact `exports` key `./SUB` whose value is one `.ts`/`.tsx` source string. No edge:
+  - the bare name of a package, and a package without `exports` (`main`, `types`);
+  - conditions, arrays, `null`, `*` and folder keys, `publishConfig.directory`;
+  - a value that names a build output, a `.js` twin or a declaration file;
+  - a repository without a TypeScript config;
+  - a re-export through a package name, and `new C()` of an imported class;
+  - npm packages and `node:` builtins.
+
+  Known limit, not counted: a bundler table elsewhere that cannot be read and names the specifier does not refuse; only a read entry there that replaces it does.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;

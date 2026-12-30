@@ -3,25 +3,24 @@
 //! and the call edge.
 use super::alias_tests::{checkout, exact, graph};
 use crate::call_graph::CallGraph;
-use crate::resolution::ResolutionConfidence;
 use std::collections::BTreeMap;
 
-const MAIN: &str = "apps/web/src/main.ts";
-const SPEC: &str = "@acme/ui/format";
-const FORMAT: &str = "packages/ui/format.ts";
-const TSX: &str = "packages/ui/format.tsx";
+pub(super) const MAIN: &str = "apps/web/src/main.ts";
+pub(super) const SPEC: &str = "@acme/ui/format";
+pub(super) const FORMAT: &str = "packages/ui/format.ts";
+pub(super) const TSX: &str = "packages/ui/format.tsx";
 const INDEX: &str = "packages/ui/format/index.ts";
 const INDEX_TSX: &str = "packages/ui/format/index.tsx";
 const SRC: &str = "packages/ui/src/fmt.ts";
-const PKG: &str = "packages/ui/package.json";
+pub(super) const PKG: &str = "packages/ui/package.json";
 const WEB: &str = "apps/web/package.json";
-const F: &str = "export function f() { return 1; }\n";
+pub(super) const F: &str = "export function f() { return 1; }\n";
 const AMBIGUOUS: &str = "entry_ambiguous";
 const CONFLICT: &str = "entry_conflict";
 const NO_SOURCE: &str = "entry_no_source";
 const UNCERTIFIED: &str = "entry_uncertified";
 
-type Change<'a> = (&'a str, &'a str);
+pub(super) type Change<'a> = (&'a str, &'a str);
 type Row<'a> = (&'a str, &'a str, &'a [Change<'a>], &'a str);
 
 /// The manifest of `@acme/ui` with `exports` written as `value`.
@@ -30,12 +29,12 @@ fn exports(value: &str) -> String {
 }
 
 /// The manifest whose one key `./format` names `path`.
-fn key(path: &str) -> String {
+pub(super) fn key(path: &str) -> String {
     exports(&format!(r#"{{"./format":"{path}"}}"#))
 }
 
 /// An npm workspace whose `apps/web` imports `f` from `SPEC` and declares nothing.
-fn base() -> BTreeMap<String, String> {
+pub(super) fn base() -> BTreeMap<String, String> {
     let main = format!("import {{ f }} from '{SPEC}';\nexport function run() {{ f(); }}\n");
     let pkg = key("./format.ts");
     let files = [
@@ -60,7 +59,7 @@ fn base() -> BTreeMap<String, String> {
 }
 
 /// `files` with `change` laid over it, on disk; an empty text removes a file.
-fn tree(
+pub(super) fn tree(
     mut files: BTreeMap<String, String>,
     change: &[Change<'_>],
 ) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -76,7 +75,7 @@ fn tree(
 }
 
 /// The route of `spec`: the file of a package proof, `alias:<file>`, else the reason.
-fn answer(cg: &CallGraph, importer: &str, spec: &str) -> String {
+pub(super) fn answer(cg: &CallGraph, importer: &str, spec: &str) -> String {
     let route = serde_json::to_value(cg.js_module_route(importer, spec).expect("a row")).unwrap();
     let text = |p: &str| route.pointer(p).and_then(|v| v.as_str()).map(str::to_owned);
     let file = text("/file/file").and_then(|file| match text("/file/proof")?.as_str() {
@@ -106,10 +105,10 @@ fn check(rows: &[Row<'_>]) {
     for (id, spec, change, want) in rows {
         let (route, edge) = run(spec, change);
         let file = want.strip_prefix("alias:").unwrap_or(want);
-        let target: Vec<String> = Some(format!("{file}#f"))
-            .filter(|_| file.contains(".ts"))
-            .into_iter()
-            .collect();
+        let mut target: Vec<String> = Vec::new();
+        if file.contains(".ts") {
+            target.push(format!("{file}#f"));
+        }
         if route != *want || edge != target {
             wrong.push(format!("{id}: route {route}, edge {edge:?}, want {want}"));
         }
@@ -495,6 +494,9 @@ fn a_claimed_name_keeps_the_answer_it_had() {
     };
     let (mock, own) = (mapper("mock"), mapper("../../packages/ui"));
     let aliased = format!("alias:{FORMAT}");
+    // TypeScript reads `\\` as `/` in `include`, so this config governs the importer too.
+    let backslashes = same.replace(r#""../web""#, r#""..\\web""#);
+    assert_ne!(backslashes, same);
     check(&[
         (
             "paths above the importer, the same file",
@@ -506,6 +508,12 @@ fn a_claimed_name_keeps_the_answer_it_had() {
             "paths beside the importer, the same file",
             SPEC,
             &[("apps/lib/tsconfig.json", &same)],
+            "no_file",
+        ),
+        (
+            "paths beside the importer, `include` with backslashes",
+            SPEC,
+            &[("apps/lib/tsconfig.json", &backslashes)],
             "no_file",
         ),
         (
@@ -593,143 +601,4 @@ fn a_name_that_is_not_linked_has_no_target() {
             "pkg_not_member",
         ),
     ]);
-}
-
-/// The Exact targets of the calls of `callee` in `importer`, for the base tree with `change`.
-fn targets(importer: &str, main: &str, change: &[Change<'_>], callee: &str) -> Vec<String> {
-    let mut files = base();
-    files.remove(MAIN);
-    files.insert(importer.into(), main.into());
-    let (_d, root) = tree(files, change);
-    let sites = exact(&graph(&root), importer, callee);
-    assert!(!sites.is_empty(), "no call `{callee}` in {importer}");
-    sites.into_iter().flat_map(|(_, to)| to).collect()
-}
-
-#[test]
-fn every_form_of_use_reaches_the_declaration() {
-    let call =
-        |import: &str, name: &str| format!("{import}\nexport function run() {{ {name}(); }}\n");
-    let named = call(&format!("import {{ f }} from '{SPEC}';"), "f");
-    let renamed = call(&format!("import {{ f as g }} from '{SPEC}';"), "g");
-    let default = call(&format!("import h from '{SPEC}';"), "h");
-    let own = "export default function h() { return 1; }\n";
-    assert_eq!(targets(MAIN, &named, &[], "f"), [format!("{FORMAT}#f")]);
-    assert_eq!(targets(MAIN, &renamed, &[], "g"), [format!("{FORMAT}#f")]);
-    assert_eq!(
-        targets(MAIN, &default, &[(FORMAT, own)], "h"),
-        [format!("{FORMAT}#h")]
-    );
-
-    let view = "apps/web/src/view.tsx";
-    let jsx = "import { Button } from '@acme/ui/format';\nexport function View() { return <Button />; }\n";
-    let pkg = key("./format.tsx");
-    let button = "export function Button() { return <b />; }\n";
-    let change = [(PKG, pkg.as_str()), (FORMAT, ""), (TSX, button)];
-    assert_eq!(
-        targets(view, jsx, &change, "Button"),
-        [format!("{TSX}#Button")]
-    );
-
-    // Re-exports behind the entry.
-    let (a, b) = ("packages/ui/a.ts", "packages/ui/b.ts");
-    let one = "export { f } from './a';\n";
-    assert_eq!(
-        targets(MAIN, &named, &[(FORMAT, one), (a, F)], "f"),
-        [format!("{a}#f")]
-    );
-    let star = "export * from './a';\n";
-    let two = [(FORMAT, star), (a, "export { f } from './b';\n"), (b, F)];
-    assert_eq!(targets(MAIN, &named, &two, "f"), [format!("{b}#f")]);
-    // Two stars export the name: the module exports neither.
-    let twice = "export * from './a';\nexport * from './b';\n";
-    let conflict = [(FORMAT, twice), (a, F), (b, F)];
-    assert_eq!(targets(MAIN, &named, &conflict, "f"), [String::new(); 0]);
-    // A hop through a package name is not followed.
-    let through = "export { f } from '@acme/ui/other';\n";
-    let change = [(FORMAT, through), ("packages/ui/other.ts", F)];
-    assert_eq!(targets(MAIN, &named, &change, "f"), [String::new(); 0]);
-}
-
-/// Every target of `super.f()` in `app/main.ts`, as `file:line` with `!` if certain, and the
-/// route of the `ui/format` import of `importer`.
-fn super_targets(change: &[Change<'_>], importer: &str) -> (String, Vec<String>) {
-    let extends = "import { C } from \"ui/format\";\nexport class D extends C { run() { return super.f() } }\n";
-    let ui = r#"{"name":"ui","version":"1.0.0","exports":{"./format":"./format.ts"}}"#;
-    let files = [
-        (
-            "package.json",
-            r#"{"name":"r","private":true,"workspaces":["ui","app"]}"#,
-        ),
-        ("package-lock.json", r#"{"lockfileVersion":3}"#),
-        (
-            "tsconfig.json",
-            r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler"}}"#,
-        ),
-        ("app/package.json", r#"{"name":"app"}"#),
-        ("app/main.ts", extends),
-        ("ui/package.json", ui),
-        ("ui/format.ts", "export { C } from \"./impl\";\n"),
-        ("ui/impl.ts", "export class C { f() { return 1 } }\n"),
-        ("ui/impl.js", "export class C { f() { return 2 } }\n"),
-    ];
-    let files = files
-        .iter()
-        .map(|(p, t)| (p.to_string(), t.to_string()))
-        .collect();
-    let (_d, root) = tree(files, change);
-    let cg = graph(&root);
-    let mut out = Vec::new();
-    for site in cg.calls.values().flatten() {
-        if site.caller.file == "app/main.ts" && site.callee_name == "f" {
-            for callee in cg.resolve_call_site_full(site).resolved {
-                let exact = callee.confidence == ResolutionConfidence::Exact;
-                let target = callee.target;
-                let mark = if exact { "!" } else { "" };
-                out.push(format!("{}:{}{mark}", target.file, target.start_line));
-            }
-        }
-    }
-    out.sort();
-    (answer(&cg, importer, "ui/format"), out)
-}
-
-/// The walk from `super.m()` follows a relative hop on its own, to the first indexed file. A
-/// package row stays out of it.
-#[test]
-fn package_super_ambiguous_hop_keeps_base_candidates() {
-    let entry = "ui/format.ts".to_owned();
-    let both = vec!["ui/impl.js:1".to_owned(), "ui/impl.ts:1".to_owned()];
-    assert_eq!(
-        super_targets(&[], "app/main.ts"),
-        (entry.clone(), both.clone())
-    );
-    // The same with one source.
-    let one = vec!["ui/impl.ts:1".to_owned()];
-    assert_eq!(
-        super_targets(&[("ui/impl.js", "")], "app/main.ts"),
-        (entry.clone(), one.clone())
-    );
-    // The package row one hop down the walk: a relative barrel imports the class.
-    let barrel: &[Change<'_>] = &[
-        (
-            "app/main.ts",
-            "import { C } from \"./barrel\";\nexport class D extends C { run() { return super.f() } }\n",
-        ),
-        (
-            "app/barrel.ts",
-            "import { C } from \"ui/format\";\nexport { C };\n",
-        ),
-    ];
-    assert_eq!(super_targets(barrel, "app/barrel.ts"), (entry, both));
-    // Control: a certified alias keeps the walk it has.
-    let paths = r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"ui/format":["./ui/format.ts"]}}}"#;
-    let alias = [("tsconfig.json", paths), ("ui/impl.js", "")];
-    assert_eq!(
-        super_targets(&alias, "app/main.ts"),
-        (
-            "alias:ui/format.ts".to_owned(),
-            vec!["ui/impl.ts:1!".to_owned()]
-        )
-    );
 }

@@ -151,6 +151,26 @@ pub(super) fn certify(
     Ok(Some(answer.clone()))
 }
 
+/// Whether a tool that reads the plain path `p`, not knowing `exports`, finds nothing or
+/// `answer`: no other form of `p` stands there, `.json`, `.node` and platform variants
+/// included, and only the answer's own `.d.ts` is harmless.
+pub(in super::super) fn plain_route(p: &str, answer: &str, occupancy: Occupancy<'_>) -> bool {
+    let index = format!("{p}/index");
+    let mut forms = names(p);
+    forms.extend([format!("{p}.node"), format!("{index}.node")]);
+    for base in [stem(p).unwrap_or(p), &index] {
+        for suffix in PLATFORM_SUFFIXES {
+            forms.extend(SOURCES.iter().map(|e| format!("{base}{suffix}{e}")));
+        }
+    }
+    let twin = |n: &str| n.strip_suffix(".d.ts") == stem(answer);
+    forms.iter().all(|n| match occupancy(n) {
+        None => true,
+        // A directory at `p` itself is read through its index and manifest, asked here too.
+        Some(kind) => n == answer || (kind == 1 && n == p) || (kind == 0 && twin(n)),
+    })
+}
+
 /// How another route that names `p` stands to the certified answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum Meets {

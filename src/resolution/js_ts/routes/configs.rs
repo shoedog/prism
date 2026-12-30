@@ -286,11 +286,14 @@ impl<'a> Configs<'a> {
         }
 
         let config_dir = dir(path);
+        // TypeScript reads `\` as `/` in these three lists.
         let list = |key: &str| -> Option<Vec<String>> {
             let items = value.get(key)?.as_array()?.iter();
             Some(
                 items
-                    .filter_map(|v| substitute(v.as_str()?, config_dir, leaf_dir))
+                    .filter_map(|v| {
+                        substitute(&v.as_str()?.replace('\\', "/"), config_dir, leaf_dir)
+                    })
                     .collect(),
             )
         };

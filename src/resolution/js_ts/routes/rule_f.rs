@@ -14,7 +14,7 @@ const LATE_EXTS: [&str; 3] = [".mjs", ".mts", ".jsx"];
 const DECL_EXTS: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
 
 /// `x.d.ts`, `x.d.mts`, `x.d.cts` and TypeScript's arbitrary-extension `x.d.css.ts`.
-fn declaration(p: &str) -> bool {
+pub(super) fn declaration(p: &str) -> bool {
     let name = p.rsplit('/').next().unwrap_or(p);
     DECL_EXTS.iter().any(|e| name.ends_with(e)) || (name.ends_with(".ts") && name.contains(".d."))
 }
