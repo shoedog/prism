@@ -1,10 +1,10 @@
-//! Additive stages of the forward walk: wrapped assignments and Python constructor arguments.
+//! Additive stages of the forward walk: wrapped assignments and final continuation.
 //!
 //! The walk of a root runs to its end first (projection, vetoes, replay and publication included)
 //! and does not know the additive edges. Each stage starts from published nodes
-//! and only adds nodes without a published witness. Constructor continuation runs after
-//! wrapped assignments and Go returns. A new constructor arrival can take ordinary hops,
-//! wrapped assignments and further constructor edges under the same crossing budget.
+//! and only adds nodes without a published witness. Final continuation follows Python constructor
+//! arguments and Go element stores after the earlier walks. A new arrival can take ordinary hops,
+//! wrapped assignments and further final-stage edges under the same crossing budget.
 //!
 //! - Framed continuation resumes published nodes with their frames. Constructor continuation can
 //!   also resume a replay-only witness with its crossing depth and an unknown stack prefix.
@@ -42,6 +42,7 @@ pub struct AddedReach {
     nodes: BTreeMap<(NodeIndex, NodeIndex), usize>,
     hops: Vec<AddedHop>,
     go_returns: BTreeMap<(NodeIndex, NodeIndex), (NodeIndex, NodeIndex)>,
+    /// First reached in the final stage, by a Python class call or a Go element store.
     constructors: BTreeSet<(NodeIndex, NodeIndex)>,
     /// Refused hops of the second stage whose target the root does not reach and the first walk
     /// has no refusal for.
@@ -66,6 +67,17 @@ impl AddedReach {
     pub(crate) fn constructor(&self, root: NodeIndex, node: NodeIndex) -> bool {
         self.constructors.contains(&(root, node))
     }
+    pub(super) fn has_final(&self, root: NodeIndex) -> bool {
+        self.constructors
+            .range((root, NodeIndex::new(0))..=(root, NodeIndex::end()))
+            .next()
+            .is_some()
+    }
+
+    pub(super) fn mark_final(&mut self, root: NodeIndex, node: NodeIndex) {
+        self.constructors.insert((root, node));
+    }
+
     /// Whether `root` reaches `node` only in an additive stage.
     pub fn contains(&self, root: NodeIndex, node: NodeIndex) -> bool {
         self.nodes.contains_key(&(root, node))
@@ -186,10 +198,10 @@ pub(super) struct FeedStage {
     pub kind: FeedKind,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum FeedKind {
     Wrapped,
-    Constructor,
+    Final,
     DirectResult,
 }
 
@@ -206,9 +218,11 @@ pub(super) type NeighborHop = (NodeIndex, Relation, Option<FlowConfidence>, bool
 
 impl CodePropertyGraph {
     pub(super) fn has_additive_feeds(&self) -> bool {
-        self.value_feeds
-            || !self.constructor_arguments.is_empty()
-            || !self.direct_results.results.is_empty()
+        self.value_feeds || self.has_final_feeds() || !self.direct_results.results.is_empty()
+    }
+
+    fn has_final_feeds(&self) -> bool {
+        !self.constructor_arguments.is_empty() || !self.element_store_edges.is_empty()
     }
 
     pub(super) fn feed_neighbors(
@@ -238,6 +252,22 @@ impl CodePropertyGraph {
             self.constructor_arguments
                 .targets(node)
                 .map(|to| (to, Relation::DataFlow, Some(FlowConfidence::Exact), false)),
+        );
+        if !resumed
+            && mode == ReturnFlowMode::On
+            && self.node(node).file().ends_with(".go")
+            && Self::walk_proof_frames(mode)
+        {
+            hops.extend(
+                self.direct_results
+                    .targets(node)
+                    .map(|(to, relation)| (to, relation, Some(FlowConfidence::Exact), false)),
+            );
+        }
+        hops.extend(
+            self.element_store_edges
+                .targets(node)
+                .map(|(to, label)| (to, Relation::DataFlow, Some(label), false)),
         );
         hops
     }
@@ -281,7 +311,7 @@ impl CodePropertyGraph {
     ) {
         if match kind {
             FeedKind::Wrapped => !self.value_feeds,
-            FeedKind::Constructor => self.constructor_arguments.is_empty(),
+            FeedKind::Final => !self.has_final_feeds(),
             FeedKind::DirectResult => {
                 self.direct_results.results.is_empty() || vetoes.framed.is_none()
             }
@@ -293,7 +323,10 @@ impl CodePropertyGraph {
         };
         let starts = |node: NodeIndex| match kind {
             FeedKind::Wrapped => self.feeds_across_lines(node),
-            FeedKind::Constructor => self.constructor_arguments.targets(node).next().is_some(),
+            FeedKind::Final => {
+                self.element_store_edges.has_targets(node)
+                    || self.constructor_arguments.targets(node).next().is_some()
+            }
             FeedKind::DirectResult => self.direct_results.outputs.contains_key(&node.index()),
         };
         if !published.iter().copied().any(starts) {
@@ -340,9 +373,15 @@ impl CodePropertyGraph {
         }
         let first = if let Some(mut run) = first {
             run.buffers.clear();
-            if kind == FeedKind::Constructor && vetoes.fell_back_to_replay() {
+            if kind == FeedKind::Final
+                && (vetoes.fell_back_to_replay() || !self.element_store_edges.is_empty())
+            {
                 let framed: BTreeSet<_> = run.visits().iter().map(|visit| visit.node).collect();
-                for &node in published.difference(&framed).filter(|&&node| starts(node)) {
+                for &node in published.difference(&framed).filter(|&&node| {
+                    starts(node)
+                        && (vetoes.fell_back_to_replay()
+                            || trace.added.go_return(root, node).is_some())
+                }) {
                     run.open_replay_witness(self, root, &trace.witness_hops(root, node));
                 }
             }
@@ -433,13 +472,14 @@ impl CodePropertyGraph {
         // The refusals and warnings of the stage.
         if let Some(mut run) = first {
             run.publish_buffers(self, &mut stage, root, ledger, frontier);
-            if (kind == FeedKind::Wrapped && !self.constructor_arguments.is_empty())
+            if (kind == FeedKind::Wrapped && self.has_final_feeds())
                 || (kind != FeedKind::DirectResult && !self.direct_results.results.is_empty())
+                || (kind == FeedKind::DirectResult && !self.element_store_edges.is_empty())
             {
                 vetoes.framed = Some(Box::new(run));
             }
         }
-        if kind == FeedKind::Constructor {
+        if kind == FeedKind::Final {
             trace
                 .added
                 .constructors

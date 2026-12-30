@@ -526,6 +526,8 @@ mod stream;
 /// - v321: a Go method that a struct has from an embedded interface, on a method's receiver and on
 ///   one or two written fields of it (#1257). The promotion snapshot keeps that interface, and the
 ///   import index the module of each directory.
+/// - v322: a store into a Go container (`m[k] = v`) has an edge to the reads of the whole container
+///   in its function (#1259), and the recall statistics have a third part, its counters.
 /// - v325: a Go method on a written field, or two, of the name of a type switch, in a clause of one
 ///   concrete type (#1257). Same layout.
 const CACHE_VERSION: u32 = 325;

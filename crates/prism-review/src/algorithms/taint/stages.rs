@@ -19,8 +19,8 @@
 //! Two more stages take the paths of the walks with more steps than the graph has
 //! (`exit_paths.rs`, #1131, #1137). They defer to earlier walks' decisions, including cleansing.
 //! Go interface returns check cleansing on their own paths and defer to earlier sink judgments.
-//! Constructor paths enter the last stage. Both wrapped assignments and constructors give
-//! precedence to previously reported sinks.
+//! Python constructor paths and Go element-store paths enter the last stage and defer to earlier
+//! findings.
 //!
 //! What a finding does not name is shared: a source that only the second stage connects to a sink
 //! of the first is a `taint_source` of its own.
@@ -38,12 +38,13 @@ pub(super) type AddedHops = BTreeSet<(Arc<VarLocation>, Arc<VarLocation>)>;
 #[derive(Default)]
 pub(super) struct TargetSeedHops {
     pub(super) wrapped: AddedHops,
+    /// Targets reached in the final stage, by a Python class call or a Go element store.
     pub(super) constructors: AddedHops,
 }
 
 type Line = (String, usize);
 
-/// Preserve the complete earlier paths and send constructor-only targets to
+/// Preserve the complete earlier paths and send final-stage targets to
 /// the last finding stage, after wrapped assignments, exits and Go returns.
 pub(super) fn take_constructors(
     paths: &mut [FlowPath],
@@ -74,7 +75,7 @@ pub(super) fn take_go_returns(
             && path.edges.first().is_some_and(|edge| {
                 evidence
                     .get(&edge.from, &edge.to)
-                    .is_some_and(|witness| witness.has_go_return())
+                    .is_some_and(|witness| witness.has_go_return() && !witness.constructor())
             });
         at += 1;
         if go_return {
@@ -131,7 +132,7 @@ pub(super) fn evidence_of(
     let walked = evidence.get(&edge.from, &edge.to);
     let walked = walked.filter(|witness| {
         constructor == witness.constructor()
-            && go_return == witness.has_go_return()
+            && (constructor || go_return == witness.has_go_return())
             && (across || !witness.added())
     });
     walked.unwrap_or_else(|| match constructor {

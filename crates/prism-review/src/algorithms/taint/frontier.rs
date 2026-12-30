@@ -10,6 +10,7 @@ pub(crate) struct CallProvenance {
     pub language: Language,
     pub hint: ReviewImportHint,
     pub first_round: u8,
+    /// Reached only through the final stage (Python class calls or Go element stores).
     pub constructor_only: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -376,6 +376,7 @@ pub struct CodePropertyGraph {
     pub(crate) ephemeral_owner: bool,
     /// The graph has `ValueFeed` edges; without them no reader looks for one.
     pub(crate) value_feeds: bool,
+    pub(super) element_store_edges: super::element_store_edges::ElementStoreEdges,
     /// The underlying petgraph directed graph. Indexed `Variable` nodes must
     /// not be mutated after the build (see `cpg::var_index`).
     pub graph: DiGraph<CpgNode, CpgEdge>,
@@ -530,21 +531,8 @@ impl CodePropertyGraph {
         // restore these gains when an inferred target changes or disappears.
     }
 
-    /// Build a CPG from parsed files, with optional type enrichment.
-    ///
-    /// When `type_db` is provided, the CPG gains virtual dispatch Call edges
-    /// (via CHA) and type-aware query methods. When `None`, behavior is
-    /// identical to an unenriched build.
-    ///
-    /// Constructs the graph by:
-    /// 1. Building DataFlowGraph and CallGraph from the same parsed files
-    /// 2. Creating Function nodes for each function definition
-    /// 3. Creating Variable nodes for each def/use from the DFG
-    /// 4. Adding DataFlow edges from DFG edges
-    /// 5. Adding Call edges from the call graph
-    /// 6. Adding Contains edges (function → its variables)
-    /// 7. (If type_db) Adding virtual dispatch Call edges
-    /// Build a CPG without type enrichment.
+    /// Build a CPG without type enrichment: functions, variables and data flow from the DFG, calls
+    /// from the call graph. A type database adds virtual dispatch (`build_enriched`).
     pub fn build(files: &BTreeMap<String, ParsedFile>) -> Self {
         Self::build_enriched(files, None)
     }
@@ -564,6 +552,7 @@ impl CodePropertyGraph {
     ) -> Self {
         CodePropertyGraph {
             value_feeds: super::value_feed::has_value_feeds(&graph),
+            element_store_edges: super::element_store_edges::ElementStoreEdges::new(&dfg, &graph),
             graph,
             func_index,
             function_header_starts: BTreeMap::new(),
@@ -607,6 +596,7 @@ impl CodePropertyGraph {
             direct_results: Default::default(),
             dfg_label_stats: DfgLabelStats::default(),
             value_feeds: false,
+            element_store_edges: Default::default(),
         }
     }
 
@@ -1520,6 +1510,7 @@ impl CodePropertyGraph {
         graph.shrink_to_fit();
 
         let cpg = CodePropertyGraph {
+            element_store_edges: super::element_store_edges::ElementStoreEdges::new(&dfg, &graph),
             graph,
             func_index,
             function_header_starts,
