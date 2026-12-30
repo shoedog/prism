@@ -1039,9 +1039,11 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   holds the call or a function of the name.
   A `friend` with a body in the class counts as a free function here.
 - **C callers** see unqualified free functions of such a header, excluding function templates,
-  specializations and operators. At file scope or in a namespace, the innermost linkage specification
-  must say `extern "C"`, or the C grammar must inventory a definition with the same start line and
-  name span. This also applies to recovered definitions. The filter runs before direct and callback lookup.
+  specializations and operators, if the C grammar inventories a definition with the same start line and
+  name span: at file scope, in a namespace, and for recovered definitions. So C sees no definition that it
+  did not see when the header was read as C. A written `extern "C"` alone does not count (the definition can be in
+  a dead branch, renamed, internal or weak); a definition with C linkage that only the C++ grammar reads
+  (`extern "C" auto f(int x) -> int {`) stays a gap. The filter runs before direct and callback lookup.
 - **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
   participate under the existing rules (#840).
 - **Nested classes of one name** (`A::Iterator`, `B::Iterator`): the graph knows a method by the last

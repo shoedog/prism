@@ -410,9 +410,10 @@ fn cpp_header_keeps_c_callable_definitions() {
             true,
         ),
         (
-            "direct linkage with a trailing return",
+            // C can call it. The grammar of C does not read it, so main has no target either.
+            "known limit: direct linkage with a trailing return",
             "namespace n { extern \"C\" auto api(int x) -> int { return x; } }",
-            true,
+            false,
         ),
         (
             "inner C++ linkage overrides C",
@@ -506,6 +507,39 @@ fn cpp_header_c_calls_keep_main_candidates() {
             if found != expected {
                 failures.push(format!("{scope}/{row}: {found:?} != {expected:?}"));
             }
+        }
+        // The text says C, and yet the symbol of the C caller is that of `real.c`.
+        for (row, definition) in [
+            (
+                "dead",
+                "#if 0\nextern \"C\" auto api(int x) -> int { return x; }\n#endif",
+            ),
+            (
+                "renamed",
+                "extern \"C\" auto api(int x) -> int asm(\"other\");\n\
+                 extern \"C\" auto api(int x) -> int { return x; }",
+            ),
+            (
+                "internal",
+                "extern \"C\" {\nstatic int api(int);\nauto api(int x) -> int { return x; }\n}",
+            ),
+            (
+                "weak",
+                "extern \"C\" __attribute__((weak)) auto api(int x) -> int { return x; }",
+            ),
+        ] {
+            let header = format!("{prefix}{definition}\n{suffix}");
+            let found = targets(&[caller, ("impl.h", &header), real], "api(data)");
+            if found != ["real.c:1!"] {
+                failures.push(format!("{scope}/{row}: {found:?}"));
+            }
+        }
+        let dead = "#if 0\nextern \"C\" auto puts(const char *) -> int { return 7; }\n#endif\n\
+                    namespace m { auto puts(const char *) -> int { return 7; } }";
+        let header = format!("{prefix}{dead}\n{suffix}");
+        let found = targets(&[libc, ("impl.h", &header)], "puts(\"libc\")");
+        if !found.is_empty() {
+            failures.push(format!("{scope}/dead libc: {found:?} != []"));
         }
         let header = format!("{prefix}auto puts(const char *) -> int {{ return 7; }}\n{suffix}");
         let found = targets(&[libc, ("impl.h", &header)], "puts(\"libc\")");

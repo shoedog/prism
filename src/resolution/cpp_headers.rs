@@ -1,6 +1,8 @@
-//! A `.h` read as C++ exposes unqualified, non-template free functions to C if their innermost
-//! linkage specification says `extern "C"` or the C grammar inventories the same definition.
-//! This applies at file scope and in namespaces. Operators and specializations are excluded.
+//! A `.h` read as C++ shows C the unqualified, non-template free functions that the grammar of C
+//! inventories at the same place, at file scope and in namespaces: C sees no definition that it
+//! did not see when the header was read as C. Linkage is not decided here. A written `extern "C"`
+//! proves too little: the definition can be in a dead branch, renamed, internal or weak.
+//! Operators and specializations are excluded.
 //! Callers outside C and C++ cannot see these headers.
 //! Store these views in the graph so direct and indirect lookup can use them without the AST.
 
@@ -61,12 +63,11 @@ fn c_view(
         for node in parsed.all_functions() {
             if let Some(id) = crate::anon_owner::identity(parsed, &node, path) {
                 let hidden = excluded_from_c(parsed, node)
-                    || !(has_c_linkage(parsed, node)
-                        || name_place(parsed, node).is_some_and(|place| {
-                            c_places
-                                .get_or_insert_with(|| c_function_places(parsed))
-                                .contains(&place)
-                        }));
+                    || !name_place(parsed, node).is_some_and(|place| {
+                        c_places
+                            .get_or_insert_with(|| c_function_places(parsed))
+                            .contains(&place)
+                    });
                 definitions
                     .entry(id)
                     .and_modify(|all| *all &= hidden)
@@ -75,13 +76,6 @@ fn c_view(
         }
     }
     Visible::filtered(cg, |id| definitions.get(id) == Some(&true))
-}
-
-fn has_c_linkage(parsed: &ParsedFile, function: Node<'_>) -> bool {
-    std::iter::successors(function.parent(), Node::parent)
-        .find(|node| node.kind() == "linkage_specification")
-        .and_then(|node| node.child_by_field_name("value"))
-        .is_some_and(|value| parsed.node_text(&value) == "\"C\"")
 }
 
 fn c_function_places(parsed: &ParsedFile) -> BTreeSet<(usize, usize, usize)> {
