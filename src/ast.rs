@@ -10,6 +10,7 @@ pub(crate) mod call_membership_tests;
 pub(crate) mod binding_verdict_memo;
 mod call_membership;
 pub(crate) mod call_names;
+mod erased_context;
 mod go_calls;
 mod go_compat_types;
 mod go_header_defs;

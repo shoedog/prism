@@ -82,7 +82,7 @@ pub(super) fn path_unstable<'a>(
         .any(|occurrence| {
             if occurrence == read.source
                 || !before.may_include(parsed, occurrence)
-                || parsed.language.is_in_erased_type_context(occurrence)
+                || parsed.is_in_erased_type_context(occurrence)
             {
                 return false;
             }
