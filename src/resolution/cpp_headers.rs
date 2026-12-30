@@ -1,8 +1,8 @@
 //! A `.h` read as C++ shows C the unqualified, non-template free functions that the grammar of C
-//! inventories at the same place, at file scope and in namespaces: C sees no definition that it
-//! did not see when the header was read as C. Linkage is not decided here. A written `extern "C"`
-//! proves too little: the definition can be in a dead branch, renamed, internal or weak.
-//! Operators and specializations are excluded.
+//! inventories at the same place, at file scope and in namespaces, if both grammars agree whether
+//! it is `static`: C sees no definition that it did not see when the header was read as C. Linkage
+//! is not decided here. A written `extern "C"` proves too little: the definition can be in a dead
+//! branch, renamed, internal or weak. Operators and specializations are excluded.
 //! Callers outside C and C++ cannot see these headers.
 //! Store these views in the graph so direct and indirect lookup can use them without the AST.
 
@@ -59,14 +59,14 @@ fn c_view(
     let mut definitions = BTreeMap::new();
     for path in headers {
         let parsed = &files[path];
-        let mut c_places = None;
+        let mut c_reading = None;
         for node in parsed.all_functions() {
             if let Some(id) = crate::anon_owner::identity(parsed, &node, path) {
                 let hidden = excluded_from_c(parsed, node)
-                    || !name_place(parsed, node).is_some_and(|place| {
-                        c_places
-                            .get_or_insert_with(|| c_function_places(parsed))
-                            .contains(&place)
+                    || !head(parsed, node).is_some_and(|head| {
+                        c_reading
+                            .get_or_insert_with(|| c_definitions(parsed))
+                            .contains(&head)
                     });
                 definitions
                     .entry(id)
@@ -78,25 +78,28 @@ fn c_view(
     Visible::filtered(cg, |id| definitions.get(id) == Some(&true))
 }
 
-fn c_function_places(parsed: &ParsedFile) -> BTreeSet<(usize, usize, usize)> {
+fn c_definitions(parsed: &ParsedFile) -> BTreeSet<Head> {
     let Ok(c) = ParsedFile::parse(&parsed.path, &parsed.source, Language::C) else {
         return BTreeSet::new();
     };
     c.all_functions()
         .into_iter()
-        .filter_map(|function| name_place(&c, function))
+        .filter_map(|function| head(&c, function))
         .collect()
 }
 
-fn name_place(parsed: &ParsedFile, function: Node<'_>) -> Option<(usize, usize, usize)> {
+/// Start line, name span, and whether it is `static`. Both grammars read the same bytes. The name
+/// span fixes the spelling and distinguishes definitions on one line. The start line anchors the
+/// definition even when the grammars recover different head or body extents.
+type Head = (usize, usize, usize, bool);
+
+fn head(parsed: &ParsedFile, function: Node<'_>) -> Option<Head> {
     let name = parsed.language.function_name(&function)?;
-    // Both grammars read the same bytes. The same name span fixes the spelling and
-    // distinguishes definitions on one line. The start line anchors the definition
-    // even when the grammars recover different head or body extents.
     Some((
         function.start_position().row,
         name.start_byte(),
         name.end_byte(),
+        crate::call_graph::has_static_specifier(parsed, &function),
     ))
 }
 

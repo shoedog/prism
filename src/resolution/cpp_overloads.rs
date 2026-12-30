@@ -90,25 +90,33 @@ fn call_at(tree: &Tree, (start, end): Span) -> Option<Node<'_>> {
     None
 }
 
-type CppTrees<'a> = BTreeMap<&'a str, OnceLock<Option<Tree>>>;
+/// The other reading, of C or C++, of the headers with parse errors.
+type OtherTrees<'a> = BTreeMap<&'a str, OnceLock<Option<Tree>>>;
 
-fn cpp_tree<'a>(trees: &'a CppTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+/// The reading as C++ of a header that is read as C.
+fn cpp_tree<'a>(trees: &'a OtherTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+    header_read_as_c(parsed).then(|| other_tree(trees, parsed))?
+}
+
+fn other_tree<'a>(trees: &'a OtherTrees<'_>, parsed: &ParsedFile) -> Option<&'a Tree> {
+    let other = match parsed.language {
+        Language::C => Language::Cpp,
+        _ => Language::C,
+    };
     trees
         .get(parsed.path.as_str())?
         .get_or_init(|| {
             let mut parser = tree_sitter::Parser::new();
-            parser
-                .set_language(&Language::Cpp.tree_sitter_language())
-                .ok()?;
+            parser.set_language(&other.tree_sitter_language()).ok()?;
             parser.parse(&parsed.source, None)
         })
         .as_ref()
 }
 
-fn recovered_trees(files: &Files) -> CppTrees<'_> {
+fn recovered_trees(files: &Files) -> OtherTrees<'_> {
     files
         .values()
-        .filter(|p| header_read_as_c(p))
+        .filter(|p| is_c_family(p.language) && p.path.ends_with(".h"))
         .filter(|p| p.tree.root_node().has_error())
         .map(|p| (p.path.as_str(), OnceLock::new()))
         .collect()
@@ -122,7 +130,7 @@ fn recovered_call_context(node: Node<'_>) -> bool {
 
 fn call_for_arity<'a>(
     parsed: &'a ParsedFile,
-    trees: &'a CppTrees<'_>,
+    trees: &'a OtherTrees<'_>,
     span: Span,
 ) -> (Option<Node<'a>>, Language) {
     let call = call_at(&parsed.tree, span);
@@ -145,12 +153,13 @@ fn call_for_arity<'a>(
 
 fn definition_for_arity<'a>(
     parsed: &'a ParsedFile,
-    trees: &'a CppTrees<'_>,
+    trees: &'a OtherTrees<'_>,
     node: Node<'a>,
     name: &str,
 ) -> Option<CppDefinition<'a>> {
     let original = parsed.cpp_definition(node);
-    if !header_read_as_c(parsed)
+    // `int f(int template) {` in a header that is read as C++ is a definition of C.
+    if !parsed.path.ends_with(".h")
         || original
             .as_ref()
             .is_some_and(|def| !def.parameters.has_error())
@@ -159,7 +168,7 @@ fn definition_for_arity<'a>(
     }
     // Match the original graph definition by its body and name across the trees.
     let body = node.child_by_field_name("body")?.byte_range();
-    let root = cpp_tree(trees, parsed)?.root_node();
+    let root = other_tree(trees, parsed)?.root_node();
     let inner = root.descendant_for_byte_range(body.start, body.end)?;
     let definition = std::iter::successors(Some(inner), Node::parent).find(|ancestor| {
         ancestor.kind() == "function_definition"

@@ -173,7 +173,7 @@ fn doubts<'a>(cg: &'a CallGraph, files: &'a Files) -> Vec<Doubt<'a>> {
 fn places<'a, 't>(
     cg: &CallGraph,
     files: &'a Files,
-    trees: &'t super::CppTrees<'_>,
+    trees: &'t super::OtherTrees<'_>,
     macros: &mut ArityMacroScopes<'a>,
     names: &BTreeSet<&str>,
 ) -> BTreeMap<String, Vec<Place<'t>>>

@@ -461,6 +461,47 @@ fn cpp_header_keeps_c_callable_definitions() {
     )]);
 }
 
+/// A C header that is read as C++ for its disabled class. C++ keywords are names in C, and the
+/// two readings of the head differ.
+#[test]
+fn cpp_header_facts_of_a_c_definition_are_those_of_c() {
+    let marker = "#if 0\nclass Marker {};\n#endif\n";
+    let real = ("real.c", "int api(int x) { return x + 1; }\n");
+    let direct = (
+        "use.c",
+        "int api(int);\nint run(int data) { return api(data); }\n",
+    );
+    let pointer = (
+        "use.c",
+        "static int h(int a, int b) { return a + b; }\n\
+         int run(int data) { int (*api)(int, int) = h; return api(data, 1); }\n",
+    );
+    let mut failures = Vec::new();
+    for order in ["class static", "static class"] {
+        let header = format!("{marker}typedef int class;\n{order} api(int x) {{ return x; }}\n");
+        let found = targets(&[direct, ("impl.h", &header), real], "api(data)");
+        if found != ["real.c:1!"] {
+            failures.push(format!("{order}: {found:?}"));
+        }
+    }
+    for (name, two, one) in [
+        ("value", &["impl.h:4"][..], &["impl.h:4!"][..]),
+        ("template", &["impl.h:4"], &["impl.h:4!"]),
+        ("operator", &["impl.h:4"], &["impl.h:4!"]),
+    ] {
+        let header = format!("{marker}int api(int {name}) {{ return {name}; }}\n");
+        let found = targets(&[pointer, ("impl.h", &header)], "api(data, 1)");
+        if found != two {
+            failures.push(format!("{name}, two arguments: {found:?} != {two:?}"));
+        }
+        let found = targets(&[direct, ("impl.h", &header)], "api(data)");
+        if found != one {
+            failures.push(format!("{name}, one argument: {found:?} != {one:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 #[test]
 fn cpp_header_c_calls_keep_main_candidates() {
     let caller = (

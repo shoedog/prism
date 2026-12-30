@@ -1040,8 +1040,9 @@ The graph resolves without the files, so it stores these headers (`resolution/cp
   A `friend` with a body in the class counts as a free function here.
 - **C callers** see unqualified free functions of such a header, excluding function templates,
   specializations and operators, if the C grammar inventories a definition with the same start line and
-  name span: at file scope, in a namespace, and for recovered definitions. So C sees no definition that it
-  did not see when the header was read as C. A written `extern "C"` alone does not count (the definition can be in
+  name span: at file scope, in a namespace, and for recovered definitions. Both grammars must agree whether it is
+  `static`. So C sees no definition that it did not see when the header was read as C. If C++ reads the parameters
+  with an error and C does not (`int f(int template) {`), the argument count is that of C. A written `extern "C"` alone does not count (the definition can be in
   a dead branch, renamed, internal or weak); a definition with C linkage that only the C++ grammar reads
   (`extern "C" auto f(int x) -> int {`) stays a gap. The filter runs before direct and callback lookup.
 - **Languages outside C and C++** exclude these headers before candidate lookup. `.cc` files
