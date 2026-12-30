@@ -33,8 +33,9 @@
   that one target would (#1382): the value leaves the body only at the call it entered. This
   applies to returns with a certificate in a parsed file. The body must hold no direct store,
   function literals included: every `=`, `op=`, `++`, `--`, range clause and receive case without
-  `:=` writes to a plain name that the function declares (or `_`), and there is no send and no call
-  of the builtin `copy`. A later call could return what such a body stores, so it gets no frame and
+  `:=` writes to a plain name that the function declares (or `_`). It has no send, no receive, no
+  range with fewer than two names (it can take from a channel), and no name `copy`, `close`,
+  `delete` or `clear`. A later call could return what such a body stores, so it gets no frame and
   the walk is as before; the same holds for a body that cannot be read. Known limits: a value that
   an inner call stores (`return a.set(v)`, `a.save(&local)`, `append` into a shared array) and that
   a later call of the method returns: the body itself stores nothing, but a function that it calls

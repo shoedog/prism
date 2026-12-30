@@ -8,7 +8,7 @@ fn program(body: &str, more: &str) -> String {
     format!(
         "package p
 type I interface {{ M(v string, p *string, c bool) (string, error) }}
-type A struct{{ buf string; raw []byte; n int; in *A; ch chan string; saved *string; hook func() string }}
+type A struct{{ buf string; raw []byte; n int; in *A; ch chan string; saved *string; hook func() string; seen map[string]bool }}
 type B struct{{}}
 var kept string
 func id(q string) string {{ return q }}
@@ -130,6 +130,29 @@ fn any_other_direct_store_gets_no_frame() {
 }
 
 #[test]
+fn a_body_that_changes_a_channel_or_a_map_gets_no_frame() {
+    // A later call can tell from what is gone which value the first one had.
+    for change in [
+        "<-a.ch",
+        "select {\n    case <-a.ch:\n    default:\n    }",
+        "select {\n    case t := <-a.ch:\n        _ = t\n    default:\n    }",
+        "for range a.ch {\n        break\n    }",
+        "for t := range a.ch {\n        _ = t\n        break\n    }",
+        "close(a.ch)",
+        "delete(a.seen, v)",
+        "clear(a.seen)",
+    ] {
+        check_reached(&format!("{change}\n    return v, nil"));
+    }
+}
+
+#[test]
+fn a_local_with_the_name_of_a_builtin_gets_no_frame() {
+    // The check asks for the name alone; the walk is then the one of before.
+    check_reached("copy := v\n    return copy, nil");
+}
+
+#[test]
 fn a_local_name_does_not_cover_the_package_variable_outside_its_block() {
     check_reached(
         "if c {\n        kept := \"\"\n        _ = kept\n    }\n    kept = v\n    return kept, nil",
@@ -182,8 +205,8 @@ fn a_body_that_stores_nothing_keeps_the_frame() {
         "t := \"\"\n    defer func() { t = v }()",
         "p2 := &v\n    _ = p2",
         "if a.buf == \"\" {\n        return \"\", nil\n    }",
-        "for range a.raw {\n    }",
-        "select {\n    case t := <-a.ch:\n        _ = t\n    case <-a.ch:\n    default:\n    }",
+        "for i, b := range a.raw {\n        _, _ = i, b\n    }",
+        "t := append([]string{}, v)\n    _ = t",
     ] {
         check_refused(&format!("{kept}\n    return v, nil"));
     }

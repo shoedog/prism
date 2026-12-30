@@ -1,14 +1,23 @@
-//! Whether a Go function itself keeps a value for later: what it writes besides its own variables.
+//! Whether a Go function itself keeps a value for later: what it changes besides its own variables.
 
 use super::qualifier_scope::{declares, Descent, GoFileBindings};
 use crate::ast::ParsedFile;
 use tree_sitter::Node;
 
+/// Builtins that change what they are given; `append` stands with the functions that are called.
+const CHANGING_BUILTINS: [&str; 4] = ["copy", "close", "delete", "clear"];
+
+fn names_two(range: Node<'_>) -> bool {
+    let left = range.child_by_field_name("left");
+    left.is_some_and(|left| left.named_child_count() == 2)
+}
+
 impl ParsedFile {
     /// Whether the body of the method `name` at `lines`, function literals included, holds no
-    /// direct store: it assigns only to plain names that it declares, it sends nothing and it does
-    /// not name `copy`. What a function that it calls stores is not asked. `false` for a method
-    /// that is not found once or cannot be read.
+    /// direct store: it assigns only to plain names that it declares, it sends and receives
+    /// nothing, ranges over nothing that can be a channel, and does not name a builtin that changes
+    /// its argument. What a function that it calls stores is not asked. `false` for a method that
+    /// is not found once or cannot be read.
     pub(crate) fn go_stores_nothing(&self, name: &str, lines: (usize, usize)) -> bool {
         let named = |method: &Node<'_>| {
             let own = method.child_by_field_name("name");
@@ -31,7 +40,12 @@ impl ParsedFile {
         while let Some(node) = pending.pop() {
             let target = match node.kind() {
                 "send_statement" => return false,
-                "identifier" if self.node_text(&node) == "copy" => return false,
+                "identifier" if CHANGING_BUILTINS.contains(&self.node_text(&node)) => return false,
+                "unary_expression" if node.child(0).is_some_and(|op| op.kind() == "<-") => {
+                    return false;
+                }
+                // Only a range with two names cannot take from a channel.
+                "range_clause" if !names_two(node) => return false,
                 "inc_statement" | "dec_statement" => node.named_child(0),
                 "assignment_statement" => node.child_by_field_name("left"),
                 "range_clause" | "receive_statement" if !declares(node) => {
