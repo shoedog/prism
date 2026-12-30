@@ -7,7 +7,7 @@
 //! not see it.
 //!
 //! Walks can feed a definition from every read on its line. Refuse an assignment with several RHS
-//! expressions, and any other name on its line outside the assignment, except the name of a called
+//! expressions or with another target that is no plain name (`m[k], n[s] = f()`), and any other name on its line outside the assignment, except the name of a called
 //! function (`m[k] = v; f(m)`). One call returning
 //! several values still supplies one RHS expression. Map keys contribute on purpose. Slice and
 //! array indices contribute too, even though they are not contents, and the edge is always uncertain.
@@ -178,7 +178,7 @@ impl<'a> Names<'a> {
                     .count()
                     == 1
             });
-            if one_value {
+            if one_value && plain_siblings(parent) {
                 self.stores
                     .insert(parent.start_byte(), statement.byte_range());
             }
@@ -236,6 +236,18 @@ fn store_statement<'tree>(
         target.kind() == "identifier" && parsed.node_text(&target) == parsed.node_text(&name)
     });
     (!replaced).then_some(statement)
+}
+
+/// Whether every other target of the assignment to `store` is a plain name. The index of `n[s]` or
+/// the operand of `p.f` is evaluated in the same statement, for another place than the container.
+fn plain_siblings(store: Node<'_>) -> bool {
+    let mut cursor = store.walk();
+    store.parent().is_some_and(|targets| {
+        targets
+            .named_children(&mut cursor)
+            .filter(|target| target.id() != store.id() && !target.is_extra())
+            .all(|target| unparenthesized(target).kind() == "identifier")
+    })
 }
 
 fn unparenthesized(mut node: Node<'_>) -> Node<'_> {

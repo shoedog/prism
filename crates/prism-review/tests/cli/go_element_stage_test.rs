@@ -298,8 +298,9 @@ func caller(v string) {{
     t := []bool{{false}}
     var other string
     var ok bool
+    seen := map[string]bool{{}}
     {store}
-    _, _, _, _, _ = m, n, t, other, ok
+    _, _, _, _, _, _ = m, n, t, other, ok, seen
 }}
 
 func pair(s string) (string, bool) {{ return s, true }}
@@ -375,6 +376,12 @@ store_input_row!(
     "m[\"k\"], ok = pair(s)\n    read(m)",
     READ_KEY,
     true
+);
+store_input_row!(
+    store_input_index_of_another_target,
+    "m[\"k\"], seen[s] = pair(\"fixed\")\n    read(m)",
+    READ_KEY,
+    false
 );
 store_input_row!(
     store_input_condition_reads_container,

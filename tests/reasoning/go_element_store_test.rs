@@ -649,13 +649,15 @@ fn map_store(store: &str, reader: &str) -> String {
 	m := map[string]string{{"k": "fixed"}}
 	n := map[string]string{{}}
 	var other string
+	var ok bool
+	seen := map[string]bool{{}}
 	{store}
 	get(m)
-	use(n, other, ok)
+	_, _, _, _ = n, other, ok, seen
 "#
         ),
         &format!(
-            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}"
+            "func get(p map[string]string) {{\n{reader}\n}}\n\nfunc pair(s string) (string, bool) {{ return s, true }}\n\ntype box struct{{ f bool }}\n\nfunc at(s string) *box {{ return &box{{}} }}"
         ),
     )
 }
@@ -697,6 +699,33 @@ row!(
     store_input_one_call_with_multiple_results,
     "m.go",
     &map_store(r#"m["k"], ok = pair(s)"#, READ_KEY),
+    Reached
+);
+row!(
+    store_input_index_of_another_target,
+    "m.go",
+    &map_store(r#"m["k"], seen[s] = pair("fixed")"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_field_of_another_target,
+    "m.go",
+    &map_store(r#"m["k"], at(s).f = pair("fixed")"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_index_of_another_target_with_comma_ok,
+    "m.go",
+    &map_store(r#"m["k"], seen[s] = n["k"]"#, READ_KEY),
+    NotReached
+);
+row!(
+    store_input_key_beside_a_plain_target,
+    "m.go",
+    &map_store(
+        r#"m[s], (ok) = pair("fixed")"#,
+        "\tfor key := range p {\n\t\tsink(key) // @K\n\t}",
+    ),
     Reached
 );
 row!(
