@@ -15,6 +15,33 @@ fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go_embedded_implementers")
 }
 
+/// Load only these cases, preserving their package paths.
+fn load_cases(keep: impl Fn(&str) -> bool) -> prism::call_graph::CallGraph {
+    fn copy_tree(from: &Path, into: &Path) {
+        std::fs::create_dir_all(into).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().map(|entry| entry.unwrap()) {
+            let target = into.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let source = root();
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::copy(source.join("go.mod"), fixture.path().join("go.mod")).unwrap();
+    for entry in std::fs::read_dir(source)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+    {
+        if entry.path().is_dir() && keep(entry.file_name().to_str().unwrap()) {
+            copy_tree(&entry.path(), &fixture.path().join(entry.file_name()));
+        }
+    }
+    load_graph(fixture.path())
+}
+
 /// The marked methods in the directories that `kept` names, for `I` or for `dep.Sealed`.
 fn marked(kept: &dyn Fn(&str) -> bool, sealed: bool) -> Targets {
     let mut out = Targets::new();
@@ -46,7 +73,7 @@ fn marked(kept: &dyn Fn(&str) -> bool, sealed: bool) -> Targets {
 }
 
 /// Every interface call against the marks: a target it misses, and one it should not have.
-fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
+fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize, calls_expected: usize) {
     let (plain, sealed) = (marked(&kept, false), marked(&kept, true));
     let count: usize = plain
         .values()
@@ -54,7 +81,7 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
         .map(BTreeSet::len)
         .sum();
     assert_eq!(count, marks);
-    let graph = load_graph(&root());
+    let graph = load_cases(|case| kept(case) || case == "dep");
     let (mut calls, mut wrong) = (0, BTreeSet::new());
     for site in graph.calls.values().flatten() {
         if site.caller.name != "Use" || site.caller.file.starts_with("r2_") {
@@ -79,7 +106,7 @@ fn assert_cases(kept: impl Fn(&str) -> bool, marks: usize) {
             wrong.insert(format!("extra {interface} {edge}"));
         }
     }
-    assert_eq!(calls, 45);
+    assert_eq!(calls, calls_expected);
     let wrong: Vec<String> = wrong.into_iter().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -94,7 +121,8 @@ fn a_type_implements_with_the_methods_it_embeds() {
                 && !case.contains("platform")
                 && case != "unread"
         },
-        20,
+        21,
+        21,
     );
 }
 
@@ -105,23 +133,24 @@ fn an_embed_that_does_not_supply_the_method_makes_no_implementer() {
     assert_cases(
         |case| case.starts_with("no_") && case != "no_platform_mix",
         16,
+        17,
     );
 }
 
 #[test]
 fn a_shallower_method_is_proved_beside_an_unread_embed() {
-    assert_cases(|case| case == "unread", 4);
+    assert_cases(|case| case == "unread", 4, 3);
 }
 
 #[test]
 fn a_type_declared_per_platform_implements_where_one_build_has_every_method() {
-    assert_cases(|case| case.starts_with("platform"), 5);
+    assert_cases(|case| case.starts_with("platform"), 5, 5);
 }
 
 /// linux has `Do` and windows has `Name`: no build has both.
 #[test]
 fn two_platforms_together_make_no_implementer() {
-    assert_cases(|case| case == "no_platform_mix", 2);
+    assert_cases(|case| case == "no_platform_mix", 2, 3);
 }
 
 fn assert_review_targets(
@@ -160,7 +189,7 @@ fn assert_review_targets(
 
 #[test]
 fn defined_embeds_only_limit_the_proof_when_their_shape_is_unread() {
-    let graph = load_graph(&root());
+    let graph = load_cases(|case| case == "r1_defined");
     let package = ["r1_defined"];
     assert_review_targets(
         &graph,
@@ -182,7 +211,7 @@ fn defined_embeds_only_limit_the_proof_when_their_shape_is_unread() {
 
 #[test]
 fn promotion_chain_must_share_a_build_with_the_caller() {
-    let graph = load_graph(&root());
+    let graph = load_cases(|case| matches!(case, "r1_build" | "r1_build_call"));
     let package = ["r1_build"];
     for (method, linux) in [
         ("Do", &["ByInterface", "ByMethod", "ByMid", "Stable"][..]),
@@ -209,7 +238,7 @@ fn promotion_chain_must_share_a_build_with_the_caller() {
 
 #[test]
 fn an_optional_embedded_method_prevents_all_embedded_supply() {
-    let graph = load_graph(&root());
+    let graph = load_cases(|case| case == "r1_vary");
     let package = ["r1_vary"];
     for method in ["Do", "Name"] {
         assert_review_targets(&graph, "r1_vary/a.go", "Call", method, &package, &[]);
@@ -338,7 +367,7 @@ fn concrete_fixture_calls_match_main_with_the_embedded_interface_delta() {
 
 #[test]
 fn absent_interface_parts_prevent_sibling_promotions() {
-    let graph = load_graph(&root());
+    let graph = load_cases(|case| case == "r2_world");
     for method in ["Do", "Name"] {
         assert_review_targets(
             &graph,

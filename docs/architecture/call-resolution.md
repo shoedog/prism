@@ -783,6 +783,30 @@ canonicalized. An embedded interface winner (without the proof below) or an unpr
 as `NameOnly`. An unexported name is decided only for a method of the caller's own package.
 The interface manifest shares the field-proof decision and the typed promotion decision.
 
+The certain targets of a Go interface call are repository bodies with a proved path in a
+modeled build that contains the caller. An implementer whose selected method comes from an
+embedded repository interface forwards to the bodies of that interface's implementers
+(#1378). The caller, each carrier and its selected field path, the final receiver declaration
+and the body must coexist in one build. Build exclusions that decide a selector stay with the
+path. The packages of that build can include at most one command and one package clause per
+directory. The command can include at most one file declaring a package-level `main` function.
+A test caller can also use its directory's package together with its external test
+package. Array lengths must agree by identity in every required method along a forwarded path.
+At a direct assertion, the asserted and operand interfaces constrain the outer carrier,
+and arity constrains the body. For a local assertion the manifest lists the resolver's bodies.
+Local assertion forwarding is pending. The proof says which bodies can run for a value of the
+type and does not track whether the program constructs such a value at the call.
+
+Missing files, unread selectors, and paths that exceed the build proof budget keep the base
+answer. `go_interface_forwarding_withheld` in `nav call-stats` counts undecidable build
+checks and refusals when the search cannot establish the declarations or method supply
+needed to join a forwarding path. It also counts supplier partition budget failures for
+direct-only owners. Package-coexistence refusals do not increment it. Selector, array-length,
+and call-site assertion checks can also refuse an edge without incrementing it. Library
+bodies and carriers whose method sets the graph cannot read (including anonymous, local,
+and generic carriers) are outside this search. A declared method on an unread receiver
+can still be a base target of a direct interface call.
+
 A call `x.M()` on a struct that has `M` from an embedded interface `I` runs `x.I.M()`. On the method's
 own receiver, and on one or two written fields of it, it has the targets of a call through a named
 field of the type `I` (`src/resolution/go/embedded_interface.rs`, #1257), also where the named field
@@ -808,9 +832,9 @@ one answer. It is given when
   unless the caller's build does not read the file (`_x.go`, a test file). This is on the open side: a
   field that hides the method, or a base without methods in an unusual spelling, is not looked for.
   A local type over an interface keeps the methods of the interface. A local struct with one embed has
-  the answer of that embed. A body that comes in through an embedded interface or an embedded type
-  from outside (`struct{ io.Reader; Other }`) is not looked for: the certain answer lacks it, as that of
-  the named field does. Build tags are not compared here, and a `p_test` file is not taken to see the
+  the answer of that embed. For `struct{ io.Reader; Other }` the call can name repository bodies
+  proved through a repository interface. Bodies behind `io.Reader` or another external embed
+  remain outside the search. Build tags are not compared here, and a `p_test` file is not taken to see the
   test files of `p`. For a type of the package only the bodies that were found count:
   one over a base that is not read (`type Wrapped Boxed` over an alias of an instance) can hide a body,
   as for the named field. The strict rule for those too would lose 133 of 238 answers in the corpora.

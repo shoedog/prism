@@ -783,24 +783,18 @@ fn interface_dispatch_manifest_inner(
                     site.arg_spread,
                     &cg.method_arity,
                 );
-                let kept = if let Some((owner, interface_name, _)) = visibility_interface.as_ref() {
-                    cg.go_visible_s4_implementers(
+                if let Some((owner, interface_name, direct)) = visibility_interface.as_ref() {
+                    let asserted = direct.then_some(owner.as_ref()).flatten();
+                    cg.go_manifest_implementers(
                         recv_ty,
                         owner.as_ref(),
                         interface_name,
-                        &site.callee_name,
-                        &site.caller.file,
-                        true,
+                        site,
+                        asserted,
                     )
-                    .value
-                    .unwrap_or_default()
                 } else {
-                    kept
-                };
-                let asserted = visibility_interface
-                    .as_ref()
-                    .and_then(|(owner, _, direct)| direct.then_some(owner.as_ref()).flatten());
-                cg.go_admitted_implementers(site, asserted, kept, None)
+                    cg.go_admitted_implementers(site, None, kept, None)
+                }
             };
             if let Some(current_outcome) = p16_current_outcome
                 .as_ref()

@@ -193,6 +193,7 @@ pub(crate) fn call_stats_with_go_import_trace(
     let mut go_promoted_snapshot_conflict_drop = 0usize;
     let mut go_promoted_snapshot_variant_drop = 0usize;
     let mut go_promoted_snapshot_invariant_drop = 0usize;
+    let mut go_interface_forwarding_withheld = 0usize;
     let mut go_concrete_receiver_no_selector_drop = 0usize;
     let mut go_r2_on_demand_name_collision_bail = 0usize;
     let mut go_external_receiver_new_recovery_drop = 0usize;
@@ -337,6 +338,7 @@ pub(crate) fn call_stats_with_go_import_trace(
             go_promoted_snapshot_hits += out.telemetry.go_promoted_snapshot_hits;
             go_promoted_snapshot_conflict_drop += out.telemetry.go_promoted_snapshot_conflict_drop;
             go_promoted_snapshot_variant_drop += out.telemetry.go_promoted_snapshot_variant_drop;
+            go_interface_forwarding_withheld += out.telemetry.go_interface_forwarding_withheld;
             go_promoted_snapshot_invariant_drop +=
                 out.telemetry.go_promoted_snapshot_invariant_drop;
             go_concrete_receiver_no_selector_drop +=
@@ -705,6 +707,10 @@ pub(crate) fn call_stats_with_go_import_trace(
         object.insert(
             "go_promoted_snapshot_invariant_drop".to_string(),
             go_promoted_snapshot_invariant_drop.into(),
+        );
+        object.insert(
+            "go_interface_forwarding_withheld".to_string(),
+            go_interface_forwarding_withheld.into(),
         );
         object.insert(
             "go_concrete_receiver_no_selector_drop".to_string(),

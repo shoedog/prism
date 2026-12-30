@@ -190,7 +190,8 @@ fn second_return(
     assert_eq!(outcome.resolved.len(), targets, "{row}");
     assert_eq!(
         outcome
-            .preserved_return_target
+            .preserved_returns
+            .ordinary
             .map(|target| target.start_line),
         preserved_line,
         "{row}"
@@ -305,7 +306,8 @@ fn platform_embedded_interface_keeps_former_returns() {
             let outcome = graph.resolve_call_site_binding(&site);
             assert_eq!(outcome.resolved.len(), targets, "{row}, {route}");
             let preserved = outcome
-                .preserved_return_target
+                .preserved_returns
+                .ordinary
                 .map(|target| target.start_line);
             if preserved != Some(10) {
                 failures.push(format!("{row}, {route}: preserved {preserved:?}"));
@@ -362,7 +364,7 @@ fn platform_return_limit_distinguishes_external_test_package() {
             &files["p/ext_test.go"],
             Some(site),
             &outcome.resolved,
-            None,
+            &outcome.preserved_returns,
         );
         assert!(
             matches!(

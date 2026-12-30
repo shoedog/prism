@@ -57,14 +57,15 @@ impl CodePropertyGraph {
             let outcome = cg.resolve_call_site_binding(site);
             let candidates = outcome.resolved;
             let caller = caller_parsed;
-            let interface_site = tracked_site(caller, site, &candidates);
+            let interface_site =
+                tracked_site(caller, site, &candidates, &outcome.preserved_returns);
 
             let pool = ReturnPool::classify(
                 cg,
                 caller,
                 interface_site,
                 &candidates,
-                outcome.preserved_return_target,
+                &outcome.preserved_returns,
             );
             if let (Some(_), ReturnPool::Skipped(reason)) = (interface_site, &pool) {
                 reason.record(&mut stats);
@@ -325,7 +326,8 @@ impl CodePropertyGraph {
                                 ret,
                                 value,
                                 rhs_uses: &rhs_uses,
-                                tracked,
+                                tracked: tracked
+                                    && (additive || !outcome.preserved_returns.was_single()),
                                 traced: false,
                             },
                             endpoint,

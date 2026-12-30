@@ -5,6 +5,19 @@ use super::*;
 impl CallGraph {
     pub(in crate::resolution) fn go_reference_caller_scoped_satisfiers<'a>(
         &'a self,
+        interface: &GoOwnerIdentity,
+        method: &str,
+        caller: &str,
+        promoted: bool,
+    ) -> GoCallerScopedSatisfiers<'a> {
+        let raw = |owner: &GoOwnerIdentity| {
+            self.go_reference_raw_satisfiers(owner, method, caller, promoted)
+        };
+        self.go_follow_interface_suppliers(interface, caller, raw(interface), raw)
+    }
+
+    pub(super) fn go_reference_raw_satisfiers<'a>(
+        &'a self,
         interface_owner: &GoOwnerIdentity,
         method_name: &str,
         caller_file: &str,
@@ -13,8 +26,13 @@ impl CallGraph {
         let mut evidence = crate::resolution::go::owner_partition::GoPartitionEvidence::default();
         let mut path_is_visible = self.go_path_visibility(caller_file);
         let mut promoted_telemetry = GoProvenPromotedSupplyTelemetry::default();
-        let (interface, defining_files) =
-            self.go_satisfier_requirements(interface_owner, caller_file, include_promoted, None);
+        let mut reads = GoInterfaceReads::new();
+        let (interface, defining_files) = self.go_satisfier_requirements(
+            interface_owner,
+            caller_file,
+            include_promoted,
+            include_promoted.then_some(&mut reads),
+        );
         evidence.merge(interface.evidence);
         let Some(required) = interface.value else {
             return GoCallerScopedSatisfiers {
@@ -26,6 +44,7 @@ impl CallGraph {
                 promoted: promoted_telemetry,
                 previous: Vec::new(),
                 direct: Vec::new(),
+                ..Default::default()
             };
         };
         let mut builds =
@@ -108,10 +127,14 @@ impl CallGraph {
                 promoted: promoted_telemetry,
                 previous: Vec::new(),
                 direct: Vec::new(),
+                withheld: targets.withheld,
+                ..Default::default()
             };
         }
         evidence.recovered |= conflicting_owners > 0 || uncertain_owners > 0;
         evidence.distinct_visible_values = targets.current.len();
+        targets.proofs.sort_unstable();
+        targets.proofs.dedup();
         GoCallerScopedSatisfiers {
             interface_selected: true,
             selection: crate::resolution::go::owner_partition::GoPartitionSelection {
@@ -121,6 +144,10 @@ impl CallGraph {
             promoted: promoted_telemetry,
             previous: targets.previous.into_iter().collect(),
             direct: targets.direct.into_iter().collect(),
+            proofs: targets.proofs.into(),
+            reads: Arc::new(reads),
+            withheld: targets.withheld,
+            ..Default::default()
         }
     }
 }

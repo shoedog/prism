@@ -198,6 +198,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v162: receivers whose type is an instance that a value gives (#1257, CPG v318).
 // v164: calls in C++ operators and in destructors outside of their class (#529, CPG v320).
 // v165: calls that run through an interface which the struct of a Go receiver embeds (#1257, CPG v321).
+// v167: Go interface calls include forwarded bodies proved in one build (#1378, CPG v324).
 // v168: calls on written fields of the name of a Go type switch (#1257, CPG v325).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 168;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
