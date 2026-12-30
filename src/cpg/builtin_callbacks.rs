@@ -7,6 +7,9 @@ use tree_sitter::Node;
 pub(super) mod diagnostic;
 #[path = "builtin_callbacks/identity.rs"]
 mod identity;
+#[cfg(test)]
+#[path = "builtin_callbacks/shortcut_tests.rs"]
+mod shortcut_tests;
 #[path = "builtin_callbacks/syntax.rs"]
 mod syntax;
 
@@ -67,6 +70,11 @@ fn collect_site(
     graph: &DiGraph<CpgNode, CpgEdge>,
     trace: &mut Option<diagnostic::Decision<'_>>,
 ) -> Result<(), &'static str> {
+    // Few calls name a listed method, and the identity checks below climb the tree. The trace
+    // states the first refusal in their order, so it does not take this shortcut.
+    if trace.is_none() && !syntax::names_listed_method(site, parsed) {
+        return Err("unlisted_method");
+    }
     let (call, arguments) = syntax::call(site, caller, parsed)?;
     let callee = call
         .child_by_field_name("function")

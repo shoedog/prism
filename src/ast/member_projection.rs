@@ -171,7 +171,7 @@ impl ParsedFile {
         // keeps its inner members inside the chain.
         let mut in_chain = is_transparent_wrapper(node.kind()) && inside_chain;
         if node.kind() == "member_expression" {
-            if self.language.is_in_erased_type_context(node) {
+            if self.is_in_erased_type_context(node) {
                 // Erased TS positions (`typeof p.x`, interface members) are not reads.
                 return;
             }

@@ -322,7 +322,7 @@ impl<'a, 'context> Proof<'a, 'context> {
         !descendants(formals).any(|node| {
             node != binding
                 && name(parsed, node).as_deref() == Some(spelling.as_str())
-                && !parsed.language.is_in_erased_type_context(node)
+                && !parsed.is_in_erased_type_context(node)
                 && !parsed.js_ts_identifier_is_not_a_read(node)
                 && !matches!(parsed.js_ts_binding_walk(node, &spelling, &mut cache),
                     Walk::Found(scope, None) if canonical_scope(scope) != owner)
@@ -370,7 +370,7 @@ impl<'a, 'context> Proof<'a, 'context> {
                 .child_by_field_name("parameters")
                 .is_some_and(|list| parsed.js_ts_parameters_are_simple(list));
         for &occurrence in refs.in_scope("arguments", p.owner) {
-            if parsed.language.is_in_erased_type_context(occurrence)
+            if parsed.is_in_erased_type_context(occurrence)
                 || (parsed.js_ts_identifier_is_not_a_read(occurrence)
                     && stability::write_operation(parsed, occurrence).is_none())
             {
@@ -410,7 +410,7 @@ impl<'a, 'context> Proof<'a, 'context> {
             for &occurrence in refs.in_scope(&spelling, p.owner) {
                 if occurrence == binding
                     || Some(occurrence) == allowed
-                    || parsed.language.is_in_erased_type_context(occurrence)
+                    || parsed.is_in_erased_type_context(occurrence)
                     || parsed.js_ts_identifier_is_not_a_read(occurrence)
                 {
                     continue;
