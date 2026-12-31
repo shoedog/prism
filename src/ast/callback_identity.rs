@@ -436,7 +436,7 @@ impl ParsedFile {
             {
                 return true;
             }
-            if self.language.is_in_erased_type_context(node) {
+            if self.is_in_erased_type_context(node) {
                 continue;
             }
             let mut cursor = node.walk();
@@ -1091,8 +1091,7 @@ impl ParsedFile {
         if !self.js_ts_binding_enabled() {
             return false;
         }
-        if self.js_ts_node_is_non_reference(ident) || self.language.is_in_erased_type_context(ident)
-        {
+        if self.js_ts_node_is_non_reference(ident) || self.is_in_erased_type_context(ident) {
             return true;
         }
         let mut child = ident;

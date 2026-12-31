@@ -24,6 +24,20 @@ pub(super) fn execution_owner<'tree>(
     (node.kind() == "program").then_some(node)
 }
 
+/// Whether the call's callee is a member with a name of `TABLE`: necessary for a flow, not
+/// sufficient. The checks after it read the same nodes, so a `false` here is a refusal there.
+pub(super) fn names_listed_method(site: &CallSite, parsed: &ParsedFile) -> bool {
+    parsed.language.is_js_family()
+        && parsed
+            .tree
+            .root_node()
+            .descendant_for_byte_range(site.start_byte, site.end_byte)
+            .and_then(|call| call.child_by_field_name("function"))
+            .and_then(|callee| unwrap(parsed, callee))
+            .and_then(|callee| member(parsed, callee).ok())
+            .is_some_and(|(_, name)| TABLE.iter().any(|(method, _)| *method == name))
+}
+
 pub(super) fn call<'a>(
     site: &CallSite,
     caller: &FunctionId,
