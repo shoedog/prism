@@ -286,7 +286,7 @@ fn eight_declarations_are_read_and_not_nine() {
     );
 }
 
-/// Built-in functions, conversions and paths without an element belong to other rules.
+/// Built-in functions, conversions to a type without a name and paths without an element belong to other rules.
 #[test]
 fn control_other_starts_keep_their_answers() {
     answers(
@@ -305,11 +305,11 @@ fn control_other_starts_keep_their_answers() {
                 "[]*q.T(xs)[0].Run()",
                 KEPT,
             ),
-            // Two values: the type of a literal is taken only from a declaration of one name.
+            // The type of a literal, also beside another value.
             (
                 "func R1() {\n\tn, s := 1, S{}\n\ts.ts[0].Run()\n\t_ = n\n}",
                 "s.ts[0].Run()",
-                KEPT,
+                T_RUN,
             ),
             (
                 "func T2(xs []*q.T) {\n\tps := new([3]q.T)\n\tps[0].Run()\n}",
@@ -327,7 +327,7 @@ fn control_other_starts_keep_their_answers() {
 }
 
 /// The value of a range is an element; its key, a channel's value, a character of a string and the
-/// result of a function are none.
+/// result of a function are none. A conversion of such a value has its own type.
 #[test]
 fn only_an_element_is_read() {
     let key = "package a\n\ntype K1 string\n\nfunc (K1) Run() {}\n\n\
@@ -375,7 +375,7 @@ fn only_an_element_is_read() {
             (
                 "func G(s string) {\n\tfor _, r := range s {\n\t\tK1(r).Run()\n\t}\n}",
                 "K1(r).Run()",
-                KEPT,
+                Is::Direct("K1 a/key.go"),
             ),
             (
                 "func H(fs []func() *Other) { fs[0]().Run() }",

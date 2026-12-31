@@ -368,7 +368,8 @@ fn channels_iterators_integers_and_strings() {
     let calls = ["f", "g", "h", "i"].map(|f| (f, "m.Run()"));
     all(&p, &[DECOY], &calls);
     assert_eq!(p.ask("func j(", "m.Mine()"), ["use.go:28 nameonly"]);
-    assert_eq!(p.ask("func k(", "m.Mine()"), ["use.go:28 nameonly"]);
+    // The character is converted: the conversion writes the type.
+    assert_eq!(p.ask("func k(", "m.Mine()"), ["use.go:28 exact"]);
 }
 
 #[test]

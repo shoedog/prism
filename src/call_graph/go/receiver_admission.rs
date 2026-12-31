@@ -1,5 +1,6 @@
 //! A receiver type that no older reader found is published only with a proved target (#1257).
 
+use super::element_value::names_interface;
 use super::field_local::declared_values;
 use super::method_result_receiver::files_cover_caller;
 use super::receiver_declaration::typed;
@@ -9,7 +10,7 @@ use crate::call_graph::{CallGraph, CallSite};
 use crate::resolution::go::receiver_base::{GoLastSelector, GoLastSelectorSource};
 use crate::resolution::go::settled_owner::GoSettledOwner;
 use crate::resolution::{
-    ReceiverClassification, ReceiverRecovery, ResolutionConfidence, ResolvedCallee,
+    GoOwnerIdentity, ReceiverClassification, ReceiverRecovery, ResolutionConfidence, ResolvedCallee,
 };
 
 #[cfg(test)]
@@ -82,6 +83,25 @@ impl CallGraph {
             .then_some(new)
     }
 
+    /// Whether `owner` is no interface, or `new` gives every body that a call on it can run: the
+    /// methods of generic types are not among the implementers (#1370).
+    pub(super) fn go_interface_has_all_bodies(
+        &self,
+        owner: &GoOwnerIdentity,
+        today: &ReceiverClassification,
+        new: &ReceiverClassification,
+        ctx: &GoReceiverCtx<'_>,
+        facts: &GoReceiverFacts<'_>,
+        site: &CallSite,
+    ) -> bool {
+        if !names_interface(facts, owner) {
+            return true;
+        }
+        let before = resolved_with(today, ctx, facts, site);
+        let after = resolved_with(new, ctx, facts, site);
+        self.go_interface_answer_is_proved(owner, site, &before, &after)
+    }
+
     /// The receiver of the site by the result that the function `NewBox` writes, when an older
     /// reader took the type `Box` from its name alone: it could not read the result, which
     /// belongs to a generic function or is an instance.
@@ -97,7 +117,7 @@ impl CallGraph {
         var_local: bool,
     ) -> Option<ReceiverClassification> {
         is_guess(today, ctx, var_local).then_some(())?;
-        let (owner, generic) = self.go_element_owner(ctx, facts, var_local)?;
+        let (owner, generic, _) = self.go_element_owner(ctx, facts, var_local)?;
         generic.then_some(())?;
         if self.go_is_generic(facts, &owner) {
             return self.admit_instance(&owner, today, ctx, facts, site);

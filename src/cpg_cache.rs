@@ -534,6 +534,8 @@ mod stream;
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
+/// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
+///   behind three or more written fields (#1257). Same layout.
 /// - v332: `Q.m()` through an imported value is NameOnly, or Exact when the value itself writes
 ///   `m` (Refs #985). The proof index keeps the written members of exported values.
 const CACHE_VERSION: u32 = 332;
