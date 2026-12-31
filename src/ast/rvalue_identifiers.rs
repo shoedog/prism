@@ -59,7 +59,7 @@ impl ParsedFile {
         node: Node<'a>,
         out: &mut Vec<(AccessPath, usize)>,
     ) {
-        if !self.language.is_in_erased_type_context(node) {
+        if !self.is_in_erased_type_context(node) {
             self.collect_identifier_paths_in_value_context(node, out);
         }
     }
@@ -126,7 +126,7 @@ impl ParsedFile {
             return;
         }
         if !self.rvalue_scope_allows_node(scope, node, false)
-            || self.language.is_in_erased_type_context(node)
+            || self.is_in_erased_type_context(node)
         {
             return;
         }
@@ -196,7 +196,7 @@ impl ParsedFile {
     }
 
     pub(super) fn collect_identifier_path_spans(&self, node: Node<'_>, out: &mut Vec<PathSpan>) {
-        if !self.language.is_in_erased_type_context(node) {
+        if !self.is_in_erased_type_context(node) {
             self.collect_identifier_spans_in_value_context(node, out);
         }
     }
@@ -278,7 +278,7 @@ impl ParsedFile {
             return;
         }
         if !self.rvalue_scope_allows_node(scope, node, false)
-            || self.language.is_in_erased_type_context(node)
+            || self.is_in_erased_type_context(node)
         {
             return;
         }
@@ -592,7 +592,7 @@ impl ParsedFile {
         node: Node<'a>,
         out: &mut Vec<(String, usize)>,
     ) {
-        if !self.language.is_in_erased_type_context(node) {
+        if !self.is_in_erased_type_context(node) {
             self.collect_identifiers_in_value_context(node, out);
         }
     }
@@ -625,7 +625,7 @@ impl ParsedFile {
             return;
         }
         if !self.rvalue_scope_allows_node(scope, node, false)
-            || self.language.is_in_erased_type_context(node)
+            || self.is_in_erased_type_context(node)
         {
             return;
         }

@@ -12,8 +12,13 @@
 //! `return_step`): a `return_not_entered_site` cut, with no successor, before the depth cap.
 //! Values that leave in a response and come back in a later request are beyond this walk
 //! (#1065). One of 226 examined removals was such a flow. The rule leaves uncertain or mixed
-//! stacks, name-only or ordinary multiple-target entry sites, recursion across a frame, and
-//! uncertified returns from ordinary entries to the ordinary gates. A forwarded Go entry requires
+//! stacks, name-only and mixed entry sites, recursion across a frame, and
+//! uncertified returns from ordinary entries to the ordinary gates. A Go interface call with
+//! several certain targets enters each as a call with that one target would (#1382), except at
+//! the last crossing, after which no return can follow, and into a body that stores something
+//! itself, which a later call could return. A root that falls back after such a frame is walked
+//! again without them (`trace_vetoes::Pools`). Several certain targets in other languages leave
+//! the stack unknown. A forwarded Go entry requires
 //! proof of its return site. There are no dedicated counters for these cases
 //! or for stacks above two frames, which the two-crossing cap prevents.
 //! Everything else the node-keyed walk admits is admitted, so stack, depth and key otherwise only
@@ -53,7 +58,7 @@ use super::{
     Trace,
 };
 use crate::call_graph::{CallSite, CallSiteOrigin, FunctionId};
-use crate::resolution::ResolutionConfidence;
+use crate::resolution::{ResolutionConfidence, ResolutionKind, ResolvedCallee};
 
 #[path = "trace_frames/constructor_resume.rs"]
 mod constructor_resume;
@@ -76,6 +81,8 @@ pub(super) struct Frame {
 pub(super) struct EntryFrame {
     frame: Frame,
     forwarded: bool,
+    /// One of several certain targets ([`go_pool`]).
+    pool: bool,
 }
 
 /// The stack interner of one root's walk. Two empty bases: `ROOT` (known) and `UNKNOWN` (after
@@ -100,6 +107,7 @@ impl Stacks {
             EntryFrame {
                 frame,
                 forwarded: false,
+                pool: false,
             },
         )
     }
@@ -172,6 +180,25 @@ struct DescentTargets {
     ordinary: Option<FunctionId>,
     preserved: bool,
     forwarded: Vec<FunctionId>,
+    pool: BTreeSet<FunctionId>,
+}
+
+/// The targets of a Go interface call with several, all certain. Each is entered as if it were the
+/// only one, whether or not the call has return edges (`MAX_GO_INTERFACE_RETURN_TYPES`).
+fn go_pool(
+    cpg: &CodePropertyGraph,
+    site: &CallSite,
+    resolved: &[ResolvedCallee<'_>],
+) -> BTreeSet<FunctionId> {
+    let certain = |entry: &ResolvedCallee<'_>| {
+        entry.confidence == ResolutionConfidence::Exact
+            && entry.kind == ResolutionKind::InterfaceDispatch
+    };
+    let go = &cpg.call_graph.go_file_profiles;
+    if resolved.len() < 2 || !resolved.iter().all(certain) || !go.contains_key(&site.caller.file) {
+        return BTreeSet::new();
+    }
+    resolved.iter().map(|entry| entry.target.clone()).collect()
 }
 
 fn descent_frame(
@@ -188,6 +215,7 @@ fn descent_frame(
         return cpg.constructor_frame(binding).map(|frame| EntryFrame {
             frame,
             forwarded: false,
+            pool: false,
         });
     }
     let targets_of = |site: &CallSite, selected: Option<&super::go_returns::GoVariant>| {
@@ -237,7 +265,11 @@ fn descent_frame(
                 .collect(),
             _ => Vec::new(),
         };
+        let pool = source
+            .then(|| go_pool(cpg, site, &resolved.resolved))
+            .unwrap_or_default();
         DescentTargets {
+            pool,
             ordinary: ordinary.cloned(),
             preserved: ordinary.is_some() && resolved.preserved_returns.ordinary == ordinary,
             forwarded,
@@ -263,16 +295,13 @@ fn descent_frame(
             );
             cpg.node_owner(to).is_some_and(|owner| owner == callee)
         };
-        let (callee, forwarded) = match targets.forwarded.iter().find(|callee| enters(callee)) {
-            Some(callee) => (callee, true),
-            None => (
-                targets
-                    .ordinary
-                    .as_ref()
-                    .filter(|callee| !targets.preserved || enters(callee))?,
-                false,
-            ),
-        };
+        let forwarded = targets.forwarded.iter().find(|callee| enters(callee));
+        let ordinary = targets.ordinary.as_ref();
+        let ordinary = ordinary.filter(|callee| !targets.preserved || enters(callee));
+        // Two bodies that start on one line have the same owner: neither is entered for certain.
+        let mut pool = targets.pool.iter().filter(|callee| enters(callee));
+        let pool = pool.next().filter(|_| pool.next().is_none());
+        let known = forwarded.or(ordinary);
         Some(EntryFrame {
             frame: Frame {
                 caller: site.caller.clone(),
@@ -281,9 +310,10 @@ fn descent_frame(
                     end_byte: site.end_byte,
                     slot: None,
                 },
-                callee: callee.clone(),
+                callee: known.or(pool)?.clone(),
             },
-            forwarded,
+            forwarded: forwarded.is_some(),
+            pool: known.is_none(),
         })
     };
     let Some(variant) = variant else {
@@ -473,8 +503,23 @@ pub(super) struct FramedRun {
     /// The descents the walk took, each hop once: whether it pushed a frame.
     descents: BTreeMap<(NodeIndex, NodeIndex), bool>,
     site_frames: SiteFrames,
+    /// The walk pushed a frame of a [`go_pool`].
+    pooled: bool,
     /// Every arrival's answer at the frame rule, handed to the replay if the root falls back.
     vetoes: ReturnVetoes,
+}
+
+/// Whether `callee`, one of a [`go_pool`], keeps no value for a later call by a store of its
+/// own (`go_stores_nothing`). Then what enters it leaves at the entered call only (#1382).
+fn stores_nothing(hop: &Hop<'_>, callee: &FunctionId) -> bool {
+    let mut known = hop.storeless.borrow_mut();
+    *known.entry(callee.clone()).or_insert_with(|| {
+        hop.view
+            .and_then(|view| view.ledger_file(&callee.file))
+            .is_some_and(|file| {
+                file.go_stores_nothing(&callee.name, (callee.start_line, callee.end_line))
+            })
+    })
 }
 
 impl WalkRun for FramedRun {
@@ -611,8 +656,12 @@ impl WalkState for FramedState {
                     .map(|frame| EntryFrame {
                         frame,
                         forwarded: false,
+                        pool: false,
                     })
                     .or_else(|| {
+                        // After the last crossing no return can follow: a frame of a pool would
+                        // only multiply the states of its bodies.
+                        let last = self.depth + 1 >= super::trace::MAX_TAINT_DESCENT_DEPTH;
                         descent_frame(
                             hop.cpg,
                             hop.view,
@@ -620,7 +669,12 @@ impl WalkState for FramedState {
                             hop.go_variant,
                             &mut run.site_frames,
                         )
+                        .filter(|entry| {
+                            let callee = &entry.frame.callee;
+                            !entry.pool || (hop.pools && !last && stores_nothing(hop, callee))
+                        })
                     });
+                run.pooled |= frame.as_ref().is_some_and(|entry| entry.pool);
                 run.descents.insert((hop.from, hop.to), frame.is_some());
                 match frame {
                     Some(frame) => run.stacks.push_entry(self.stack, frame),
@@ -689,6 +743,10 @@ impl WalkState for FramedState {
     ) -> bool {
         let projection = project(root, &run.visits);
         let fallback = projection.dropped > 0;
+        if fallback && run.pooled {
+            vetoes.discard_for_pools();
+            return true;
+        }
         if vetoes.go_variant.is_none() && CodePropertyGraph::walk_proof_frame_diagnostics() {
             // Count frame losses when the root falls back and the frame rule cut a return.
             let frame_lost = if fallback
@@ -722,6 +780,7 @@ impl WalkState for FramedState {
             // the return vetoes every arrival of this walk agreed on.
             run.vetoes.go_variant = vetoes.go_variant.take();
             run.vetoes.track_go_entries = vetoes.track_go_entries;
+            run.vetoes.pools = vetoes.pools;
             run.vetoes.go_entries = std::mem::take(&mut vetoes.go_entries);
             *vetoes = std::mem::take(&mut run.vetoes);
             vetoes.fell_back(run.visits.iter().map(|visit| visit.node).collect());

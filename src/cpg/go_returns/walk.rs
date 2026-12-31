@@ -279,6 +279,7 @@ impl CodePropertyGraph {
                 let mut stage = Trace::default();
                 let mut vetoes = ReturnVetoes::default();
                 vetoes.go_variant = Some(std::rc::Rc::new(variant));
+                vetoes.pools = base.pools;
                 walk_root!(
                     self, true, &mut vetoes;
                     &mut stage, root, file, line, cfg_scope, has_cfg, order,

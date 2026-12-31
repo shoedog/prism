@@ -39,6 +39,7 @@ pub(super) use version::prove_version;
 #[cfg(test)]
 pub(super) use version::verdict_for_labels;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use petgraph::graph::NodeIndex;
@@ -178,6 +179,9 @@ impl ProofKey {
 
 type GoReturnCertificate = Result<(SiteCert, Option<String>), &'static str>;
 
+/// Per Go body: whether it stores nothing itself.
+pub(super) type Storeless = RefCell<BTreeMap<crate::call_graph::FunctionId, bool>>;
+
 /// Verdicts of one walk entry, shared by every root it walks.
 #[derive(Debug, Default)]
 pub(super) struct ProofCache {
@@ -192,6 +196,8 @@ pub(super) struct ProofCache {
     pub(super) go_return_frames:
         BTreeMap<(NodeIndex, NodeIndex), Option<super::trace_frames::Frame>>,
     pub(super) go_ascent: BTreeMap<(NodeIndex, NodeIndex), Result<(), LossReason>>,
+    /// Whether a Go body one of several targets enters stores nothing itself (#1382).
+    pub(super) go_storeless: Storeless,
     verdicts: BTreeMap<ProofKey, Verdict>,
     /// Rule (v) depends on the walk's root, so its verdicts are keyed by it as well.
     versions: BTreeMap<(ProofKey, NodeIndex), Verdict>,
