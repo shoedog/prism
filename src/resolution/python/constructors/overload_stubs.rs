@@ -3,6 +3,7 @@
 use super::bindings::{ancestors, children, descendants, Suite, Value};
 use super::name_reads::Modules;
 use super::reexports::Exports;
+use super::routes::extension_at;
 use super::{
     source_call, CallGraph, CallSite, CallSiteOrigin, FunctionId, Module, Position, Universe,
 };
@@ -40,15 +41,29 @@ impl Overloads {
             return Self::default();
         }
         let held = Modules::new(universe.paths);
+        let mut shadows = BTreeMap::new();
         let stubs = universe
             .modules
             .iter()
             .flat_map(|(&path, module)| {
-                // The import can lead to a file of the repository.
-                let mut libraries = libraries.clone();
-                libraries.retain(|name| !held.held(universe.paths, path, name));
+                let mut file_libraries = libraries.clone();
+                file_libraries.retain(|name| !held.held(universe.paths, path, name));
+                for folder in path
+                    .match_indices('/')
+                    .map(|(slash, _)| &path[..=slash])
+                    .chain(std::iter::once(""))
+                {
+                    let shadowed = shadows.entry(folder).or_insert_with(|| {
+                        libraries
+                            .iter()
+                            .copied()
+                            .filter(|name| shadows_overload(universe, folder, name))
+                            .collect::<BTreeSet<_>>()
+                    });
+                    file_libraries.retain(|name| !shadowed.contains(name));
+                }
                 match cg.python_local_names.get(path) {
-                    Some(scopes) => file_stubs(path, module, scopes, universe, &libraries),
+                    Some(scopes) => file_stubs(path, module, scopes, universe, &file_libraries),
                     None => Vec::new(),
                 }
             })
@@ -75,6 +90,25 @@ impl Overloads {
             imports,
         }
     }
+}
+
+fn shadows_overload(universe: &Universe<'_>, folder: &str, name: &str) -> bool {
+    let stem = format!("{folder}{name}");
+    [stem.clone(), format!("{stem}/__init__")]
+        .iter()
+        .any(|stem| {
+            let source = format!("{stem}.py");
+            extension_at(stem, universe.paths)
+                // Package-local typing files in Flask, pandas and Pydantic lack this word.
+                || universe.paths.contains(&source)
+                    && universe.modules.get(source.as_str()).is_none_or(|module| {
+                        module
+                            .file
+                            .source
+                            .split(|c: char| c != '_' && !c.is_alphanumeric())
+                            .any(|word| word == "overload")
+                    })
+        })
 }
 
 fn file_stubs(

@@ -447,5 +447,60 @@
     "limit": true
    }
   ]
+ },
+ "b24-script-typing-module": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing.py": "def overload(f): return f\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b25-script-typing-package": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing/__init__.py": "def overload(f): return f\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b26-package-typing-alias": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "import typing as t\n@t.overload\ndef pick(x: int): ...\ndef pick(x): return 'implementation'\ndef run(): return pick(1)\nprint(run())\n",
+   "pkg/typing.py": "import typing as t\nNumber = t.Union[int, float]\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 5,
+    "runs": "pkg/app.py:4",
+    "head": [
+     "pkg/app.py:4!"
+    ]
+   }
+  ]
  }
 }

@@ -4,3 +4,46 @@
 fn a_call_runs_the_implementation_and_no_stub() {
     super::name_reads_tests::check(include_str!("name_reads_tests/overloads.json"));
 }
+
+#[test]
+fn overload_filter_respects_listed_but_unparsed_typing() {
+    for shadow in ["typing.pyc", "pkg/typing.py"] {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("pkg")).unwrap();
+        std::fs::write(dir.path().join("pkg/__init__.py"), "").unwrap();
+        std::fs::write(dir.path().join(shadow), "").unwrap();
+        std::fs::write(
+            dir.path().join("pkg/app.py"),
+            "from typing import overload\n@overload\ndef pick(x): return 1\ndef pick(x): return 2\ndef run(): return pick(1)\n",
+        )
+        .unwrap();
+
+        let mut loaded = crate::repo_loader::load_repo(dir.path()).unwrap();
+        let inputs = loaded.scope_graph_inputs.as_ref().unwrap();
+        assert!(inputs
+            .python_source_paths
+            .as_ref()
+            .unwrap()
+            .contains(shadow));
+        // A review may list a source file without admitting it.
+        loaded.files.remove(shadow);
+        let graph = crate::call_graph::CallGraph::build_with_scope_graph_inputs(
+            &loaded.files,
+            Some(inputs),
+        );
+        let site = graph
+            .calls
+            .values()
+            .flatten()
+            .find(|site| site.caller.file == "pkg/app.py" && site.line == 5)
+            .unwrap();
+        let mut lines: Vec<_> = graph
+            .resolve_call_site_full(site)
+            .resolved
+            .iter()
+            .map(|hit| hit.target.start_line)
+            .collect();
+        lines.sort_unstable();
+        assert_eq!(lines, [2, 4], "{shadow}");
+    }
+}
