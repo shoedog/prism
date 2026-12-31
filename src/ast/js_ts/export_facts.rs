@@ -55,13 +55,26 @@ impl ParsedFile {
             Default::default(),
         );
         let mut has_esm_exports = false;
-        let mut unsupported_export = root.has_error();
+        let mut unsupported_export = root.is_error() || root.is_missing();
+        let mut explicit_claims = std::collections::BTreeSet::new();
         facts.namespace_proof_complete = true;
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
+            if child.kind() == "export_statement" {
+                if let Some(marker) = self.js_ts_type_only_star_marker(child) {
+                    has_esm_exports = true;
+                    let mut export_cursor = child.walk();
+                    unsupported_export |= child
+                        .children(&mut export_cursor)
+                        .any(|n| n != marker && n.has_error());
+                    continue;
+                }
+            }
+            unsupported_export |= child.has_error();
             match child.kind() {
                 "export_statement" => {
                     has_esm_exports = true;
+                    self.collect_js_ts_reexport_claims(child, &mut explicit_claims);
                     let mut export_cursor = child.walk();
                     unsupported_export |= child
                         .children(&mut export_cursor)
@@ -79,7 +92,7 @@ impl ParsedFile {
         facts.namespace_proof_complete &= has_esm_exports
             && !unsupported_export
             && cjs.is_empty()
-            && cjs_safe
+            && (cjs_safe || (root.has_error() && self.js_ts_cjs_export_object_uses_safe(root)))
             && facts.skipped_expr_count == 0
             && facts.local_export_refusals.is_empty();
         facts.skipped_expr_count += cjs.skipped_expr_count;
@@ -113,6 +126,14 @@ impl ParsedFile {
                         super::exports::JsExportTarget::UnprovenLocal(name.clone()),
                     );
                 }
+            }
+        }
+        for name in explicit_claims {
+            if !facts.conflicted.contains(&name) {
+                facts
+                    .named
+                    .entry(name)
+                    .or_insert(super::exports::JsExportTarget::ExplicitClaim);
             }
         }
         self.js_ts_export_imports_and_functions(&mut facts);

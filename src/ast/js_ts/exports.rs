@@ -66,6 +66,8 @@ pub enum JsExportTarget {
         module_path: String,
         imported: String,
     },
+    /// An explicit name with no callable identity. It hides the name of a star.
+    ExplicitClaim,
 }
 
 /// Raw (per-file, un-resolved) JS/TS export facts extracted from a single
@@ -352,6 +354,7 @@ fn namespace_identity_with_star_check<const CHECK_COMPETING_STAR: bool>(
                 // (MayCall, import, refusal, class): keep base.
                 JsExportTarget::Local(_)
                 | JsExportTarget::UnprovenLocal(_)
+                | JsExportTarget::ExplicitClaim
                 | JsExportTarget::Class(_) => Err(()),
                 JsExportTarget::SpannedLocal {
                     local,
@@ -505,6 +508,8 @@ fn collect_candidate_names(
 enum ExportLookup {
     NoTarget,
     BlockedClaim,
+    // The binding is known, but this branch cannot supply a callable target.
+    ForwardingRefused(ResolvedJsExport),
     Resolved(ResolvedJsExport, bool),
 }
 
@@ -553,7 +558,9 @@ fn resolve_one_inner(
 
     if let Some(target) = facts.named.get(name) {
         return match target {
-            JsExportTarget::UnprovenLocal(_) => ExportLookup::BlockedClaim,
+            JsExportTarget::UnprovenLocal(_) | JsExportTarget::ExplicitClaim => {
+                ExportLookup::BlockedClaim
+            }
             JsExportTarget::SpannedLocal {
                 local,
                 start_line,
@@ -639,6 +646,9 @@ fn resolve_one_inner(
                             f.forwardable_function_locals.contains(&hit.local_name)
                         }))
                 {
+                    if !is_class && hit.span.is_some() {
+                        return ExportLookup::ForwardingRefused(hit);
+                    }
                     return ExportLookup::BlockedClaim;
                 }
                 ExportLookup::Resolved(hit, is_class)
@@ -657,7 +667,7 @@ fn resolve_one_inner(
     }
     // The span is part of the key: two claims on one `(file, local)` with different
     // spans are different targets (S1).
-    let mut candidates: BTreeSet<BarrelCandidate> = BTreeSet::new();
+    let mut candidates: BTreeMap<BarrelCandidate, bool> = BTreeMap::new();
     for module_path in &facts.star_reexports {
         let Some(target_file) = (resolver.module)(file, module_path) else {
             continue;
@@ -666,7 +676,7 @@ fn resolve_one_inner(
         // spuriously "cycle" each other out, only a genuine repeated
         // (file, name) on ONE path should.
         let mut branch_visited = visited.clone();
-        match resolve_one(
+        let (hit, is_class, eligible) = match resolve_one(
             raw,
             resolver,
             &target_file,
@@ -675,28 +685,32 @@ fn resolve_one_inner(
             &mut branch_visited,
             telemetry,
         ) {
-            ExportLookup::Resolved(hit, is_class) => {
-                candidates.insert((hit.file, hit.local_name, is_class, hit.span, hit.wrapped));
-            }
+            ExportLookup::Resolved(hit, is_class) => (hit, is_class, true),
+            ExportLookup::ForwardingRefused(hit) => (hit, false, false),
             ExportLookup::BlockedClaim => return ExportLookup::BlockedClaim,
-            ExportLookup::NoTarget => {}
-        }
+            ExportLookup::NoTarget => continue,
+        };
+        *candidates
+            .entry((hit.file, hit.local_name, is_class, hit.span, hit.wrapped))
+            .or_default() |= eligible;
     }
     match candidates.len() {
         0 => ExportLookup::NoTarget,
         1 => {
-            let (file, local_name, is_class, span, wrapped) =
+            let ((file, local_name, is_class, span, wrapped), eligible) =
                 candidates.into_iter().next().unwrap();
-            ExportLookup::Resolved(
-                ResolvedJsExport {
-                    file,
-                    local_name,
-                    span,
-                    via_unresolved_star: false,
-                    wrapped,
-                },
-                is_class,
-            )
+            let hit = ResolvedJsExport {
+                file,
+                local_name,
+                span,
+                via_unresolved_star: false,
+                wrapped,
+            };
+            if eligible {
+                ExportLookup::Resolved(hit, is_class)
+            } else {
+                ExportLookup::ForwardingRefused(hit)
+            }
         }
         _ => {
             telemetry.barrel_conflicts += 1;
