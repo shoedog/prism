@@ -1233,3 +1233,276 @@ export class Db {
 export class Other {
   open() { return 2 }
 }
+=== r1-earlier-exact
+--- use.ts
+import { Base } from "./base";
+import { Impl } from "./impl";
+export class Host {
+  f: Base;
+  constructor() { this.f = new Impl(); }
+  run() {
+    this.f.m(); //= Impl.m
+  }
+}
+export class Control {
+  f!: Base;
+  run() {
+    this.f.m(); //= Base.m
+  }
+}
+--- base.ts
+export class Base {
+  m() { return 1; }
+}
+--- impl.ts
+import { Base } from "./base";
+export class Impl extends Base {
+  m() { return 2; }
+}
+=== r1-caller
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+export class Host {
+  f!: Value;
+  m() { return 2; }
+  make() {
+    return () => {
+      this.m(); //= make:Host.m@self
+      this.f.m(); //= make:Value.m
+    };
+  }
+}
+export function factory() {
+  return class Inner {
+    f!: Value;
+    run() {
+      this.f.m(); //= factory:- run:Value.m
+    }
+  };
+}
+=== r1-type-exports
+--- use.ts
+import type { C as First } from "./first";
+import type { C as Second } from "./second";
+import type { C as Third } from "./third";
+import { C } from "./first";
+import { Value } from "./value";
+export class Host extends C {
+  a!: First;
+  b!: Second;
+  c!: Third;
+  control!: C;
+  ok!: Value;
+  run() {
+    this.a.m(); //= -
+    this.b.m(); //= -
+    this.c.m(); //= -
+    this.control.n(); //= -
+    this.ok.n(); //= Value.n
+    super.m(); //= Value.m@super
+  }
+}
+--- first.ts
+export * from "./value";
+export type { Other as C } from "./other";
+--- second.ts
+export * from "./value";
+export { type Other as C } from "./other";
+--- third.ts
+export * from "./value";
+import type { Other } from "./other";
+export { Other as C };
+--- value.ts
+class Value {
+  m() { return 1; }
+  n() { return 1; }
+}
+export { Value as C, Value };
+--- other.ts
+export class Other {
+  m() { return 2; }
+}
+=== r1-merges
+--- use.ts
+import { Parent, Provider } from "./bases";
+class Value {
+  m() { return 1; }
+}
+class Own {
+  f!: Value;
+  run() {
+    this.f.m(); //= -
+  }
+}
+interface Own {}
+class Host extends Parent {
+  p!: Provider;
+  ok!: Value;
+  run() {
+    this.f.m(); //= -
+    this.p.m(); //= -
+    this.ok.m(); //= Value.m
+  }
+}
+export function nested() {
+  interface Nested {}
+  class Nested {
+    f!: Value;
+    run() {
+      this.f.m(); //= nested:- run:-
+    }
+  }
+  return Nested;
+}
+--- bases.ts
+class Value {
+  m() { return 1; }
+}
+interface Parent {}
+export class Parent {
+  f!: Value;
+}
+class Root {
+  m() { return 2; }
+}
+interface Middle {
+  m(): number;
+}
+class Middle extends Root {}
+export class Provider extends Middle {}
+=== r1-private
+--- use.ts
+export class Good {
+  m() { return 1; }
+}
+export class Bad {
+  m() { return 2; }
+}
+export class Base {
+  f?: Sub;
+  #f = new Good();
+  #m() { return 1; }
+  run() {
+    this.f!.#m(); //= -
+    this.#f.m(); //= Good.m
+  }
+  static make() {
+    return class Inner extends Middle {
+      run() {
+        this.#f.m(); //= make:- run:-
+      }
+    };
+  }
+  static makeQuoted() {
+    return class InnerQuoted extends Base {
+      "#f" = new Bad();
+      run() {
+        this.#f.m(); //= makeQuoted:- run:-
+      }
+    };
+  }
+}
+export class Sub extends Base {
+  #m() { return 2; }
+}
+export class Middle extends Base {
+  #f = new Bad();
+}
+=== r1-comments
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+class Special extends Value {
+  m() { return 2; }
+}
+export class Host {
+  f!: Value;
+  p!: /* annotation */ (/* type */ Value | null);
+  explicit(/* receiver */ this: { f: Special }) {
+    this.f.m(); //= -
+  }
+  implicit() {
+    this.f.m(); //= Value.m
+    this.p!.m(); //= Value.m
+    (/* leading */ this.f).m(); //= Value.m
+  }
+}
+=== r1-escaped
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+class Special extends Value {
+  m() { return 2; }
+}
+class Parent {
+  f!: Value;
+}
+class EscapedProvider extends Value {
+  '\u006d' = () => 2;
+}
+class EscapedHost extends Parent {
+  '\u0066' = new Special();
+  run() {
+    this.f.m(); //= -
+  }
+}
+class Host extends Parent {
+  p!: EscapedProvider;
+  run() {
+    this.p.m(); //= -
+    this.f.m(); //= Value.m
+  }
+}
+=== r1-project-hop
+--- app/use.ts
+import { Value, g } from "@barrel";
+import { Control } from "../shared/control";
+export class Host {
+  f!: Value;
+  control!: Control;
+  run() {
+    this.f.m(); //= -
+    g(); //= -
+    this.control.m(); //= Control.m
+  }
+}
+--- app/tsconfig.json
+{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@barrel":["../lib/barrel.ts"],"@value":["../shared/a.ts"]}}}
+--- lib/barrel.ts
+import { marker } from "@value";
+export { Value, g } from "@value";
+export const localMarker = marker;
+--- lib/tsconfig.json
+{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@value":["../shared/b.ts"]}}}
+--- shared/a.ts
+export const marker = "a";
+export class Value {
+  m() { return 1; }
+}
+export function g() { return 1; }
+--- shared/b.ts
+export const marker = "b";
+export class Value {
+  m() { return 2; }
+}
+export function g() { return 2; }
+--- shared/control.ts
+export class Control {
+  m() { return 3; }
+}
+=== r1-wide
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+export class Host {
+  f!: Value;
+  run() {
+    this.f.m(); //= Value.m
+    this.f.m(); //= Value.m
+  }
+}

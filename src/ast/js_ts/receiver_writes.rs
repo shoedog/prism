@@ -40,15 +40,8 @@ impl ParsedFile {
         if self.js_ts_method_is_static(&member) {
             return None;
         }
-        if let Some(params) = member.child_by_field_name("parameters") {
-            let mut cursor = params.walk();
-            if params.named_children(&mut cursor).any(|p| {
-                p.child_by_field_name("pattern")
-                    .or_else(|| p.child_by_field_name("name"))
-                    .is_some_and(|n| self.node_text(&n) == "this")
-            }) {
-                return None;
-            }
+        if self.js_ts_has_explicit_this(member) {
+            return None;
         }
         let body = member.parent()?;
         let class = body.parent()?;
@@ -270,6 +263,20 @@ impl ParsedFile {
         written
     }
 
+    pub(super) fn js_ts_has_explicit_this(&self, member: Node<'_>) -> bool {
+        member
+            .child_by_field_name("parameters")
+            .is_some_and(|params| {
+                let mut cursor = params.walk();
+                let found = params.named_children(&mut cursor).any(|p| {
+                    p.child_by_field_name("pattern")
+                        .or_else(|| p.child_by_field_name("name"))
+                        .is_some_and(|n| self.node_text(&n) == "this")
+                });
+                found
+            })
+    }
+
     pub(crate) fn js_ts_write_target<'a>(&self, node: Node<'a>) -> Option<Node<'a>> {
         let writes = matches!(
             node.kind(),
@@ -299,17 +306,30 @@ impl ParsedFile {
         receiver: &str,
         member: Option<&str>,
     ) -> bool {
+        self.js_ts_target_any_member(target, receiver, &mut |key| {
+            key.is_none() || member.is_none() || key == member
+        })
+    }
+
+    pub(super) fn js_ts_target_any_member<'a>(
+        &'a self,
+        target: Node<'a>,
+        receiver: &str,
+        matches_key: &mut impl FnMut(Option<&'a str>) -> bool,
+    ) -> bool {
         if matches!(target.kind(), "member_expression" | "subscript_expression") {
             return target.child_by_field_name("object").is_some_and(|mut n| {
                 while n.kind() == "parenthesized_expression" && n.named_child_count() == 1 {
                     n = n.named_child(0).unwrap();
                 }
                 self.node_text(&n) == receiver
-            }) && (target.kind() == "subscript_expression"
-                || member.is_none()
-                || target
+            }) && if target.kind() == "subscript_expression" {
+                matches_key(None)
+            } else {
+                target
                     .child_by_field_name("property")
-                    .is_some_and(|n| Some(self.node_text(&n)) == member));
+                    .is_some_and(|n| matches_key(Some(self.node_text(&n))))
+            };
         }
         if matches!(
             target.kind(),
@@ -321,7 +341,7 @@ impl ParsedFile {
                 } else {
                     "left"
                 })
-                .is_some_and(|n| self.js_ts_target_writes_member(n, receiver, member));
+                .is_some_and(|n| self.js_ts_target_any_member(n, receiver, matches_key));
         }
         if matches!(
             target.kind(),
@@ -330,7 +350,7 @@ impl ParsedFile {
             let mut cursor = target.walk();
             return target
                 .named_children(&mut cursor)
-                .any(|n| self.js_ts_target_writes_member(n, receiver, member));
+                .any(|n| self.js_ts_target_any_member(n, receiver, matches_key));
         }
         false
     }

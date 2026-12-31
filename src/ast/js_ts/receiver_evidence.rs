@@ -471,14 +471,6 @@ impl ParsedFile {
 
     /// Direct methods and bounded arrow fields share instance-slot authority.
     pub(crate) fn js_ts_method_slot_unproven(&self, method: &Node<'_>) -> bool {
-        self.js_ts_method_slot_unproven_with(method, false)
-    }
-
-    pub(crate) fn js_ts_method_slot_unproven_with(
-        &self,
-        method: &Node<'_>,
-        allow_decorated_class: bool,
-    ) -> bool {
         if !matches!(
             self.language,
             Language::JavaScript | Language::TypeScript | Language::Tsx
@@ -497,24 +489,10 @@ impl ParsedFile {
         };
         let field = slot.id() != method.id();
         if field {
-            let mut cursor = slot.walk();
-            let modifiers = slot.children(&mut cursor).any(|n| {
-                n.kind() == "decorator"
-                    || matches!(
-                        self.node_text(&n),
-                        "private" | "protected" | "declare" | "abstract"
-                    )
-            });
             let class = body.parent().unwrap();
             let mut cursor = class.walk();
             let decorated_class = class.children(&mut cursor).any(|n| n.kind() == "decorator");
-            if method.kind() != "arrow_function"
-                || name.kind() != "property_identifier"
-                || slot.child_by_field_name("value") != Some(*method)
-                || body.has_error()
-                || modifiers
-                || (decorated_class && !allow_decorated_class)
-            {
+            if decorated_class || self.js_ts_arrow_slot_unproven(*method, slot, name) {
                 return true;
             }
         }
@@ -564,6 +542,27 @@ impl ParsedFile {
             written
         }
         writes_this(self, body, name)
+    }
+
+    pub(super) fn js_ts_arrow_slot_unproven(
+        &self,
+        method: Node<'_>,
+        slot: Node<'_>,
+        name: Node<'_>,
+    ) -> bool {
+        let mut cursor = slot.walk();
+        let modifiers = slot.children(&mut cursor).any(|n| {
+            n.kind() == "decorator"
+                || matches!(
+                    self.node_text(&n),
+                    "private" | "protected" | "declare" | "abstract"
+                )
+        });
+        method.kind() != "arrow_function"
+            || name.kind() != "property_identifier"
+            || slot.child_by_field_name("value") != Some(method)
+            || slot.parent().is_none_or(|body| body.has_error())
+            || modifiers
     }
 
     pub(crate) fn js_ts_method_is_static(&self, method: &Node<'_>) -> bool {

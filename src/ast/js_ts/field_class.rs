@@ -3,9 +3,9 @@
 //! `resolution::super_calls::js_ts::field` puts these together.
 
 use crate::ast::js_binding::{is_class, JsBindingCache};
-use crate::ast::js_ts::super_calls::JsMember;
 use crate::ast::ParsedFile;
 use crate::languages::Language;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 /// `this.f.m(..)` where `this` is an instance of `class`.
@@ -26,6 +26,103 @@ pub(crate) enum JsFieldClass<'a> {
     Other,
 }
 
+#[derive(Clone, Copy)]
+enum Slot<'a> {
+    Field(Node<'a>),
+    Method(Node<'a>),
+    Other,
+}
+
+#[derive(Default)]
+pub(crate) struct JsFieldMembers<'a> {
+    slots: BTreeMap<&'a str, Slot<'a>>,
+    pub has_static_block: bool,
+    computed_instance_key: bool,
+    writes: Option<BTreeSet<Option<&'a str>>>,
+}
+
+impl<'a> JsFieldMembers<'a> {
+    fn add(&mut self, name: &'a str, slot: Slot<'a>) -> Option<()> {
+        if name.contains('\\') {
+            return None;
+        }
+        self.slots
+            .entry(name)
+            .and_modify(|old| *old = Slot::Other)
+            .or_insert(slot);
+        Some(())
+    }
+
+    pub(crate) fn field_class(&self, parsed: &'a ParsedFile, name: &str) -> JsFieldClass<'a> {
+        let field = match self.slots.get(name) {
+            None => return JsFieldClass::Absent,
+            Some(Slot::Field(field)) => *field,
+            _ => return JsFieldClass::Other,
+        };
+        if let Some(annotation) = field.child_by_field_name("type") {
+            return first_syntax_child(annotation)
+                .and_then(|ty| parsed.js_ts_class_type_name(ty))
+                .map_or(JsFieldClass::Other, JsFieldClass::Type);
+        }
+        field
+            .child_by_field_name("value")
+            // JavaScript can give the field every class written to it.
+            .filter(|n| n.kind() == "new_expression" && parsed.language != Language::JavaScript)
+            .and_then(|n| parsed.js_ts_new_class_name(n))
+            .map_or(JsFieldClass::Other, JsFieldClass::New)
+    }
+
+    /// The outer option is absent when a slot exists but cannot be called.
+    pub(crate) fn method(&self, name: &str) -> Option<Option<Node<'a>>> {
+        match self.slots.get(name) {
+            None => Some(None),
+            Some(Slot::Method(method)) => Some(Some(*method)),
+            Some(Slot::Field(field)) => field
+                .child_by_field_name("value")
+                .filter(|n| n.kind() == "arrow_function")
+                .map(Some),
+            Some(Slot::Other) => None,
+        }
+    }
+
+    /// The ordinary proof can reject an arrow because its class is decorated.
+    pub(crate) fn allows_unproven_arrow(
+        &mut self,
+        parsed: &'a ParsedFile,
+        arrow: Node<'a>,
+        name: &str,
+    ) -> bool {
+        let Some(slot) = arrow.parent() else {
+            return false;
+        };
+        let Some(key) = slot
+            .child_by_field_name("name")
+            .or_else(|| slot.child_by_field_name("property"))
+        else {
+            return false;
+        };
+        if self.computed_instance_key || parsed.js_ts_arrow_slot_unproven(arrow, slot, key) {
+            return false;
+        }
+        let writes = self.writes.get_or_insert_with(|| {
+            let mut writes = BTreeSet::new();
+            let mut stack: Vec<_> = slot.parent().into_iter().collect();
+            while let Some(node) = stack.pop() {
+                if let Some(target) = parsed.js_ts_write_target(node) {
+                    parsed.js_ts_target_any_member(target, "this", &mut |key| {
+                        writes.insert(key);
+                        false
+                    });
+                }
+                let mut cursor = node.walk();
+                stack.extend(node.named_children(&mut cursor));
+            }
+            writes
+        });
+        !writes.contains(&None) && !writes.contains(&Some(name))
+    }
+}
+
 impl ParsedFile {
     pub(crate) fn js_ts_field_call<'a>(&'a self, call: Node<'a>) -> Option<JsFieldCall<'a>> {
         let callee = call
@@ -37,143 +134,101 @@ impl ParsedFile {
             object.kind(),
             "non_null_expression" | "parenthesized_expression"
         ) {
-            object = object.named_child(0)?;
+            object = first_syntax_child(object)?;
         }
         let this = object.child_by_field_name("object")?;
         if object.kind() != "member_expression" || this.kind() != "this" {
             return None;
         }
         let (class, member) = self.js_ts_class_of_this(call)?;
-        if member.kind() == "class_static_block" || self.js_ts_method_is_static(&member) {
+        let name = callee.child_by_field_name("property")?;
+        if member.kind() == "class_static_block"
+            || self.js_ts_method_is_static(&member)
+            || self.js_ts_has_explicit_this(member)
+            || name.kind() == "private_property_identifier"
+        {
             return None;
         }
-        // `m(this: T)` writes another type for `this`.
-        let parameters = member.child_by_field_name("parameters");
-        let this_parameter = parameters
-            .and_then(|p| p.named_child(0))
-            .and_then(|p| p.child_by_field_name("pattern"))
-            .is_some_and(|n| n.kind() == "this");
-        (!this_parameter).then_some(JsFieldCall {
+        Some(JsFieldCall {
             field: self.node_text(&object.child_by_field_name("property")?),
-            name: self.node_text(&callee.child_by_field_name("property")?),
+            name: self.node_text(&name),
             class,
         })
     }
 
-    /// What `class` itself writes for its instance field `name`.
-    pub(crate) fn js_ts_field_class<'a>(
+    pub(crate) fn js_ts_field_members<'a>(
         &'a self,
         class: Node<'a>,
-        name: &str,
         cache: &mut JsBindingCache<'a>,
-    ) -> JsFieldClass<'a> {
-        if self.js_ts_computed_field(class, cache)
-            || !matches!(
-                self.js_ts_member(class, name, false, cache),
-                JsMember::Absent
-            )
-        {
-            return JsFieldClass::Other;
-        }
-        let mut declared = self.js_ts_instance_fields(class, name).into_iter();
-        let Some(field) = declared.next() else {
-            return JsFieldClass::Absent;
-        };
-        if declared.next().is_some() {
-            return JsFieldClass::Other;
-        }
-        if let Some(annotation) = field.child_by_field_name("type") {
-            return annotation
-                .named_child(0)
-                .and_then(|ty| self.js_ts_class_type_name(ty))
-                .map_or(JsFieldClass::Other, JsFieldClass::Type);
-        }
-        field
-            .child_by_field_name("value")
-            // Without a type, plain JavaScript gives the field every class written to it.
-            .filter(|n| n.kind() == "new_expression" && self.language != Language::JavaScript)
-            .and_then(|n| self.js_ts_new_class_name(n))
-            .map_or(JsFieldClass::Other, JsFieldClass::New)
-    }
-
-    /// The callable that an instance of `class` has as `name` from this class itself.
-    /// `None`: something else, or a slot that cannot be read.
-    pub(crate) fn js_ts_instance_method<'a>(
-        &'a self,
-        class: Node<'a>,
-        name: &str,
-        cache: &mut JsBindingCache<'a>,
-    ) -> Option<JsMember<'a>> {
-        if self.js_ts_computed_field(class, cache) {
-            return None;
-        }
-        let member = self.js_ts_member(class, name, false, cache);
-        let fields = self.js_ts_instance_fields(class, name);
-        match (member, fields.as_slice()) {
-            (JsMember::Absent, []) => Some(JsMember::Absent),
-            (JsMember::Method(method), []) => Some(JsMember::Method(method)),
-            (JsMember::Absent, [field]) => field
-                .child_by_field_name("value")
-                .filter(|n| n.kind() == "arrow_function")
-                .map(JsMember::Method),
-            _ => None,
-        }
-    }
-
-    /// Whether a field of `class` has a computed key, which can be any name: `['m'] = () => 1`.
-    fn js_ts_computed_field<'a>(&'a self, class: Node<'a>, cache: &mut JsBindingCache<'a>) -> bool {
-        let Some(body) = class.child_by_field_name("body") else {
-            return false;
-        };
-        let mut cursor = body.walk();
-        let mut fields = body.named_children(&mut cursor).filter(|member| {
-            matches!(
-                member.kind(),
-                "field_definition" | "public_field_definition"
-            )
-        });
-        fields.any(|field| {
-            let key = field
-                .child_by_field_name("name")
-                .or_else(|| field.child_by_field_name("property"));
-            key.is_some_and(|key| {
-                key.kind() == "computed_property_name" && !self.js_ts_well_known_symbol(key, cache)
-            })
-        })
-    }
-
-    /// The instance fields and the parameter properties of a class named `name`.
-    fn js_ts_instance_fields<'a>(&'a self, class: Node<'a>, name: &str) -> Vec<Node<'a>> {
-        let mut out = Vec::new();
-        let Some(body) = class.child_by_field_name("body") else {
-            return out;
-        };
+    ) -> Option<JsFieldMembers<'a>> {
+        let body = class
+            .child_by_field_name("body")
+            .filter(|_| !class.has_error())?;
+        let mut members = JsFieldMembers::default();
         let mut cursor = body.walk();
         for member in body.named_children(&mut cursor) {
-            let key = member
+            members.has_static_block |= member.kind() == "class_static_block";
+            let Some(key) = member
                 .child_by_field_name("name")
-                .or_else(|| member.child_by_field_name("property"));
-            let key = key.map(|n| self.node_text(&n));
-            match member.kind() {
+                .or_else(|| member.child_by_field_name("property"))
+            else {
+                continue;
+            };
+            let text = self.node_text(&key);
+            if text.contains('\\') {
+                return None;
+            }
+            let field = matches!(
+                member.kind(),
                 "field_definition" | "public_field_definition"
-                    if key.is_some_and(|key| key.trim_matches(['\'', '"']) == name)
-                        && !self.js_ts_method_is_static(&member) =>
-                {
-                    out.push(member)
+            );
+            let is_static = self.js_ts_method_is_static(&member);
+            if key.kind() == "computed_property_name" && (field || !is_static) {
+                members.computed_instance_key |= !is_static;
+                if !self.js_ts_well_known_symbol(key, cache) {
+                    return None;
                 }
-                "method_definition" if key == Some("constructor") => {
-                    let parameters = member.child_by_field_name("parameters");
-                    let count = parameters.map_or(0, |p| p.named_child_count());
-                    out.extend(
-                        (0..count)
-                            .filter_map(|i| parameters?.named_child(i))
-                            .filter(|p| self.js_ts_parameter_property(*p) == Some(name)),
-                    );
+                continue;
+            }
+            if is_static {
+                continue;
+            }
+            let mut cursor = member.walk();
+            let method = member.kind() == "method_definition"
+                && member.child_by_field_name("body").is_some()
+                && !member
+                    .children(&mut cursor)
+                    .any(|n| matches!(n.kind(), "get" | "set"));
+            let slot = if field {
+                Slot::Field(member)
+            } else if method {
+                Slot::Method(member)
+            } else {
+                Slot::Other
+            };
+            let name = if key.kind() == "string" {
+                let name = &text[1..text.len() - 1];
+                // A quoted "#f" is a public key and cannot match dot syntax.
+                if name.starts_with('#') {
+                    continue;
                 }
-                _ => {}
+                name
+            } else {
+                text
+            };
+            members.add(name, slot)?;
+            if method && text == "constructor" {
+                if let Some(parameters) = member.child_by_field_name("parameters") {
+                    let mut cursor = parameters.walk();
+                    for parameter in parameters.named_children(&mut cursor) {
+                        if let Some(name) = self.js_ts_parameter_property(parameter) {
+                            members.add(name, Slot::Field(parameter))?;
+                        }
+                    }
+                }
             }
         }
-        out
+        Some(members)
     }
 
     /// The field that `constructor(private f: C)` declares.
@@ -195,11 +250,13 @@ impl ParsedFile {
             "generic_type" => ty
                 .child_by_field_name("name")
                 .filter(|n| n.kind() == "type_identifier"),
-            "parenthesized_type" => self.js_ts_class_type_name(ty.named_child(0)?),
+            "parenthesized_type" => self.js_ts_class_type_name(first_syntax_child(ty)?),
             "union_type" => {
                 let empty = |n: &Node<'_>| matches!(self.node_text(n), "null" | "undefined");
                 let mut cursor = ty.walk();
-                let mut rest = ty.named_children(&mut cursor).filter(|n| !empty(n));
+                let mut rest = ty
+                    .named_children(&mut cursor)
+                    .filter(|n| !n.is_extra() && !empty(n));
                 let one = rest.next()?;
                 rest.next()
                     .is_none()
@@ -237,19 +294,43 @@ impl ParsedFile {
             })
     }
 
-    /// Whether the module declares an interface, a type alias or an enum with one of `names`: it
-    /// can add members to the class, or be what the name means as a type.
+    /// Whether the module declares another type with one of these names.
     pub(crate) fn js_ts_declares_other_type(&self, names: &[&str]) -> bool {
-        let root = self.tree.root_node();
+        self.js_ts_scope_declares_other_type(self.tree.root_node(), names)
+    }
+
+    pub(crate) fn js_ts_has_local_class_merge(&self, class: Node<'_>, name: &str) -> bool {
+        if !matches!(
+            class.kind(),
+            "class_declaration" | "abstract_class_declaration"
+        ) {
+            return false;
+        }
+        let scope = std::iter::successors(class.parent(), |n| n.parent())
+            .find(|n| matches!(n.kind(), "statement_block" | "program"));
+        scope.is_some_and(|n| {
+            n.kind() != "program" && self.js_ts_scope_declares_other_type(n, &[name])
+        })
+    }
+
+    fn js_ts_scope_declares_other_type(&self, scope: Node<'_>, names: &[&str]) -> bool {
         let named = |n: Node<'_>| {
             !is_class(n.kind())
                 && n.child_by_field_name("name")
                     .is_some_and(|n| names.contains(&self.node_text(&n)))
         };
-        (0..root.named_child_count())
-            .filter_map(|i| root.named_child(i))
-            .any(|n| type_declared(n, &named))
+        let mut cursor = scope.walk();
+        let found = scope
+            .named_children(&mut cursor)
+            .any(|n| type_declared(n, &named));
+        found
     }
+}
+
+fn first_syntax_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    let child = node.named_children(&mut cursor).find(|n| !n.is_extra());
+    child
 }
 
 /// Whether a statement declares a type that `named` accepts.

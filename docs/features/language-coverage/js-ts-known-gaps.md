@@ -109,10 +109,17 @@ prism resolves a bare call `f()` or element `<F />` by asking what the nearest b
 | A parameter: `function g(cb) { cb() }` | Dropped (`UnknownName` or `LocalBindingUnproven`) | Slice E1 records bounded argument-follow evidence; slice E2 resolves the proved sites as NameOnly `argument_follow` (at most eight callables, else `ArgFanout`). See §6 for the E1 evidence, the E2 route and slice D's receiver-to-callback flow. |
 
 The written-class lookup for `this.f.m()` does not follow `this.a.b.m()`, casts, type aliases,
-interfaces, namespace-qualified types or plain JavaScript field initializers. It uses the class
-written for `f` even when TypeScript narrows the receiver at the call. For example, a guard
-`this.f instanceof D` can make TypeScript bind `D.m` while prism reports the member on the
-declared class. A class on the way with a computed field such as `['m'] = () => 2` gets no answer.
+interfaces, namespace-qualified types or plain JavaScript field initializers.
+A class on the way with a computed field such as `['m'] = () => 2` gets no answer.
+
+- A `declare module` block in another file can add members that this lookup misses.
+- A namespace-local `import X = …` can shadow the type this lookup sees.
+- A type declared in another case of the same `switch` can be missed.
+- An `instanceof` guard can narrow the type beyond the written class used here.
+- The shared module reader ignores `moduleSuffixes`.
+- The shared module reader can pick `value.js` over `value.ts` for an explicit `.js` import.
+- The shared module reader can pick a relative folder's index over its `package.json` types entry.
+
 See [call resolution](../../architecture/call-resolution.md#thisfm-on-a-field-whose-class-is-written-jsts).
 
 ### 1.2 Name-search fallback for a binding whose value is not proven (wrong edges)

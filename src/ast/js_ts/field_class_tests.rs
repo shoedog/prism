@@ -11,7 +11,8 @@ fn field_class(source: &str, language: Language) -> (&'static str, String) {
     let class = parsed
         .js_ts_module_class("Owner", &mut cache, true)
         .unwrap();
-    match parsed.js_ts_field_class(class, "f", &mut cache) {
+    let members = parsed.js_ts_field_members(class, &mut cache).unwrap();
+    match members.field_class(&parsed, "f") {
         JsFieldClass::Absent => ("absent", String::new()),
         JsFieldClass::Type(name) => {
             let text = parsed.node_text(&name);

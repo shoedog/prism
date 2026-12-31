@@ -65,8 +65,7 @@ struct SuperSite {
     caller: Option<FunctionId>,
     /// The methods of the class around the call that have the called name.
     own: Vec<FunctionId>,
-    /// `this.f.m()` in JS/TS. As for a typed parameter, every caller that lists the call has the
-    /// target, and the target can be one of them.
+    /// `this.f.m()` in JS/TS. The target can also be the caller.
     field: bool,
     found: Found,
 }
@@ -111,7 +110,9 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
                 })
             };
             if let Some(mut found) = found {
-                found.settle(cg);
+                if !found.field {
+                    found.settle(cg);
+                }
                 out.sites
                     .entry(file.clone())
                     .or_default()
@@ -125,9 +126,8 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
 /// The receiver text of `this.f.m()`, `this.f!.m()` or `(this.f).m()`.
 fn may_be_field(qualifier: &str) -> bool {
     qualifier
-        .trim_start_matches('(')
-        .strip_prefix("this")
-        .is_some_and(|rest| rest.contains('.'))
+        .split_once("this")
+        .is_some_and(|(_, rest)| rest.contains('.'))
 }
 
 /// The text before the arguments is `super.m`, or `X.super.m` in Java.
@@ -189,9 +189,20 @@ impl CallGraph {
         let Some(call) = sites.get(&site.caller.file).and_then(|f| f.get(&span)) else {
             return outcome;
         };
+        let runs = call.caller.as_ref() == Some(&site.caller);
+        if call.field
+            && (!runs
+                || outcome
+                    .resolved
+                    .iter()
+                    .filter(|r| r.confidence == ResolutionConfidence::Exact)
+                    .count()
+                    == 1)
+        {
+            return outcome;
+        }
         match &call.found {
             Found::Methods { targets, certain } => {
-                let runs = call.field || call.caller.as_ref() == Some(&site.caller);
                 let confidence = match *certain && runs {
                     true => ResolutionConfidence::Exact,
                     false => ResolutionConfidence::NameOnly,

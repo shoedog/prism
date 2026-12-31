@@ -3,10 +3,10 @@
 //! one above it. As for a parameter `f: C`, a subclass that overrides `m`, a later write to the
 //! field and a decorator do not change what the written type binds.
 
-use super::{class_readable, identity, Budget, Class, Found, Reader, SuperSite};
-use crate::ast::js_ts::field_class::JsFieldClass;
+use super::{identity, Budget, Class, Found, Reader, SuperSite};
+use crate::ast::js_ts::field_class::{JsFieldClass, JsFieldMembers};
 use crate::ast::js_ts::new_sites::NewBinding;
-use crate::ast::js_ts::super_calls::{JsBase, JsMember};
+use crate::ast::js_ts::super_calls::JsBase;
 use crate::ast::{JsBindingCache, ParsedFile};
 use crate::call_graph::FunctionId;
 use std::collections::BTreeSet;
@@ -23,6 +23,11 @@ impl<'a> Reader<'a> {
         node: Node<'a>,
     ) -> Option<SuperSite> {
         let call = parsed.js_ts_field_call(node)?;
+        let owner = parsed.js_ts_new_caller(node).ok()?;
+        if !call.class.byte_range().contains(&owner.start_byte()) {
+            return None;
+        }
+        let caller = identity(parsed, owner, file)?;
         let key = (file, call.class.id(), call.field);
         let class = match self.field_classes.get(&key) {
             Some(known) => *known,
@@ -37,12 +42,17 @@ impl<'a> Reader<'a> {
                 found
             }
         }?;
+        let key = (class.file, class.node.id(), call.name);
+        if !self.field_methods.contains_key(&key) {
+            let method = self.instance_method(class, call.name);
+            self.field_methods.insert(key, method);
+        }
         Some(SuperSite {
-            caller: None,
+            caller: Some(caller),
             own: Vec::new(),
             field: true,
             found: Found::Methods {
-                targets: vec![self.instance_method(class, call.name)?],
+                targets: vec![self.field_methods.get(&key)?.clone()?],
                 certain: true,
             },
         })
@@ -51,11 +61,9 @@ impl<'a> Reader<'a> {
     /// The class written for `field` in `class` or in the nearest class above that declares it.
     fn field_class(&mut self, mut class: Class<'a>, field: &str) -> Option<Class<'a>> {
         for _ in 0..MAX_CLASSES {
-            if class.node.has_error() {
-                return None;
-            }
             let parsed = class.parsed;
-            match parsed.js_ts_field_class(class.node, field, self.cache(class)) {
+            match self.members(class)?.field_class(parsed, field) {
+                JsFieldClass::Absent if field.starts_with('#') => return None,
                 JsFieldClass::Absent => class = self.base(class)?,
                 JsFieldClass::Type(ident) => return self.typed_class(class, ident),
                 JsFieldClass::New(ident) => {
@@ -91,10 +99,10 @@ impl<'a> Reader<'a> {
         let (member, found) = match types.get(name) {
             Some(target) => {
                 let (module, member) = target.as_ref()?;
-                let found = self.exported(at.file, module, member, &mut files, budget);
+                let found = self.exported(at.file, module, member, &mut files, budget, true);
                 (member.as_str(), found)
             }
-            None => (name, self.imported(at.file, name, &mut files, budget)),
+            None => (name, self.imported(at.file, name, &mut files, budget, true)),
         };
         let (class, exports_readable) = found.ok()?;
         exports_readable.then(|| self.plain_class(class, &[name, member], files))?
@@ -116,18 +124,18 @@ impl<'a> Reader<'a> {
 
     fn instance_method(&mut self, mut class: Class<'a>, name: &str) -> Option<FunctionId> {
         for _ in 0..MAX_CLASSES {
-            if !class_readable(class) {
+            let members = self.members(class)?;
+            if members.has_static_block {
                 return None;
             }
-            let member = class
-                .parsed
-                .js_ts_instance_method(class.node, name, self.cache(class))?;
-            if let JsMember::Method(method) = member {
+            if let Some(method) = members.method(name)? {
                 let id = identity(class.parsed, method, class.file)?;
                 let listed = self.cg.functions.get(name)?.contains(&id);
                 let ambiguous = self.cg.method_class_span_ambiguous.contains(&id);
                 let unproven = self.cg.js_ts_unproven_instance_methods.contains(&id)
-                    && class.parsed.js_ts_method_slot_unproven_with(&method, true);
+                    && !self
+                        .members(class)?
+                        .allows_unproven_arrow(class.parsed, method, name);
                 return (listed && !ambiguous && !unproven).then_some(id);
             }
             class = self.base(class)?;
@@ -139,12 +147,37 @@ impl<'a> Reader<'a> {
         match class.parsed.js_ts_base(class.node, self.cache(class)) {
             JsBase::Local(node) => Some(Class { node, ..class }),
             JsBase::Import(local) => self
-                .imported(class.file, local, &mut BTreeSet::new(), &mut Budget::new())
+                .imported(
+                    class.file,
+                    local,
+                    &mut BTreeSet::new(),
+                    &mut Budget::new(),
+                    true,
+                )
                 .ok()
                 .filter(|(_, exports_readable)| *exports_readable)
                 .map(|(class, _)| class),
             JsBase::None | JsBase::Unknown => None,
         }
+    }
+
+    fn members(&mut self, class: Class<'a>) -> Option<&mut JsFieldMembers<'a>> {
+        let key = (class.file, class.node.id());
+        if !self.field_members.contains_key(&key) {
+            let local_merge = class
+                .name()
+                .is_some_and(|name| class.parsed.js_ts_has_local_class_merge(class.node, &name));
+            let members = (!local_merge)
+                .then(|| self.plain_class(class, &[], [class.file].into()))
+                .flatten()
+                .and_then(|class| {
+                    class
+                        .parsed
+                        .js_ts_field_members(class.node, self.cache(class))
+                });
+            self.field_members.insert(key, members);
+        }
+        self.field_members.get_mut(&key)?.as_mut()
     }
 
     fn cache(&mut self, class: Class<'a>) -> &mut JsBindingCache<'a> {

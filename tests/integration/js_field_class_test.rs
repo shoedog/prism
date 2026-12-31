@@ -1,11 +1,12 @@
 //! `this.f.m()` in JS/TS where the source writes the class of the field `f`. The programs are in
 //! `tests/fixtures/js_field_class.txt`: `=== program`, `--- file`; the first file holds the calls.
 //! A line that ends in `//= C.m` has the one certain target `m` of class `C`, and a line with
-//! `//= -` has no certain target.
+//! `//= -` has no certain target. A caller prefix limits an assertion to that caller.
 
 use prism::ast::ParsedFile;
 use prism::call_graph::CallGraph;
 use prism::languages::Language;
+use prism::repo_loader::load_repo;
 use prism::resolution::{ResolutionConfidence, ResolutionKind};
 use std::collections::BTreeMap;
 
@@ -31,48 +32,74 @@ fn class_of(text: &str, line: usize) -> &str {
 
 fn failures(name: &str) -> Vec<String> {
     let files = program(name);
-    let parse = |(path, text): &(&str, &str)| {
-        let language = Language::from_path(path).unwrap();
-        let file = ParsedFile::parse(path, text, language).unwrap();
-        (path.to_string(), file)
+    let graph = if files.iter().any(|(path, _)| path.ends_with(".json")) {
+        let root = tempfile::tempdir().unwrap();
+        for (path, source) in &files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        let repo = load_repo(root.path()).unwrap();
+        CallGraph::build_with_scope_graph_inputs(&repo.files, repo.scope_graph_inputs.as_ref())
+    } else {
+        let parsed: BTreeMap<_, _> = files
+            .iter()
+            .map(|(path, text)| {
+                let language = Language::from_path(path).unwrap();
+                (
+                    path.to_string(),
+                    ParsedFile::parse(path, text, language).unwrap(),
+                )
+            })
+            .collect();
+        CallGraph::build(&parsed)
     };
-    let parsed: BTreeMap<String, ParsedFile> = files.iter().map(parse).collect();
-    let graph = CallGraph::build(&parsed);
     let (first, text) = files[0];
     let mut failures = Vec::new();
-    let mut rows = 0;
     for (line, row) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
         let Some((code, want)) = row.split_once("//= ") else {
             continue;
         };
-        let callee = code.trim_end().rsplit_once('(').unwrap().0;
+        let callee = code.trim().rsplit_once('(').unwrap().0;
         let method = callee.rsplit('.').next().unwrap();
-        let sites = graph
-            .calls
-            .values()
-            .flatten()
-            .filter(|s| s.caller.file == first && s.line == line && s.callee_name == method);
-        let mut found = Vec::new();
-        for site in sites {
-            rows += 1;
-            for callee in graph.resolve_call_site_full(site).resolved {
-                if callee.confidence != ResolutionConfidence::Exact {
-                    continue;
+        for want in want.split_whitespace() {
+            let (caller, want) = want.split_once(':').unwrap_or(("", want));
+            let (want, kind) = match want.split_once('@') {
+                Some((want, "self")) => (want, ResolutionKind::SelfReceiver),
+                Some((want, "super")) => (want, ResolutionKind::SuperCall),
+                Some((_, kind)) => panic!("unknown resolution kind {kind}"),
+                None => (want, ResolutionKind::FieldTyped),
+            };
+            let sites = graph.calls.values().flatten().filter(|s| {
+                s.caller.file == first
+                    && s.line == line
+                    && s.callee_name == method
+                    && (caller.is_empty() || s.caller.name == caller)
+            });
+            let mut seen = false;
+            let mut found = Vec::new();
+            for site in sites {
+                seen = true;
+                for callee in graph.resolve_call_site_full(site).resolved {
+                    if callee.confidence != ResolutionConfidence::Exact {
+                        continue;
+                    }
+                    assert_eq!(callee.kind, kind, "{name}:{line}");
+                    let target = callee.target;
+                    let text = files.iter().find(|f| f.0 == target.file).unwrap().1;
+                    let class = class_of(text, target.start_line);
+                    found.push(format!("{class}.{}", target.name));
                 }
-                assert_eq!(callee.kind, ResolutionKind::FieldTyped, "{name}:{line}");
-                let target = callee.target;
-                let text = files.iter().find(|f| f.0 == target.file).unwrap().1;
-                let class = class_of(text, target.start_line);
-                found.push(format!("{class}.{}", target.name));
+            }
+            found.dedup();
+            let wanted: Vec<&str> = Some(want).filter(|w| *w != "-").into_iter().collect();
+            if !seen || found != wanted {
+                failures.push(format!(
+                    "{name}:{line} {caller}: {found:?}, wanted {want} (site: {seen})"
+                ));
             }
         }
-        found.dedup();
-        let wanted: Vec<&str> = Some(want).filter(|w| *w != "-").into_iter().collect();
-        if found != wanted {
-            failures.push(format!("{name}:{line}: {found:?}, wanted {want}"));
-        }
     }
-    assert!(rows > 0, "{name}: no call");
     failures
 }
 
@@ -176,4 +203,19 @@ fn no_certain_target_without_a_written_class() {
 #[test]
 fn a_write_does_not_change_the_written_type() {
     check(&["w-second-class"]);
+}
+
+#[test]
+fn js_field_class_round_one_regressions() {
+    check(&[
+        "r1-earlier-exact",
+        "r1-caller",
+        "r1-type-exports",
+        "r1-merges",
+        "r1-private",
+        "r1-comments",
+        "r1-escaped",
+        "r1-project-hop",
+        "r1-wide",
+    ]);
 }

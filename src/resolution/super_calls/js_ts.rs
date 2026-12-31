@@ -4,10 +4,12 @@ mod field;
 
 use super::{identity, Budget, Found, SuperSite};
 use crate::ast::js_ts::exports::JsExportTarget;
+use crate::ast::js_ts::field_class::JsFieldMembers;
 use crate::ast::js_ts::props_keys::strip_transparent_wrappers;
 use crate::ast::js_ts::super_calls::{JsBase, JsMember};
 use crate::ast::{JsBindingCache, ParsedFile};
-use crate::call_graph::{CallGraph, ImportBindingKind};
+use crate::call_graph::{CallGraph, FunctionId, ImportBindingKind};
+use crate::resolution::js_ts::path_modules::PathVia;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -34,6 +36,8 @@ pub(super) struct Reader<'a> {
     static_writes: BTreeMap<&'a str, StaticWrites<'a>>,
     /// By file, class node and field name.
     field_classes: BTreeMap<(&'a str, usize, &'a str), Option<Class<'a>>>,
+    field_members: BTreeMap<(&'a str, usize), Option<JsFieldMembers<'a>>>,
+    field_methods: BTreeMap<(&'a str, usize, &'a str), Option<FunctionId>>,
 }
 
 impl<'a> Reader<'a> {
@@ -45,6 +49,8 @@ impl<'a> Reader<'a> {
             prototype_access: BTreeMap::new(),
             static_writes: BTreeMap::new(),
             field_classes: BTreeMap::new(),
+            field_members: BTreeMap::new(),
+            field_methods: BTreeMap::new(),
         }
     }
 
@@ -93,16 +99,17 @@ impl<'a> Reader<'a> {
                 JsBase::None => return Found::Nothing,
                 JsBase::Unknown => return Found::Unknown,
                 JsBase::Local(node) => Class { node, ..class },
-                JsBase::Import(local) => match self.imported(class.file, local, &mut files, budget)
-                {
-                    Ok((class, exports_readable)) => {
-                        certain &= exports_readable;
-                        // The name here of `export default class {}`.
-                        class_names.insert(Cow::Borrowed(local));
-                        class
+                JsBase::Import(local) => {
+                    match self.imported(class.file, local, &mut files, budget, false) {
+                        Ok((class, exports_readable)) => {
+                            certain &= exports_readable;
+                            // The name here of `export default class {}`.
+                            class_names.insert(Cow::Borrowed(local));
+                            class
+                        }
+                        Err(found) => return found,
                     }
-                    Err(found) => return found,
-                },
+                }
             };
             if seen.contains(&(class.file, class.node.id())) {
                 return Found::Unknown;
@@ -168,6 +175,7 @@ impl<'a> Reader<'a> {
         local: &str,
         files: &mut BTreeSet<&'a str>,
         budget: &mut Budget,
+        field_lookup: bool,
     ) -> Result<(Class<'a>, bool), Found> {
         let mut bindings = self
             .cg
@@ -189,6 +197,7 @@ impl<'a> Reader<'a> {
             binding.member.as_deref().ok_or(Found::Unknown)?,
             files,
             budget,
+            field_lookup,
         )
     }
 
@@ -199,7 +208,18 @@ impl<'a> Reader<'a> {
         name: &'a str,
         files: &mut BTreeSet<&'a str>,
         budget: &mut Budget,
+        field_lookup: bool,
     ) -> Result<(Class<'a>, bool), Found> {
+        let project = |from: &str, spec: &str| match &self
+            .cg
+            .js_ts_path_modules
+            .get(&(from.into(), spec.into()))?
+            .via
+        {
+            PathVia::Project(project) => Some(project),
+            PathVia::Certified => None,
+        };
+        let origin_project = field_lookup.then(|| project(from, spec)).flatten();
         let mut pending = vec![(from, spec, name, Vec::new())];
         let mut seen = BTreeSet::new();
         let mut again: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -208,6 +228,14 @@ impl<'a> Reader<'a> {
         let mut claims_readable = true;
         while let Some((from, spec, name, mut route)) = pending.pop() {
             if !budget.step() {
+                return Err(Found::Unknown);
+            }
+            // A non-relative re-export must use the importing project's options.
+            if field_lookup
+                && !route.is_empty()
+                && !spec.trim().starts_with('.')
+                && (origin_project.is_none() || project(from, spec) != origin_project)
+            {
                 return Err(Found::Unknown);
             }
             let module = self
@@ -224,6 +252,9 @@ impl<'a> Reader<'a> {
             }
             route.push(file.as_str());
             let facts = self.cg.js_ts_exports.get(file);
+            if field_lookup && parsed.js_ts_has_type_export(name, facts) {
+                return Err(Found::Nothing);
+            }
             let (readable, explicit, declaration) =
                 parsed.js_ts_super_export(name).ok_or(Found::Nothing)?;
             claims_readable &= readable;

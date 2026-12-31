@@ -1614,7 +1614,8 @@ module imports and readable re-exports to a single class, including
 `import type`. Type arguments do not participate in member lookup.
 
 The lookup starts at the enclosing instance class, including inside lexical arrow functions.
-It takes the nearest declaration of `f` along readable bases, then looks up `m` on the class
+An earlier single Exact target takes precedence. The field proof applies to the caller within the
+class, including the method that encloses an anonymous arrow. It takes the nearest declaration of `f` along readable bases, then looks up `m` on the class
 written for that field. Each walk examines at most 16 classes. A readable instance method
 body or eligible arrow-valued field produces one Exact `field_typed` target. The lookup uses the
 class as written and ignores control-flow narrowing, subclass overrides and later writes to
@@ -1631,6 +1632,10 @@ can also stop it. A signature, accessor, abstract member or overload in place of
 unreadable base before `m` is found, prevents an Exact target from this rule. The member lookup
 also stops at a provider class or base with a parse error or a static block. The separate
 constructor assignment rule can still resolve a field declared with an interface type.
+Each visited class is checked for same-name type declarations in its own file. An explicit
+type-only export claims its name before star exports. A non-relative re-export needs the
+importer's project. Escaped class keys stop the lookup. Private field names are read only
+from the enclosing class, and private method names are outside this lookup.
 
 ## JavaScript and TypeScript `new C()` links (#892)
 
