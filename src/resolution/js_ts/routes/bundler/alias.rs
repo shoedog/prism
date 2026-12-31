@@ -41,7 +41,7 @@
 use super::super::super::paths_syntax::norm;
 use super::super::alias::candidate::{meets, Meets, Occupancy};
 use super::super::manifest::{join, RouteInventory};
-use super::super::{identity, UnknownReason};
+use super::super::{identity, RouteProof, UnknownReason};
 use super::values::{Entry, Key};
 use super::{above, regex_name, Bundlers, Table};
 use std::collections::BTreeSet;
@@ -198,11 +198,16 @@ fn worse(a: Names, b: Names) -> Names {
 }
 
 impl Table {
-    /// `None` when nothing in the configuration spells the specifier.
     fn names(&self, inv: &RouteInventory, ask: &Ask<'_>) -> Option<Names> {
         if self.unread {
             return Some(Names::Unread);
         }
+        self.named(inv, ask)
+            .or_else(|| (self.tables.hidden && !self.computed).then_some(Names::Unread))
+    }
+
+    /// `None` when no entry in the table names the specifier.
+    fn named(&self, inv: &RouteInventory, ask: &Ask<'_>) -> Option<Names> {
         let readings = self.tables.entries.iter().flat_map(|e| mapped(e, ask.spec));
         let hit = readings
             .map(|to| {
@@ -215,7 +220,6 @@ impl Table {
         match hit {
             Some(names) if self.tables.open => Some(worse(names, Names::Unread)),
             None if self.claims(ask.spec) || regex() => Some(Names::Unread),
-            None if self.tables.hidden && !self.computed => Some(Names::Unread),
             _ => hit,
         }
     }
@@ -253,10 +257,15 @@ impl Bundlers<'_> {
         tables.any(|t| t.computed && t.names(self.inv, ask).is_none())
     }
 
-    /// Known limit 3: a configuration that is not above the importer maps the specifier to
-    /// another file.
-    pub(in super::super) fn elsewhere(&self, importer: &str, ask: &Ask<'_>) -> bool {
-        let key = (ask.spec.to_owned(), ask.answer.to_owned());
+    /// Another file is a rival. Package entries also refuse a named, unread replacement.
+    pub(in super::super) fn elsewhere(
+        &self,
+        importer: &str,
+        ask: &Ask<'_>,
+        proof: RouteProof,
+    ) -> bool {
+        let package_entry = proof == RouteProof::PackageSource;
+        let key = (ask.spec.to_owned(), ask.answer.to_owned(), package_entry);
         if !self.others.borrow().contains_key(&key) {
             let dirs: BTreeSet<&str> = self
                 .by_dir
@@ -266,7 +275,13 @@ impl Bundlers<'_> {
                 .collect();
             let other = dirs.into_iter().filter(|d| {
                 let mut tables = self.tables_in(d).into_iter();
-                tables.any(|t| t.names(self.inv, ask) == Some(Names::Other))
+                tables.any(|t| {
+                    if package_entry {
+                        matches!(t.named(self.inv, ask), Some(Names::Other | Names::Unread))
+                    } else {
+                        t.names(self.inv, ask) == Some(Names::Other)
+                    }
+                })
             });
             let other = other.map(str::to_owned).collect();
             self.others.borrow_mut().insert(key.clone(), other);

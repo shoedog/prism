@@ -21,7 +21,7 @@ pub(super) mod package;
 use super::bundler::alias::Ask;
 use super::configs::{best_key, tied, Effective, PackageParent, Participants, Target as Written};
 use super::manifest::join;
-use super::{browser_map, browser_swaps, external, JsModuleRouter, UnknownReason};
+use super::{browser_map, browser_swaps, external, JsModuleRouter, RouteProof, UnknownReason};
 use crate::resolution::js_ts::paths_syntax::{dir, exclude_matches, pattern_matches};
 use candidate::Target;
 use std::cell::RefCell;
@@ -91,7 +91,7 @@ impl JsModuleRouter<'_> {
     fn certify(&self, importer: &str, spec: &str) -> Certified {
         let participants = self.configs.participants(importer);
         let file = self.agreement(&participants, spec)?;
-        let limits = self.unrivalled(importer, spec, &file, &participants)?;
+        let limits = self.unrivalled(importer, spec, &file, &participants, RouteProof::Alias)?;
         Ok((file, limits))
     }
 
@@ -103,6 +103,7 @@ impl JsModuleRouter<'_> {
         spec: &str,
         file: &str,
         participants: &Participants,
+        proof: RouteProof,
     ) -> Result<AliasLimits, UnknownReason> {
         let occupancy = self.occupancy();
         if browser_swaps(self.snapshot, file)
@@ -158,7 +159,7 @@ impl JsModuleRouter<'_> {
         self.bundlers.certify(importer, &ask)?;
         Ok(AliasLimits {
             reference_output: self.referenced(participants, file),
-            bundler_elsewhere: self.bundlers.elsewhere(importer, &ask),
+            bundler_elsewhere: self.bundlers.elsewhere(importer, &ask, proof),
             types_uninstalled: participants.iter().any(|(_, e)| e.types.is_none())
                 && self.types_uninstalled(dir(importer)),
             bundler_computed: self.bundlers.computed(importer, &ask),
@@ -194,14 +195,11 @@ impl JsModuleRouter<'_> {
 
     fn says(&self, path: &str, e: &Effective, spec: &str) -> Says {
         // A config whose name the snapshot does not capture has no topology entry.
-        if e.unreadable || e.unproven || !self.configs.captured(path) {
+        if e.config_dir_substitution || !self.configs.captured(path) {
             return Says::Undecided(UnknownReason::AliasConfigUnread);
         }
-        if e.external_parent {
-            return Says::Undecided(UnknownReason::AliasConfigExternalParent);
-        }
-        if e.package_parents.iter().any(|p| self.shadowed(p)) {
-            return Says::Undecided(UnknownReason::AliasConfigUnread);
+        if let Err(reason) = self.config_authority(e) {
+            return Says::Undecided(reason);
         }
         if e.suffixes.is_some() || e.root_dirs.is_some() || e.custom_conditions {
             return Says::Undecided(UnknownReason::AliasConfigOption);
@@ -232,7 +230,6 @@ impl JsModuleRouter<'_> {
                         let base = e.base_url.as_deref().unwrap_or(origin);
                         Target::new(base, &t.replacen('*', capture, 1))
                     }
-                    // `${configDir}` leaves the config unproven above.
                     Written::Rooted(_) | Written::Outside => None,
                 };
                 return answer(target, true);
@@ -242,6 +239,19 @@ impl JsModuleRouter<'_> {
             Some(base) => answer(Target::new(base, spec), false),
             None => Says::Silent,
         }
+    }
+
+    pub(super) fn config_authority(&self, e: &Effective) -> Result<(), UnknownReason> {
+        if e.unreadable || e.unproven {
+            return Err(UnknownReason::AliasConfigUnread);
+        }
+        if e.external_parent {
+            return Err(UnknownReason::AliasConfigExternalParent);
+        }
+        if e.package_parents.iter().any(|p| self.shadowed(p)) {
+            return Err(UnknownReason::AliasConfigUnread);
+        }
+        Ok(())
     }
 
     /// Whether the first `node_modules` that holds the package of an `extends` entry holds

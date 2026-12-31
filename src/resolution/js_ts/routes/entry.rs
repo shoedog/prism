@@ -11,8 +11,9 @@
 //!   read, names nothing or the same file (`candidate::plain_route`).
 //! - E4, no other route names another file (C6 and C7, `JsModuleRouter::unrivalled`: another
 //!   entry field, a `typesVersions` redirect, an installed copy, an ambient module, TypeScript's
-//!   Classic walk, a `browser` map), and no bundler or test-runner table elsewhere in the
-//!   repository replaces the specifier.
+//!   Classic walk, a `browser` map). A matching table entry elsewhere must be readable and agree.
+//! - E5, config authority. The governing chains must be proved, and no captured project's
+//!   `paths` may lead to another file.
 //!
 //! E is asked only for a specifier that no TypeScript config claims and that no bundler or
 //! test-runner table above the importer names or may name: those keep the answer they have,
@@ -25,7 +26,7 @@ use super::alias::candidate;
 use super::alias::package::split;
 use super::manifest::join;
 use super::{browser_map, identity, rule_f};
-use super::{AliasLimits, JsModuleRouter, LinkProof, Manager, PackageReason};
+use super::{AliasLimits, JsModuleRouter, LinkProof, Manager, PackageReason, RouteProof};
 use serde_json::Value;
 
 /// A path that stays below the package directory in every tool.
@@ -87,14 +88,20 @@ impl JsModuleRouter<'_> {
         if !candidate::plain_route(&join(dir, sub), &file, &occupancy) {
             return Err(PackageReason::EntryAmbiguous);
         }
-        if self.configs.other_file(importer).is_some() {
+        let governing = self.configs.governing(importer);
+        if self.configs.other_file(importer).is_some()
+            || governing.iter().any(|e| self.config_authority(e).is_err())
+        {
             return Err(PackageReason::EntryConfigOption);
         }
-        if browser_map(self.snapshot, importer, |_, key| key == name) {
+        let paths_rival = self.configs.paths_rival(spec, &file, &occupancy, |e| {
+            self.config_authority(e).is_ok()
+        });
+        if paths_rival || browser_map(self.snapshot, importer, |_, key| key == name) {
             return Err(PackageReason::EntryConflict);
         }
         let configs = self.configs.participants(importer);
-        match self.unrivalled(importer, spec, &file, &configs) {
+        match self.unrivalled(importer, spec, &file, &configs, RouteProof::PackageSource) {
             Ok(limits) if !limits.bundler_elsewhere => Ok((file, limits)),
             _ => Err(PackageReason::EntryConflict),
         }

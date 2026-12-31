@@ -113,21 +113,24 @@ subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-lin
 (P and N).
 Certificate E (`routes/entry.rs`) names the file behind one `exports` key: `File` with the `package_source` proof.
 It reads `NAME/SUB` when the package's `exports` is an object whose keys all begin with `.`, the value at the key
-`./SUB` is one string `./PATH` without `*`, and there is no `publishConfig.directory`. PATH must be an indexed
-`.ts`/`.tsx`, no declaration file, exactly as written. No other route may name another file: the plain directory
-`D/SUB` (a file with any extension, an extension-less file, a directory index or its own `package.json`, a
-`.web`/`.native`/`.ios`/`.android` variant; a `.d.ts` beside the same source is harmless), and everything
-certificate A refuses as a rival (another manifest leaf, a copy in a `node_modules` in reach, an ambient module,
-the Classic walk, a `browser` map, a bundler table above the importer). A bundler table elsewhere that replaces
-the specifier refuses too. E is asked only when no TypeScript config claims the specifier and every bundler table
-above the importer is read and silent on it; otherwise the answer is the one certificate A or the rows below give.
-A refused package keeps `InRepoPackage`, and E's reason replaces only `entry_uncertified`: `entry_no_source` (the
-value is not such a source, for example a build output), `entry_ambiguous` (the plain directory names another
-file), `entry_conflict` (another route), `entry_config_option` (a config option that redirects the name), and
-`entry_uncertified` for a form that is not read (the bare name, a package without `exports`, conditions, arrays,
-`null`, `*` and folder keys, `publishConfig.directory`, a repository without a TypeScript config).
+`./SUB` is one string `./PATH`, and there is no `publishConfig.directory`. The two paths must have plain
+segments, with no wildcards, traversal, escapes or `node_modules`. PATH must be an indexed `.ts` or `.tsx`
+source file exactly as written. E checks the plain path `D/SUB`, its index and its `package.json`.
+It checks JS and TS source and declaration extensions, `.json`, `.node`, and the source variants
+`.web`, `.native`, `.ios`, and `.android`. The source's own `.d.ts` twin is harmless.
+The other rivals include manifest leaves, installed copies, ambient modules, the Classic walk and
+`browser` maps. E requires authority for configurations that can govern the importer and checks
+matching `paths` keys across captured configurations for a possible different target.
+E asks the bundler and test-runner tables the snapshot reads. A matching entry elsewhere refuses if its
+value is unread or can replace the specifier. Computed keys are a counted limit above the importer.
+A claim by a governing TypeScript config or a table above the importer keeps its existing answer.
+When the base route is `InRepoPackage`, E can replace `entry_uncertified` with `entry_no_source` (no
+eligible source as written), `entry_ambiguous` (a rival at the plain path), `entry_conflict` (another
+route), or `entry_config_option` (a governing config lacks authority or may redirect the name).
+E keeps `entry_uncertified` for the bare name, a package without `exports`, conditions, arrays, `null`,
+wildcard and folder keys, `publishConfig.directory`, and a repository without a TypeScript config.
 An ESM named or default import binds through a `package_source` row as through a certified alias (below), with
-the same export table and the same limits counted. The `super.m()` walk follows a relative re-export to the first
+the same export table and the applicable limits counted. The `super.m()` walk follows a relative re-export to the first
 indexed file, so it does not take a `package_source` row and keeps the answer it had without one.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);

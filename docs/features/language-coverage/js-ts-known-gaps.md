@@ -224,7 +224,13 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - a re-export through a package name, and `new C()` of an imported class;
   - npm packages and `node:` builtins.
 
-  Known limit, not counted: a bundler table elsewhere that cannot be read and names the specifier does not refuse; only a read entry there that replaces it does.
+  Limits of the workspace package proof:
+  - Keys computed in code can redirect the import and are counted as `bundler_computed_alias` above the importer without forcing refusal.
+  - Tools that ignore `exports` can pick a different file, including webpack 4, webpack with `exportsFields: []`, and Browserify with a `browser` map keyed by subpath.
+  - A plugin or alias can replace a relative import behind the entry, as it can for any relative import.
+  - A test can replace the target with a runtime module mock.
+  - A project selected with `-p` can use a config filename Prism does not capture.
+  - An exact key beside a matching wildcard that leads to a different file yields no answer.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;

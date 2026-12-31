@@ -93,7 +93,11 @@ fn run(spec: &str, change: &[Change<'_>]) -> (String, Vec<String>) {
     let main = files[MAIN].replace(SPEC, spec);
     files.insert(MAIN.into(), main);
     let (_d, root) = tree(files, change);
-    let cg = graph(&root);
+    observe(&root, spec)
+}
+
+fn observe(root: &std::path::Path, spec: &str) -> (String, Vec<String>) {
+    let cg = graph(root);
     let sites = exact(&cg, MAIN, "f");
     assert_eq!(sites.len(), 1, "{sites:?}");
     (answer(&cg, MAIN, spec), sites[0].1.clone())
@@ -554,6 +558,219 @@ fn a_claimed_name_keeps_the_answer_it_had() {
                 ("packages/atoms/mock/format.ts", F),
             ],
             CONFLICT,
+        ),
+    ]);
+}
+
+#[test]
+fn entry_requires_config_parent_authority() {
+    let parent = (
+        "packages/config/package.json",
+        r#"{"name":"@acme/config","version":"1.0.0"}"#,
+    );
+    let settings = (
+        "packages/config/base.json",
+        r#"{"compilerOptions":{"baseUrl":"${configDir}"},"include":["${configDir}/src"]}"#,
+    );
+    let child = (
+        "apps/web/tsconfig.json",
+        r#"{"extends":"@acme/config/base.json"}"#,
+    );
+    let external = (
+        "apps/web/tsconfig.json",
+        r#"{"extends":"@external/config/base.json"}"#,
+    );
+    let installed = r#"{"compilerOptions":{"paths":{"@acme/ui/format":["./mock.ts"]}}}"#;
+    let config_option = "entry_config_option";
+    check(&[
+        (
+            "external parent",
+            SPEC,
+            &[
+                external,
+                (
+                    "apps/web/node_modules/@external/config/base.json",
+                    installed,
+                ),
+            ],
+            config_option,
+        ),
+        (
+            "shadowed workspace parent",
+            SPEC,
+            &[
+                parent,
+                settings,
+                child,
+                ("apps/web/node_modules/@acme/config/base.json", installed),
+            ],
+            config_option,
+        ),
+        (
+            "unproved workspace parent",
+            SPEC,
+            &[
+                parent,
+                settings,
+                child,
+                (
+                    WEB,
+                    r#"{"name":"web","devDependencies":{"@acme/config":"^2.0.0"}}"#,
+                ),
+            ],
+            config_option,
+        ),
+        (
+            "proved workspace parent with substituted configDir",
+            SPEC,
+            &[parent, settings, child],
+            FORMAT,
+        ),
+        (
+            "malformed options",
+            SPEC,
+            &[(
+                "apps/web/tsconfig.json",
+                r#"{"compilerOptions":{"paths":[]}}"#,
+            )],
+            config_option,
+        ),
+        (
+            "unsubstituted typeRoots",
+            SPEC,
+            &[(
+                "apps/web/tsconfig.json",
+                r#"{"compilerOptions":{"typeRoots":["${configDir}/../../types"]}}"#,
+            )],
+            config_option,
+        ),
+    ]);
+}
+
+#[test]
+fn entry_checks_paths_in_captured_projects() {
+    let project = "apps/lib/tsconfig.json";
+    let driver = ("apps/lib/driver.ts", "import '../web/src/main';");
+    let mock = ("apps/lib/mock.ts", "export function f() { return 2; }");
+    let config = |file: &str, key: &str, target: &str| {
+        serde_json::json!({
+            "compilerOptions": {"paths": {key: [target]}},
+            "files": [file],
+        })
+        .to_string()
+    };
+    let transitive = config("driver.ts", SPEC, "./mock.ts");
+    let letter_case = config("../Web/src/main.ts", "@acme/ui/*", "./*");
+    let same = config("driver.ts", SPEC, "../../packages/ui/format.ts");
+    let missing = config("driver.ts", "@acme/ui/*", "./missing/*");
+    let unrelated = config("driver.ts", "@acme/other/*", "./mock.ts");
+    let mut inherited: serde_json::Value = serde_json::from_str(&transitive).unwrap();
+    inherited["extends"] = serde_json::json!("@external/config/base.json");
+    let inherited = inherited.to_string();
+    check(&[
+        (
+            "transitive member",
+            SPEC,
+            &[(project, &transitive), driver, mock],
+            CONFLICT,
+        ),
+        (
+            "files with different case",
+            SPEC,
+            &[(project, &letter_case), ("apps/lib/format.ts", mock.1)],
+            CONFLICT,
+        ),
+        (
+            "a matched target with an unproved baseUrl",
+            SPEC,
+            &[
+                (project, &inherited),
+                driver,
+                (
+                    "apps/lib/node_modules/@external/config/base.json",
+                    r#"{"compilerOptions":{"baseUrl":"../../../replacement"}}"#,
+                ),
+                ("apps/lib/replacement/mock.ts", mock.1),
+            ],
+            CONFLICT,
+        ),
+        ("same file", SPEC, &[(project, &same), driver], FORMAT),
+        (
+            "absent target",
+            SPEC,
+            &[(project, &missing), driver],
+            FORMAT,
+        ),
+        (
+            "unrelated key",
+            SPEC,
+            &[(project, &unrelated), driver, mock],
+            FORMAT,
+        ),
+    ]);
+}
+
+#[test]
+fn entry_checks_paths_in_a_project_with_absolute_files() {
+    let (_d, root) = tree(base(), &[("apps/lib/mock.ts", F)]);
+    let content = serde_json::json!({
+        "compilerOptions": {"paths": {SPEC: ["./mock.ts"]}},
+        "files": [root.join(MAIN)],
+    });
+    std::fs::write(root.join("apps/lib/tsconfig.json"), content.to_string()).unwrap();
+    assert_eq!(
+        observe(&root, SPEC),
+        (CONFLICT.to_owned(), Vec::new()),
+        "absolute files entry"
+    );
+}
+
+#[test]
+fn entry_refuses_a_named_unread_table_value_elsewhere() {
+    let jest =
+        "module.exports = { moduleNameMapper: { '^@acme/ui/format$': require('./helper') } };";
+    let vite = "export default { resolve: { alias: { '@acme/ui/format': '/src/mock' } } };";
+    let computed = "export default { resolve: { alias: { [['@acme', 'ui', 'format'].join('/')]: '/src/mock' } } };";
+    check(&[
+        (
+            "unread Jest replacement",
+            SPEC,
+            &[
+                ("apps/lib/jest.config.js", jest),
+                (
+                    "apps/lib/helper.js",
+                    "module.exports = '<rootDir>/mock.ts';",
+                ),
+                ("apps/lib/mock.ts", F),
+            ],
+            CONFLICT,
+        ),
+        (
+            "unread Vite replacement",
+            SPEC,
+            &[("apps/lib/vite.config.ts", vite)],
+            CONFLICT,
+        ),
+        (
+            "computed key",
+            SPEC,
+            &[("apps/web/vite.config.ts", computed)],
+            FORMAT,
+        ),
+        (
+            "unrelated unread replacement",
+            SPEC,
+            &[(
+                "apps/lib/jest.config.js",
+                &jest.replace("ui/format", "ui/other"),
+            )],
+            FORMAT,
+        ),
+        (
+            "table without a known key",
+            SPEC,
+            &[("apps/lib/vite.config.ts", "export default {{{\n")],
+            FORMAT,
         ),
     ]);
 }
