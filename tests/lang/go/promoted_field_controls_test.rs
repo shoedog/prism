@@ -116,14 +116,10 @@ fn control_a_copy_that_shadows_a_parameter() {
 }
 
 #[test]
-fn control_a_parenthesized_literal() {
+fn a_parenthesized_literal() {
     let source = "package p\n\ntype Base struct{ log Logger }\ntype Server struct{ Base }\n\n\
          func run() {\n\tif j := (&Server{}); j != nil {\n\t\tj.log.Info()\n\t}\n}\n";
-    keeps(
-        &built(source, &[], &[""]),
-        USE,
-        &[("j.log.Info()", &[DROP_COLLISION])],
-    );
+    built(source, &[], &[""]).certain(USE, "j.log.Info()", &["Good p/types.go"]);
 }
 
 #[test]
@@ -151,12 +147,16 @@ fn control_local_and_generic_types_and_a_struct_literal_type() {
 }
 
 #[test]
-fn control_three_names() {
+fn three_names() {
     let source = "package p\n\ntype C struct{ st *Store }\n\ntype B struct{ c C }\n\n\
          type Base struct{ b B }\n\ntype Server struct{ Base }\n\n\
          func f(s Server) {\n\ts.b.c.st.Get()\n}\n";
     let program = built(source, &[], &[""]);
-    keeps(&program, USE, &[("s.b.c.st.Get()", &[DROP_COLLISION])]);
+    keeps(
+        &program,
+        USE,
+        &[("s.b.c.st.Get()", &["Store p/types.go exact"])],
+    );
 }
 
 // Embeds that are not proved.

@@ -75,7 +75,7 @@ fn a_field_chain_on_the_receiver_has_the_declared_type_of_the_field() {
     assert_eq!(actual, expected);
 }
 
-/// Shadowed receivers, promoted fields, aliases, fields of a type parameter, three hops, types declared
+/// Shadowed receivers, promoted fields, aliases, fields of a type parameter, types declared
 /// per platform and everything else that is no field chain on the receiver.
 #[test]
 fn control_every_other_call_keeps_its_outcome() {
@@ -137,6 +137,14 @@ func (s *S) F() { s.h.M() }
 fn rb13_a_field_of_a_clause_variable_has_the_type_of_its_clause() {
     let (expected, actual) = table("CLAUSE-RED");
     assert_eq!(expected.len(), 2);
+    assert_eq!(actual, expected);
+}
+
+/// Three written fields, which the last reader follows (`element_value.rs`, #1257).
+#[test]
+fn rb25_a_chain_of_three_fields_has_the_type_of_the_last() {
+    let (expected, actual) = table("HOPS-RED");
+    assert_eq!(expected.len(), 1);
     assert_eq!(actual, expected);
 }
 

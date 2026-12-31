@@ -4,9 +4,11 @@
 //!
 //! The value is a path: a first name or a call, then written fields, elements and method calls. A
 //! local is followed to the path that gives it its value, a variable of a package to its
-//! declaration (`package_variable.rs`). At least one element, result or package variable must be
-//! on the way, or the type is an instance of a generic one (`generic_type.rs`); every other path of
-//! locals and fields alone belongs to the older readers. An element's type is
+//! declaration (`package_variable.rs`). A value can also write its type: `T(x)`, `(*q.T)(x)`,
+//! `new(T)`, `make(L)`, `T{..}` with something after it. At least one of these, an element, a result,
+//! a package variable or a third written field must be on the way, or the type is an instance of a
+//! generic one (`generic_type.rs`); every other path of locals and fields alone belongs to the older
+//! readers. An element's type is
 //! read inside the type that writes the collection, in the file that writes it, a result's in the
 //! file of the one declaration of the function, and every type name on the way means the same
 //! declaration in every build (`settle_owner`). A collection with a name of its own
@@ -20,7 +22,7 @@ use super::collection_receiver::{
 use super::field_local::{declared_values, has_written_type, is_named_literal};
 use super::generic_type::{is_type_parameter, named_callee};
 use super::import_index::{base_of, dir_of};
-use super::method_result_receiver::{complete_package, files_cover_caller};
+use super::method_result_receiver::{complete_package, declaration_root, files_cover_caller};
 use super::receiver_declaration::typed;
 use super::receiver_index::{
     screen_go_receiver_prerequisites, GoReceiverCtx, GoReceiverFacts, GoReceiverPrereqOrigin,
@@ -58,6 +60,9 @@ pub(super) struct Written {
 /// The names that may stand between a type and the collection it is.
 const MAX_NAMES: usize = 4;
 
+/// The written fields of one path that the older readers follow.
+const OLDER_FIELDS: usize = 2;
+
 /// The declarations and the results of calls that one receiver may be read through together.
 const MAX_ORIGINS: usize = 8;
 
@@ -69,8 +74,14 @@ pub(super) struct Reader<'r, 'f> {
     pub(super) var_local: bool,
     /// The declarations and results that may still be read, the last one included.
     pub(super) left: usize,
-    /// Whether an element, the result of a call or a package variable is on the way.
+    /// Whether anything is on the way that the older readers do not follow: an element, the result
+    /// of a call, a package variable.
     pub(super) beyond_fields: bool,
+    /// Whether one path has a third written field.
+    pub(super) long_path: bool,
+    /// Whether a value on the way writes its type: `T(x)`, `new(T)`, `(&T{}).f`. The elements and
+    /// results of `make(L)` were read before.
+    pub(super) given: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,
     /// Whether an instance of a generic type or a generic function is on the way.
@@ -84,13 +95,15 @@ pub(super) struct Reader<'r, 'f> {
 
 impl CallGraph {
     /// The type of the receiver when its value comes out of an element, a result or an instance of
-    /// a generic type, and whether anything generic is on the way.
+    /// a generic type, whether anything generic is on the way, and whether it is known only by a
+    /// third field or by a type that a value writes. An interface at the end of such a path has to
+    /// pass `go_interface_answer_is_proved` too.
     pub(super) fn go_element_owner(
         &self,
         ctx: &GoReceiverCtx<'_>,
         facts: &GoReceiverFacts<'_>,
         var_local: bool,
-    ) -> Option<(GoSettledOwner, bool)> {
+    ) -> Option<(GoSettledOwner, bool, bool)> {
         let mut reader = Reader {
             graph: self,
             ctx,
@@ -98,6 +111,8 @@ impl CallGraph {
             var_local,
             left: MAX_ORIGINS,
             beyond_fields: false,
+            long_path: false,
+            given: false,
             package_variable: false,
             generic: false,
             imported: false,
@@ -121,10 +136,19 @@ impl CallGraph {
                 Struct { .. } | DefinedNonInterface { .. } | AliasToConcrete { .. }
             ) && closed()
         } else {
-            reader.beyond_fields && (!reader.package_variable || closed())
+            let beyond = reader.beyond_fields || reader.long_path || reader.given;
+            beyond && (!reader.package_variable || closed())
         };
-        read.then_some((owner, reader.generic))
+        let written_only = reader.given || reader.long_path && !reader.beyond_fields;
+        read.then_some((owner, reader.generic, written_only))
     }
+}
+
+/// Whether `owner` is an interface, or an alias of one.
+pub(super) fn names_interface(facts: &GoReceiverFacts<'_>, owner: &GoOwnerIdentity) -> bool {
+    use GoDeclarationKind::{AliasToInterface, Interface};
+    let declared = facts.declaration_kinds.get(owner);
+    declared.is_some_and(|d| matches!(d.kind, Interface { .. } | AliasToInterface { .. }))
 }
 
 impl<'r, 'f> Reader<'r, 'f> {
@@ -158,6 +182,8 @@ impl<'r, 'f> Reader<'r, 'f> {
             };
             at = unparenthesized(below)?;
         }
+        let fields = steps.iter().filter(|step| matches!(step, Step::Field(_)));
+        self.long_path |= fields.count() > OLDER_FIELDS;
         let mut value = match at.kind() {
             "identifier" => {
                 let imported = match steps.last() {
@@ -172,8 +198,12 @@ impl<'r, 'f> Reader<'r, 'f> {
                     None => self.name(at)?,
                 }
             }
-            "composite_literal" => self.instance_node(at.child_by_field_name("type")?)?,
-            _ => self.result(at, (0, 1))?,
+            "composite_literal" => self.given_type(at.child_by_field_name("type")?)?,
+            _ => {
+                let value = self.result(at, (0, 1))?;
+                (!(self.is_interface(&value) && self.is_conversion(at))).then_some(())?;
+                value
+            }
         };
         while let Some(step) = steps.pop() {
             value = match (step, value) {
@@ -281,7 +311,7 @@ impl<'r, 'f> Reader<'r, 'f> {
             "composite_literal" => {
                 let ty = value.child_by_field_name("type")?;
                 self.local_collection("", ty)
-                    .or_else(|| self.instance_node(ty))
+                    .or_else(|| self.given_type(ty))
             }
             "call_expression" => match self.builtin_make(value) {
                 None => self.result(value, (0, 1)),
@@ -294,7 +324,7 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// The value of the result at `position` of the `arity` results of `call`: of a function of a
     /// package, or of a method of the value of a path. The type is read in the file that declares
     /// the function, and one declaration of it is seen in every build of the caller. A conversion
-    /// to an instance and `new` of one stand here too.
+    /// and the built-in `new` stand here too.
     pub(super) fn result(&mut self, call: Node<'r>, slot: (usize, usize)) -> Option<Value> {
         self.left = self.left.checked_sub(1)?;
         let (facts, caller) = (self.facts, self.ctx.caller_file);
@@ -308,6 +338,10 @@ impl<'r, 'f> Reader<'r, 'f> {
                 let callee = call.child_by_field_name("function")?;
                 if let Some(made) = self.builtin_new(call) {
                     return Some(made);
+                }
+                // `T(x)`: no function has the name.
+                if let Some(converted) = self.given_type(callee) {
+                    return Some(converted);
                 }
                 (callee.kind() == "selector_expression").then_some(())?;
                 let method = callee.child_by_field_name("field")?;
@@ -396,7 +430,8 @@ impl<'r, 'f> Reader<'r, 'f> {
                 && (raw.contains('.') || !self.ctx.binding_of(ty).is_local());
         known.then_some(())?;
         let at = (!self.at_package_level()).then_some(ty.start_byte());
-        self.written(raw, self.ctx.caller_file, at)
+        self.beyond_fields = true;
+        self.written_in_whole_package(raw, self.ctx.caller_file, at)
     }
 
     /// Whether `function`, spelled as a built-in one, is that: no name of the caller's function,
@@ -469,6 +504,23 @@ impl<'r, 'f> Reader<'r, 'f> {
         at: Option<usize>,
     ) -> Option<Value> {
         let value = self.written(raw, file, at)?;
+        self.in_whole_package(value)
+    }
+
+    /// Whether `call` is `T(x)`. Used as it stands, an interface `T` says less than `x`: the one
+    /// type that `Text(time.Now())` holds is known there, and may stand outside the repository. A
+    /// variable that keeps the value has the type `T`, as one that is declared with it.
+    fn is_conversion(&mut self, call: Node<'_>) -> bool {
+        let callee = call.child_by_field_name("function");
+        callee.is_some_and(|callee| self.given_type(callee).is_some())
+    }
+
+    fn is_interface(&self, value: &Value) -> bool {
+        matches!(value, Value::Owner(owner) if names_interface(self.facts, owner.owner()))
+    }
+
+    /// `value`, when the package that declares its named type is read completely.
+    fn in_whole_package(&self, value: Value) -> Option<Value> {
         if let Value::Owner(owner) = &value {
             let declaring = self.facts.declaration_kinds.get(owner.owner())?;
             complete_package(self.facts, declaring.declaring_file.as_deref()?).then_some(())?;
@@ -489,6 +541,41 @@ impl<'r, 'f> Reader<'r, 'f> {
     /// The instance of a generic type that `raw` is, behind a pointer or not.
     fn instance_of(&mut self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
         self.instance(raw.trim_start_matches('*').trim(), file, at)
+    }
+
+    /// The type that a literal, `new(..)` or a conversion writes at `ty`: an instance, or `T`, `q.T`,
+    /// `*T` with or without parentheses. A value can stand at the last two, so `T` must be bound to no
+    /// local and `q` to an import. That `T` is a type, and one in every build, `settle_owner` proves.
+    pub(super) fn given_type(&mut self, ty: Node<'_>) -> Option<Value> {
+        if let Some(instance) = self.instance_node(ty) {
+            return Some(instance);
+        }
+        let mut name = unparenthesized(ty)?;
+        while matches!(name.kind(), "unary_expression" | "pointer_type") {
+            name = unparenthesized(name.named_child(0)?)?;
+        }
+        let fields = match name.kind() {
+            "identifier" | "type_identifier" => None,
+            "selector_expression" => Some(("operand", "field")),
+            "qualified_type" => Some(("package", "name")),
+            _ => return None,
+        };
+        let (parsed, file) = (self.ctx.parsed, self.ctx.caller_file);
+        let given = if let Some((package, field)) = fields {
+            let package = name.child_by_field_name(package)?;
+            let owner = self.imported(package, name.child_by_field_name(field)?)?;
+            self.settled(owner)?
+        } else {
+            let binding = self.ctx.binding_of(name);
+            (!binding.is_local() && !matches!(binding.kind, GoBindingKind::Unknown(_)))
+                .then_some(())?;
+            // In the value of a package variable no function hides a type.
+            let at = name.start_byte();
+            let at = declaration_root(parsed.tree.root_node(), at).map(|_| at);
+            self.plain(parsed.node_text(&name), file, at)?
+        };
+        self.given = true;
+        self.in_whole_package(given)
     }
 
     /// The type of the plain name `raw`, behind a pointer or not.

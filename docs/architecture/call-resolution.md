@@ -606,7 +606,7 @@ constraint or every file of its directory must have been read.
 
 A site with an unproved step keeps its earlier answer and counts the step in
 `go_receiver_prereq_drops` (`receiver_base_*`). The rule covers one or two written field hops on the
-method receiver. Promoted fields and a method of an interface that the last type embeds (both have a rule below), generic
+method receiver; a longer path belongs to the last reader (`element_value.rs`, below). Promoted fields and a method of an interface that the last type embeds (both have a rule below), generic
 or indirect receiver types, literal or generic interfaces, parenthesized chains, and assertions on
 the field follow the earlier resolution rules. A review reads the directory of each loaded Go file
 and of each directory such a file imports; beyond them it can withhold a chain a full load proves. A
@@ -656,8 +656,9 @@ call or a package variable, has the type of the element, result or variable (#12
 This reader is the last one: it runs only where all the others left the call without an `Exact`
 target. The receiver is a name or a call with any number of written fields, elements and method
 calls after it, and a local is followed to the value that its `:=`, untyped `var` or range clause
-gives it, with at most 8 declarations and results together. At least one element, result
-or package variable must be on the way. The first name is the method's receiver, a parameter (`...T` is `[]T`), a named
+gives it, with at most 8 declarations and results together. On the way must be an element, a result, a
+package variable, a value that writes its type (next paragraph) or a path of more than two written fields: `a.b.c.d.M()`.
+Shorter paths of names and fields alone belong to the readers above. The first name is the method's receiver, a parameter (`...T` is `[]T`), a named
 result, a `var` with a type, or a local from a literal or from the built-in `make`. `make([]T, n)`
 writes its type; for `make(L)` the reader proves that `make` is the built-in one (no name of the
 function, no declaration in any build of the caller's package, which is read completely) and that
@@ -679,12 +680,26 @@ type that its declaration writes, over at most 4 names, and the package of every
 read completely. Such a type can also be the method's receiver, and `(*l)[i]` and `range *l` read
 through a pointer. The last type passes the same admission as a field local, published as
 `FieldTyped`: a concrete type gives its one method, an interface its certain implementers, however
-many there are. This reader skips elements that a type argument gives, written
-pointers to collections (`p *[3]T`), and conversions. It reads elements of the built-in `make`
+many there are. This reader skips elements that a type argument gives and written
+pointers to collections (`p *[3]T`). It reads elements of the built-in `make`
 through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
 of other built-in functions, function values, and calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
 parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
 function and channel elements have no name to read.
+
+A value can write its type (`Reader::given_type`, #1257): a conversion `T(x)`, `q.T(x)`, `(*q.T)(x)`, the built-in
+`new(T)`, and a literal where the older readers do not take it (`(&T{}).M()`, `T{}.f.M()`, `a, b := 1, T{}`). `make(L)`
+has a reader of its own (`Reader::builtin_make`).
+The type is `T` or `q.T`, behind `*` or not; a conversion can have it in parentheses. `T` must be bound to no local and `q` to an import, and
+`T` must mean one declaration of a type in every build of the caller, so a function, a variable, a local type or a type
+parameter of that name refuses. `new` and `make` must be the built-in ones, as above. The package that declares the type is
+read completely. An interface at the end of such a path has its implementers, as a parameter of that type has; so has a variable
+that keeps a conversion to an interface (`t := Text(x)`). When only a third field or a written type shows the interface, the
+answer also has to pass the check of an embedded interface (`go_interface_answer_is_proved`): a generic type that may
+implement it withholds the answer, while the shorter paths and the elements of `make(L)` still answer without that type (#1370). Not read: a call on such a conversion itself
+(`Text(time.Now()).String()` runs the method of one type, which may stand outside the repository), a type
+without a name (`[]*T(xs)`), `new((T))`, a comment
+right after the `*` or the `(` of the type (`(* /* c */ T)(x)`), and a field behind an alias (`(*A)(x).f.M()`), as for a declared local.
 
 A type on such a path can be an instance of a generic type of the repository
 (`src/call_graph/go/generic_type.rs`): `s.Add(x)` with a parameter or `var` of the type `q.Set[int]`, a
@@ -719,7 +734,7 @@ guess stays.
 Not read: a type that a type argument gives (`b.val.Run()`, `func Keep[T any](v T) T`), a call on a type
 parameter, a generic interface and results of its methods, a method that is promoted through an
 instance or into one, a generic alias (`type G[E any] = Set[E]`), a type assertion (but for the value of
-a package variable), a conversion in
+a package variable), a conversion to an instance in
 parentheses (`(*Set[int])(s)`), fields of a struct without a name, and an interface, also under another name, behind an instance or
 a generic function (`b.reader.Read()` with `b` a `*Box[int]`): the methods of generic types are missing
 among the implementers of an interface, so the set could be too small.

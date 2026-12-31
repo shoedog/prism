@@ -422,9 +422,9 @@ fn a_value_and_its_call_agree() {
         ("a.(*Conn).serve", 1),
         ("free.serve", 1),
         ("q.Def.Far", 1),
-        // Known limits of the call.
+        ("new(Conn).serve", 1),
+        // Known limit of the call.
         ("(<-ch).serve", 0),
-        ("new(Conn).serve", 0),
     ] {
         let (handed, called) = typed(value);
         assert_eq!(handed, called, "{value}");

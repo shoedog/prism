@@ -354,11 +354,11 @@ fn only_a_declared_function_gives_its_result() {
             "func() []*q.T { return nil }()[0].Run()",
             KEPT,
         ),
-        // Known limit: a conversion.
+        // A conversion.
         (
             "func G(ts []*q.T) { q.List(ts)[0].Run() }",
             "q.List(ts)[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         // A package variable has the type of its value.
         (

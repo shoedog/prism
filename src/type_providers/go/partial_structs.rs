@@ -1,5 +1,6 @@
 //! Go struct shapes that are absent from package-level method-set lookup.
 
+use super::receiver::without_parentheses;
 use super::GoTypeProvider;
 use crate::ast::go::qualifier_scope::{Descent, GoBindingKind, GoFileBindings};
 use crate::ast::ParsedFile;
@@ -36,7 +37,7 @@ impl GoTypeProvider {
             let mut bindings = GoFileBindings::new(parsed);
             loop {
                 let node = cursor.node();
-                if let Some((name, alias, base)) = instance(parsed, node) {
+                if let Some((name, how, base)) = instance(parsed, node) {
                     let owner = GoOwnerIdentity {
                         package_dir: dir_of(file).to_string(),
                         package_clause: profile.package_clause.clone(),
@@ -48,10 +49,7 @@ impl GoTypeProvider {
                         .insert(GoStructDeclaration {
                             defining_file: file.clone(),
                             fields: BTreeMap::new(),
-                            embedded_fields: BTreeMap::from([(
-                                if alias { "alias" } else { "defined" }.to_string(),
-                                base,
-                            )]),
+                            embedded_fields: BTreeMap::from([(how.to_string(), base)]),
                             unresolved_embedded_fields: BTreeSet::new(),
                             embedded_types: BTreeSet::new(),
                         });
@@ -156,22 +154,30 @@ impl GoTypeProvider {
     }
 }
 
-fn instance(parsed: &ParsedFile, node: Node<'_>) -> Option<(String, bool, String)> {
+/// The name of a type that is declared by an instance of a generic type, how, and the generic type.
+/// `aliased` is a plain alias `type R = P`: `P` can be such an alias.
+fn instance(parsed: &ParsedFile, node: Node<'_>) -> Option<(String, &'static str, String)> {
     if !matches!(node.kind(), "type_spec" | "type_alias") || !package_type(node) {
         return None;
     }
-    let ty = node.child_by_field_name("type")?;
-    let base = (ty.kind() == "generic_type")
-        .then(|| ty.child_by_field_name("type"))
-        .flatten()?;
+    let alias = node.kind() == "type_alias";
+    let mut ty = without_parentheses(node.child_by_field_name("type")?)?;
+    // `type P = *Work[int]` can be embedded; a defined pointer type has no methods.
+    if alias && ty.kind() == "pointer_type" {
+        let mut cursor = ty.walk();
+        let pointee = ty.named_children(&mut cursor).find(|n| !n.is_extra())?;
+        ty = without_parentheses(pointee)?;
+    }
+    let (how, base) = match ty.kind() {
+        "generic_type" if alias => ("alias", ty.child_by_field_name("type")?),
+        "generic_type" => ("defined", ty.child_by_field_name("type")?),
+        "type_identifier" | "qualified_type" if alias => ("aliased", ty),
+        _ => return None,
+    };
     let name = parsed
         .node_text(&node.child_by_field_name("name")?)
         .to_string();
-    Some((
-        name,
-        node.kind() == "type_alias",
-        parsed.node_text(&base).to_string(),
-    ))
+    Some((name, how, parsed.node_text(&base).to_string()))
 }
 
 fn package_struct(node: Node<'_>) -> bool {
