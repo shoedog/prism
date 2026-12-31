@@ -83,8 +83,8 @@ as outside, and relative imports are treated as potentially in-repository. ASCII
 identifier letters in U+00C0–U+00FF can be read by spelling because they already have their NFKC
 form. The range also contains the symbols × and ÷, which Python excludes from identifiers. Other
 non-ASCII identifiers still make the scope read decline. Assignments, star imports, names installed
-through `global` or by other product code, class-body calls, mangled spellings and calls in
-unrecorded lambda or comprehension regions keep the earlier behavior. A `try`/`except` import with
+through `global` or by other product code, class-body calls, mangled spellings and calls in a
+lambda or comprehension outside every function that binds the name itself keep the earlier behavior. A `try`/`except` import with
 one outside branch, a decorator in a class body inside a function, and receiver calls on a rebound
 `self` remain limits.
 

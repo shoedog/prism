@@ -7,6 +7,7 @@
 use super::bindings::{ancestors, Value};
 use super::reexports::Exports;
 use super::{import_path, source_call, stdlib, CallGraph, CallSiteOrigin, Position, Universe};
+use crate::ast::ParsedFile;
 use crate::call_graph::CallSite;
 use crate::languages::Language;
 use crate::navigation::code_context::classify_file;
@@ -194,17 +195,11 @@ impl Reader<'_> {
             Some(Read::Imports(names)) => return Some(Bound::Imports(names.to_vec(), true)),
             Some(Read::Other) => return None,
             Some(Read::Module) => {}
-            // Some regions have their own names without a recorded scope.
+            // Outside every function a class body, a lambda and a comprehension have names of
+            // their own without a recorded scope.
             None if ancestors(call).any(|n| {
-                matches!(
-                    n.kind(),
-                    "class_definition"
-                        | "lambda"
-                        | "list_comprehension"
-                        | "set_comprehension"
-                        | "dictionary_comprehension"
-                        | "generator_expression"
-                )
+                n.kind() == "class_definition"
+                    || region_binds(self.universe.modules[self.file].file, n, name)
             }) =>
             {
                 return None
@@ -342,6 +337,28 @@ impl Reader<'_> {
         }
         Some(Rules::OtherFile(back))
     }
+}
+
+/// Whether a lambda has a parameter `name`, or a comprehension a loop variable.
+fn region_binds(file: &ParsedFile, region: Node<'_>, name: &str) -> bool {
+    let mut cursor = region.walk();
+    let mut parts = region.children(&mut cursor);
+    parts.any(|part| {
+        let names = match part.kind() {
+            "lambda_parameters" => Some(part),
+            "for_in_clause" => part.child_by_field_name("left"),
+            _ => None,
+        };
+        names.is_some_and(|names| has_identifier(file, names, name))
+    })
+}
+
+fn has_identifier(file: &ParsedFile, node: Node<'_>, name: &str) -> bool {
+    let mut cursor = node.walk();
+    (node.kind() == "identifier" && file.node_text(&node) == name)
+        || node
+            .named_children(&mut cursor)
+            .any(|child| has_identifier(file, child, name))
 }
 
 fn module_name(file: &str) -> &str {

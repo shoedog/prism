@@ -516,5 +516,19 @@
     ]
    }
   ]
+ },
+ "r1-module-default-other-names": {
+  "files": {
+   "app.py": "from json import dumps\n\n\ndef mark(value):\n    return lambda f: f\n\n\n@mark([p for p in\n    dumps(1).split(\",\")])\ndef go():\n    return 1\n",
+   "util.py": "def dumps(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 9,
+    "runs": "outside",
+    "head": []
+   }
+  ]
  }
 }
