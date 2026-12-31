@@ -319,16 +319,25 @@ impl ParsedFile {
     ) -> bool {
         if matches!(target.kind(), "member_expression" | "subscript_expression") {
             return target.child_by_field_name("object").is_some_and(|mut n| {
-                while n.kind() == "parenthesized_expression" && n.named_child_count() == 1 {
-                    n = n.named_child(0).unwrap();
+                while n.kind() == "parenthesized_expression" {
+                    let mut cursor = n.walk();
+                    let mut children = n.named_children(&mut cursor).filter(|n| !n.is_extra());
+                    let Some(child) = children.next() else {
+                        return false;
+                    };
+                    if children.next().is_some() {
+                        return false;
+                    }
+                    n = child;
                 }
                 self.node_text(&n) == receiver
             }) && if target.kind() == "subscript_expression" {
                 matches_key(None)
             } else {
-                target
-                    .child_by_field_name("property")
-                    .is_some_and(|n| matches_key(Some(self.node_text(&n))))
+                target.child_by_field_name("property").is_some_and(|n| {
+                    let key = self.node_text(&n);
+                    matches_key((!key.contains('\\')).then_some(key))
+                })
             };
         }
         if matches!(

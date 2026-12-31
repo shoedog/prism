@@ -76,9 +76,13 @@ pub(crate) struct SuperCalls {
     sites: BTreeMap<String, BTreeMap<(usize, usize), SuperSite>>,
 }
 
-pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> SuperCalls {
+pub(crate) fn compute(
+    cg: &CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    field_route: &mut js_ts::FieldRoute<'_>,
+) -> SuperCalls {
     let mut out = SuperCalls::default();
-    let mut js = js_ts::Reader::new(cg, files);
+    let mut js = js_ts::Reader::new(cg, files, field_route);
     let mut java = None;
     for ((file, parsed), sites) in cg
         .calls

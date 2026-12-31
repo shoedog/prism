@@ -112,13 +112,12 @@ The written-class lookup for `this.f.m()` does not follow `this.a.b.m()`, casts,
 interfaces, namespace-qualified types or plain JavaScript field initializers.
 A class on the way with a computed field such as `['m'] = () => 2` gets no answer.
 
-- A `declare module` block in another file can add members that this lookup misses.
-- A namespace-local `import X = …` can shadow the type this lookup sees.
-- A type declared in another case of the same `switch` can be missed.
+- A `declare module` block in another file can add a member signature this lookup misses.
+- A non-relative re-export can lack a project route unless the barrel also imports the same specifier.
+- A type-only star export can still supply a class to this lookup.
 - An `instanceof` guard can narrow the type beyond the written class used here.
-- The shared module reader ignores `moduleSuffixes`.
-- The shared module reader can pick `value.js` over `value.ts` for an explicit `.js` import.
-- The shared module reader can pick a relative folder's index over its `package.json` types entry.
+- The field proof refuses relative routes that rule F cannot certify, including competing
+  `.js` and `.ts` files, relative directory package entries, and `moduleSuffixes`.
 
 See [call resolution](../../architecture/call-resolution.md#thisfm-on-a-field-whose-class-is-written-jsts).
 

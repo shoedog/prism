@@ -15,7 +15,7 @@ use tree_sitter::Node;
 /// Classes on one way up. A way that comes back to a class ends here, too.
 const MAX_CLASSES: usize = 16;
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     pub(in crate::resolution::super_calls) fn read_field(
         &mut self,
         file: &'a str,
@@ -37,14 +37,14 @@ impl<'a> Reader<'a> {
                     parsed,
                     node: call.class,
                 };
-                let found = self.field_class(from, call.field);
+                let found = self.field_class(from, call.field, file);
                 self.field_classes.insert(key, found);
                 found
             }
         }?;
-        let key = (class.file, class.node.id(), call.name);
+        let key = (file, class.file, class.node.id(), call.name);
         if !self.field_methods.contains_key(&key) {
-            let method = self.instance_method(class, call.name);
+            let method = self.instance_method(class, call.name, file);
             self.field_methods.insert(key, method);
         }
         Some(SuperSite {
@@ -59,17 +59,22 @@ impl<'a> Reader<'a> {
     }
 
     /// The class written for `field` in `class` or in the nearest class above that declares it.
-    fn field_class(&mut self, mut class: Class<'a>, field: &str) -> Option<Class<'a>> {
+    fn field_class(
+        &mut self,
+        mut class: Class<'a>,
+        field: &str,
+        caller: &str,
+    ) -> Option<Class<'a>> {
         for _ in 0..MAX_CLASSES {
             let parsed = class.parsed;
             match self.members(class)?.field_class(parsed, field) {
                 JsFieldClass::Absent if field.starts_with('#') => return None,
-                JsFieldClass::Absent => class = self.base(class)?,
-                JsFieldClass::Type(ident) => return self.typed_class(class, ident),
+                JsFieldClass::Absent => class = self.base(class, caller)?,
+                JsFieldClass::Type(ident) => return self.typed_class(class, ident, caller),
                 JsFieldClass::New(ident) => {
                     let binding = parsed.js_ts_new_binding(ident, self.cache(class)).ok()?;
                     let NewBinding::Local(node) = binding else {
-                        return self.outside_class(class, parsed.node_text(&ident));
+                        return self.outside_class(class, parsed.node_text(&ident), caller);
                     };
                     return self.plain_class(Class { node, ..class }, &[], [class.file].into());
                 }
@@ -80,29 +85,33 @@ impl<'a> Reader<'a> {
     }
 
     /// The class that a type name means.
-    fn typed_class(&mut self, at: Class<'a>, ident: Node<'a>) -> Option<Class<'a>> {
+    fn typed_class(&mut self, at: Class<'a>, ident: Node<'a>, caller: &str) -> Option<Class<'a>> {
         let name = at.parsed.node_text(&ident);
         if !at.parsed.js_ts_is_module_type(ident) {
             return None;
         }
         match at.parsed.js_ts_module_class(name, self.cache(at), true) {
             Some(node) => self.plain_class(Class { node, ..at }, &[], [at.file].into()),
-            None => self.outside_class(at, name),
+            None => self.outside_class(at, name, caller),
         }
     }
 
     /// The class behind an `import` or an `import type` of `name`.
-    fn outside_class(&mut self, at: Class<'a>, name: &'a str) -> Option<Class<'a>> {
+    fn outside_class(&mut self, at: Class<'a>, name: &'a str, caller: &str) -> Option<Class<'a>> {
         let mut files = BTreeSet::from([at.file]);
         let budget = &mut Budget::new();
         let types = &self.cg.js_ts_exports.get(at.file)?.type_only_imports;
         let (member, found) = match types.get(name) {
             Some(target) => {
                 let (module, member) = target.as_ref()?;
-                let found = self.exported(at.file, module, member, &mut files, budget, true);
+                let found =
+                    self.exported(at.file, module, member, &mut files, budget, Some(caller));
                 (member.as_str(), found)
             }
-            None => (name, self.imported(at.file, name, &mut files, budget, true)),
+            None => (
+                name,
+                self.imported(at.file, name, &mut files, budget, Some(caller)),
+            ),
         };
         let (class, exports_readable) = found.ok()?;
         exports_readable.then(|| self.plain_class(class, &[name, member], files))?
@@ -122,7 +131,12 @@ impl<'a> Reader<'a> {
         (!files.iter().any(other)).then_some(class)
     }
 
-    fn instance_method(&mut self, mut class: Class<'a>, name: &str) -> Option<FunctionId> {
+    fn instance_method(
+        &mut self,
+        mut class: Class<'a>,
+        name: &str,
+        caller: &str,
+    ) -> Option<FunctionId> {
         for _ in 0..MAX_CLASSES {
             let members = self.members(class)?;
             if members.has_static_block {
@@ -138,12 +152,12 @@ impl<'a> Reader<'a> {
                         .allows_unproven_arrow(class.parsed, method, name);
                 return (listed && !ambiguous && !unproven).then_some(id);
             }
-            class = self.base(class)?;
+            class = self.base(class, caller)?;
         }
         None
     }
 
-    fn base(&mut self, class: Class<'a>) -> Option<Class<'a>> {
+    fn base(&mut self, class: Class<'a>, caller: &str) -> Option<Class<'a>> {
         match class.parsed.js_ts_base(class.node, self.cache(class)) {
             JsBase::Local(node) => Some(Class { node, ..class }),
             JsBase::Import(local) => self
@@ -152,7 +166,7 @@ impl<'a> Reader<'a> {
                     local,
                     &mut BTreeSet::new(),
                     &mut Budget::new(),
-                    true,
+                    Some(caller),
                 )
                 .ok()
                 .filter(|(_, exports_readable)| *exports_readable)

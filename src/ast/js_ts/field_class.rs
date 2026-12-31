@@ -217,7 +217,7 @@ impl ParsedFile {
                 text
             };
             members.add(name, slot)?;
-            if method && text == "constructor" {
+            if method && name == "constructor" {
                 if let Some(parameters) = member.child_by_field_name("parameters") {
                     let mut cursor = parameters.walk();
                     for parameter in parameters.named_children(&mut cursor) {
@@ -274,23 +274,21 @@ impl ParsedFile {
             n.child_by_field_name("name")
                 .is_some_and(|n| self.node_text(&n) == name)
         };
-        let any = |scope: Node<'_>, test: &dyn Fn(Node<'_>) -> bool| {
-            (0..scope.named_child_count())
-                .filter_map(|i| scope.named_child(i))
-                .any(test)
+        let declares_name = |n: Node<'_>| {
+            named(n)
+                || (n.kind() == "import_alias"
+                    && first_syntax_child(n).is_some_and(|id| self.node_text(&id) == name))
         };
         std::iter::successors(ident.parent(), |n| n.parent())
             .take_while(|scope| scope.kind() != "program")
             .all(|scope| {
                 let parameter = scope
                     .child_by_field_name("type_parameters")
-                    .is_some_and(|list| any(list, &named));
+                    .is_some_and(|list| any_child(list, &named));
                 let own_name = scope.kind() == "class" && named(scope);
-                let block = matches!(
-                    scope.kind(),
-                    "statement_block" | "class_static_block" | "switch_case" | "switch_default"
-                );
-                !parameter && !own_name && !(block && any(scope, &|n| type_declared(n, &named)))
+                !parameter
+                    && !own_name
+                    && !(local_type_scope(scope) && scope_declares(scope, &declares_name))
             })
     }
 
@@ -306,11 +304,9 @@ impl ParsedFile {
         ) {
             return false;
         }
-        let scope = std::iter::successors(class.parent(), |n| n.parent())
-            .find(|n| matches!(n.kind(), "statement_block" | "program"));
-        scope.is_some_and(|n| {
-            n.kind() != "program" && self.js_ts_scope_declares_other_type(n, &[name])
-        })
+        let scope =
+            std::iter::successors(class.parent(), |n| n.parent()).find(|&n| local_type_scope(n));
+        scope.is_some_and(|n| self.js_ts_scope_declares_other_type(n, &[name]))
     }
 
     fn js_ts_scope_declares_other_type(&self, scope: Node<'_>, names: &[&str]) -> bool {
@@ -319,12 +315,34 @@ impl ParsedFile {
                 && n.child_by_field_name("name")
                     .is_some_and(|n| names.contains(&self.node_text(&n)))
         };
-        let mut cursor = scope.walk();
-        let found = scope
-            .named_children(&mut cursor)
-            .any(|n| type_declared(n, &named));
-        found
+        scope_declares(scope, &named)
     }
+}
+
+fn local_type_scope(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "statement_block" | "class_static_block" | "switch_body"
+    )
+}
+
+fn any_child(node: Node<'_>, test: &dyn Fn(Node<'_>) -> bool) -> bool {
+    (0..node.named_child_count())
+        .filter_map(|i| node.named_child(i))
+        .any(test)
+}
+
+fn scope_declares(scope: Node<'_>, named: &dyn Fn(Node<'_>) -> bool) -> bool {
+    if scope.kind() == "switch_body" {
+        return any_child(scope, &|arm| {
+            let mut cursor = arm.walk();
+            let found = arm
+                .children_by_field_name("body", &mut cursor)
+                .any(|n| type_declared(n, named));
+            found
+        });
+    }
+    any_child(scope, &|n| type_declared(n, named))
 }
 
 fn first_syntax_child(node: Node<'_>) -> Option<Node<'_>> {
@@ -345,7 +363,8 @@ fn type_declared(statement: Node<'_>, named: &dyn Fn(Node<'_>) -> bool) -> bool 
         | "interface_declaration"
         | "type_alias_declaration"
         | "enum_declaration"
-        | "internal_module" => named(statement),
+        | "internal_module"
+        | "import_alias" => named(statement),
         _ => false,
     }
 }

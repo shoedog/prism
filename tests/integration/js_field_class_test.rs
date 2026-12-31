@@ -1,5 +1,5 @@
 //! `this.f.m()` in JS/TS where the source writes the class of the field `f`. The programs are in
-//! `tests/fixtures/js_field_class.txt`: `=== program`, `--- file`; the first file holds the calls.
+//! `tests/fixtures/js_field_class.txt`: `=== program`, `--- file`; each marked line checks a call.
 //! A line that ends in `//= C.m` has the one certain target `m` of class `C`, and a line with
 //! `//= -` has no certain target. A caller prefix limits an assertion to that caller.
 
@@ -54,7 +54,19 @@ fn failures(name: &str) -> Vec<String> {
             .collect();
         CallGraph::build(&parsed)
     };
-    let (first, text) = files[0];
+    files
+        .iter()
+        .flat_map(|&(file, text)| site_failures(name, file, text, &files, &graph))
+        .collect()
+}
+
+fn site_failures(
+    name: &str,
+    file: &str,
+    text: &str,
+    files: &[(&str, &str)],
+    graph: &CallGraph,
+) -> Vec<String> {
     let mut failures = Vec::new();
     for (line, row) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
         let Some((code, want)) = row.split_once("//= ") else {
@@ -71,7 +83,7 @@ fn failures(name: &str) -> Vec<String> {
                 None => (want, ResolutionKind::FieldTyped),
             };
             let sites = graph.calls.values().flatten().filter(|s| {
-                s.caller.file == first
+                s.caller.file == file
                     && s.line == line
                     && s.callee_name == method
                     && (caller.is_empty() || s.caller.name == caller)
@@ -84,7 +96,7 @@ fn failures(name: &str) -> Vec<String> {
                     if callee.confidence != ResolutionConfidence::Exact {
                         continue;
                     }
-                    assert_eq!(callee.kind, kind, "{name}:{line}");
+                    assert_eq!(callee.kind, kind, "{name}/{file}:{line}");
                     let target = callee.target;
                     let text = files.iter().find(|f| f.0 == target.file).unwrap().1;
                     let class = class_of(text, target.start_line);
@@ -95,7 +107,7 @@ fn failures(name: &str) -> Vec<String> {
             let wanted: Vec<&str> = Some(want).filter(|w| *w != "-").into_iter().collect();
             if !seen || found != wanted {
                 failures.push(format!(
-                    "{name}:{line} {caller}: {found:?}, wanted {want} (site: {seen})"
+                    "{name}/{file}:{line} {caller}: {found:?}, wanted {want} (site: {seen})"
                 ));
             }
         }
@@ -218,4 +230,44 @@ fn js_field_class_round_one_regressions() {
         "r1-project-hop",
         "r1-wide",
     ]);
+}
+
+#[test]
+fn js_field_class_caller_project() {
+    check(&["r2-project-base", "r2-project-control"]);
+}
+
+#[test]
+fn js_field_class_strict_relative_routes() {
+    check(&[
+        "r2-suffix",
+        "r2-js-shadow",
+        "r2-directory-types",
+        "r2-relative-barrel",
+    ]);
+}
+
+#[test]
+fn js_field_class_local_type_scopes() {
+    check(&[
+        "r2-switch",
+        "r2-switch-local-merge",
+        "r2-namespace",
+        "r2-nested-block",
+    ]);
+}
+
+#[test]
+fn js_field_class_commented_and_escaped_writes() {
+    check(&[
+        "r2-comment-write",
+        "r2-escaped-this-write",
+        "r2-direct-write",
+        "r2-no-write",
+    ]);
+}
+
+#[test]
+fn js_field_class_quoted_constructor() {
+    check(&["r2-quoted-constructor", "r2-quoted-control"]);
 }

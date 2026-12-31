@@ -1506,3 +1506,292 @@ export class Host {
     this.f.m(); //= Value.m
   }
 }
+=== r2-project-base
+--- app/use.ts
+import { Provider } from "../lib/provider";
+export class Host extends Provider {
+  f!: Provider;
+  run() {
+    this.f.m(); //= -
+    this.inherited.m(); //= -
+    super.p(); //= Provider.p@super
+  }
+}
+--- app/tsconfig.json
+{"compilerOptions": {"moduleResolution": "node10", "paths": {"@barrel": ["../lib/barrel.ts"], "@base": ["../lib/a.ts"]}}}
+--- lib/a.ts
+export const marker = "a";
+export class Base { m() { return 1; } }
+--- lib/b.ts
+export const marker = "b";
+export class Base { m() { return 2; } }
+--- lib/barrel.ts
+import { marker } from "@base";
+export const tag = marker;
+export { Base } from "@base";
+--- lib/provider.ts
+import { Base } from "@barrel";
+export class Provider extends Base {
+  protected inherited!: Base;
+  p() { return 1; }
+}
+--- lib/use.ts
+import { Provider } from "./provider";
+export class Local {
+  f!: Provider;
+  run() {
+    this.f.m(); //= Base.m
+  }
+}
+--- lib/tsconfig.json
+{"compilerOptions": {"moduleResolution": "node10", "paths": {"@barrel": ["./barrel.ts"], "@base": ["./b.ts"]}}}
+=== r2-suffix
+--- use.ts
+import { Value, g } from "./value";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true, "moduleSuffixes": [".ios", ""]}}
+--- value.ios.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+--- value.ts
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+=== r2-js-shadow
+--- use.ts
+import { Value, g } from "./value.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true}, "exclude": ["value.js"]}
+--- value.js
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+--- value.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+=== r2-directory-types
+--- use.ts
+import { Value, g } from "./value";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true}}
+--- value/index.ts
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+--- value/package.json
+{"types":"./types.ts"}
+--- value/types.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+=== r2-switch
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      type Value = Alt;
+      break;
+    default:
+      class Host {
+        constructor(private f: Value) {}
+        run() {
+          return this.f.m(); //= -
+        }
+      }
+      return new Host(new Alt());
+  }
+}
+=== r2-namespace
+--- use.ts
+class Value { m() { return 1; } }
+namespace Providers { export class Alt { m() { return 2; } } }
+export namespace App {
+  import Value = Providers.Alt;
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+=== r2-switch-local-merge
+--- use.ts
+class Value { m() { return 1; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      interface Host {}
+      break;
+    default:
+      class Host {
+        f!: Value;
+        run() {
+          return this.f.m(); //= -
+        }
+      }
+      return Host;
+  }
+}
+=== r2-comment-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== r2-escaped-this-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this.\u006d = () => 2; }
+}
+export class Host {
+  f!: Value;
+  run() {
+    return this.f.m(); //= -
+  }
+}
+=== r2-direct-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this.m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== r2-quoted-constructor
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+class Parent { constructor(public f: Value) {} }
+export class Host extends Parent {
+  "constructor"(public override f: Alt) { super(f); }
+  run() {
+    return this.f.m(); //= Alt.m
+  }
+}
+=== r2-quoted-control
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+class Parent { constructor(public f: Value) {} }
+export class Host extends Parent {
+  constructor(public override f: Alt) { super(f); }
+  run() {
+    return this.f.m(); //= Alt.m
+  }
+}
+=== r2-project-control
+--- use.ts
+import { Provider } from "./provider";
+export class Host {
+  f!: Provider;
+  run() {
+    return this.f.m(); //= Base.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"moduleResolution":"node10","paths":{"@barrel":["./barrel.ts"],"@base":["./base.ts"]}}}
+--- provider.ts
+import { Base } from "@barrel";
+export class Provider extends Base {}
+--- barrel.ts
+import { marker } from "@base";
+export const tag = marker;
+export { Base } from "@base";
+--- base.ts
+export const marker = "b";
+export class Base { m() { return 2; } }
+=== r2-relative-barrel
+--- use.ts
+import { Value } from "./barrel";
+import { Control } from "./control";
+export class Host {
+  f!: Value;
+  c!: Control;
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true}}
+--- barrel.ts
+export { Value } from "./value.js";
+--- control.ts
+export { Control } from "./unique";
+--- unique.ts
+export class Control { m() { return 3; } }
+--- value.js
+export class Value { m() { return 1; } }
+--- value.ts
+export class Other { m() { return 2; } }
+=== r2-nested-block
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      { type Value = Alt; }
+      break;
+    default:
+      class Host {
+        constructor(private f: Value) {}
+        run() {
+          return this.f.m(); //= Value.m
+        }
+      }
+      return new Host(new Value());
+  }
+}
+=== r2-no-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= Value.m
+  }
+}
+console.log(new Host().run());

@@ -1862,11 +1862,10 @@ impl CallGraph {
         // whole-program derived, same rationale as the Go passes above.
         profile.next("call_graph.apply_js_paths");
         cg.apply_js_paths(scope_inputs);
-        cg.apply_js_module_routes(files, scope_inputs);
         profile.next("call_graph.apply_js_export_resolution");
         cg.apply_js_export_resolution();
         profile.next("call_graph.indirect");
-        cg.recompute_indirect_calls_in(files, all_files);
+        cg.recompute_indirect_calls_in(files, all_files, scope_inputs);
         cg
     }
 

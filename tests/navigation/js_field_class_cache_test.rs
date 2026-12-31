@@ -102,3 +102,31 @@ fn js_field_class_call_edge_cache_matches_cold_after_edits() {
         previous = warm;
     }
 }
+
+#[test]
+fn js_field_class_cached_reexport_refuses_new_competitor() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for &(path, source) in INITIAL {
+        std::fs::write(root.path().join(path), source).unwrap();
+    }
+    let load = || Arc::new(load_repo(root.path()).unwrap());
+    let cached =
+        |repo: &LoadedRepo| Arc::new(NavigationIndex::build_cached_under(repo, cache.path()));
+
+    let repo = load();
+    check_exact(
+        &query(&repo, cached(&repo)),
+        Some(INITIAL_TARGET),
+        "initial",
+    );
+
+    std::fs::write(root.path().join("provider.json"), "{}").unwrap();
+    let repo = load();
+    let cold = query(&repo, Arc::new(NavigationIndex::build(&repo)));
+    check_exact(&cold, None, "competing relative re-export");
+    let rebuilt = cached(&repo);
+    assert_eq!(rebuilt.cpg_loaded_from_cache(), Some(false));
+    assert_eq!(query(&repo, rebuilt), cold);
+}
