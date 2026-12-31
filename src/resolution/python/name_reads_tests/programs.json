@@ -1,0 +1,863 @@
+{
+ "a1-import-outside": {
+  "files": {
+   "app.py": "from urllib.parse import unquote\n\n\ndef go(s):\n    return unquote(s)\n",
+   "util.py": "def unquote(s):\n    return s\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a10-compiled-module": {
+  "files": {
+   "app.py": "from pkg._fast import dup\n\n\ndef go(x):\n    return dup(x)\n",
+   "pkg/__init__.py": "",
+   "pkg/algo.py": "def dup(x):\n    return x\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a11-same-name-beside-an-outside-module": {
+  "files": {
+   "app.py": "from packaging import version\n\n\ndef go(s):\n    return version.parse(s)\n",
+   "util/__init__.py": "",
+   "util/version/__init__.py": "def parse(s):\n    return s\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a12-a-test-patches-the-name": {
+  "files": {
+   "app.py": "from urllib.parse import quote\n\n\ndef go(s):\n    return quote(s)\n",
+   "tests/test_app.py": "from unittest import mock\n\n\ndef test():\n    with mock.patch(\"app.quote\", None):\n        pass\n",
+   "util.py": "def quote(s):\n    return s\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a2-builtin-named-in-a-class": {
+  "files": {
+   "app.py": "class Bag:\n    def set(self, v):\n        self.v = v\n\n\ndef go():\n    return set([1])\n",
+   "util.py": "def outer():\n    pass\n\n\ndef set(v):\n    return v\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a3-stdlib-twin-module": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/json/__init__.py": "def dumps(o):\n    return \"mine\"\n",
+   "pkg/mine.py": "from . import json\n\n\ndef go(o):\n    return json.dumps(o)\n",
+   "pkg/use.py": "import json\n\n\ndef go(o):\n    return json.dumps(o)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/mine.py",
+    "line": 5,
+    "runs": "pkg/json/__init__.py:1",
+    "head": []
+   },
+   {
+    "file": "pkg/use.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "a4-value-on-an-attribute": {
+  "files": {
+   "app.py": "class Handler:\n    def __init__(self, raw):\n        self.raw = raw\n\n    def emit(self):\n        return self.raw()\n",
+   "other.py": "def real():\n    return 1\n",
+   "test_app.py": "def fake():\n    return 2\n\n\ndef test(h):\n    h.raw = fake\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "other.py:1",
+    "head": [
+     "test_app.py:1?"
+    ]
+   }
+  ]
+ },
+ "a5-class-in-a-module": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/functions.py": "from pkg import params\n\n\ndef Path(n):\n    return params.Path(n)\n",
+   "pkg/params.py": "class Path:\n    def __init__(self, n):\n        self.n = n\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/functions.py",
+    "line": 5,
+    "runs": "pkg/params.py:2",
+    "head": [
+     "pkg/params.py:2!"
+    ]
+   }
+  ]
+ },
+ "a6-import-in-a-function": {
+  "files": {
+   "app.py": "def show(n):\n    from helpers import show\n\n    return show(n)\n",
+   "helpers.py": "def show(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "helpers.py:1",
+    "head": []
+   }
+  ]
+ },
+ "a7-nested-def-is-not-the-module-name": {
+  "files": {
+   "app.py": "from helpers import check\n\n\ndef one():\n    def check(x):\n        return x\n    return check(1)\n\n\ndef two():\n    return check(2)\n",
+   "helpers.py": "from impl import check\n",
+   "impl.py": "def check(x):\n    return x\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "app.py:5",
+    "head": [
+     "app.py:5!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 11,
+    "runs": "impl.py:1",
+    "head": []
+   }
+  ]
+ },
+ "a8-class-of-this-file-as-decorator": {
+  "files": {
+   "app.py": "class guard:\n    def __init__(self, n):\n        self.n = n\n\n    def __call__(self, f):\n        return f\n\n\n@guard(1)\ndef go():\n    return 1\n",
+   "other.py": "def guard(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 9,
+    "runs": "app.py:2",
+    "head": []
+   }
+  ]
+ },
+ "a9-non-ascii-name": {
+  "files": {
+   "app.py": "def one():\n    Ø = 1\n    def inc(x):\n        return x + Ø\n    return inc(1)\n\n\ndef two():\n    def inc(x):\n        return x + 2\n    return inc(2)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "app.py:3",
+    "limit": true,
+    "head": [
+     "app.py:3!",
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 11,
+    "runs": "app.py:9",
+    "limit": true,
+    "head": [
+     "app.py:3!",
+     "app.py:9!"
+    ]
+   }
+  ]
+ },
+ "k1-reexport": {
+  "files": {
+   "app.py": "from pkg import f\n\n\ndef go():\n    return f()\n",
+   "pkg/__init__.py": "from .impl import f\n",
+   "pkg/impl.py": "def f():\n    return 1\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "pkg/impl.py:1",
+    "head": [
+     "pkg/impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "k10-value-installed-by-the-product": {
+  "files": {
+   "app.py": "class Box:\n    def __init__(self):\n        self.wake = None\n\n    def go(self):\n        return self.wake()\n",
+   "other.py": "def real():\n    return 1\n\n\ndef put(box):\n    box.wake = real\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "other.py:1",
+    "head": [
+     "other.py:1!"
+    ]
+   }
+  ]
+ },
+ "k11-variable-holds-the-function": {
+  "files": {
+   "app.py": "import impl\n\nf = impl.f\n\n\ndef go():\n    return f()\n",
+   "impl.py": "def f():\n    return 1\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "k2-src-layout": {
+  "files": {
+   "src/pkg/__init__.py": "",
+   "src/pkg/impl.py": "def f():\n    return 1\n",
+   "tests/test_f.py": "from pkg.impl import f\n\n\ndef go():\n    return f()\n"
+  },
+  "calls": [
+   {
+    "file": "tests/test_f.py",
+    "line": 5,
+    "runs": "src/pkg/impl.py:1",
+    "head": [
+     "src/pkg/impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "k3-installed-under-another-name": {
+  "files": {
+   "__init__.py": "",
+   "app/use.py": "from myrepo.core import f\n\n\ndef go():\n    return f()\n",
+   "core.py": "def f():\n    return 1\n"
+  },
+  "calls": [
+   {
+    "file": "app/use.py",
+    "line": 5,
+    "runs": "core.py:1",
+    "head": [
+     "core.py:1?"
+    ]
+   }
+  ]
+ },
+ "k4-script-beside-a-stdlib-name": {
+  "files": {
+   "tools/json.py": "def loads(s):\n    return \"mine\"\n",
+   "tools/run.py": "import json\n\n\ndef go():\n    return json.loads(\"1\")\n"
+  },
+  "calls": [
+   {
+    "file": "tools/run.py",
+    "line": 5,
+    "runs": "tools/json.py:1",
+    "head": [
+     "tools/json.py:1!"
+    ]
+   }
+  ]
+ },
+ "k5-try-import": {
+  "files": {
+   "app.py": "try:\n    from shlex import quote\nexcept ImportError:\n    from compat import quote\n\n\ndef go(s):\n    return quote(s)\n",
+   "compat.py": "def quote(s):\n    return s\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "outside",
+    "head": [
+     "compat.py:1!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "k6-import-leads-back": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "def f(n):\n    return n\n\n\ndef go(n):\n    from pkg import f\n\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 8,
+    "runs": "pkg/a.py:1",
+    "head": [
+     "pkg/a.py:1!"
+    ]
+   }
+  ]
+ },
+ "k7-global-import": {
+  "files": {
+   "app.py": "def load():\n    global helper\n    from impl import helper\n\n\ndef go():\n    load()\n    return helper()\n",
+   "impl.py": "def helper():\n    return 1\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "k8-star-import": {
+  "files": {
+   "app.py": "from helpers import *\n\n\ndef go():\n    return f()\n",
+   "helpers.py": "def f():\n    return 1\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "helpers.py:1",
+    "head": [
+     "helpers.py:1!"
+    ]
+   }
+  ]
+ },
+ "k9-script-in-a-package": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/tools.py": "def f():\n    return 1\n",
+   "pkg/versions/a.py": "import tools as t\n\n\ndef go():\n    return t.f()\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/versions/a.py",
+    "line": 5,
+    "runs": "pkg/tools.py:1",
+    "head": [
+     "pkg/tools.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-module-default-comprehension": {
+  "files": {
+   "app.py": "from json import dumps\nimport impl\n\ndef go(xs=[dumps(1) for dumps in [impl.dumps]]):\n    return xs\n",
+   "impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-module-default-lambda": {
+  "files": {
+   "app.py": "from json import dumps\nimport impl\n\ndef go(fn=lambda dumps: dumps(1)):\n    return fn(impl.dumps)\n",
+   "impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-namespace": {
+  "files": {
+   "app.py": "from ns import sub\n\ndef go():\n    return sub.f(1)\n",
+   "ns/sub.py": "def f(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "ns/sub.py:1",
+    "head": [
+     "ns/sub.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-namespace-local-src-alias": {
+  "files": {
+   "app.py": "def go():\n    from ns import sub as s\n    return s.f(1)\n",
+   "src/ns/sub.py": "def f(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "src/ns/sub.py:1",
+    "head": [
+     "src/ns/sub.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-qualified-formatting": {
+  "files": {
+   "app.py": "import json\n\ndef go():\n    spaced = json . dumps(1)\n    broken = (json\n              .dumps(2))\n    return spaced, broken\n",
+   "pkg/__init__.py": "",
+   "pkg/json.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "outside",
+    "head": []
+   },
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r1-renamed-held": {
+  "files": {
+   "app.py": "from pkg.impl import dumps as encode\n\ndef go():\n    return encode(1)\n",
+   "pkg/__init__.py": "",
+   "pkg/impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "pkg/impl.py:1",
+    "head": [
+     "pkg/impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-renamed-outside": {
+  "files": {
+   "app.py": "from json import dumps as encode\n\ndef go():\n    return encode(1)\n",
+   "pkg/__init__.py": "",
+   "pkg/json.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r1-reexport-with-same-file-decoy": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "def f(n):\n    return n\n\ndef decoy():\n    def f(n):\n        return -n\n    return f\n\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 11,
+    "runs": "pkg/a.py:1",
+    "head": [
+     "pkg/a.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-module-default-other-names": {
+  "files": {
+   "app.py": "from json import dumps\n\n\ndef mark(value):\n    return lambda f: f\n\n\n@mark([p for p in\n    dumps(1).split(\",\")])\ndef go():\n    return 1\n",
+   "util.py": "def dumps(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 9,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-lambda-walrus": {
+  "files": {
+   "impl.py": "def dumps(n):\n    return n + 10\n",
+   "app.py": "from json import dumps\nimport impl\ndef go(fn=lambda: ((dumps := impl.dumps), dumps(1))[1]):\n    return fn()\ndef comp(fn=lambda: ([(dumps := impl.dumps) for n in [1]], dumps(1))[1]):\n    return fn()\ndef default(fn=lambda: (lambda cb=(dumps := impl.dumps): cb, dumps(1))[1]):\n    return fn()\ndef control(fn=lambda: ((lambda: (dumps := impl.dumps)), (other := 1), dumps(1))[2]):\n    return fn()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 9,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-flat-reexport": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from app import f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "app.py:1",
+    "head": [
+     "app.py:1!"
+    ]
+   }
+  ]
+ },
+ "r2-package-to-shim-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .shim import f\n",
+   "pkg/shim.py": "from .a import f\n",
+   "pkg/a.py": "def f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 5,
+    "runs": "pkg/a.py:1",
+    "head": [
+     "pkg/a.py:1!"
+    ]
+   }
+  ]
+ },
+ "r2-reexport-cycle": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from loop import f\n",
+   "loop.py": "from shim import f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "import fails",
+    "head": [
+     "app.py:1?"
+    ]
+   }
+  ]
+ },
+ "r2-reexport-rebound": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from app import f\n",
+   "patch.py": "import shim\nfrom impl import replacement\nshim.f = replacement\n",
+   "impl.py": "def replacement(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "impl.py:1",
+    "head": [
+     "app.py:1?"
+    ]
+   }
+  ]
+ },
+ "r2-final-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "from typing import final\n@final\ndef f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 7,
+    "runs": "pkg/a.py:2",
+    "head": [
+     "pkg/a.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-local-final-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "def final(fn):\n    def replacement(n):\n        return -n\n    return replacement\n@final\ndef f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 10,
+    "runs": "pkg/a.py:2",
+    "head": [
+     "pkg/a.py:5?"
+    ]
+   }
+  ]
+ },
+ "r2-class-decorator": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@replace\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-metaclass": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def meta(name, bases, ns, **kw):\n    def Handler():\n        return \"function\"\n    return Handler\nclass Handler(metaclass=meta):\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-keyword": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def meta(name, bases, ns, **kw):\n    def Handler():\n        return \"function\"\n    return Handler\nopts = {\"metaclass\": meta}\nclass Handler(**opts):\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-plain": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:6",
+    "head": [
+     "widget.py:6!"
+    ]
+   }
+  ]
+ },
+ "r2-class-dataclass": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "from dataclasses import dataclass\ndef replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@dataclass(init=False)\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:8",
+    "head": [
+     "widget.py:8!"
+    ]
+   }
+  ]
+ },
+ "r2-class-final": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "import typing as t\ndef replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@t.final\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:8",
+    "head": [
+     "widget.py:8!"
+    ]
+   }
+  ]
+ },
+ "r2-latin1-legacy-alias": {
+  "files": {
+   "impl.py": "def parse(x):\n    return x\ndef dumps(x):\n    return x\n",
+   "app.py": "import impl\nfrom json import dumps\ndef go():\n    café = 1\n    parse = impl.parse\n    return parse(café)\ndef control():\n    return dumps(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-product-stdlib-write": {
+  "files": {
+   "app.py": "from json import dumps\nfrom json import loads\ndef go():\n    return dumps(1)\ndef other():\n    return loads(\"1\")\n",
+   "encoder.py": "def dumps(x):\n    return \"patched\"\ndef loads(x):\n    return x\n",
+   "bootstrap.py": "import json as codec\nfrom encoder import dumps\ncodec.dumps = dumps\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "encoder.py:1",
+    "head": [
+     "encoder.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-test-stdlib-write": {
+  "files": {
+   "app.py": "from json import dumps\nfrom json import loads\ndef go():\n    return dumps(1)\ndef other():\n    return loads(\"1\")\n",
+   "encoder.py": "def dumps(x):\n    return \"patched\"\ndef loads(x):\n    return x\n",
+   "tests/test_patch.py": "import json as codec\nfrom encoder import dumps\ncodec.dumps = dumps\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "encoder.py:1",
+    "head": []
+   },
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-shared-test-callback": {
+  "files": {
+   "tests/__init__.py": "",
+   "tests/support.py": "def relay():\n    return \"fixture\"\nclass Box:\n    pass\nbox = Box()\nbox.cb = relay\n",
+   "tests/test_app.py": "from tests.support import box\ndef run():\n    return box.cb()\n",
+   "app.py": "from tests.support import box\ndef run():\n    return box.cb()\n"
+  },
+  "calls": [
+   {
+    "file": "tests/test_app.py",
+    "line": 3,
+    "runs": "tests/support.py:1",
+    "head": [
+     "tests/support.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "tests/support.py:1",
+    "head": [
+     "tests/support.py:1?"
+    ]
+   }
+  ]
+ }
+}

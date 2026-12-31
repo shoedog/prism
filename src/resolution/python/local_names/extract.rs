@@ -1,4 +1,4 @@
-use super::{Binding, FileScopes, Scope, ScopeId};
+use super::{Binding, FileScopes, Imported, Scope, ScopeId};
 use crate::ast::ParsedFile;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
@@ -8,14 +8,17 @@ pub(super) fn file(path: &str, parsed: &ParsedFile) -> Option<FileScopes> {
     let src = parsed.source.as_bytes();
     let root = parsed.tree.root_node();
     // Python NFKC-normalizes identifiers while the extractor compares raw spelling.
-    if !src.is_ascii() && has_non_ascii_identifier(&root, src) {
+    if !src.is_ascii() && has_unstable_identifier(&root, src) {
         return None;
     }
     let mut walk = Walk {
         path,
         parsed,
         src,
-        facts: FileScopes::default(),
+        facts: FileScopes {
+            non_ascii_identifiers: !src.is_ascii() && has_identifier(&root, src, str::is_ascii),
+            ..FileScopes::default()
+        },
         class_nonlocals: Vec::new(),
     };
     walk.visit(root, Context::default());
@@ -277,7 +280,9 @@ impl Walk<'_> {
                 }
             }
             "import_statement" | "import_from_statement" => {
-                imports(&node, src, &mut |name| scope.bind(name, Binding::Keep));
+                imports(&node, src, &mut |name, imported| {
+                    scope.bind(name, Binding::Import(vec![imported]))
+                });
             }
             "delete_statement" => {
                 let mut cursor = node.walk();
@@ -309,6 +314,11 @@ impl Scope {
                 entry.insert(binding);
             }
             Entry::Occupied(mut entry) => {
+                if let (Binding::Import(names), Binding::Import(more)) = (entry.get_mut(), &binding)
+                {
+                    names.extend(more.iter().cloned());
+                    return;
+                }
                 let next = match (entry.get(), &binding) {
                     (Binding::Keep | Binding::Global | Binding::NonlocalKeep, _)
                     | (Binding::Local, Binding::Local)
@@ -360,7 +370,7 @@ fn find_cell(
     while let Some(id) = up {
         match facts.scopes[id].bindings.get(name) {
             Some(Binding::Nonlocal | Binding::NonlocalWrite) | None => up = facts.scopes[id].parent,
-            Some(Binding::Def(_) | Binding::Class) => {
+            Some(Binding::Def(_) | Binding::Class | Binding::Import(_)) => {
                 out.push((id, name.to_string()));
                 return;
             }
@@ -369,15 +379,46 @@ fn find_cell(
     }
 }
 
-pub(in crate::resolution::python) fn has_non_ascii_identifier(n: &Node<'_>, src: &[u8]) -> bool {
-    if n.kind() == "identifier" && !n.utf8_text(src).unwrap_or_default().is_ascii() {
+/// Python compares identifiers after NFKC. ASCII and the letters of Latin-1 from U+00C0 on are
+/// their own NFKC form, so such a name is compared as written; any other one is not read.
+pub(in crate::resolution::python) fn stable_identifier(name: &str) -> bool {
+    name.chars()
+        .all(|c| c.is_ascii() || ('\u{c0}'..='\u{ff}').contains(&c))
+}
+
+pub(in crate::resolution::python) fn has_unstable_identifier(n: &Node<'_>, src: &[u8]) -> bool {
+    has_identifier(n, src, stable_identifier)
+}
+
+fn has_identifier(n: &Node<'_>, src: &[u8], accepted: fn(&str) -> bool) -> bool {
+    if n.kind() == "identifier" && !accepted(n.utf8_text(src).unwrap_or("\u{fffd}")) {
         return true;
     }
     let mut cursor = n.walk();
     let found = n
         .named_children(&mut cursor)
-        .any(|c| has_non_ascii_identifier(&c, src));
+        .any(|c| has_identifier(&c, src, accepted));
     found
+}
+
+/// Comprehensions and lambda defaults keep the surrounding walrus scope.
+pub(in crate::resolution::python) fn binds_walrus(node: Node<'_>, src: &[u8], name: &str) -> bool {
+    if node.kind() == "named_expression"
+        && node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            == Some(name)
+    {
+        return true;
+    }
+    let nested_body = (node.kind() == "lambda")
+        .then(|| node.child_by_field_name("body"))
+        .flatten();
+    let mut cursor = node.walk();
+    let binds = node
+        .named_children(&mut cursor)
+        .any(|child| Some(child) != nested_body && binds_walrus(child, src, name));
+    binds
 }
 
 fn text(n: &Node<'_>, src: &[u8]) -> String {
@@ -503,22 +544,23 @@ pub(in crate::resolution::python) fn captures(
     }
 }
 
-fn imports(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String)) {
+fn imports(n: &Node<'_>, src: &[u8], out: &mut impl FnMut(String, Imported)) {
+    let from = n.child_by_field_name("module_name").map(|m| text(&m, src));
     let mut cursor = n.walk();
     for c in n.children_by_field_name("name", &mut cursor) {
-        match c.kind() {
-            "aliased_import" => {
-                if let Some(alias) = c.child_by_field_name("alias") {
-                    out(text(&alias, src));
-                }
-            }
-            // `import a.b` binds `a`; `from m import f` binds `f`.
-            _ => {
-                if let Some(first) = c.named_child(0) {
-                    out(text(&first, src));
-                }
-            }
-        }
+        let alias = c.child_by_field_name("alias").map(|a| text(&a, src));
+        let name = c.child_by_field_name("name").unwrap_or(c);
+        let Some(first) = name.named_child(0).map(|n| text(&n, src)) else {
+            continue;
+        };
+        let written = text(&name, src);
+        let (module, member) = match &from {
+            Some(module) => (module.clone(), Some(written)),
+            // `import a.b` binds `a`, `import a.b as m` binds `a.b`.
+            None if alias.is_some() => (written, None),
+            None => (first.clone(), None),
+        };
+        out(alias.unwrap_or(first), Imported { module, member });
     }
 }
 
