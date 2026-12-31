@@ -347,5 +347,105 @@
     ]
    }
   ]
+ },
+ "b19-inside-a-function": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef outer():\n    @overload\n    def pick(a: int) -> int: ...\n    @overload\n    def pick(a: str) -> str: ...\n    def pick(a):\n        return a\n\n    return pick(1)\n\n\ndef local():\n    from typing import overload as ov\n\n    def deep():\n        @ov\n        def take(a: int) -> int: ...\n        @ov\n        def take(a: str) -> str: ...\n        def take(a):\n            return a\n\n        return take(1)\n\n    return deep()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 12,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 26,
+    "runs": "app.py:23",
+    "head": [
+     "app.py:23!"
+    ]
+   }
+  ]
+ },
+ "b20-class-inside-a-function": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef outer():\n    class Box:\n        @overload\n        def get(self, a: int) -> int: ...\n        @overload\n        def get(self, a: str) -> str: ...\n        def get(self, a):\n            return a\n\n        def go(self):\n            return self.get(1)\n\n    return Box().go()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 14,
+    "runs": "app.py:10",
+    "head": [
+     "app.py:10?",
+     "app.py:6?",
+     "app.py:8?"
+    ]
+   }
+  ]
+ },
+ "b21-both-libraries-written": {
+  "files": {
+   "app.py": "import patch\nfrom typing import overload\n\n\n@overload\ndef pick(a):\n    return a\ndef pick(a):\n    return a\n\n\ndef go():\n    return pick(1)\n",
+   "patch.py": "import typing\nimport typing_extensions\n\ntyping.overload = lambda f: f\ntyping_extensions.overload = lambda f: f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 13,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:5!",
+     "app.py:8!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b22-a-parameter-of-the-name": {
+  "files": {
+   "app.py": "from lib import pick\n\n\ndef own(pick):\n    return pick(1)\n\n\ndef go():\n    own(str)\n    return pick(1)\n",
+   "lib.py": "from typing import overload\n\n\n@overload\ndef pick(a: int) -> int: ...\n@overload\ndef pick(a: str) -> str: ...\ndef pick(a):\n    return a\n",
+   "web.js": "function pick(a) { return a; }\nfunction go() { return pick(1); }\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 10,
+    "runs": "lib.py:8",
+    "head": [
+     "lib.py:8!"
+    ]
+   },
+   {
+    "file": "web.js",
+    "line": 2,
+    "runs": "web.js:1",
+    "head": [
+     "web.js:1!"
+    ]
+   }
+  ]
+ },
+ "b23-a-global-of-the-name": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef swap():\n    global overload\n    overload = lambda f: f\n\n\nswap()\n\n\n@overload\ndef pick(a):\n    return a\ndef pick(a):\n    return a\n\n\ndef go():\n    return pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 20,
+    "runs": "app.py:15",
+    "head": [
+     "app.py:12!",
+     "app.py:15!"
+    ],
+    "limit": true
+   }
+  ]
  }
 }
