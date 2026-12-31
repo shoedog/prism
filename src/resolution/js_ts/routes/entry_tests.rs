@@ -805,6 +805,48 @@ fn entry_requires_matching_table_values_to_lead_to_its_file() {
 }
 
 #[test]
+fn entry_requires_a_readable_matching_esbuild_extension_list() {
+    let config = "apps/lib/esbuild.config.cjs";
+    let table = |suffix: &str, list: &str| {
+        format!(
+            "const path = require('node:path'); module.exports = {{ resolveExtensions: {list}, alias: {{ '@acme/ui/format': path.resolve(__dirname, '../../packages/ui/format{suffix}') }} }};"
+        )
+    };
+    let rival = (
+        "packages/ui/format.test.ts",
+        "export function f() { return 2; }",
+    );
+    let rival_first = table("", "['.test.ts', '.ts']");
+    let certified_first = table("", "['.ts', '.test.ts']");
+    let no_match = table("", "['.js']");
+    let unread = table("", "['.ts', ...['.js']]");
+    let explicit = table(".ts", "['.test.ts']");
+    check(&[
+        (
+            "rival first",
+            SPEC,
+            &[(config, &rival_first), rival],
+            CONFLICT,
+        ),
+        (
+            "certified first",
+            SPEC,
+            &[(config, &certified_first), rival],
+            CONFLICT,
+        ),
+        ("no match", SPEC, &[(config, &no_match)], CONFLICT),
+        ("unread list", SPEC, &[(config, &unread)], CONFLICT),
+        (
+            "only certified present",
+            SPEC,
+            &[(config, &rival_first)],
+            FORMAT,
+        ),
+        ("explicit .ts", SPEC, &[(config, &explicit), rival], FORMAT),
+    ]);
+}
+
+#[test]
 fn entry_refuses_a_named_unread_table_value_elsewhere() {
     let jest =
         "module.exports = { moduleNameMapper: { '^@acme/ui/format$': require('./helper') } };";

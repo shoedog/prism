@@ -231,6 +231,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - Tools that ignore `exports` can pick a different file, including webpack 4, webpack with `exportsFields: []`, and Browserify with a `browser` map keyed by subpath.
   - Plugins can redirect relative steps behind an entry, and a matching captured table entry blocks a step unless its value leads to the same file.
   - A test can replace the target with a runtime module mock.
+  - A project can reach the importer only through another file's import and remap the package through `paths` in a preset outside the repository.
   - A project selected with `-p` can use a config filename Prism does not capture.
   - An exact key beside a matching wildcard that leads to a different file yields no answer.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.

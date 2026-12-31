@@ -72,6 +72,11 @@ fn a_listed_extension_beside_the_file_refuses_an_extensionless_value() {
     let types = ("src/x.d.ts", "export {};\n");
     let index = ("src/y/index.ts", "export function f() { return 1; }\n");
     let v = "vite.config.ts";
+    let esbuild = exports(
+        REQUIRE,
+        "resolveExtensions: ['.test.ts', '.ts'], alias: { '@': path.resolve(__dirname, 'src') }",
+    );
+    let esbuild = ("esbuild.config.cjs", esbuild.as_str());
     rows(&[
         (&[(JEST, &first), json], "@/x", UNREAD),
         (&[(JEST, &last), json], "@/x", UNREAD),
@@ -80,7 +85,9 @@ fn a_listed_extension_beside_the_file_refuses_an_extensionless_value() {
         (&[("package.json", package), json], "@/x", UNREAD),
         (&[(v, &listed), json], "@/x", UNREAD),
         (&[(v, &pushed), stub], "@/x", UNREAD),
+        (&[esbuild, test], "@/x", UNREAD),
         // The list alone, a sibling it does not name, and a sibling without a list.
+        (&[esbuild], "@/x", SRC),
         (&[(JEST, &first)], "@/x", SRC),
         (&[(JEST, &first), test, types], "@/x", SRC),
         (&[(JEST, &last), stub], "@/x", SRC),

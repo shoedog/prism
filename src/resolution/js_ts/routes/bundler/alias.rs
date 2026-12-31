@@ -14,9 +14,8 @@
 //! - otherwise, with a part no reader follows (`Tables::hidden`: the table handed to a variable or
 //!   a call, `??=`, `alias({ entries })`): unread, a refusal.
 //!
-//! Two settings beside a table leave a matching entry unread: a jest root that is not known for a
-//! `<rootDir>` value (`Reader::jest_root`), and a list of extensions of which one stands beside
-//! the certified file, where the value has none. The order of that list is not modelled.
+//! A matching entry is unread when its `<rootDir>` is unknown or a listed extension names a rival.
+//! For package entries, a configured list must also include the extension added to the value.
 //!
 //! The reader does not ask which tool owns a table, so it assumes no order: the tools disagree on
 //! what a key matches and on which of two matching entries wins. From the source or the
@@ -41,7 +40,7 @@ use super::super::super::paths_syntax::norm;
 use super::super::alias::candidate::{meets, Meets, Occupancy};
 use super::super::manifest::{join, RouteInventory};
 use super::super::{identity, RouteProof, UnknownReason};
-use super::values::{Entry, Key};
+use super::values::{Entry, Extensions, Key};
 use super::{above, regex_name, Bundlers, Table};
 use std::collections::BTreeSet;
 
@@ -141,24 +140,32 @@ pub(in super::super) struct Ask<'q> {
 }
 
 impl Ask<'_> {
-    /// What `path` names; a path below `<D>/node_modules/<name>` counts as the in-repo package
-    /// of that name only with evidence of the link. With a configured list of `extensions` a
-    /// file of a listed one beside the answer leaves the choice to the tool: unread.
-    fn names(&self, inv: &RouteInventory, path: &str, extensions: &BTreeSet<String>) -> Names {
-        let beside = |p: &str| {
+    /// A path in `node_modules` names the in-repo package only with evidence of the link.
+    fn names(&self, inv: &RouteInventory, path: &str, extensions: &Extensions) -> Names {
+        let package = self.proof == RouteProof::PackageSource;
+        let extension_conflict = |p: &str| {
             let added = self.answer.strip_prefix(p).unwrap_or_default();
+            let index_ext = added.strip_prefix("/index");
+            let missing = package
+                && extensions
+                    .common
+                    .as_ref()
+                    .is_some_and(|list| !list.contains(index_ext.unwrap_or(added)));
             let taken = |stem: &str| {
-                let listed = extensions.iter().filter(|e| *e != ".d.ts");
+                let listed = extensions
+                    .possible
+                    .iter()
+                    .filter(|e| package || *e != ".d.ts");
                 let mut names = listed.map(|e| format!("{stem}{e}"));
                 names.any(|n| n != self.answer && (self.occupancy)(&n).is_some())
             };
             !added.is_empty()
-                && (taken(p) || (added.starts_with('/') && taken(&format!("{p}/index"))))
+                && (missing || taken(p) || (index_ext.is_some() && taken(&format!("{p}/index"))))
         };
         let below = |p: &str| match meets(p, self.answer, self.occupancy) {
             Meets::Other => Names::Other,
-            Meets::Answer if beside(p) => Names::Unread,
-            Meets::Nothing if self.proof == RouteProof::PackageSource => Names::Unread,
+            Meets::Answer if extension_conflict(p) => Names::Unread,
+            Meets::Nothing if package => Names::Unread,
             Meets::Answer | Meets::Nothing => Names::Agrees,
         };
         let split = if let Some(rest) = path.strip_prefix("node_modules/") {
