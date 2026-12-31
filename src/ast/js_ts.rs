@@ -58,3 +58,4 @@ mod receiver_writes;
 pub mod returns;
 pub(crate) mod super_calls;
 pub(in crate::ast) mod wrapped_value;
+pub(crate) mod written_member;

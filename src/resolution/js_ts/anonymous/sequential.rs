@@ -37,6 +37,9 @@ where
             {
                 proof.property_methods.insert(id.clone());
             }
+            if let Some((member, exported)) = parsed.js_ts_written_member(owner, &mut cache) {
+                proof.written_members.insert(member, (exported, id.clone()));
+            }
             proof.expression_scopes.record(owner, &id);
             let supported = file_supported && parsed.anonymous_evaluation_supported(owner);
             proof.owners.insert(id.clone(), supported);

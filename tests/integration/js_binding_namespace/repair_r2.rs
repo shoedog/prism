@@ -8,7 +8,7 @@ fn r2_collision_rows(ext: &str, lib: &str, lines: &[usize]) {
     let cg = graph(ext, &[("lib/index", lib), ("app", APP)]);
     let expected = vec![lines
         .iter()
-        .map(|line| exact(ext, "lib/index", "f", *line))
+        .map(|line| guess(ext, "lib/index", "f", *line))
         .collect::<Vec<_>>()
         .join(", ")];
     // Pin identities independently of the namespace projection: #450 excludes

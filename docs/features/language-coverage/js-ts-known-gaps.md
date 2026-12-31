@@ -217,10 +217,10 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
 - **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
-- **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
+- **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when the object literal or the class itself writes `m` (#985); every other `obj.m()` reports the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;
-  - wrong: when the namespace export proof fails, the fallback matches files by stem and grades eligible spelling matches Exact (private function-expression names excluded), so `N.f()` can bind `other/x.ts:f`;
+  - wrong: when the namespace export proof fails, the fallback matches files by stem (private function-expression names excluded), so `N.f()` can name `other/x.ts:f`, NameOnly;
   - missing:
     - a barrel conflict check that counts a forwarded type-only import;
     - an inherited method reached through an imported props type;

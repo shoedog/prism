@@ -2015,6 +2015,9 @@ impl CallGraph {
                             if matched.is_empty() {
                                 return ResolutionOutcome::dropped(DropReason::ImportExternal);
                             }
+                            if let Some(written) = self.js_ts_written_member_outcome(site, q) {
+                                return written.retain_family(&caller.file);
+                            }
                             if let crate::call_graph::JsLocalBinding::NamespaceImport {
                                 module_path,
                             } = &site.local_binding

@@ -117,7 +117,7 @@ fn test_javascript_nested_block_binding_does_not_suppress_import_qualified() {
     ]);
 
     let s = site(&cg, "run", "m");
-    let out = cg.resolve_call_site(&s);
+    let out = cg.resolve_call_site_binding(&s).resolved;
     assert!(!s.receiver_lexically_bound);
     assert_eq!(s.receiver_type, None);
     assert!(!s.receiver_materialized);
@@ -149,11 +149,14 @@ fn test_javascript_lexical_receiver_bindings_suppress_import_qualified() {
         let call = site(&cg, caller, "m");
         assert!(call.receiver_lexically_bound, "{caller}");
         assert!(
-            cg.resolve_call_site(&call).iter().all(|candidate| {
-                candidate.kind != ResolutionKind::ImportQualified
-                    || candidate.confidence != ResolutionConfidence::Exact
-                    || candidate.target.file != "api.js"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .all(|candidate| {
+                    candidate.kind != ResolutionKind::ImportQualified
+                        || candidate.confidence != ResolutionConfidence::Exact
+                        || candidate.target.file != "api.js"
+                }),
             "{caller} resolved through the shadowed module import"
         );
     }
@@ -162,11 +165,14 @@ fn test_javascript_lexical_receiver_bindings_suppress_import_qualified() {
         let call = site(&cg, caller, "m");
         assert!(!call.receiver_lexically_bound, "{caller}");
         assert!(
-            cg.resolve_call_site(&call).iter().any(|candidate| {
-                candidate.kind == ResolutionKind::ImportQualified
-                    && candidate.confidence == ResolutionConfidence::Exact
-                    && candidate.target.file == "api.js"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .any(|candidate| {
+                    candidate.kind == ResolutionKind::ImportQualified
+                        && candidate.confidence == ResolutionConfidence::Exact
+                        && candidate.target.file == "api.js"
+                }),
             "{caller} lost the visible module import"
         );
     }

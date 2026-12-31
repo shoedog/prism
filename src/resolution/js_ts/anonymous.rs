@@ -62,6 +62,9 @@ struct FileProofs {
     program_supported: bool,
     // Negative syntax evidence, independent of callable/import proof support.
     property_methods: BTreeSet<FunctionId>,
+    /// `(value, member)` -> whether the declaration exports the value, and the function that it
+    /// writes as that member.
+    written_members: BTreeMap<(String, String), (bool, FunctionId)>,
     expression_scopes: function_expression::ExpressionScopes,
     owners: BTreeMap<FunctionId, bool>,
     sites: BTreeMap<Span, BindingEvidence>,
@@ -110,9 +113,11 @@ impl ProofIndex {
             for proof in self.files.values_mut() {
                 let property_methods = std::mem::take(&mut proof.property_methods);
                 let expression_scopes = std::mem::take(&mut proof.expression_scopes);
+                let written_members = std::mem::take(&mut proof.written_members);
                 *proof = FileProofs {
                     property_methods,
                     expression_scopes,
+                    written_members,
                     ..Default::default()
                 };
             }
@@ -136,6 +141,15 @@ impl ProofIndex {
         self.files
             .get(&id.file)
             .is_some_and(|p| p.property_methods.contains(id))
+    }
+    pub(crate) fn written_member(
+        &self,
+        file: &str,
+        value: &str,
+        member: &str,
+    ) -> Option<&(bool, FunctionId)> {
+        let members = &self.files.get(file)?.written_members;
+        members.get(&(value.to_owned(), member.to_owned()))
     }
     fn site(&self, site: &CallSite) -> Option<&BindingEvidence> {
         let file = self.files.get(&site.caller.file)?;
@@ -207,6 +221,9 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
                 .is_some_and(|inferred| inferred.is_property(&parsed.source))
         {
             proof.property_methods.insert(id.clone());
+        }
+        if let Some((member, exported)) = parsed.js_ts_written_member(owner, &mut cache) {
+            proof.written_members.insert(member, (exported, id.clone()));
         }
         proof.expression_scopes.record(owner, &id);
         let supported = file_supported && parsed.anonymous_evaluation_supported(owner);

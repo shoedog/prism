@@ -349,7 +349,7 @@ fn check_namespace_export_witness(leaf: bool) {
         let owner = target(&cpg, lib, "readFile", BARE);
         let arg = if leaf { "{ a: v }" } else { "v" };
         let site = site(&cpg, caller, &format!("api.readFile({arg})"), "readFile");
-        let actual = cpg.call_graph.resolve_call_site(site);
+        let actual = cpg.call_graph.resolve_call_site_binding(site).resolved;
         assert_eq!(actual.len(), 1, "{exports}: {actual:?}");
         assert_eq!(
             (actual[0].target, actual[0].kind, actual[0].confidence),

@@ -375,6 +375,32 @@ fn import_target_binds() {
     }
 }
 
+/// `Q.m()` through an imported value that does not write `m` itself reports a NameOnly call; the
+/// data flow keeps the edge of the binding grade (Refs #985).
+#[test]
+fn a_member_name_guess_keeps_its_edge() {
+    let member =
+        "import { fmt } from \"./fmt\";\nfunction run(x: string) {\n  fmt.show(x as string);\n}\n";
+    let object = "export const fmt = make({\n  show(p: string) { sink(p); },\n});\n";
+    let files = parse_files(
+        Language::TypeScript,
+        &[("a", member), ("fmt", object)],
+        "ts",
+    );
+    let read = member.find("x as").unwrap();
+    let formal = object.find("p: string").unwrap();
+    assert_eq!(
+        crossings(&CodePropertyGraph::build(&files)),
+        [crossing(
+            "run",
+            (read, read + 1),
+            "show",
+            "p",
+            (formal, formal + 1)
+        )]
+    );
+}
+
 #[test]
 fn repeated_calls_on_a_line_take_their_own_arguments() {
     for (first, second) in [("x", "y"), ("x as string", "y as string")] {

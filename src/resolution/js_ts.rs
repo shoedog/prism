@@ -14,3 +14,4 @@ pub mod paths_snapshot;
 pub(crate) mod paths_syntax;
 pub(crate) mod returns;
 pub mod routes;
+pub(in crate::resolution) mod written_member;

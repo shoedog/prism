@@ -1299,6 +1299,23 @@ algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) n
 follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
+`Q.m()` and `<Q.m>` where `Q` is an imported name (`src/resolution/js_ts/written_member.rs`, Refs #985):
+R3 takes the functions named `m` of a file or directory that is spelled like the module. That is a guess
+and reports NameOnly (`import_qualified`) in the same way, with two exceptions.
+
+- **The value writes the member.** `Q` is a named or default import, its module resolves to one file
+  (relative, or a row of the path-module table), the export facts lead to one value, and that value is a
+  `const` object literal (also under `as`, `satisfies`, `Object.freeze(..)`) or a class. It writes `m` once,
+  as a method, a function value or a static member; no spread and no computed key follows; and the file does
+  not write `Q`, `Q.m` or any `Q[..]`. Then that function is the one target, Exact `import_member`; other
+  functions of the name are dropped. The fact is per file (`written_members` in the JS proof index) and is
+  taken from the syntax by `js_ts_written_member`. Not covered: a shorthand member (`{ m }`), a member that
+  names another function (`m: helper`), `Object.assign(F, { m })`, inherited static members, and CommonJS
+  objects. A write from another file or through another name of the object is not seen.
+- **A namespace import with proof.** The whole-module proof (`js_ts_namespace_export_matches`) or the
+  proof per export that `const h = N.m` uses (`js_ts_alias_member_outcome`), the latter only if every
+  `export *` on the way was read (`via_unresolved_star`).
+
 ## Go Import Identity Facts (#1088)
 
 Go import identity facts (#1088, PRs 1b and 1c): the Go dispatch pass builds a module-path directory index

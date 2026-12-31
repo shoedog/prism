@@ -71,7 +71,7 @@ fn d2_wrapped_call_and_jsx() {
         let cg=graph(ext,&[("lib","import { memo } from 'react';\nexport const f = memo(() => <div/>);\n"),("app","import * as ns from './lib';\nexport function run() { ns.f(); return <ns.f/>; }\n")]);
         assert_eq!(
             rows(&cg, "run", "f"),
-            [exact(ext, "lib", "f", 2), exact(ext, "lib", "f", 2)]
+            [guess(ext, "lib", "f", 2), exact(ext, "lib", "f", 2)]
         );
     }
 }
@@ -151,8 +151,8 @@ fn d5_authoritative_missing_member_and_fallback() {
             rows(&cg, "run", "f"),
             [format!(
                 "{}, {}",
-                exact(ext, "other/lib", "f", 2),
-                exact(ext, "other/lib", "f", 5)
+                guess(ext, "other/lib", "f", 2),
+                guess(ext, "other/lib", "f", 5)
             )]
         );
         let cg = graph(ext, &[("other/lib", LIB), ("app", APP)]);
@@ -258,7 +258,7 @@ fn d9_written_import_and_export_keep_base() {
         assert_eq!(
             rows(&cg, "run", "f")[0],
             format!(
-                "lib.{ext}:f@2-2 Exact/import_qualified, lib.{ext}:f@5-5 Exact/import_qualified"
+                "lib.{ext}:f@2-2 NameOnly/import_qualified, lib.{ext}:f@5-5 NameOnly/import_qualified"
             )
         );
     }
@@ -276,19 +276,19 @@ fn d10_alias_opacity_direct_named_star_forwarded_and_d4_pin() {
                 let direct=cg.calls.values().flatten().find(|s| s.caller.name=="direct" && s.callee_name=="f").unwrap();
                 assert!(cg.resolve_call_site_full(direct).resolved.is_empty());
                 // This pure forwarding barrel cannot expose its private decoy.
-                assert_eq!(rows(&cg,"run","f"),if barrel.is_none() {vec![exact(ext,"lib","f",2)]} else {vec![exact(ext,"lib","f",1)]});
+                assert_eq!(rows(&cg,"run","f"),if barrel.is_none() {vec![guess(ext,"lib","f",2)]} else {vec![guess(ext,"lib","f",1)]});
                 let producer=if barrel.is_none() {"lib"} else {"impl"};
                 assert!(!cg.js_ts_resolved_exports.get(&format!("{producer}.{ext}")).is_some_and(|e| e.contains_key("f")));
                 assert!(!cg.js_ts_namespace_exports.get(&format!("lib.{ext}")).is_some_and(|e|e.contains_key("f")));
             }
             for barrel in ["export {f} from './impl';", "export * from './impl';", "import {f as alias} from './impl'; export {alias as f};"] {
                 let cg=graph(ext,&[("lib/index",barrel),("lib/impl",alias),("app",APP)]);
-                assert_eq!(rows(&cg,"run","f"),[exact(ext,"lib/impl","f",2)]);
+                assert_eq!(rows(&cg,"run","f"),[guess(ext,"lib/impl","f",2)]);
             }
         }
         let sources = [("lib", CROSS_BAR), ("impl", CROSS_IMPL), ("app", APP)];
         let cg = graph(ext, &sources);
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib", "f", 1)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib", "f", 1)]);
     }
 }
 #[test]
@@ -310,7 +310,11 @@ fn d11_incomplete_exports_and_depth_keep_base() {
             ),
         ] {
             let cg = graph(ext, &[("lib", lib), ("app", APP)]);
-            let expected = exact(ext, "lib", "f", line);
+            // The proof per export reads this one CommonJS form.
+            let expected = match lib {
+                "exports.f=function f(){};" => exact(ext, "lib", "f", line),
+                _ => guess(ext, "lib", "f", line),
+            };
             assert_eq!(rows(&cg, "run", "f"), [expected], "{ext}: {lib}");
         }
         let cg = graph(
@@ -323,7 +327,7 @@ fn d11_incomplete_exports_and_depth_keep_base() {
                 ("app", APP),
             ],
         );
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib/c", "f", 1)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib/c", "f", 1)]);
         let cg = graph(
             ext,
             &[
@@ -343,7 +347,7 @@ fn d11_incomplete_exports_and_depth_keep_base() {
                 ("app", APP),
             ],
         );
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "other/lib", "f", 1)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "other/lib", "f", 1)]);
     }
 }
 #[test]
@@ -362,7 +366,7 @@ fn d12_pattern_alias_and_skipped_maycall_and_bare_alias() {
             let expected = if private_expression {
                 "drop ImportExternal".into()
             } else {
-                exact(ext, "lib", "f", 1)
+                guess(ext, "lib", "f", 1)
             };
             assert_eq!(rows(&cg, "run", "f"), [expected], "{ext}: {lib}");
         }
@@ -386,7 +390,7 @@ fn d13_b0_and_nonproving_refusals_keep_base() {
     for ext in ["jsx", "tsx"] {
         let app = format!("{APP}function g(){{ const a\\u0062c=1; }}");
         let cg = graph(ext, &[("lib", "export function f(){}"), ("app", &app)]);
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib", "f", 1)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib", "f", 1)]);
         let app = app.replace("* as ns", "{f}").replace("ns.f()", "f()");
         let cg = graph(ext, &[("lib", "export function f(){}"), ("app", &app)]);
         assert_eq!(
@@ -415,7 +419,7 @@ fn d13_b0_and_nonproving_refusals_keep_base() {
             }
             assert_eq!(
                 rows(&cg, "run", "f"),
-                [exact(ext, "lib", "f", 1)],
+                [guess(ext, "lib", "f", 1)],
                 "{reason}"
             );
         }
@@ -599,7 +603,7 @@ fn d10_barrel_conflict_cycle_final_depth_keeps_base() {
         .into_iter()
         {
             let cg = graph(ext, &sources);
-            assert_eq!(rows(&cg, "run", "f"), vec![exact(ext, "lib", "f", 1)]);
+            assert_eq!(rows(&cg, "run", "f"), vec![guess(ext, "lib", "f", 1)]);
         }
     }
 }
