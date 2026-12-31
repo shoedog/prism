@@ -262,6 +262,234 @@ fn call_edge_sidecar_is_lazy_then_hits() {
     });
 }
 
+const PYTHON_CLASS: &str = "class Box:\n    def __init__(self): pass";
+const PYTHON_FUNCTION: &str = "def Box():\n    return None";
+const PYTHON_NAME_READ_STEPS: &[(&str, bool, &str, &str, &[(&str, &str)])] = &[
+    (
+        "initial",
+        false,
+        "tools.fmt",
+        PYTHON_CLASS,
+        &[("app.py", "__init__")],
+    ),
+    (
+        "added module",
+        true,
+        "tools.fmt",
+        PYTHON_CLASS,
+        &[("app.py", "__init__"), ("spare.py", "show")],
+    ),
+    (
+        "removed module",
+        false,
+        "tools.fmt",
+        PYTHON_CLASS,
+        &[("app.py", "__init__")],
+    ),
+    (
+        "changed import",
+        false,
+        "spare",
+        PYTHON_CLASS,
+        &[("app.py", "__init__"), ("spare.py", "show")],
+    ),
+    (
+        "class became function",
+        false,
+        "spare",
+        PYTHON_FUNCTION,
+        &[("app.py", "Box"), ("spare.py", "show")],
+    ),
+];
+
+fn python_name_read_edits(
+    root: &std::path::Path,
+    mut check: impl FnMut(&str, bool, &[(&str, &str)]),
+) {
+    std::fs::create_dir(root.join("tools")).unwrap();
+    write(root, "tools/__init__.py", "");
+    write(root, "spare.py", "def show(): pass\ndef Box(): pass\n");
+    let mut had_module = false;
+    for &(step, has_module, import, definition, expected) in PYTHON_NAME_READ_STEPS {
+        if has_module {
+            write(root, "tools/fmt.py", "from spare import show\n");
+        } else if had_module {
+            std::fs::remove_file(root.join("tools/fmt.py")).unwrap();
+        } else {
+            write(
+                root,
+                "app.py",
+                &format!("{definition}\n\ndef run():\n    from {import} import show\n    Box()\n    show()\n"),
+            );
+        }
+        check(step, had_module != has_module, expected);
+        had_module = has_module;
+    }
+}
+
+#[test]
+fn python_name_reads_match_in_cold_incremental_and_stored_cpgs() {
+    use prism::api::{build_context, load_review_inputs, ReviewOptions};
+    use prism::call_graph::{CallGraph, CallSite};
+    use prism::cpg::CodePropertyGraph;
+    use prism::cpg_cache::{self, CacheResult};
+    use prism::resolution::{ResolutionConfidence, ResolutionOutcome};
+    use std::collections::BTreeSet;
+
+    fn records(graph: &CallGraph) -> Vec<(&CallSite, ResolutionOutcome<'_>)> {
+        graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.caller.file == "app.py" && site.caller.name == "run")
+            .map(|site| (site, graph.resolve_call_site_full(site)))
+            .collect()
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut cached = ReviewOptions::new(root.path());
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(root.path());
+    cold.no_cache = true;
+    let diff = r#"{"files":[
+        {"file_path":"app.py","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"spare.py","modify_type":"Modified","diff_lines":[]}
+    ]}"#;
+    let mut previous: Option<CodePropertyGraph> = None;
+    python_name_read_edits(root.path(), |step, listing_changed, expected| {
+        let inputs = load_review_inputs(&cached, diff).unwrap();
+        assert_eq!(
+            inputs.files.len(),
+            2,
+            "{step}: only the review files are parsed"
+        );
+        let hashes = cpg_cache::compute_file_hashes(&inputs.sources);
+        let key =
+            cpg_cache::compute_topology_key(&hashes, &inputs.scope_graph_inputs.manifest_hashes);
+        let load = || cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path());
+        if previous.is_none() || listing_changed {
+            assert!(matches!(load(), CacheResult::Miss), "{step}");
+        } else {
+            let CacheResult::PartialHit { changed_files, .. } = load() else {
+                panic!("{step}: expected partial hit");
+            };
+            assert_eq!(
+                changed_files,
+                BTreeSet::from(["app.py".to_owned()]),
+                "{step}"
+            );
+        }
+
+        let fresh = build_context(&inputs, &cold).unwrap();
+        let fresh = records(&fresh.ctx.cpg.call_graph);
+        assert_eq!(
+            fresh
+                .iter()
+                .map(|(site, _)| site.callee_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Box", "show"],
+            "{step}: call sites"
+        );
+        let targets: Vec<_> = fresh
+            .iter()
+            .flat_map(|(_, outcome)| &outcome.resolved)
+            .map(|hit| {
+                assert_eq!(hit.confidence, ResolutionConfidence::Exact, "{step}");
+                (hit.target.file.as_str(), hit.target.name.as_str())
+            })
+            .collect();
+        assert_eq!(targets, expected, "{step}: cold targets");
+
+        if let Some(prior) = previous.take().filter(|_| listing_changed) {
+            // The cache rejects a changed listing. Exercise the incremental builder directly too.
+            let partial = CodePropertyGraph::build_incremental_with_scope_graph_inputs(
+                prior.call_graph,
+                prior.dfg,
+                &BTreeSet::new(),
+                &inputs.files,
+                None,
+                Some(&inputs.scope_graph_inputs),
+            );
+            assert_eq!(
+                records(&partial.call_graph),
+                fresh,
+                "{step}: listing-only incremental build"
+            );
+        }
+        let rebuilt = build_context(&inputs, &cached).unwrap();
+        assert_eq!(
+            records(&rebuilt.ctx.cpg.call_graph),
+            fresh,
+            "{step}: rebuild"
+        );
+        let CacheResult::Hit(stored) = load() else {
+            panic!("{step}: expected stored CPG");
+        };
+        assert_eq!(records(&stored.call_graph), fresh, "{step}: stored");
+        previous = Some(stored);
+    });
+}
+
+#[test]
+fn python_name_reads_match_in_cold_and_warm_navigation_queries() {
+    use prism::resolution::ResolutionConfidence;
+
+    with_dirty_sidecar_load_override(|| {
+        let root = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        python_name_read_edits(root.path(), |step, _, expected| {
+            let repo = Arc::new(load_repo(root.path()).unwrap());
+            let session = |index| NavigationSession {
+                repo: repo.clone(),
+                index: Arc::new(index),
+            };
+            let query = |session: &NavigationSession| {
+                queries::callees(session, Some("run"), Some("app.py"), None, 1).unwrap()
+            };
+            let cold = session(NavigationIndex::build(&repo));
+            let cold_query = query(&cold);
+            assert_eq!(cold_query.items.len(), 2, "{step}: call sites");
+            let mut targets: Vec<_> = cold_query
+                .items
+                .iter()
+                .filter_map(|item| {
+                    let SymbolRef::Function { file, name, .. } = item.symbol.as_ref()? else {
+                        panic!("{step}: expected function, got {item:?}");
+                    };
+                    assert_eq!(
+                        item.resolution_confidence,
+                        Some(ResolutionConfidence::Exact),
+                        "{step}"
+                    );
+                    Some((file.as_str(), name.as_str()))
+                })
+                .collect();
+            targets.sort_unstable();
+            assert_eq!(targets, expected, "{step}: cold targets");
+            let cold_edges = bincode::serialize(cold.index.resolved_call_edges()).unwrap();
+            for hit in [false, true] {
+                let cached = session(NavigationIndex::build_cached_under(&repo, cache.path()));
+                assert_eq!(
+                    query(&cached),
+                    cold_query,
+                    "{step}: query on cache hit={hit}"
+                );
+                assert_eq!(
+                    cached.index.call_edges_loaded_from_cache(),
+                    Some(hit),
+                    "{step}"
+                );
+                assert_eq!(
+                    bincode::serialize(cached.index.resolved_call_edges()).unwrap(),
+                    cold_edges,
+                    "{step}: call records on cache hit={hit}"
+                );
+            }
+        });
+    });
+}
+
 #[test]
 fn xread_consumer_nav_call_edge_bytes() {
     with_dirty_sidecar_load_override(|| {
