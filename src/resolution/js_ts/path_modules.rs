@@ -1,14 +1,12 @@
 //! The non-relative modules an ESM named or default import may bind through, and the export
 //! table each one is read with (moved out of `call_graph.rs`; `Certified` rows: #352).
 //!
-//! Two kinds of proof fill the table. `Project` rows are the merged paths lane's: the owning
-//! config's own resolution, whose options apply to every hop. `Certified` rows are certificate
-//! A's (`routes/alias.rs`) and certificate E's (`routes/entry.rs`), added only where no
-//! `Project` row exists; their export table takes the merged lane's strict relative step, so a
-//! hop counts only when its target has one occupant.
+//! `Project` rows are the merged paths lane's: the owning config's own resolution, whose
+//! options apply to every hop. The rows of certificates A and E take strict relative steps;
+//! E also asks whether a captured table redirects the step.
 use super::paths::Resolver;
 use super::paths_snapshot::JsPathsSnapshot;
-use super::routes::{is_relative, JsModuleRoute, RouteProof};
+use super::routes::{is_relative, JsModuleRoute, JsModuleRouter, RouteProof};
 use crate::ast::js_ts::exports::{resolve_js_exports_for, JsExportTarget, ResolvedJsExport};
 use crate::call_graph::{CallGraph, ImportBinding, ImportBindingKind, ScopeGraphBuildInputs};
 use crate::languages::Language;
@@ -21,6 +19,7 @@ pub enum PathVia {
     /// The path of the config that owns the importer.
     Project(String),
     Certified,
+    Package,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -115,47 +114,62 @@ impl CallGraph {
         self.js_ts_path_exports.insert(via, table);
     }
 
-    /// The rows of certificates A and E beside the merged ones, and their export table (C8).
-    pub(crate) fn certify_path_modules(&mut self, snapshot: &JsPathsSnapshot) {
+    /// The rows of certificates A and E beside the merged ones, and their export tables.
+    pub(crate) fn certify_path_modules(
+        &mut self,
+        snapshot: &JsPathsSnapshot,
+        router: &JsModuleRouter<'_>,
+    ) {
         let mut certified = Vec::new();
         for (file, b) in self.esm_member_imports() {
             let key = (file.clone(), b.module_path.clone());
             let route = self.js_module_routes.rows.get(&key).map(|r| &r.route);
             if let Some(JsModuleRoute::File {
                 file,
-                proof: RouteProof::Alias | RouteProof::PackageSource,
+                proof: proof @ (RouteProof::Alias | RouteProof::PackageSource),
             }) = route
             {
                 if !self.js_ts_path_modules.contains_key(&key) {
-                    certified.push((key, file.clone()));
+                    let via = match proof {
+                        RouteProof::PackageSource => PathVia::Package,
+                        _ => PathVia::Certified,
+                    };
+                    certified.push((
+                        key,
+                        PathModule {
+                            file: file.clone(),
+                            via,
+                        },
+                    ));
                 }
             }
         }
         if certified.is_empty() {
             return;
         }
-        for (key, file) in certified {
-            let via = PathVia::Certified;
-            self.js_ts_path_modules
-                .insert(key, PathModule { file, via });
-        }
+        let packages = certified.iter().any(|(_, m)| m.via == PathVia::Package);
+        self.js_ts_path_modules.extend(certified);
         let resolver = Resolver::new(snapshot);
         let indexed = self.indexed_files.clone();
         let step = |from: &str, spec: &str| strict_step(&resolver, snapshot, &indexed, from, spec);
         self.export_table(PathVia::Certified, &step);
+        if packages {
+            let package_step = |from: &str, spec: &str| {
+                step(from, spec).filter(|to| !router.package_hop_rival(spec, to))
+            };
+            self.export_table(PathVia::Package, &package_step);
+        }
     }
 
     /// `(importer, specifier, file)` of the callable behind each certified import.
     pub(crate) fn certified_terminals(&self) -> Vec<(String, String, String)> {
-        let Some(table) = self.js_ts_path_exports.get(&PathVia::Certified) else {
-            return Vec::new();
-        };
         self.esm_member_imports()
             .filter_map(|(file, b)| {
                 let module = self
                     .js_ts_path_modules
                     .get(&(file.clone(), b.module_path.clone()))
-                    .filter(|m| m.via == PathVia::Certified)?;
+                    .filter(|m| !matches!(m.via, PathVia::Project(_)))?;
+                let table = self.js_ts_path_exports.get(&module.via)?;
                 let member = b.member.as_ref().unwrap_or(&b.local);
                 let export = table.get(&module.file)?.get(member)?;
                 Some((file.clone(), b.module_path.clone(), export.file.clone()))
@@ -172,7 +186,7 @@ impl CallGraph {
         } else {
             self.js_ts_path_modules
                 .get(&(caller.into(), module.into()))
-                .filter(|m| m.via != PathVia::Certified)
+                .filter(|m| matches!(m.via, PathVia::Project(_)))
                 .map(|m| m.file.clone())
         }
     }
@@ -212,7 +226,7 @@ impl CallGraph {
     pub(crate) fn js_ts_certified_module(&self, module: &str, importer: &str) -> bool {
         self.js_ts_path_modules
             .get(&(importer.to_owned(), module.to_owned()))
-            .is_some_and(|m| m.via == PathVia::Certified)
+            .is_some_and(|m| !matches!(m.via, PathVia::Project(_)))
     }
 }
 
@@ -239,10 +253,10 @@ pub(crate) fn prime_certified(
                 continue;
             }
             let route = router.js_module_route(file, &b.module_path);
-            if let (JsModuleRoute::File { file, .. }, ImportBindingKind::MemberImport) =
+            if let (JsModuleRoute::File { file, proof }, ImportBindingKind::MemberImport) =
                 (route, &b.kind)
             {
-                frontier.insert(file);
+                frontier.insert((file, proof == RouteProof::PackageSource));
             }
         }
     }
@@ -251,18 +265,19 @@ pub(crate) fn prime_certified(
     while !frontier.is_empty() {
         // Extraction is memoized on the parsed file: each frontier runs in parallel, then the
         // hops are followed in order.
-        let now: Vec<String> = std::mem::take(&mut frontier).into_iter().collect();
+        let now: Vec<_> = std::mem::take(&mut frontier).into_iter().collect();
         crate::build_pool::per_item(&now)
-            .filter_map(|file| files.get(file))
+            .filter_map(|(file, _)| files.get(file))
             .for_each(|parsed| {
                 parsed.extract_js_ts_export_facts();
             });
         seen.extend(now.iter().cloned());
-        for file in &now {
+        for (file, package) in &now {
             let facts = files.get(file).map(|p| p.extract_js_ts_export_facts());
             for module in facts.iter().flat_map(hops) {
                 let to = strict_step(&resolver, snapshot, indexed, file, module);
-                frontier.extend(to.filter(|t| !seen.contains(t)));
+                let to = to.filter(|t| !package || !router.package_hop_rival(module, t));
+                frontier.extend(to.map(|t| (t, *package)).filter(|t| !seen.contains(t)));
             }
         }
     }

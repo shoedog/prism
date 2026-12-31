@@ -24,6 +24,7 @@
 //! does not hold the paths asked here.
 use super::alias::candidate;
 use super::alias::package::split;
+use super::bundler::alias::Ask;
 use super::manifest::join;
 use super::{browser_map, identity, rule_f};
 use super::{AliasLimits, JsModuleRouter, LinkProof, Manager, PackageReason, RouteProof};
@@ -54,6 +55,20 @@ fn value<'v>(pkg: &'v Value, sub: &str) -> Option<&'v str> {
 type Entry = Result<(String, AliasLimits), PackageReason>;
 
 impl JsModuleRouter<'_> {
+    /// Every captured table can participate in a relative hop behind a package entry.
+    pub(in super::super) fn package_hop_rival(&self, spec: &str, answer: &str) -> bool {
+        self.bundlers.elsewhere(
+            None,
+            &Ask {
+                spec,
+                answer,
+                proof: RouteProof::PackageSource,
+                occupancy: &|p| self.snapshot.occupancy(p),
+                link: &|p| self.snapshot.link_at(p),
+            },
+        )
+    }
+
     /// Certificates P and E for `spec`; `None` when P does not hold.
     pub(super) fn package(
         &self,
@@ -89,15 +104,28 @@ impl JsModuleRouter<'_> {
             return Err(PackageReason::EntryAmbiguous);
         }
         let governing = self.configs.governing(importer);
-        if self.configs.other_file(importer).is_some()
-            || governing.iter().any(|e| self.config_authority(e).is_err())
-        {
+        let absolute = self.configs.absolute_members(importer);
+        if governing.iter().chain(absolute).any(|e| {
+            e.suffixes == Some(true)
+                || e.root_dirs == Some(true)
+                || self.config_authority(e).is_err()
+        }) {
             return Err(PackageReason::EntryConfigOption);
         }
         let paths_rival = self.configs.paths_rival(spec, &file, &occupancy, |e| {
             self.config_authority(e).is_ok()
         });
-        if paths_rival || browser_map(self.snapshot, importer, |_, key| key == name) {
+        let resolver = rule_f::RuleF {
+            indexed: self.indexed,
+            entries: &self.snapshot.entries,
+            inv,
+        };
+        if paths_rival
+            || absolute
+                .iter()
+                .any(|e| e.claims(spec, &|p| resolver.exists(p)))
+            || browser_map(self.snapshot, importer, |_, key| key == name)
+        {
             return Err(PackageReason::EntryConflict);
         }
         let configs = self.configs.participants(importer);

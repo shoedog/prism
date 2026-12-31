@@ -153,13 +153,14 @@ impl JsModuleRouter<'_> {
         let ask = Ask {
             spec,
             answer: file,
+            proof,
             occupancy: &occupancy,
             link: &link,
         };
         self.bundlers.certify(importer, &ask)?;
         Ok(AliasLimits {
             reference_output: self.referenced(participants, file),
-            bundler_elsewhere: self.bundlers.elsewhere(importer, &ask, proof),
+            bundler_elsewhere: self.bundlers.elsewhere(Some(importer), &ask),
             types_uninstalled: participants.iter().any(|(_, e)| e.types.is_none())
                 && self.types_uninstalled(dir(importer)),
             bundler_computed: self.bundlers.computed(importer, &ask),

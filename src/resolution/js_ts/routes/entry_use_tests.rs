@@ -61,6 +61,71 @@ fn every_form_of_use_reaches_the_declaration() {
     assert_eq!(targets(MAIN, &named, &change, "f"), Vec::<String>::new());
 }
 
+#[test]
+fn package_export_hops_require_table_agreement() {
+    let main = format!("import {{ f }} from '{SPEC}';\nexport function run() {{ f(); }}");
+    let config = "apps/web/jest.config.cjs";
+    let sibling = "apps/lib/webpack.config.cjs";
+    let impl_file = "packages/ui/impl.ts";
+    let export = "export { f } from './impl.ts';";
+    let nonmatching =
+        r#"module.exports = {moduleNameMapper: {'^\\./other\\.ts$': '<rootDir>/mock.ts'}};"#;
+    let same = r#"module.exports = {moduleNameMapper: {'^\\./impl\\.ts$': '<rootDir>/../../packages/ui/impl.ts'}};"#;
+    let redirect =
+        r#"module.exports = {moduleNameMapper: {'^\\./impl\\.ts$': '<rootDir>/mock.ts'}};"#;
+    let unread =
+        r#"module.exports = {moduleNameMapper: {'^\\./impl\\.ts$': require('./replacement')}};"#;
+    let common = r#"module.exports = {moduleNameMapper: {'^(\\.{1,2}/.*)\\.js$': '$1'}};"#;
+    let literal = r#"module.exports = {resolve: {alias: {'./impl.ts': require('node:path').resolve(__dirname, 'mock.ts')}}};"#;
+    let mut wrong = Vec::new();
+    for (id, path, table, export, keeps) in [
+        ("nonmatching mapper", config, nonmatching, export, true),
+        ("same file", config, same, export, true),
+        ("unrelated extension", config, common, export, true),
+        ("redirect", config, redirect, export, false),
+        ("unread value", config, unread, export, false),
+        ("sibling literal", sibling, literal, export, false),
+        (
+            "unread capture",
+            config,
+            common,
+            "export { f } from './impl.js';",
+            false,
+        ),
+    ] {
+        let change = [
+            (FORMAT, export),
+            (impl_file, F),
+            (path, table),
+            ("apps/web/mock.ts", "export function f() { return 2; }"),
+            ("apps/lib/mock.ts", "export function f() { return 2; }"),
+        ];
+        let actual = targets(MAIN, &main, &change, "f");
+        let expected = if keeps {
+            vec![format!("{impl_file}#f")]
+        } else {
+            vec![]
+        };
+        if actual != expected {
+            wrong.push(format!("{id}: got {actual:?}, expected {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    let deep = "export { f } from './bridge.ts';";
+    let bridge = ("packages/ui/bridge.ts", export);
+    for (table, expected) in [(same, vec![format!("{impl_file}#f")]), (redirect, vec![])] {
+        let changes = [
+            (FORMAT, deep),
+            bridge,
+            (impl_file, F),
+            (config, table),
+            ("apps/web/mock.ts", F),
+        ];
+        assert_eq!(targets(MAIN, &main, &changes, "f"), expected);
+    }
+}
+
 /// Every target of `super.f()` in `app/main.ts`, as `file:line` with `!` if certain, and the
 /// route of the `ui/format` import of `importer`.
 fn super_targets(change: &[Change<'_>], importer: &str) -> (String, Vec<String>) {

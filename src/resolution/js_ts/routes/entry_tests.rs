@@ -726,6 +726,85 @@ fn entry_checks_paths_in_a_project_with_absolute_files() {
 }
 
 #[test]
+fn entry_requires_parent_authority_for_absolute_members() {
+    let (_d, root) = tree(
+        base(),
+        &[
+            ("apps/lib/mock.ts", "export function f() { return 2; }"),
+            (
+                "apps/lib/node_modules/@external/config/base.json",
+                r#"{"compilerOptions":{"paths":{"@acme/ui/format":["${configDir}/mock.ts"]}}}"#,
+            ),
+        ],
+    );
+    let project = root.join("apps/lib/tsconfig.json");
+    let content = |member: &str| {
+        serde_json::json!({
+            "extends": "@external/config/base.json",
+            "files": [member],
+        })
+        .to_string()
+    };
+    std::fs::write(&project, content(root.join(FORMAT).to_str().unwrap())).unwrap();
+    assert_eq!(
+        observe(&root, SPEC),
+        (FORMAT.into(), vec![format!("{FORMAT}#f")])
+    );
+    std::fs::write(&project, content(root.join(MAIN).to_str().unwrap())).unwrap();
+    assert_eq!(observe(&root, SPEC), ("entry_config_option".into(), vec![]));
+}
+
+#[test]
+fn entry_requires_matching_table_values_to_lead_to_its_file() {
+    let config = "apps/lib/webpack.config.cjs";
+    let table = |path: &str, extensions: &str| {
+        format!(
+            "const path = require('node:path'); module.exports = {{ resolve: {{ {extensions} alias: {{ '@acme/ui/format$': path.resolve(__dirname, '{path}') }} }} }};"
+        )
+    };
+    let custom = "extensions: ['.jsm', '.ts'],";
+    let stem = table("../../packages/ui/format", custom);
+    let index = key("./format/index.ts");
+    let missing = table("mock", "");
+    let with_extensions = table("mock", custom);
+    let folder = table("../../packages/ui/format", "");
+    check(&[
+        ("certified stem", SPEC, &[(config, &stem)], FORMAT),
+        (
+            "certified folder",
+            SPEC,
+            &[(config, &folder), (PKG, &index), (FORMAT, ""), (INDEX, F)],
+            INDEX,
+        ),
+        ("absent", SPEC, &[(config, &missing)], CONFLICT),
+        (
+            "absent with extensions",
+            SPEC,
+            &[(config, &with_extensions)],
+            CONFLICT,
+        ),
+        (
+            "custom extension",
+            SPEC,
+            &[
+                (config, &with_extensions),
+                ("apps/lib/mock.jsm", "export function f() { return 2; }"),
+            ],
+            CONFLICT,
+        ),
+        (
+            "ordinary extension",
+            SPEC,
+            &[
+                (config, &with_extensions),
+                ("apps/lib/mock.ts", "export function f() { return 2; }"),
+            ],
+            CONFLICT,
+        ),
+    ]);
+}
+
+#[test]
 fn entry_refuses_a_named_unread_table_value_elsewhere() {
     let jest =
         "module.exports = { moduleNameMapper: { '^@acme/ui/format$': require('./helper') } };";

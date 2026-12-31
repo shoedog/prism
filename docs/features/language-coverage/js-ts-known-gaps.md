@@ -221,13 +221,15 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - conditions, arrays, `null`, `*` and folder keys, `publishConfig.directory`;
   - a value that names a build output, a `.js` twin or a declaration file;
   - a repository without a TypeScript config;
+  - a matching bundler or test-runner entry elsewhere whose replacement does not lead to the certified file;
+  - an importer listed by an in-repository absolute `files` path in a project with an unproved parent;
   - a re-export through a package name, and `new C()` of an imported class;
   - npm packages and `node:` builtins.
 
   Limits of the workspace package proof:
   - Keys computed in code can redirect the import and are counted as `bundler_computed_alias` above the importer without forcing refusal.
   - Tools that ignore `exports` can pick a different file, including webpack 4, webpack with `exportsFields: []`, and Browserify with a `browser` map keyed by subpath.
-  - A plugin or alias can replace a relative import behind the entry, as it can for any relative import.
+  - Plugins can redirect relative steps behind an entry, and a matching captured table entry blocks a step unless its value leads to the same file.
   - A test can replace the target with a runtime module mock.
   - A project selected with `-p` can use a config filename Prism does not capture.
   - An exact key beside a matching wildcard that leads to a different file yields no answer.

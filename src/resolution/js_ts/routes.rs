@@ -338,7 +338,7 @@ impl<'a> JsModuleRouter<'a> {
         Self {
             snapshot,
             indexed,
-            configs: configs::Configs::new(&snapshot.configs, &snapshot.module_inventory),
+            configs: configs::Configs::new(snapshot),
             bundlers: bundler::Bundlers::new(&snapshot.module_inventory),
             // The snapshot also scanned the directories the indexing walk skips.
             ambient: snapshot
@@ -598,7 +598,7 @@ impl crate::call_graph::CallGraph {
             let indexed = self.indexed_files.clone();
             let router = JsModuleRouter::new(snapshot, &indexed).with_ambient(ambient_names(files));
             self.js_module_routes.rows = router.rows(keys);
-            self.certify_path_modules(snapshot);
+            self.certify_path_modules(snapshot, &router);
             let terminals = self.certified_terminals();
             self.js_module_routes.terminal_referenced = terminals
                 .into_iter()

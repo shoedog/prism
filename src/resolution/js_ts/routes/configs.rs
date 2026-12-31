@@ -8,6 +8,7 @@
 //! leaves its directory and matches the importer. Known limits: a config under another file
 //! name used only on a command line (`tsc -p configs/web.json`), an importer that joins a
 //! program only through another file's import, and an off-chain config that cannot be parsed.
+use super::super::paths_snapshot::JsPathsSnapshot;
 use super::super::paths_syntax::{dir, norm, pattern_matches};
 use super::alias::candidate::{plain_route, Occupancy};
 use super::manifest::{config_json, extends_entries, Extends, RouteInventory};
@@ -55,6 +56,7 @@ pub(super) struct Effective {
     /// `include` and `files`, as repository-relative patterns.
     pub(super) include: Option<Vec<String>>,
     pub(super) files: Option<Vec<String>>,
+    absolute_files: Vec<String>,
     pub(super) exclude: Option<Vec<String>>,
     pub(super) unreadable: bool,
     /// The chain passes a base config from outside the repository.
@@ -94,11 +96,13 @@ pub(super) struct Claim {
 }
 
 pub(super) struct Configs<'a> {
+    snapshot: &'a JsPathsSnapshot,
     configs: &'a BTreeMap<String, Option<Vec<u8>>>,
     inv: &'a RouteInventory,
     by_dir: BTreeMap<String, Vec<String>>,
     /// Configs whose `include`/`files` leave their directory, with those patterns.
     reaching: OnceCell<Vec<(String, Vec<String>)>>,
+    absolute_members: OnceCell<BTreeMap<String, Vec<Rc<Effective>>>>,
     paths_index: OnceCell<PathIndex>,
     memo: RefCell<BTreeMap<(String, String, usize), Rc<Effective>>>,
     /// The last importer asked about and its configs: the table asks importer by importer.
@@ -307,19 +311,20 @@ fn substitute(value: &str, config_dir: &str, leaf_dir: &str) -> Option<String> {
 }
 
 impl<'a> Configs<'a> {
-    pub(super) fn new(
-        configs: &'a BTreeMap<String, Option<Vec<u8>>>,
-        inv: &'a RouteInventory,
-    ) -> Self {
+    pub(super) fn new(snapshot: &'a JsPathsSnapshot) -> Self {
+        let configs = &snapshot.configs;
+        let inv = &snapshot.module_inventory;
         let mut by_dir: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for p in configs.keys().chain(inv.extra_configs.keys()) {
             by_dir.entry(dir(p).to_owned()).or_default().push(p.clone());
         }
         Self {
+            snapshot,
             configs,
             inv,
             by_dir,
             reaching: OnceCell::new(),
+            absolute_members: OnceCell::new(),
             paths_index: OnceCell::new(),
             memo: RefCell::new(BTreeMap::new()),
             last: RefCell::new(None),
@@ -384,6 +389,7 @@ impl<'a> Configs<'a> {
                 }
                 if parent.files.is_some() {
                     e.files.clone_from(&parent.files);
+                    e.absolute_files.clone_from(&parent.absolute_files);
                 }
                 e.unproven |= parent.unproven;
                 e.config_dir_substitution |= parent.config_dir_substitution;
@@ -414,7 +420,17 @@ impl<'a> Configs<'a> {
             )
         };
         e.include = list("include").or(e.include);
-        e.files = list("files").or(e.files);
+        if let Some(files) = value.get("files").and_then(Value::as_array) {
+            e.files = list("files");
+            e.absolute_files = files
+                .iter()
+                .filter_map(|v| {
+                    let path = v.as_str()?.replace('\\', "/");
+                    path.starts_with('/')
+                        .then(|| self.snapshot.input_path(config_dir, &path))?
+                })
+                .collect();
+        }
         e.exclude = list("exclude").or(e.exclude);
         e.config_dir_substitution |= bytes
             .windows(CONFIG_DIR.len())
@@ -497,6 +513,21 @@ impl<'a> Configs<'a> {
         let out = Rc::new(out);
         self.above.borrow_mut().insert(from.to_owned(), out.clone());
         out
+    }
+
+    /// Projects listing an absolute member, used by the package entry proof.
+    pub(super) fn absolute_members(&self, importer: &str) -> &[Rc<Effective>] {
+        let index = self.absolute_members.get_or_init(|| {
+            let mut index = BTreeMap::<_, Vec<_>>::new();
+            for path in self.by_dir.values().flatten() {
+                let e = self.effective(path, dir(path), 0);
+                for file in &e.absolute_files {
+                    index.entry(file.clone()).or_default().push(e.clone());
+                }
+            }
+            index
+        });
+        index.get(importer).map_or(&[], Vec::as_slice)
     }
 
     /// Whether the snapshot captured `path` as a TypeScript config by its name.
@@ -627,27 +658,8 @@ impl<'a> Configs<'a> {
         for e in self.governing(importer).iter() {
             unreadable |= e.unreadable;
             *external_parent |= e.external_parent;
-            if let Some((def_dir, keys)) = &e.paths {
-                if let Some((key, capture, targets)) = best_key(keys, spec) {
-                    let base = e.base_url.as_deref().unwrap_or(def_dir);
-                    // A target outside the repository, or under a module suffix, cannot be
-                    // shown absent.
-                    let resolves = targets.iter().any(|t| match t {
-                        Target::Rooted(t) => exists(&t.replace('*', capture)),
-                        Target::Relative(t) => {
-                            norm(base, &t.replace('*', capture)).is_none_or(|p| exists(&p))
-                        }
-                        Target::Outside => true,
-                    });
-                    if key != "*" || resolves || e.suffixes == Some(true) {
-                        return AliasMatch::Claimed;
-                    }
-                }
-            }
-            if let Some(base) = &e.base_url {
-                if e.suffixes == Some(true) || norm(base, spec).is_some_and(|p| exists(&p)) {
-                    return AliasMatch::Claimed;
-                }
+            if e.claims(spec, exists) {
+                return AliasMatch::Claimed;
             }
         }
         if unreadable {
@@ -655,6 +667,30 @@ impl<'a> Configs<'a> {
         } else {
             AliasMatch::None
         }
+    }
+}
+
+impl Effective {
+    pub(super) fn claims(&self, spec: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+        if let Some((def_dir, keys)) = &self.paths {
+            if let Some((key, capture, targets)) = best_key(keys, spec) {
+                let base = self.base_url.as_deref().unwrap_or(def_dir);
+                // A target outside the repository, or under a module suffix, may exist.
+                let resolves = targets.iter().any(|t| match t {
+                    Target::Rooted(t) => exists(&t.replace('*', capture)),
+                    Target::Relative(t) => {
+                        norm(base, &t.replace('*', capture)).is_none_or(|p| exists(&p))
+                    }
+                    Target::Outside => true,
+                });
+                if key != "*" || resolves || self.suffixes == Some(true) {
+                    return true;
+                }
+            }
+        }
+        self.base_url.as_ref().is_some_and(|base| {
+            self.suffixes == Some(true) || norm(base, spec).is_some_and(|p| exists(&p))
+        })
     }
 }
 

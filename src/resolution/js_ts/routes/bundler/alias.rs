@@ -1,8 +1,7 @@
 //! C7 of the alias certificate: which path a bundler or test-runner configuration above the
 //! importer maps the specifier to, read as text and never executed.
 //!
-//! Every entry the file spells that some tool matches to the specifier must name the certified
-//! file, or nothing that exists. An entry that names another file is a conflict.
+//! A matching entry must name the certified file. Certificate A also accepts an absent target.
 //!
 //! A table is read completely when it is an object or array literal, a `const` that holds one and
 //! is used for nothing else, or a conditional of these. A spread, a call, an import, a computed
@@ -49,7 +48,7 @@ use std::collections::BTreeSet;
 /// What one configuration's entry for the specifier names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Names {
-    /// The answer, or nothing that exists.
+    /// The answer, or an absent target that certificate A accepts.
     Agrees,
     Other,
     Unread,
@@ -135,6 +134,7 @@ fn mapped(entry: &Entry, spec: &str) -> Vec<Option<String>> {
 pub(in super::super) struct Ask<'q> {
     pub(in super::super) spec: &'q str,
     pub(in super::super) answer: &'q str,
+    pub(in super::super) proof: RouteProof,
     pub(in super::super) occupancy: Occupancy<'q>,
     /// The target of a captured link at exactly this path.
     pub(in super::super) link: &'q dyn Fn(&str) -> Option<String>,
@@ -158,6 +158,7 @@ impl Ask<'_> {
         let below = |p: &str| match meets(p, self.answer, self.occupancy) {
             Meets::Other => Names::Other,
             Meets::Answer if beside(p) => Names::Unread,
+            Meets::Nothing if self.proof == RouteProof::PackageSource => Names::Unread,
             Meets::Answer | Meets::Nothing => Names::Agrees,
         };
         let split = if let Some(rest) = path.strip_prefix("node_modules/") {
@@ -258,13 +259,9 @@ impl Bundlers<'_> {
     }
 
     /// Another file is a rival. Package entries also refuse a named, unread replacement.
-    pub(in super::super) fn elsewhere(
-        &self,
-        importer: &str,
-        ask: &Ask<'_>,
-        proof: RouteProof,
-    ) -> bool {
-        let package_entry = proof == RouteProof::PackageSource;
+    /// With no importer, every captured table counts.
+    pub(in super::super) fn elsewhere(&self, importer: Option<&str>, ask: &Ask<'_>) -> bool {
+        let package_entry = ask.proof == RouteProof::PackageSource;
         let key = (ask.spec.to_owned(), ask.answer.to_owned(), package_entry);
         if !self.others.borrow().contains_key(&key) {
             let dirs: BTreeSet<&str> = self
@@ -286,8 +283,11 @@ impl Bundlers<'_> {
             let other = other.map(str::to_owned).collect();
             self.others.borrow_mut().insert(key.clone(), other);
         }
-        let above =
-            |d: &str| d.is_empty() || importer.strip_prefix(d).is_some_and(|r| r.starts_with('/'));
+        let above = |d: &str| {
+            importer.is_some_and(|i| {
+                d.is_empty() || i.strip_prefix(d).is_some_and(|r| r.starts_with('/'))
+            })
+        };
         self.others.borrow()[&key].iter().any(|d| !above(d))
     }
 }
