@@ -84,11 +84,11 @@ fn control_a_nearer_value_is_no_instance() {
             ("var fns []fn\n\nfunc H(k int) { fns[k](1).Run() }", "fns[k](1).Run()", KEPT),
             // `q` is a value here.
             ("func I(_ *q.T, q struct{ BoxOf []fn }, k int) { q.BoxOf[k](1).Run() }", "q.BoxOf[k](1).Run()", KEPT),
-            // A conversion to a type parameter, and a literal of a local type.
+            // A conversion of a value of a type parameter, and a literal of a local type.
             (
                 "func J[set interface{ *Other }](o *Other) {\n\ts := set(o)\n\t(*Other)(s).Run()\n}",
                 "(*Other)(s).Run()",
-                KEPT,
+                OTHER_RUN,
             ),
             (
                 "func K() {\n\ttype set struct{ Other }\n\ts := &set{}\n\ts.Run()\n}",

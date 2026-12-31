@@ -268,7 +268,7 @@ fn s2_two_hop_field_selector_recovers() {
 }
 
 #[test]
-fn s2_three_hop_field_selector_drops() {
+fn s2_three_hop_field_selector_recovers() {
     let cg = build_go(&[(
         "main.go",
         "package main\n\
@@ -280,7 +280,8 @@ fn s2_three_hop_field_selector_drops() {
              func run(o *L1) {\n\to.Next.Next.Next.M()\n}\n",
     )]);
     let site = site_in(&cg, "run", "M");
-    assert_eq!(site.receiver_type, None, "3-hop chain must not recover");
+    assert_eq!(site.receiver_type.as_deref(), Some("L4"));
+    assert_eq!(site.receiver_recovery, Some(ReceiverRecovery::FieldTyped));
 }
 
 #[test]

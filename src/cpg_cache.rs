@@ -534,7 +534,9 @@ mod stream;
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
-const CACHE_VERSION: u32 = 326;
+/// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
+///   behind three or more written fields (#1257). Same layout.
+const CACHE_VERSION: u32 = 327;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1087,7 +1089,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 326);
+        assert_eq!(super::CACHE_VERSION, 327);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

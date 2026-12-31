@@ -254,7 +254,7 @@ fn control_other_named_types_keep_their_answers() {
                 "t.Run()",
                 KEPT,
             ),
-            // Known limits: a pointer to a named array, a conversion.
+            // Known limit: a pointer to a named array.
             (
                 "type D1 *[]*q.T\n\nfunc D(l D1) { (*l)[0].Run() }",
                 "(*l)[0].Run()",
@@ -263,7 +263,7 @@ fn control_other_named_types_keep_their_answers() {
             (
                 "func E(ts []*q.T) { q.List(ts)[0].Run() }",
                 "q.List(ts)[0].Run()",
-                KEPT,
+                T_RUN,
             ),
         ],
     );
@@ -379,7 +379,8 @@ fn make_declared_in_another_file_is_not_the_builtin() {
             "",
             other,
         ),
-        ("type make []*Other", "options", "", kept),
+        // A conversion to the type `make`.
+        ("type make []*Other", "options", "", other),
         (
             "var make = func(int) []*Other { return nil }",
             "options",
