@@ -105,6 +105,16 @@ pub struct ProtoWrite {
 }
 
 impl ParsedFile {
+    pub(super) fn js_ts_native_unwritten(&self, path: &[&str]) -> bool {
+        let lexical = Lexical::build(self);
+        let mut work = 0usize;
+        let writes = guards::NativeWrites::collect(self, &lexical, |cost| {
+            work = work.saturating_add(cost);
+            work <= classes::FILE_WORK_LIMIT
+        });
+        !writes.exhausted && !writes.written(path)
+    }
+
     /// Pollution-capable dynamic-key writes, sorted by (line, start_byte).
     pub fn js_ts_proto_writes(&self) -> Vec<ProtoWrite> {
         self.js_proto_write_index()

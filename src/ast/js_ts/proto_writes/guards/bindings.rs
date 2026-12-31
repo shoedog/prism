@@ -1,10 +1,25 @@
 //! Binding evidence available to guard proofs.
+use super::super::Lexical;
 use super::{identifier, peel, Analysis, AstSpan, Node, Origin, Proof};
 use crate::ast::js_ts::proto_writes::NameRead;
 use std::collections::BTreeSet;
 
 pub(super) struct Bindings<'a, 'b> {
     analysis: &'b Analysis<'a>,
+}
+
+impl<'a> Lexical<'a> {
+    pub(super) fn lexical_entry(
+        &self,
+        scope: Node<'a>,
+        node: Node<'a>,
+        spelling: &str,
+    ) -> Option<&Option<AstSpan>> {
+        if !identifier(peel(node)) {
+            return Some(&None);
+        }
+        self.lookup(scope, spelling)
+    }
 }
 
 impl<'a, 'b> Bindings<'a, 'b> {
@@ -36,10 +51,7 @@ impl<'a, 'b> Bindings<'a, 'b> {
         node: Node<'a>,
         spelling: &str,
     ) -> Option<&Option<AstSpan>> {
-        if !identifier(peel(node)) {
-            return Some(&None);
-        }
-        self.analysis.lexical.lookup(scope, spelling)
+        self.analysis.lexical.lexical_entry(scope, node, spelling)
     }
 
     pub(super) fn canonical<'s>(&self, spelling: &'s str) -> &'s str
@@ -47,10 +59,6 @@ impl<'a, 'b> Bindings<'a, 'b> {
         'b: 's,
     {
         self.analysis.lexical.canonical(spelling)
-    }
-
-    pub(super) fn in_module(&self) -> bool {
-        self.analysis.lexical.module_syntax
     }
 
     pub(super) fn binding_owner(&self, binding: &AstSpan) -> Option<&AstSpan> {

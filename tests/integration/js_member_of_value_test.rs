@@ -533,3 +533,86 @@ fn a_commonjs_export_that_is_written_twice_is_not_exact() {
     let want = "L2 m: NameOnly import_qualified q.js:m@2-2";
     check(&[("q.js", provider), ("use.js", user)], "use.js", &[want]);
 }
+
+const USE_Q: (&str, &str) = (
+    "use.ts",
+    "import { Q } from './q';\nexport function run() { return Q.m(); }\n",
+);
+const REPLACEMENT: &str = "export function m() { return 'replacement'; }\n";
+const CLASS_GUESS: &str = "L2 m: NameOnly import_qualified q.ts:m@1-1";
+const CLASS_MEMBER: &str = "L2 m: Exact import_member q.ts:m@2-2";
+const LITERAL_GUESS: &str =
+    "L2 m: NameOnly import_qualified q.ts:m@1-1, NameOnly import_qualified q.ts:m@2-2";
+
+#[test]
+fn js_static_initializers_can_replace_written_methods() {
+    for class in [
+        "export class Q { static { this.m = m; } static m() {} }",
+        "export class Q { static m() {} static {} }",
+        "const key = 'm'; export class Q { static [key] = m; static m() {} }",
+        r#"export class Q { static "\u006d" = m; static m() {} }"#,
+        "export class Q { static m() {} static x = (this.m = m); }",
+        "export class Q { static m() {} static x = ((this as typeof Q).m = m); }",
+        "function patch(K) { K.m = m; } export class Q { static x = patch(Q); static m() {} }",
+        "export const Q = class Self { static x = (Self.m = m); static m() {} };",
+    ] {
+        let provider = format!("{REPLACEMENT}{class}\n");
+        uses(class, &[("q.ts", &provider)], USE_Q, CLASS_GUESS);
+    }
+    for class in [
+        "export class Q { static x = 1; static m() {} }",
+        "export class Q { static m() {} static x = this.name; }",
+        "export class Q { static m() {} x = (this.m = m); }",
+    ] {
+        let provider = format!("{REPLACEMENT}{class}\n");
+        uses(class, &[("q.ts", &provider)], USE_Q, CLASS_MEMBER);
+    }
+}
+
+#[test]
+fn js_decorated_written_members_are_not_exact() {
+    for (class, want) in [
+        (
+            "function replace(_t, _k, d) { d.value = m; } export class Q { @replace static m() {} }",
+            CLASS_GUESS,
+        ),
+        (
+            "function replace(K) { K.m = m; } export @replace class Q { static m() {} }",
+            CLASS_GUESS,
+        ),
+        (
+            "function replace(K) { K.m = m; } @replace export class Q { static m() {} }",
+            CLASS_GUESS,
+        ),
+        ("export class Q { static m() {} }", CLASS_MEMBER),
+    ] {
+        let provider = format!("{REPLACEMENT}{class}\n");
+        uses(class, &[("q.ts", &provider)], USE_Q, want);
+    }
+}
+
+#[test]
+fn js_freeze_must_call_the_unwritten_intrinsic() {
+    for setup in [
+        "const Object = { freeze() { return {m}; } }; ",
+        "Object.freeze = () => ({m}); ",
+        "globalThis.Object.freeze = () => ({m}); ",
+        "Object.assign(globalThis.Object, { freeze: () => ({m}) }); ",
+        "",
+    ] {
+        let new = if setup.is_empty() { "new " } else { "" };
+        let provider =
+            format!("{REPLACEMENT}{setup}export const Q = {new}Object.freeze({{ m() {{}} }});\n");
+        uses(&provider, &[("q.ts", &provider)], USE_Q, LITERAL_GUESS);
+    }
+    let provider = format!("{REPLACEMENT}export const Q = Object.freeze({{ m() {{}} }});\n");
+    uses("native call", &[("q.ts", &provider)], USE_Q, CLASS_MEMBER);
+}
+
+#[test]
+fn js_conflicted_exports_do_not_prove_written_members() {
+    let clean = format!("{REPLACEMENT}export class Q {{ static m() {{}} }}\n");
+    uses("one export", &[("q.ts", &clean)], USE_Q, CLASS_MEMBER);
+    let conflicted = format!("{clean}export {{ m as Q }};\n");
+    uses("conflict", &[("q.ts", &conflicted)], USE_Q, CLASS_GUESS);
+}

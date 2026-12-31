@@ -46,12 +46,12 @@ impl CallGraph {
         member: &str,
         depth: usize,
     ) -> Option<Option<&FunctionId>> {
-        if let Some((true, id)) = self.js_anonymous.written_member(file, name, member) {
-            return Some(Some(id));
-        }
         let facts = self.js_ts_exports.get(file)?;
         if facts.conflicted.contains(name) {
             return None;
+        }
+        if let Some((true, id)) = self.js_anonymous.written_member(file, name, member) {
+            return Some(Some(id));
         }
         let next = |module: &str, name: &str| {
             let file = self

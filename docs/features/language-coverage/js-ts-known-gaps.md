@@ -218,6 +218,16 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
 - **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
 - **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when the object literal or the class itself writes `m` (#985); every other `obj.m()` reports the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
+  - The relative module reader picks the same file as a direct import on main when `q.js` sits beside `q.ts`.
+  - A write through another name for the same value can escape the proof.
+  - A lazy method can replace itself on its first call.
+  - A static initializer can replace a method through another method of the class (`static x = this.patch()`).
+  - An ES module with `declare const exports` can write its generated CommonJS exports.
+  - Unusual writes such as `Reflect.set` with a receiver argument, `Object['assign']`, `.call`, `eval`, and escaped names can escape the write check.
+  - Two methods of the same name on one line can share a function identity.
+  - Writes in the caller or an import-and-export barrel can escape the proof.
+  - Shorthand members (`{ m }`) and members that name a helper (`m: helper`) account for 20 correct calls that became NameOnly and are follow-up work.
+  - Objects assembled with `Object.assign`, inherited static members and CommonJS objects are outside this proof.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;
   - wrong: when the namespace export proof fails, the fallback matches files by stem (private function-expression names excluded), so `N.f()` can name `other/x.ts:f`, NameOnly;

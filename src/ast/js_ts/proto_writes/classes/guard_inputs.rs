@@ -81,7 +81,7 @@ impl<'a> Classifier<'a, '_> {
         };
         // Guard work starts only after the last structural fact and operand
         // has been collected. Charge it to the same file budget.
-        let natives = guards::NativeWrites::collect(self.file, self.analysis, |cost| {
+        let natives = guards::NativeWrites::collect(self.file, &self.analysis.lexical, |cost| {
             let used = self.file_work.get().saturating_add(cost);
             self.file_work.set(used);
             used <= FILE_WORK_LIMIT
