@@ -304,7 +304,7 @@ func f() {}
 
 #[test]
 fn call_stats_reports_js_export_reexport_telemetry() {
-    // P4: a 3-hop re-export chain exceeds ast::js_ts::exports::MAX_REEXPORT_DEPTH (2)
+    // P4: a 5-hop re-export chain exceeds ast::js_ts::exports::MAX_REEXPORT_DEPTH (4)
     // and fails closed -- js_export_chain_unresolved must count it (the chain
     // never emits an import_member edge, so there's no other trace of it).
     let dir = tempfile::tempdir().unwrap();
@@ -313,11 +313,13 @@ fn call_stats_reports_js_export_reexport_telemetry() {
         "export function process(): number { return 1; }\n",
     )
     .unwrap();
-    std::fs::write(
-        dir.path().join("mid2.ts"),
-        "export { process } from './impl';\n",
-    )
-    .unwrap();
+    for (file, next) in [("mid4", "impl"), ("mid3", "mid4"), ("mid2", "mid3")] {
+        std::fs::write(
+            dir.path().join(format!("{file}.ts")),
+            format!("export {{ process }} from './{next}';\n"),
+        )
+        .unwrap();
+    }
     std::fs::write(
         dir.path().join("mid.ts"),
         "export { process } from './mid2';\n",
@@ -352,7 +354,7 @@ fn call_stats_reports_js_export_reexport_telemetry() {
 #[test]
 fn call_stats_reports_js_export_star_only_reexport_telemetry() {
     // F5 (review-fix wave, codex MINOR = opus Minor 1): mirrors
-    // `call_stats_reports_js_export_reexport_telemetry` above, but the 3-hop
+    // `call_stats_reports_js_export_reexport_telemetry` above, but the 5-hop
     // chain is `export * from` barrels the whole way instead of named
     // re-export lists -- previously this star-only form escaped
     // `js_export_chain_unresolved` telemetry entirely.
@@ -362,7 +364,13 @@ fn call_stats_reports_js_export_star_only_reexport_telemetry() {
         "export function process(): number { return 1; }\n",
     )
     .unwrap();
-    std::fs::write(dir.path().join("mid2.ts"), "export * from './impl';\n").unwrap();
+    for (file, next) in [("mid4", "impl"), ("mid3", "mid4"), ("mid2", "mid3")] {
+        std::fs::write(
+            dir.path().join(format!("{file}.ts")),
+            format!("export * from './{next}';\n"),
+        )
+        .unwrap();
+    }
     std::fs::write(dir.path().join("mid.ts"), "export * from './mid2';\n").unwrap();
     std::fs::write(dir.path().join("index.ts"), "export * from './mid';\n").unwrap();
     std::fs::write(

@@ -20,11 +20,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 mod memo;
 
-/// Depth bound for re-export chain / barrel resolution. Mirrors
-/// `name_resolution::engine::MAX_GLOB_DEPTH`'s fail-closed pattern: a chain
-/// that would need a 3rd hop, or a cycle, resolves to nothing rather than
-/// resolving unboundedly or looping.
-pub const MAX_REEXPORT_DEPTH: usize = 2;
+/// Depth bound for re-export chain / barrel resolution: a longer chain, or a cycle, resolves
+/// to nothing. The bound also decides whether an `export *` was read in full: past it the star
+/// is unresolved, and a name that another file exports is not proved for an alias route.
+/// Measured on nine JS/TS repositories: three files below the barrel link 1,479 calls more than
+/// two, four files 50 more than three, and 5, 6, 8 and 32 link no other call.
+pub const MAX_REEXPORT_DEPTH: usize = 4;
 
 /// What a single exported name refers to, before whole-program chain
 /// resolution.
@@ -827,28 +828,45 @@ mod tests {
         assert_eq!(out.chain_unresolved, 0);
     }
 
-    #[test]
-    fn three_hop_reexport_fails_closed() {
+    /// `index.ts` reaches `process` of `impl.ts` through `hops` files, by name or by star.
+    fn chain(hops: usize, star: bool) -> JsExportResolution {
         let mut raw = BTreeMap::new();
         raw.insert(
             "impl.ts".to_string(),
             facts(&[("process", local("process"))], &[]),
         );
-        raw.insert(
-            "mid2.ts".to_string(),
-            facts(&[("process", reexport("./impl", "process"))], &[]),
-        );
-        raw.insert(
-            "mid.ts".to_string(),
-            facts(&[("process", reexport("./mid2", "process"))], &[]),
-        );
-        raw.insert(
-            "index.ts".to_string(),
-            facts(&[("process", reexport("./mid", "process"))], &[]),
-        );
-        let out = resolve_js_exports(&raw, &resolve_dot);
-        assert!(!out.resolved.contains_key("index.ts"));
-        assert!(out.chain_unresolved > 0);
+        for hop in 1..=hops {
+            let next = match hop {
+                1 => "./impl".to_string(),
+                _ => format!("./mid{}", hop - 1),
+            };
+            let file = match hop {
+                _ if hop == hops => "index.ts".to_string(),
+                _ => format!("mid{hop}.ts"),
+            };
+            let one = if star {
+                facts(&[], &[next.as_str()])
+            } else {
+                facts(&[("process", reexport(&next, "process"))], &[])
+            };
+            raw.insert(file, one);
+        }
+        resolve_js_exports(&raw, &resolve_dot)
+    }
+
+    #[test]
+    fn a_reexport_chain_resolves_up_to_the_bound_and_fails_closed_past_it() {
+        for star in [false, true] {
+            for hops in 1..=MAX_REEXPORT_DEPTH {
+                let out = chain(hops, star);
+                assert_eq!(out.resolved["index.ts"]["process"].file, "impl.ts");
+                assert_eq!(out.chain_unresolved, 0, "hops {hops} star {star}");
+            }
+            // F5: the star-only form counts too.
+            let out = chain(MAX_REEXPORT_DEPTH + 1, star);
+            assert!(!out.resolved.contains_key("index.ts"), "star {star}");
+            assert!(out.chain_unresolved > 0, "star {star}");
+        }
     }
 
     #[test]
@@ -1035,24 +1053,6 @@ mod tests {
         // A third insertion is a no-op on an already-poisoned name.
         f.insert_named("f".to_string(), local("c"));
         assert!(!f.named.contains_key("f"));
-    }
-
-    // F5: a star-only chain needing a 3rd hop to discover its candidate
-    // names must still count `chain_unresolved` (mirrors
-    // `three_hop_reexport_fails_closed` above).
-    #[test]
-    fn three_hop_star_only_chain_fails_closed_and_counts() {
-        let mut raw = BTreeMap::new();
-        raw.insert(
-            "impl.ts".to_string(),
-            facts(&[("process", local("process"))], &[]),
-        );
-        raw.insert("mid2.ts".to_string(), facts(&[], &["./impl"]));
-        raw.insert("mid.ts".to_string(), facts(&[], &["./mid2"]));
-        raw.insert("index.ts".to_string(), facts(&[], &["./mid"]));
-        let out = resolve_js_exports(&raw, &resolve_dot);
-        assert!(!out.resolved.contains_key("index.ts"));
-        assert!(out.chain_unresolved > 0);
     }
 
     #[test]

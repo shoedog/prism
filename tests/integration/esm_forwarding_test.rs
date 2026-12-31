@@ -235,7 +235,7 @@ fn forward_parameter_flow_reaches_origin() {
 
 #[test]
 fn forward_chain_depth_cycle_and_serialized_graph() {
-    for bridges in [1, 2, 3] {
+    for bridges in [1, 2, 3, 4, 5] {
         let mut files = BTreeMap::from([
             (
                 "origin.ts".into(),
@@ -274,7 +274,7 @@ fn forward_chain_depth_cycle_and_serialized_graph() {
                 .js_ts_resolved_exports
                 .get("bridge.ts")
                 .and_then(|e| e.get("publicName"));
-            assert_eq!(target.is_some(), bridges <= 2, "{bridges} hops");
+            assert_eq!(target.is_some(), bridges <= 4, "{bridges} hops");
             if let Some(target) = target {
                 assert_eq!(
                     (&*target.file, &*target.local_name),

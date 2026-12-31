@@ -264,73 +264,57 @@ fn barrel_depth_2_chain_resolves() {
     );
 }
 
-#[test]
-fn barrel_depth_3_chain_fails_closed() {
-    // index.ts -> mid.ts -> mid2.ts -> impl.ts (3 hops): exceeds MAX_REEXPORT_DEPTH.
-    let fs = files(&[
-        (
-            "impl.ts",
-            "export function process(): number { return 1; }\n",
-            Language::TypeScript,
-        ),
-        (
-            "mid2.ts",
-            "export { process } from './impl';\n",
-            Language::TypeScript,
-        ),
-        (
-            "mid.ts",
-            "export { process } from './mid2';\n",
-            Language::TypeScript,
-        ),
-        (
-            "index.ts",
-            "export { process } from './mid';\n",
-            Language::TypeScript,
-        ),
-        (
-            "app.ts",
-            "import { process } from './index';\nfunction run() { process(); }\n",
-            Language::TypeScript,
-        ),
-    ]);
-    let cg = CallGraph::build(&fs);
-    let resolved = resolve_kind(&cg, "app.ts", "run", "process");
-    assert!(resolved
+/// `app.ts` imports `process` from `index.ts`, which is `hops` re-export files above `impl.ts`.
+fn barrel_chain(hops: usize, line: &str) -> CallGraph {
+    let mut sources = vec![(
+        "impl.ts".to_string(),
+        "export function process(): number { return 1; }\n".to_string(),
+    )];
+    for hop in 1..=hops {
+        let next = match hop {
+            1 => "./impl".to_string(),
+            _ => format!("./mid{}", hop - 1),
+        };
+        let file = match hop {
+            _ if hop == hops => "index.ts".to_string(),
+            _ => format!("mid{hop}.ts"),
+        };
+        sources.push((file, line.replace("NEXT", &next)));
+    }
+    sources.push((
+        "app.ts".to_string(),
+        "import { process } from './index';\nfunction run() { process(); }\n".to_string(),
+    ));
+    let sources: Vec<_> = sources
         .iter()
-        .all(|(_, k)| *k != ResolutionKind::ImportMember));
-    assert!(cg.js_export_chain_unresolved > 0);
+        .map(|(path, text)| (path.as_str(), text.as_str(), Language::TypeScript))
+        .collect();
+    CallGraph::build(&files(&sources))
 }
 
+/// `MAX_REEXPORT_DEPTH` is 4: named and star-only chains bind up to it. A longer one gives no
+/// `import_member` and is counted (F5: the star-only form too).
 #[test]
-fn barrel_depth_3_star_only_chain_fails_closed_and_counts() {
-    // F5 (review-fix wave, codex MINOR = opus Minor 1): mirrors
-    // `barrel_depth_3_chain_fails_closed` above but with `export * from`
-    // barrels the whole way instead of named re-export lists -- previously
-    // this star-only form escaped `js_export_chain_unresolved` telemetry
-    // entirely, since a too-deep star chain never even produced a candidate
-    // name for `resolve_one` to attempt (and count).
-    let fs = files(&[
-        (
-            "impl.ts",
-            "export function process(): number { return 1; }\n",
-            Language::TypeScript,
-        ),
-        ("mid2.ts", "export * from './impl';\n", Language::TypeScript),
-        ("mid.ts", "export * from './mid2';\n", Language::TypeScript),
-        ("index.ts", "export * from './mid';\n", Language::TypeScript),
-        (
-            "app.ts",
-            "import { process } from './index';\nfunction run() { process(); }\n",
-            Language::TypeScript,
-        ),
-    ]);
-    let cg = CallGraph::build(&fs);
-    let resolved = resolve_kind(&cg, "app.ts", "run", "process");
-    assert!(resolved
-        .iter()
-        .all(|(_, k)| *k != ResolutionKind::ImportMember));
-    assert!(cg.js_export_chain_unresolved > 0);
+fn barrel_chain_binds_up_to_four_files_and_fails_closed_past_them() {
+    for line in [
+        "export { process } from 'NEXT';\n",
+        "export * from 'NEXT';\n",
+    ] {
+        for hops in [3, 4] {
+            let cg = barrel_chain(hops, line);
+            assert_eq!(
+                resolve_kind(&cg, "app.ts", "run", "process"),
+                vec![(ResolutionConfidence::Exact, ResolutionKind::ImportMember)],
+                "{hops} {line}"
+            );
+            assert_eq!(cg.js_export_chain_unresolved, 0, "{hops} {line}");
+        }
+        let cg = barrel_chain(5, line);
+        assert!(resolve_kind(&cg, "app.ts", "run", "process")
+            .iter()
+            .all(|(_, k)| *k != ResolutionKind::ImportMember));
+        assert!(cg.js_export_chain_unresolved > 0, "{line}");
+    }
 }
 
 #[test]
@@ -340,7 +324,7 @@ fn star_only_reexport_cycle_fails_closed_and_counts() {
     // `js_export_chain_unresolved` telemetry entirely -- the cycle guard in
     // candidate-name collection returned silently instead of counting,
     // unlike the depth-exceeded branch right next to it (see
-    // `barrel_depth_3_star_only_chain_fails_closed_and_counts` above).
+    // `barrel_chain_binds_up_to_four_files_and_fails_closed_past_them` above).
     let fs = files(&[
         ("a.ts", "export * from './b';\n", Language::TypeScript),
         ("b.ts", "export * from './a';\n", Language::TypeScript),
