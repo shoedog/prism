@@ -402,7 +402,7 @@ fn c5_impostor_wrapper_name_without_react_provenance_keeps_base() {
         const Island = forwardRef((props) => {\n  return null;\n});\n\
         export function App() {\n  return Island({});\n}\n";
     let cg = graph("a.jsx", src);
-    assert_eq!(sites(&cg), ["L8 Island: NameOnly local_def Island@4-6"]);
+    assert_eq!(sites(&cg), ["L8 Island: Exact local_def Island@4-6"]);
     let stats = prism::navigation::queries::call_stats(&cg);
     assert_eq!(stats["local_binding_may_call"]["may_call"], 1);
 }
@@ -413,7 +413,7 @@ fn c5_use_callback_impostor_without_react_provenance_keeps_base() {
         const cb = useCallback(() => 1);\n\
         export function run() {\n  return cb();\n}\n";
     let cg = graph("a.jsx", src);
-    assert_eq!(sites(&cg), ["L6 cb: NameOnly local_def cb@4-4"]);
+    assert_eq!(sites(&cg), ["L6 cb: Exact local_def cb@4-4"]);
     let stats = prism::navigation::queries::call_stats(&cg);
     assert_eq!(stats["local_binding_may_call"]["may_call"], 1);
 }

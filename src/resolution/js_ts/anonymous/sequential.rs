@@ -37,9 +37,7 @@ where
             {
                 proof.property_methods.insert(id.clone());
             }
-            if crate::languages::js_inferred_name::js_inferred_name_source(owner)
-                .is_some_and(|inferred| inferred.is_call_argument())
-            {
+            if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
                 proof.call_arguments.insert(id.clone());
             }
             proof.expression_scopes.record(owner, &id);

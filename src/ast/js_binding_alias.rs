@@ -203,22 +203,36 @@ impl ParsedFile {
 
     /// B3's unwrapping minus assignment chains: parentheses and TypeScript assertions.
     pub(crate) fn js_ts_unwrap_value<'a>(&self, mut value: Node<'a>) -> Option<Node<'a>> {
-        loop {
-            let inner = match value.kind() {
-                "parenthesized_expression"
-                | "as_expression"
-                | "satisfies_expression"
-                | "non_null_expression" => first_expression(value, false),
-                "type_assertion" => first_expression(value, true),
-                _ => return Some(value),
-            };
+        while let Some(inner) = transparent_value(value) {
             value = inner?;
         }
+        Some(value)
+    }
+
+    /// The enclosing syntax node after skipping wrappers of this value.
+    pub(super) fn js_ts_value_parent<'a>(&self, mut value: Node<'a>) -> Option<Node<'a>> {
+        let mut parent = value.parent()?;
+        while transparent_value(parent) == Some(Some(value)) {
+            value = parent;
+            parent = value.parent()?;
+        }
+        Some(parent)
     }
 }
 
-/// The first (or, for an angle-bracket assertion, last) named child that is not a comment.
-fn first_expression(node: Node<'_>, last: bool) -> Option<Node<'_>> {
+fn transparent_value(node: Node<'_>) -> Option<Option<Node<'_>>> {
+    match node.kind() {
+        "parenthesized_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "non_null_expression" => Some(non_comment_child(node, false)),
+        "type_assertion" => Some(non_comment_child(node, true)),
+        _ => None,
+    }
+}
+
+/// The first or last named child that is not a comment.
+pub(super) fn non_comment_child(node: Node<'_>, last: bool) -> Option<Node<'_>> {
     let mut cursor = node.walk();
     let mut named = node
         .named_children(&mut cursor)

@@ -44,12 +44,22 @@ fn a_function_argument_is_not_the_value_of_the_name() {
 
 #[test]
 fn a_call_result_shadows_other_same_file_functions() {
-    for argument in ["() => 7", "function callback() { return 7; }"] {
+    for (value, has_inferred_target) in [
+        ("make(() => 7)", true),
+        ("make(function callback() { return 7; })", false),
+        ("(make(function callback() { return 7; }))", false),
+        (
+            "make(function callback() { return 7; }) as () => number",
+            false,
+        ),
+        ("make((function callback() { return 7; }))", false),
+        ("make((() => 7) as () => number)", false),
+    ] {
         let source = format!(
             "function x() {{ return 42; }}\n\
-             function id(f) {{ return f; }}\n\
+             function make(f) {{ return () => f(); }}\n\
              export function run() {{\n\
-               const x = id({argument});\n\
+               const x = {value};\n\
                return x();\n\
              }}\n\
              export function control() {{ return x(); }}\n"
@@ -59,12 +69,81 @@ fn a_call_result_shadows_other_same_file_functions() {
         let calls: Vec<_> = sites.iter().filter(|site| site.contains(" x: ")).collect();
         assert_eq!(calls.len(), 2, "{source}");
         assert_eq!(calls[1], "L7 x: Exact local_def use.tsx:x@1-1");
-        let want = if argument.starts_with("function") {
-            "L5 x: NameOnly local_def use.tsx:x@1-1"
-        } else {
+        let want = if has_inferred_target {
             "L5 x: NameOnly local_def use.tsx:x@1-1, NameOnly local_def use.tsx:x@4-4"
+        } else {
+            "L5 x: NameOnly local_def use.tsx:x@1-1"
         };
         assert_eq!(calls[0], want, "{source}");
+    }
+}
+
+#[test]
+fn memo_and_forward_ref_keep_the_first_argument_grade() {
+    bound(
+        "X",
+        "const React = require('react');\nconst wrap = React.memo;\nconst X = wrap(() => null);\nexport function App() { return <X />; }\n",
+        "L4 X: NameOnly local_def use.tsx:X@3-3",
+    );
+    bound(
+        "X",
+        "const X = memo(existing, () => null);\nexport function App() { return <X />; }\n",
+        "L2 X: NameOnly local_def use.tsx:X@1-1",
+    );
+    bound(
+        "X",
+        "function X() { return null; }\nexport function App() {\n  const X = memo(() => null);\n  return <X />;\n}\n",
+        "L4 X: NameOnly local_def use.tsx:X@1-1, Exact local_def use.tsx:X@3-3",
+    );
+    bound(
+        "x",
+        "function memo(callback) { return () => callback() + 1; }\nconst x = memo(() => 7);\nfunction run() { return x(); }\nconsole.log(run());\n",
+        "L3 x: Exact local_def use.tsx:x@2-2",
+    );
+    for (setup, decl) in [
+        ("const React = require('react');", "const X = React.memo"),
+        ("const { memo } = require('react');", "let X = memo"),
+        ("import { memo } from 'react';", "var X = memo"),
+        ("const UI = custom;", "const X = UI.forwardRef"),
+        ("const forwardRef = custom;", "const X = forwardRef"),
+    ] {
+        bound(
+            "X",
+            &format!("{setup}\n{decl}(() => null);\nexport function App() {{ return <X />; }}\n"),
+            "L3 X: Exact local_def use.tsx:X@2-2",
+        );
+    }
+}
+
+#[test]
+fn a_local_identity_helper_keeps_the_first_argument_grade() {
+    for helper in [
+        "function defineHandler(p: any) { if (flag) return other; return p; }",
+        "function defineHandler(p: any = other) { return p; }",
+        "function defineHandler(...p: any[]) { return p; }",
+        "function defineHandler({p}: any) { return p; }",
+        "function defineHandler(p?: any) { return p; }",
+        "async function defineHandler(p: any) { return p; }",
+        "import { defineHandler } from './helpers';",
+        "function defineHandler(p: any, q = (p = other)) { return p; }",
+        "function defineHandler(p: any, q = eval('p = other')) { return p; }",
+    ] {
+        bound(
+            "handle",
+            &format!("{helper}\nconst handle = defineHandler((id: number) => id + 1);\nexport function run() {{ return handle(6); }}\n"),
+            "L3 handle: NameOnly local_def use.tsx:handle@2-2",
+        );
+    }
+    for helper in [
+        "function defineHandler<T extends (...args: any[]) => unknown>(handler: T): T { return handler; }",
+        "const defineHandler = p => p;",
+        "const defineHandler = (evaluation: any) => evaluation;",
+    ] {
+        bound(
+            "handle",
+            &format!("{helper}\nconst handle = defineHandler((id: number) => id + 1);\nexport function run() {{ return handle(6); }}\n"),
+            "L3 handle: Exact local_def use.tsx:handle@2-2",
+        );
     }
 }
 

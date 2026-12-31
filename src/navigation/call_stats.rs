@@ -7,10 +7,9 @@ use crate::resolution_identity::{resolve_type_path_to_type_scope, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn may_call_bucket(reason: &str) -> String {
-    match reason {
-        crate::ast::CALL_ARGUMENT_MAY_CALL => "may_call".to_string(),
-        _ => reason.to_string(),
-    }
+    crate::ast::js_ts_call_argument_fallback(reason)
+        .map_or(reason, |(bucket, _)| bucket)
+        .to_string()
 }
 
 /// Shape of a multi-target-Exact call site — what *kind* of receiver/qualifier

@@ -443,7 +443,7 @@ impl ParsedFile {
 
 /// An `async` function, a generator, or an accessor-less method with either marker: its call
 /// does not yield the value its `return` statements name.
-fn is_async_or_generator(func: Node<'_>) -> bool {
+pub(super) fn is_async_or_generator(func: Node<'_>) -> bool {
     if matches!(
         func.kind(),
         "generator_function" | "generator_function_declaration"

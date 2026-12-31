@@ -4427,19 +4427,12 @@ impl CallGraph {
             }
             // Keep the fallback reason when following a call result.
             if matches!(binding, JsBinding::Alias | JsBinding::MayCall) {
-                let kept = if binding == JsBinding::Alias {
-                    "alias"
-                } else {
-                    parsed.js_ts_may_call_reason(ident, callee, cache)
-                };
-                if let Some((hook, path)) = parsed.js_ts_follow_returned(ident, callee, cache) {
-                    return JsLocalBinding::Returned {
-                        hook,
-                        path,
-                        kept: kept.to_string(),
-                    };
+                let followed = parsed.js_ts_follow_returned(ident, callee, cache);
+                let kept = parsed.js_ts_may_call_reason(ident, callee, binding, cache);
+                if let Some((hook, path)) = followed {
+                    return JsLocalBinding::Returned { hook, path, kept };
                 }
-                return JsLocalBinding::MayCall(kept.to_string());
+                return JsLocalBinding::MayCall(kept);
             }
             binding
         } else if ident.kind() == "member_expression" {

@@ -62,7 +62,7 @@ struct FileProofs {
     program_supported: bool,
     // Negative syntax evidence, independent of callable/import proof support.
     property_methods: BTreeSet<FunctionId>,
-    /// `const x = f(() => ..)`: the function named `x` is an argument, not the value of `x`.
+    /// Inline arguments whose inferred names do not establish a binding.
     call_arguments: BTreeSet<FunctionId>,
     expression_scopes: function_expression::ExpressionScopes,
     owners: BTreeMap<FunctionId, bool>,
@@ -217,9 +217,7 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
         {
             proof.property_methods.insert(id.clone());
         }
-        if crate::languages::js_inferred_name::js_inferred_name_source(owner)
-            .is_some_and(|inferred| inferred.is_call_argument())
-        {
+        if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
             proof.call_arguments.insert(id.clone());
         }
         proof.expression_scopes.record(owner, &id);

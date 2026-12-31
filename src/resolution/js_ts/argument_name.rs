@@ -3,10 +3,8 @@
 //! target (`f` can return or run its argument, as `debounce` does), not a proven one.
 //! A `const` binding to the call result also shadows other functions with the same name.
 //!
-//! A proven React wrapper (`useCallback`, `memo`, `forwardRef`) and a followed returned value
-//! are bindings and stay Exact. As in #891, only the reported grade changes: the target stays,
-//! and the data flow decides by the binding grade (`resolve_call_site_binding`).
-use crate::ast::CALL_ARGUMENT_MAY_CALL;
+//! Proven bindings and exempt first arguments keep their existing grade.
+use crate::ast::js_ts_call_argument_fallback;
 use crate::call_graph::{CallGraph, CallSite, JsLocalBinding};
 use crate::resolution::{ResolutionKind, ResolvedCallee};
 
@@ -15,7 +13,8 @@ impl CallGraph {
         let shadows_same_name = matches!(
             &site.local_binding,
             JsLocalBinding::MayCall(reason) | JsLocalBinding::Returned { kept: reason, .. }
-                if reason == CALL_ARGUMENT_MAY_CALL
+                if js_ts_call_argument_fallback(reason).is_some_and(|(_, first)|
+                    first != Some((callee.target.start_line, callee.target.end_line)))
         ) && callee.target.file == site.caller.file
             && callee.target.name == site.callee_name;
         callee.kind == ResolutionKind::LocalDef
