@@ -2848,7 +2848,7 @@ impl CallGraph {
                 }
 
                 // R5: cross-file free functions only, preserving legacy static exclusion.
-                let nonstatic = self.cross_file_free_candidates(caller, name, free);
+                let nonstatic = self.cross_file_free_candidates(caller, name);
                 // S1b-3b (SPEC §3.8 (8), carry-forward 4 as narrowed 2026-09-29): a name bound
                 // in-file to a declaration that provably holds no function, a duplicate
                 // declaration, or a recovered import is not a repo-wide function of that

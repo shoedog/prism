@@ -200,11 +200,6 @@ impl CallGraph {
             .then_some(view)
     }
 
-    pub(super) fn python_callable_differs(&self, caller: &FunctionId, name: &str) -> bool {
-        self.python_callable(caller)
-            .is_some_and(|view| view.functions.contains_key(name))
-    }
-
     /// The functions `name` that a call in `caller` can mean.
     pub(crate) fn functions_for(
         &self,

@@ -51,17 +51,14 @@ impl super::CallGraph {
         &'a self,
         caller: &FunctionId,
         name: &str,
-        free: Vec<&'a FunctionId>,
     ) -> Vec<&'a FunctionId> {
         // A spelling alone gains no certainty when overloads leave the pool.
-        let free = if self.python_callable_differs(caller, name) {
-            self.functions_with_overloads_for(caller, name)
-                .map_or_else(Vec::new, |ids| candidates(ids, &self.method_owners))
-        } else {
-            free
-        };
-        free.into_iter()
-            .filter(|fid| !self.static_for(caller, &fid.file, name))
+        self.functions_with_overloads_for(caller, name)
+            .into_iter()
+            .flatten()
+            .filter(|fid| {
+                !self.method_owners.contains_key(*fid) && !self.static_for(caller, &fid.file, name)
+            })
             .collect()
     }
 

@@ -94,12 +94,14 @@ impl Overloads {
 
 fn shadows_overload(universe: &Universe<'_>, folder: &str, name: &str) -> bool {
     let stem = format!("{folder}{name}");
+    if universe.paths.contains(&format!("{stem}/")) {
+        return true;
+    }
     [stem.clone(), format!("{stem}/__init__")]
         .iter()
         .any(|stem| {
             let source = format!("{stem}.py");
             extension_at(stem, universe.paths)
-                // Package-local typing files in Flask, pandas and Pydantic lack this word.
                 || universe.paths.contains(&source)
                     && universe.modules.get(source.as_str()).is_none_or(|module| {
                         module
@@ -107,6 +109,8 @@ fn shadows_overload(universe: &Universe<'_>, folder: &str, name: &str) -> bool {
                             .source
                             .split(|c: char| c != '_' && !c.is_alphanumeric())
                             .any(|word| word == "overload")
+                            || descendants(module.file.tree.root_node())
+                                .any(|node| node.kind() == "wildcard_import")
                     })
         })
 }
@@ -309,8 +313,13 @@ impl CallGraph {
                     && site.origin == CallSiteOrigin::Source
                     && site.source_callee_name.is_none()
                 {
-                    hit.kind = ResolutionKind::ImportMember;
-                    hit.confidence = ResolutionConfidence::Exact;
+                    let name = &site.callee_name;
+                    let mut pool = self.cross_file_free_candidates(&site.caller, name);
+                    pool.retain(|id| !overloads.stubs.contains(*id));
+                    if self.python_bare_pool_len(site, name, &pool) == 1 {
+                        hit.kind = ResolutionKind::ImportMember;
+                        hit.confidence = ResolutionConfidence::Exact;
+                    }
                 }
             }
             if outcome.resolved.is_empty() {

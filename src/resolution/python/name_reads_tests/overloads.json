@@ -502,5 +502,60 @@
     ]
    }
   ]
+ },
+ "b27-reexport-with-javascript-name": {
+  "files": {
+   "lib.py": "from typing import overload\n@overload\ndef pick(value): ...\nimport client\ndef pick(value): return value\n",
+   "api.py": "from lib import pick\n",
+   "client.py": "from api import pick\ndef run(value): return pick(value)\ntry:\n    print(run(\"sentinel\"))\nexcept NotImplementedError:\n    print(\"overload placeholder\")\n",
+   "frontend.js": "export function pick(value) { return value; }\n"
+  },
+  "calls": [
+   {
+    "file": "client.py",
+    "line": 2,
+    "runs": "lib.py:5",
+    "head": [
+     "lib.py:5?"
+    ]
+   }
+  ]
+ },
+ "b28-reexport-without-javascript-name": {
+  "files": {
+   "lib.py": "from typing import overload\n@overload\ndef pick(value): ...\nimport client\ndef pick(value): return value\n",
+   "api.py": "from lib import pick\n",
+   "client.py": "from api import pick\ndef run(value): return pick(value)\ntry:\n    print(run(\"sentinel\"))\nexcept NotImplementedError:\n    print(\"overload placeholder\")\n"
+  },
+  "calls": [
+   {
+    "file": "client.py",
+    "line": 2,
+    "runs": "lib.py:5",
+    "head": [
+     "lib.py:5!"
+    ]
+   }
+  ]
+ },
+ "b29-script-typing-star-import": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing.py": "from compat import *\n",
+   "pkg/compat.py": "def overload(fn): return fn\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
  }
 }
