@@ -5,7 +5,32 @@ use super::js_binding_walk::Walk;
 use super::ParsedFile;
 use tree_sitter::Node;
 
+pub(crate) const CALL_ARGUMENT_MAY_CALL: &str = "call_with_inline_argument";
+
 impl ParsedFile {
+    pub(crate) fn js_ts_may_call_reason<'a>(
+        &'a self,
+        ident: Node<'a>,
+        name: &str,
+        cache: &mut JsBindingCache<'a>,
+    ) -> &'static str {
+        let value = self
+            .js_ts_alias_declarator(ident, name, cache)
+            .map(|(_, decl)| decl)
+            .filter(|decl| {
+                decl.child_by_field_name("name")
+                    .is_some_and(|name| name.kind() == "identifier")
+            })
+            .and_then(|decl| decl.child_by_field_name("value"));
+        if value.is_some_and(|call| {
+            call.kind() == "call_expression" && js_ts_call_may_call(call) == JsBinding::MayCall
+        }) {
+            CALL_ARGUMENT_MAY_CALL
+        } else {
+            "may_call"
+        }
+    }
+
     /// B3's admitted React wrapper (S1's predicate, wrapped) and M1: any other call with a
     /// direct function argument may-calls (base behavior); any other call value is an alias
     /// (owner 2026-09-29). `local_route` (SPEC §3.7, §3.8 (9)): a call-site binding lookup

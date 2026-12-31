@@ -36,6 +36,7 @@ mod js_binding_returned;
 mod js_binding_root;
 mod js_binding_site;
 mod js_binding_values;
+pub(crate) use js_binding_values::CALL_ARGUMENT_MAY_CALL;
 mod js_binding_walk;
 mod js_binding_writes;
 mod js_cjs_anonymous;

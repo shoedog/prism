@@ -6,6 +6,13 @@ use crate::resolution::ResolutionKind;
 use crate::resolution_identity::{resolve_type_path_to_type_scope, TypeKey};
 use std::collections::{BTreeMap, BTreeSet};
 
+fn may_call_bucket(reason: &str) -> String {
+    match reason {
+        crate::ast::CALL_ARGUMENT_MAY_CALL => "may_call".to_string(),
+        _ => reason.to_string(),
+    }
+}
+
 /// Shape of a multi-target-Exact call site — what *kind* of receiver/qualifier
 /// minted the colliding pool. This decides which lever could address it:
 /// `type_path` (`T::m`) is the only shape the proposed Option-B owner-key
@@ -271,7 +278,9 @@ pub(crate) fn call_stats_with_go_import_trace(
                         .or_default() += 1
                 }
                 crate::call_graph::JsLocalBinding::MayCall(r) => {
-                    *local_binding_may_call.entry(r.clone()).or_default() += 1
+                    *local_binding_may_call
+                        .entry(may_call_bucket(r))
+                        .or_default() += 1
                 }
                 followed if followed.is_followed() => {
                     let hit = cg.js_ts_alias_route_hit(site);
@@ -292,7 +301,9 @@ pub(crate) fn call_stats_with_go_import_trace(
                             // Slice V: a returned-value site the fact does not prove still
                             // counts under the base reason it always did.
                             if !hit {
-                                *local_binding_may_call.entry(kept.clone()).or_default() += 1;
+                                *local_binding_may_call
+                                    .entry(may_call_bucket(kept))
+                                    .or_default() += 1;
                             }
                             "returned"
                         }

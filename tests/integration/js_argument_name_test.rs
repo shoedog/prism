@@ -28,7 +28,6 @@ fn a_function_argument_is_not_the_value_of_the_name() {
             &format!("const X = {value};\nexport function run() {{ return X(); }}\n"),
             "L2 X: NameOnly local_def use.tsx:X@1-1",
         );
-        eprintln!("{callee}");
     }
     bound(
         "Page",
@@ -41,6 +40,32 @@ fn a_function_argument_is_not_the_value_of_the_name() {
         "const poll = debounce(() => { poll(); });\nexport function run() {}\n",
         "L1 poll: NameOnly local_def use.tsx:poll@1-1",
     );
+}
+
+#[test]
+fn a_call_result_shadows_other_same_file_functions() {
+    for argument in ["() => 7", "function callback() { return 7; }"] {
+        let source = format!(
+            "function x() {{ return 42; }}\n\
+             function id(f) {{ return f; }}\n\
+             export function run() {{\n\
+               const x = id({argument});\n\
+               return x();\n\
+             }}\n\
+             export function control() {{ return x(); }}\n"
+        );
+        let graph = super::js_wrapped_export_test::graph(&[("use.tsx", &source)]);
+        let sites = super::js_free_single_demotion_test::sites(&graph, "use.tsx");
+        let calls: Vec<_> = sites.iter().filter(|site| site.contains(" x: ")).collect();
+        assert_eq!(calls.len(), 2, "{source}");
+        assert_eq!(calls[1], "L7 x: Exact local_def use.tsx:x@1-1");
+        let want = if argument.starts_with("function") {
+            "L5 x: NameOnly local_def use.tsx:x@1-1"
+        } else {
+            "L5 x: NameOnly local_def use.tsx:x@1-1, NameOnly local_def use.tsx:x@4-4"
+        };
+        assert_eq!(calls[0], want, "{source}");
+    }
 }
 
 #[test]
