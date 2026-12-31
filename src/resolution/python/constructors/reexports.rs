@@ -1,6 +1,7 @@
-use super::bindings::{children, descendants, imports, plain_string, Value};
+use super::bindings::{children, descendants, imports, plain_string, Binding, Value};
+use super::class_decorators;
 use super::mutations::Changes;
-use super::{import_path, routes, Module, Route, Universe};
+use super::{import_path, routes, FunctionId, Module, Route, Universe};
 use crate::ast::ParsedFile;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -14,6 +15,7 @@ pub(super) enum Base<'a> {
 #[derive(Clone)]
 enum Lookup<'a> {
     Found(Base<'a>),
+    Function(&'a str, Node<'a>),
     Absent,
     Unknown,
 }
@@ -22,6 +24,7 @@ enum Lookup<'a> {
 pub(super) struct Exports<'a> {
     seen: BTreeMap<(String, String), Lookup<'a>>,
     constructor: bool,
+    functions: bool,
     /// The wide reading, for a base class of `super()`: star imports are asked as well.
     wide: bool,
     test_changes: Option<&'a Changes>,
@@ -56,6 +59,25 @@ impl<'a> Exports<'a> {
             test_changes,
             ..Self::default()
         }
+    }
+
+    pub(super) fn returns_to(
+        universe: &'a Universe<'a>,
+        path: &str,
+        module: &str,
+        member: &str,
+        name: &str,
+    ) -> Option<FunctionId> {
+        let mut exports = Self {
+            functions: true,
+            ..Self::constructors(None)
+        };
+        let Lookup::Function(file, def) = universe.imported(path, module, member, &mut exports)
+        else {
+            return None;
+        };
+        let id = crate::anon_owner::emitted_identity(universe.modules[file].file, &def, file)?;
+        (file == path && id.name == name).then_some(id)
     }
 
     /// The third reading: every class the name can stand for, through star imports and
@@ -196,15 +218,35 @@ impl<'a> Universe<'a> {
             return Lookup::Unknown;
         }
         let mut result = if module.suite.names.contains_key(name) {
-            match module.suite.single(name).map(|binding| binding.value) {
-                Some(Value::Class(class)) => Lookup::Found(Base::Class(path, class)),
-                Some(Value::Import {
-                    module,
-                    member: Some(member),
-                }) if !exports.constructor || exports.wide || package.is_some() => {
+            match module.suite.single(name) {
+                Some(Binding {
+                    value: Value::Function(_),
+                    statement,
+                    ..
+                }) if exports.functions
+                    && class_decorators::preserves_binding(self, path, statement) =>
+                {
+                    Lookup::Function(path, statement)
+                }
+                Some(Binding {
+                    value: Value::Class(class),
+                    ..
+                }) => Lookup::Found(Base::Class(path, class)),
+                Some(Binding {
+                    value:
+                        Value::Import {
+                            module,
+                            member: Some(member),
+                        },
+                    ..
+                }) if !exports.constructor
+                    || exports.wide
+                    || exports.functions
+                    || package.is_some() =>
+                {
                     // A declared binding whose import cannot be proved still competes.
                     match self.imported(path, module, member, exports) {
-                        Lookup::Found(base) => Lookup::Found(base),
+                        found @ (Lookup::Found(_) | Lookup::Function(..)) => found,
                         _ => Lookup::Unknown,
                     }
                 }

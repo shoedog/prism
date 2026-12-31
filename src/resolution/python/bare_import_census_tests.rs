@@ -1,6 +1,6 @@
-//! The binding census (#1087): each binding form, written in another function
-//! than the call so the ladder still reaches R5, keeps main's edge; without it the site would
-//! drop as an unbound name.
+//! The binding census (#1087): each binding form, written in another function than the call. It
+//! binds nothing for the call, which reads the module (`name_reads`); only a form that can bind
+//! the module's name keeps the ladder's edge.
 
 use super::bare_import_tests::{drops, keeps_main, sources};
 use crate::call_graph::CallGraph;
@@ -87,7 +87,7 @@ fn census() -> std::collections::BTreeMap<String, crate::ast::ParsedFile> {
 }
 
 #[test]
-fn every_binding_form_keeps_main() {
+fn a_binding_in_another_function_binds_nothing_for_the_call() {
     let files = census();
     let graph = CallGraph::build(&files);
     let edge = (
@@ -102,12 +102,14 @@ fn every_binding_form_keeps_main() {
             !files[&file].tree.root_node().has_error(),
             "{form} must parse"
         );
-        // The nested `def fast` of one row joins R5's pool for every other row, as on main,
-        // and its own file binds that def locally.
+        if !matches!(*form, "global" | "py2-exec") {
+            let reason = DropReason::UnknownName;
+            drops(&graph, &files, &file, "fast()  # row", reason);
+            continue;
+        }
         let head = keeps_main(&graph, &files, &file, "fast()  # row");
         assert!(
-            head.as_ref()
-                .is_ok_and(|edges| *form == "def" || edges.contains(&edge)),
+            head.as_ref().is_ok_and(|edges| edges.contains(&edge)),
             "{form}: {head:?}"
         );
     }
@@ -128,5 +130,6 @@ fn a_graph_without_binding_facts_makes_no_claim() {
     for facts in graph.python_local_names.values_mut() {
         facts.bare = Default::default();
     }
+    graph.python_constructors = Default::default();
     assert!(keeps_main(&graph, &files, "app/unbound.py", "fast()").is_ok());
 }

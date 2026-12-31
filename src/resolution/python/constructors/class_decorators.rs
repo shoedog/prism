@@ -24,10 +24,15 @@ struct Decorator<'a> {
 }
 
 /// The decorators of `class`, in the order of the source.
-fn decorators(class: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    class
-        .parent()
-        .filter(|p| p.kind() == "decorated_definition")
+fn decorators(definition: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let decorated = if definition.kind() == "decorated_definition" {
+        Some(definition)
+    } else {
+        definition
+            .parent()
+            .filter(|p| p.kind() == "decorated_definition")
+    };
+    decorated
         .into_iter()
         .flat_map(children)
         .filter(|n| n.kind() == "decorator")
@@ -51,6 +56,37 @@ fn identify<'a>(universe: &Universe<'_>, path: &str, decorator: Node<'a>) -> Opt
         member,
         args,
     })
+}
+
+pub(super) fn preserves_binding(universe: &Universe<'_>, path: &str, definition: Node<'_>) -> bool {
+    decorators(definition).all(|decorator| {
+        let Some(Decorator {
+            import,
+            member,
+            args,
+        }) = identify(universe, path, decorator)
+        else {
+            return false;
+        };
+        universe.import_route(&import) == Route::Outside
+            && !universe.writes.outside_rebound(&import, &member)
+            && match (import.as_str(), member.as_str()) {
+                ("typing", "final") => args.is_none(),
+                ("dataclasses", "dataclass") if definition.kind() == "class_definition" => args
+                    .is_none_or(|args| children(args).all(|arg| arg.kind() == "keyword_argument")),
+                _ => false,
+            }
+    })
+}
+
+pub(super) fn binds_class(universe: &Universe<'_>, path: &str, class: Node<'_>) -> bool {
+    class
+        .child_by_field_name("superclasses")
+        .is_none_or(|bases| {
+            children(bases)
+                .all(|arg| !matches!(arg.kind(), "keyword_argument" | "dictionary_splat"))
+        })
+        && preserves_binding(universe, path, class)
 }
 
 /// One of the list, from outside the repository, with arguments that keep it what it is.

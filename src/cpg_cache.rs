@@ -536,9 +536,10 @@ mod stream;
 ///   target is not proved.
 /// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
 ///   behind three or more written fields (#1257). Same layout.
-/// - v328: a call through an exact `exports` key of a workspace package that names a source file has
+/// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
+/// - v335: a call through an exact `exports` key of a workspace package that names a source file has
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
-const CACHE_VERSION: u32 = 328;
+const CACHE_VERSION: u32 = 335;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1091,7 +1092,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 328);
+        assert_eq!(super::CACHE_VERSION, 335);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

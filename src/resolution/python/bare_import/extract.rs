@@ -74,7 +74,9 @@ impl Census<'_> {
             "identifier" => {
                 // Python NFKC-normalizes identifiers; the census compares raw spelling.
                 let text = &self.src[node.byte_range()];
-                if !text.is_ascii() || REFLECTIVE_TOKENS.iter().any(|t| t.as_bytes() == text) {
+                let stable = std::str::from_utf8(text)
+                    .is_ok_and(super::super::local_names::extract::stable_identifier);
+                if !stable || REFLECTIVE_TOKENS.iter().any(|t| t.as_bytes() == text) {
                     self.out.opaque = true;
                 }
                 self.sys |= text == b"sys";
