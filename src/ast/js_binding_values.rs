@@ -100,29 +100,30 @@ impl ParsedFile {
         let first = non_comment_child(args, false)
             .and_then(|arg| self.js_ts_unwrap_value(arg))
             .filter(|arg| is_inline_function(*arg))?;
-        if self.js_ts_memo_spelling(call) {
+        let callee = self.js_ts_unwrap_value(call.child_by_field_name("function")?)?;
+        if self.js_ts_memo_spelling(callee) {
             return Some(first);
         }
         // Grade exceptions are separate from the binding proof.
         let trace = cache.proof_trace.take();
-        let identity = self.js_ts_identity_helper(call, cache).is_some();
+        let identity = self.js_ts_identity_helper(callee, cache).is_some();
         cache.proof_trace = trace;
         identity.then_some(first)
     }
 
-    fn js_ts_memo_spelling(&self, call: Node<'_>) -> bool {
-        let Some(callee) = call.child_by_field_name("function") else {
-            return false;
-        };
+    fn js_ts_memo_spelling(&self, callee: Node<'_>) -> bool {
         let name = match callee.kind() {
             "identifier" => Some(callee),
             "member_expression"
                 if callee
                     .child_by_field_name("object")
-                    .is_some_and(|o| o.kind() == "identifier")
-                    && callee.child_by_field_name("optional_chain").is_none() =>
+                    .is_some_and(|o| o.kind() == "identifier") =>
             {
-                callee.child_by_field_name("property")
+                let mut cursor = callee.walk();
+                let optional = callee
+                    .children(&mut cursor)
+                    .any(|c| c.kind() == "optional_chain");
+                callee.child_by_field_name("property").filter(|_| !optional)
             }
             _ => None,
         };

@@ -172,6 +172,129 @@ fn a_proven_value_of_the_name_stays_exact() {
     );
 }
 
+#[test]
+fn identity_helper_grade_matrix() {
+    let id = "function id<T>(p: T) { return p; }";
+    let memo = "const UI = { memo<T>(p: T) { return p; } };";
+    let mut failures = Vec::new();
+    for (file, helper, callee, grade) in [
+        ("use.js", "function id(p) { return (p); }", "id", "Exact"),
+        ("use.js", "const id = p => (p);", "id", "Exact"),
+        (
+            "use.ts",
+            "function id<T>(p: T) { return p as T; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.ts",
+            "function id<T>(p: T) { return p satisfies T; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.ts",
+            "function id<T>(p: T) { return p!; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.ts",
+            "function id<T>(p: T) { return <T>p; }",
+            "id",
+            "Exact",
+        ),
+        ("use.js", "function id(p) { ; return p;; }", "id", "Exact"),
+        (
+            "use.js",
+            "function id(p) { /* prologue */ 'custom'; 'use strict'; ; return p; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.js",
+            "function id(p) { 'use strict'; p = () => 8; return (p); }",
+            "id",
+            "NameOnly",
+        ),
+        (
+            "use.js",
+            "function id(p) { ; 'outside prologue'; return p; }",
+            "id",
+            "NameOnly",
+        ),
+        (
+            "use.ts",
+            "function id<T>(/* receiver */ this: void, p: T) { return p; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.ts",
+            "function id(this: void, {p = () => 8}: any) { return p; }",
+            "id",
+            "NameOnly",
+        ),
+        (
+            "use.ts",
+            "function id<T>(p: T, options?: { eval?: boolean }) { return p; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.js",
+            "function id(p, /* eval */ q) { return p; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.js",
+            "function id(p, q = 'eval') { return p; }",
+            "id",
+            "Exact",
+        ),
+        (
+            "use.js",
+            "function id(p, q = eval('p = () => 8')) { return p; }",
+            "id",
+            "NameOnly",
+        ),
+        ("use.ts", id, "(id)", "Exact"),
+        ("use.ts", id, "(id as typeof id)", "Exact"),
+        ("use.ts", id, "(id satisfies typeof id)", "Exact"),
+        ("use.ts", id, "id!", "Exact"),
+        ("use.ts", id, "(<typeof id>id)", "Exact"),
+        ("use.ts", id, "id?.", "Exact"),
+        ("use.js", "function id(p) { return p; }", "id?.", "Exact"),
+        (
+            "use.ts",
+            "function id<T>(p: T) { return p; } const alias = id;",
+            "(alias)",
+            "NameOnly",
+        ),
+        ("use.ts", memo, "UI.memo!", "Exact"),
+        ("use.ts", memo, "(UI.memo)", "Exact"),
+        ("use.ts", memo, "UI?.memo", "NameOnly"),
+        (
+            "use.js",
+            "const UI = { memo(p) { return p; } };",
+            "UI?.memo",
+            "NameOnly",
+        ),
+    ] {
+        let source =
+            format!("{helper}\nconst x = {callee}(() => 7);\nfunction run() {{ return x(); }}\n");
+        let graph = super::js_wrapped_export_test::graph(&[(file, &source)]);
+        let sites = super::js_free_single_demotion_test::sites(&graph, file);
+        let want = format!("L3 x: {grade} local_def {file}:x@2-2");
+        let actual = sites.iter().find(|site| site.starts_with("L3 x: "));
+        if actual != Some(&want) {
+            failures.push(format!("{source}expected {want}, got {actual:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The data flow keeps deciding by the binding grade: the argument still reaches the parameter.
 #[test]
 fn the_binding_grade_is_unchanged() {

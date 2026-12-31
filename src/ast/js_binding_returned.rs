@@ -53,12 +53,14 @@ impl ParsedFile {
     /// Whether this call names a local function that returns its first formal unchanged.
     pub(super) fn js_ts_identity_helper<'a>(
         &'a self,
-        call: Node<'a>,
+        callee: Node<'a>,
         cache: &mut JsBindingCache<'a>,
     ) -> Option<()> {
-        let hook = self.js_ts_hook_identifier(call)?;
+        if callee.kind() != "identifier" {
+            return None;
+        }
         let (binding, decl) =
-            self.js_ts_site_binding_and_declaration(hook, self.node_text(&hook), cache);
+            self.js_ts_site_binding_and_declaration(callee, self.node_text(&callee), cache);
         let (_, decl) = decl.filter(|_| matches!(binding, JsBinding::Callable(_)))?;
         let func = if decl.kind() == "variable_declarator" {
             self.js_ts_unwrap_value(decl.child_by_field_name("value")?)?
@@ -69,7 +71,18 @@ impl ParsedFile {
             return None;
         }
         let params = self.parameter_binding_region(&func)?;
-        let first = non_comment_child(params, false).unwrap_or(params);
+        let mut cursor = params.walk();
+        let mut formals = params
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() != "comment");
+        let mut first = formals.next().unwrap_or(params);
+        if first.kind() == "required_parameter"
+            && first
+                .child_by_field_name("pattern")
+                .is_some_and(|p| p.kind() == "this")
+        {
+            first = formals.next()?;
+        }
         let param = match first.kind() {
             "identifier" => first,
             "required_parameter" if first.child_by_field_name("value").is_none() => {
@@ -79,14 +92,24 @@ impl ParsedFile {
         };
         let body = func.child_by_field_name("body")?;
         let value = if body.kind() == "statement_block" {
-            let ret = non_comment_child(body, false)?;
-            if ret.kind() != "return_statement" || non_comment_child(body, true) != Some(ret) {
+            let mut cursor = body.walk();
+            let mut statements = body
+                .named_children(&mut cursor)
+                .filter(|n| n.kind() != "comment")
+                .skip_while(|n| {
+                    n.kind() == "expression_statement"
+                        && non_comment_child(*n, false).is_some_and(|lit| lit.kind() == "string")
+                });
+            let ret = statements.find(|n| n.kind() != "empty_statement")?;
+            if ret.kind() != "return_statement" || statements.any(|n| n.kind() != "empty_statement")
+            {
                 return None;
             }
             non_comment_child(ret, false)?
         } else {
             body
         };
+        let value = self.js_ts_unwrap_value(value)?;
         let name = self.node_text(&param);
         let mut names = Vec::new();
         self.js_ts_pattern_bound_names(params, &mut names);
@@ -95,10 +118,7 @@ impl ParsedFile {
             && self.node_text(&value) == name
             && names.iter().filter(|n| n.as_str() == name).count() == 1
             // A later default can change the first parameter.
-            && !self
-                .node_text(&params)
-                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                .any(|word| word == "eval")
+            && !self.js_ts_direct_eval_anywhere(&params)
             && !self.js_ts_scoped_written(func, name, cache))
         .then_some(())
     }
