@@ -2,6 +2,7 @@
 
 pub(crate) mod boundary_cert;
 pub(crate) mod declared_local;
+mod direct_stores;
 pub(crate) mod field_only_formal;
 pub(crate) mod import_specs;
 mod imports;

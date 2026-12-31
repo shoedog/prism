@@ -534,6 +534,8 @@ mod stream;
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
+/// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
+///   behind three or more written fields (#1257). Same layout.
 /// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
 const CACHE_VERSION: u32 = 329;
 

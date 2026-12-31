@@ -20,14 +20,20 @@ pub const MAX_TAINT_DESCENT_DEPTH: usize = 2;
 
 /// Runs the walk loop of the framed or the node-keyed state (`$framed`, chosen once per walk). A
 /// framed root whose projection dropped a node published nothing and is walked node-keyed, with
-/// the return vetoes its framed pass left (one set per root and walk); a replay with a vetoed hop
+/// the return vetoes its framed pass left (one set per root and walk). If that pass had pushed a
+/// frame for one of several certain targets, the framed walk first runs again without such frames
+/// ([`super::trace_vetoes::Pools`]), and its own result decides. A replay with a vetoed hop
 /// lets a later arrival with fewer crossings, or a late depth-zero one, expand a node again
 /// ([`ReplayState`]). Then the second stage adds what the wrapped assignments feed across lines
 /// (`trace_feeds`).
 macro_rules! walk_root {
     ($cpg:expr, $framed:expr, $vetoes:expr; $($arg:expr),+ $(,)?) => {
         let vetoes = $vetoes;
-        let fallback = $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, vetoes);
+        let mut fallback =
+            $framed && $cpg.taint_trace_from_root::<FramedState>($($arg),+, vetoes);
+        if vetoes.again_without_pools() {
+            fallback = $cpg.taint_trace_from_root::<FramedState>($($arg),+, vetoes);
+        }
         if fallback && vetoes.any() {
             $cpg.taint_trace_from_root::<ReplayState>($($arg),+, vetoes);
         } else if !$framed || fallback {

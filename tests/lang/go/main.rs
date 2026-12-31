@@ -39,6 +39,7 @@ mod generic_type_modules_test;
 mod generic_type_test;
 mod generic_value_limits_test;
 mod generic_value_test;
+mod given_type_test;
 mod grouped_package_var_test;
 mod indexed_builtin_grammar_test;
 mod indexed_value_compat_test;
