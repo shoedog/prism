@@ -228,12 +228,12 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.instance(self.ctx.parsed.node_text(&ty), self.ctx.caller_file, at)
     }
 
-    /// The instance that the built-in `new` gives.
+    /// The type that the built-in `new` gives, a pointer to it.
     pub(super) fn builtin_new(&mut self, call: Node<'_>) -> Option<Value> {
         let function = call.child_by_field_name("function")?;
         (self.ctx.parsed.node_text(&function) == "new" && self.is_builtin(function))
             .then_some(())?;
-        self.instance_node(*list_items(call.child_by_field_name("arguments")?).first()?)
+        self.given_type(*list_items(call.child_by_field_name("arguments")?).first()?)
     }
 
     /// The type of the receiver `base` of a method of a generic type.

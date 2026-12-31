@@ -50,11 +50,24 @@ struct Asked {
     other: bool,
 }
 
+/// Whether a framed walk remembers the call at a descent into one of several certain targets of a
+/// Go interface call (`trace_frames`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Pools {
+    #[default]
+    Keep,
+    /// The projection of a walk with such a frame dropped a node: the root is walked again.
+    Again,
+    /// That second walk and all that follows it for the root: no such frames.
+    Without,
+}
+
 /// The per-root return vetoes: recorded by the framed pass, consulted by its replay.
 #[derive(Debug, Default)]
 pub(super) struct ReturnVetoes {
     pub(super) go_variant: Option<std::rc::Rc<super::go_returns::GoVariant>>,
     pub(super) track_go_entries: bool,
+    pub(super) pools: Pools,
     pub(super) go_entries: BTreeSet<(NodeIndex, NodeIndex)>,
     asked: BTreeMap<(NodeIndex, NodeIndex), Asked>,
     /// The nodes the framed pass visited; `Some` only once that pass fell back.
@@ -66,7 +79,45 @@ pub(super) struct ReturnVetoes {
     pub(super) framed: Option<Box<FramedRun>>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The second walks of roots (projections not counted).
+    pub(super) static SECOND_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Every walk as before #1382: no frames of pools.
+    pub(super) static NO_POOLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ReturnVetoes {
+    /// Asks for a second framed walk. Nothing of the first one is kept, its votes and Go entries
+    /// included.
+    pub(super) fn discard_for_pools(&mut self) {
+        *self = Self {
+            go_variant: self.go_variant.take(),
+            track_go_entries: self.track_go_entries,
+            pools: Pools::Again,
+            ..Self::default()
+        };
+    }
+
+    /// Whether the framed walk must run once more, now without the frames of pools.
+    pub(super) fn again_without_pools(&mut self) -> bool {
+        let again = self.pools == Pools::Again;
+        if again {
+            self.pools = Pools::Without;
+            #[cfg(test)]
+            SECOND_WALKS.with(|n| n.set(n.get() + usize::from(self.go_variant.is_none())));
+        }
+        again
+    }
+
+    pub(super) fn keeps_pools(&self) -> bool {
+        #[cfg(test)]
+        if NO_POOLS.with(std::cell::Cell::get) {
+            return false;
+        }
+        self.pools == Pools::Keep
+    }
+
     pub(super) fn fell_back_to_replay(&self) -> bool {
         self.fallback.is_some()
     }

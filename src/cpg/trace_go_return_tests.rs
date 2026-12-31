@@ -700,9 +700,15 @@ func Run(i I, j J) {
 
 #[path = "trace_go_platform_return_tests.rs"]
 mod platform;
+#[path = "trace_go_pool_frame_tests.rs"]
+mod pool_frames;
+#[path = "trace_go_pool_store_tests.rs"]
+mod pool_stores;
+#[path = "trace_go_pool_walk_tests.rs"]
+mod pool_walks;
 
 #[test]
-fn go_embedded_return_frames_only_the_preserved_target() {
+fn go_embedded_return_frames_each_target_as_itself() {
     let source = r#"package p
 type I interface { M(string) string; Tag() }
 type Direct struct{}
@@ -737,8 +743,7 @@ func run(w Wrapper, input string) string {
     };
     let original = frame(direct).expect("the original descent still pushes a frame");
     assert_eq!(original.callee.start_line, 5);
-    assert!(
-        frame(added).is_none(),
-        "an added sibling cannot borrow the frame"
-    );
+    let sibling = frame(added).expect("the added sibling has a frame of its own");
+    assert_eq!(sibling.callee.start_line, 7);
+    assert_eq!(sibling.site, original.site);
 }

@@ -87,6 +87,25 @@ impl KnownMethods {
     }
 }
 
+/// `q.Work` of the written type `q.Work /* c */ [int]`, and whether type arguments follow. Go
+/// allows a comment and white space between any two words.
+fn base_name(text: &str) -> (String, bool) {
+    let (mut name, mut rest) = (String::new(), text);
+    while let Some(c) = rest.chars().next() {
+        let end = match c {
+            '[' => return (name, true),
+            '/' if rest.starts_with("/*") => rest.find("*/").map(|at| at + 2),
+            '/' if rest.starts_with("//") => rest.find('\n'),
+            _ => {
+                name.extend((!c.is_whitespace()).then_some(c));
+                Some(c.len_utf8())
+            }
+        };
+        rest = end.map_or("", |end| &rest[end..]);
+    }
+    (name, false)
+}
+
 impl CallGraph {
     /// A receiver alias can both add a method and hide an embedded one. Refuse
     /// any alias receiver of a required name, even when its target's set looks complete.
@@ -443,6 +462,9 @@ impl CallGraph {
                 self.go_read_defined(owner, base, file, embeds, known);
             } else {
                 known.unread = true;
+                if let Some(base) = instance.embedded_fields.get("aliased") {
+                    self.go_read_embed(owner, base, file, embeds, known);
+                }
             }
         }
     }
@@ -493,8 +515,8 @@ impl CallGraph {
             let owner = target.as_ref().unwrap_or(owner);
             known.generic = true;
             for one in instances {
-                let base = &one.embedded_fields;
-                match base.get("alias").or_else(|| base.get("defined")) {
+                known.unread |= one.embedded_fields.contains_key("aliased");
+                match one.embedded_fields.values().next() {
                     Some(base) if hops > 0 => {
                         let at = (owner, base.as_str(), one.defining_file.as_str());
                         self.go_read_defined_over(at, embeds, known, hops - 1);
@@ -548,13 +570,12 @@ impl CallGraph {
             return;
         }
         if let Some(base) = text.strip_prefix(DEFINED_OVER) {
-            let (base, generic) = base.split_once('[').map_or((base, false), |b| (b.0, true));
+            let (base, generic) = base_name(base);
             known.generic |= generic;
-            return self.go_read_defined(owner, base, file, embeds, known);
+            return self.go_read_defined(owner, &base, file, embeds, known);
         }
-        let (base, generic) = text
-            .split_once('[')
-            .map_or((text, false), |(base, _)| (base, true));
+        let (base, generic) = base_name(text);
+        let base = base.as_str();
         known.generic |= generic;
         if let Some(Some(target)) = self.go_named_type(owner, base, file) {
             if self.go_declaration_kind_index.contains_key(&target)

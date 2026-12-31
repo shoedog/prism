@@ -201,6 +201,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v167: Go interface calls include forwarded bodies proved in one build (#1378, CPG v324).
 // v168: calls on written fields of the name of a Go type switch (#1257, CPG v325).
 // v169: `.h` files whose text is C++ are read as C++ (#529, CPG v326).
+// v170: calls on Go values that write their type and behind three written fields (#1257, CPG v327).
 // v171: calls through an exact `exports` key of a workspace package (#352, CPG v328).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 171;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

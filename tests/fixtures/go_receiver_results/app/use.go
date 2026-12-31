@@ -39,7 +39,7 @@ func generic_fn() { x, _ := p.Generic(q.T{}); x.Pick() } // STAY
 func generic_type() { x, _ := p.GenericType(); x.Get() } // RED
 func method_result(m p.Maker) { _, x := m.Pair(); x.Pick() } // RED: go/types gives x type r.T from slot two.
 func variable_call() { f := p.Pair; _, x := f(); x.Pick() } // STAY
-func several_rhs() { x, y := q.T{}, r.T{}; _ = y; x.Pick() } // STAY
+func several_rhs() { x, y := q.T{}, r.T{}; _ = y; x.Pick() } // RED
 func local_var_rhs() { x := p.PlainOne(); x, _ = p.Pair(); x.Pick() } // STAY
 func later_different_type() { x, _ := p.NewI(); x, _ = p.PairForAssignment(); x.Work() } // STAY
 var _, packageResult = p.Pair()

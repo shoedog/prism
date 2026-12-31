@@ -90,12 +90,12 @@ fn results_table(fixture: &str, status: &str, expected_count: usize) {
 
 #[test]
 fn receiver_results_red() {
-    results_table("go_receiver_results", "RED", 24);
+    results_table("go_receiver_results", "RED", 25);
 }
 
 #[test]
 fn receiver_results_stay() {
-    results_table("go_receiver_results", "STAY", 13);
+    results_table("go_receiver_results", "STAY", 12);
 }
 
 #[test]

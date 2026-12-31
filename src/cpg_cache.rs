@@ -534,6 +534,8 @@ mod stream;
 /// - v326: a `.h` file whose text is C++ is read as C++ (#529). The graph stores these headers, the
 ///   functions that C and other languages see beside them (`CppHeaders`), and more calls whose
 ///   target is not proved.
+/// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
+///   behind three or more written fields (#1257). Same layout.
 /// - v328: a call through an exact `exports` key of a workspace package that names a source file has
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
 const CACHE_VERSION: u32 = 328;

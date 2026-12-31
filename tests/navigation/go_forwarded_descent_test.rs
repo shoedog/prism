@@ -141,9 +141,9 @@ func Concrete(x Leaf, input string) string {
         if ordinary != 0 {
             check("ordinary body entered", reached("own.go", 4, "s"), true);
             check(
-                "ordinary cross-call baseline",
+                "ordinary body, unrelated concrete return",
                 reached("own.go", 8, "other"),
-                ordinary == 2,
+                false,
             );
         }
     }
