@@ -188,6 +188,8 @@ mod cpp_overload_build_tests;
 mod element_store_edges;
 pub(crate) mod go_returns;
 #[cfg(test)]
+mod js_field_class_cache_tests;
+#[cfg(test)]
 mod python_constructor_argument_tests;
 #[cfg(test)]
 mod python_keyword_argument_tests;

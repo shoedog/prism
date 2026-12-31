@@ -1,5 +1,7 @@
 //! The way up from a JS/TS class.
 
+mod field;
+
 use super::{identity, Budget, Found, SuperSite};
 use crate::ast::js_ts::exports::JsExportTarget;
 use crate::ast::js_ts::props_keys::strip_transparent_wrappers;
@@ -30,6 +32,8 @@ pub(super) struct Reader<'a> {
     caches: BTreeMap<&'a str, JsBindingCache<'a>>,
     prototype_access: BTreeMap<&'a str, bool>,
     static_writes: BTreeMap<&'a str, StaticWrites<'a>>,
+    /// By file, class node and field name.
+    field_classes: BTreeMap<(&'a str, usize, &'a str), Option<Class<'a>>>,
 }
 
 impl<'a> Reader<'a> {
@@ -40,6 +44,7 @@ impl<'a> Reader<'a> {
             caches: BTreeMap::new(),
             prototype_access: BTreeMap::new(),
             static_writes: BTreeMap::new(),
+            field_classes: BTreeMap::new(),
         }
     }
 
@@ -65,6 +70,7 @@ impl<'a> Reader<'a> {
                 .ok()
                 .and_then(|owner| identity(parsed, owner, file)),
             own,
+            field: false,
             found: self.walk(class, call.name, call.is_static, &mut Budget::new()),
         })
     }

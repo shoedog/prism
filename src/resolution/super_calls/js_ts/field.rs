@@ -1,0 +1,155 @@
+//! `this.f.m()` where the source writes the class of `f`: `constructor(private f: C)`, `f: C` or
+//! `f = new C()`. The target is the method that the written class binds: its own, or the nearest
+//! one above it. As for a parameter `f: C`, a subclass that overrides `m`, a later write to the
+//! field and a decorator do not change what the written type binds.
+
+use super::{class_readable, identity, Budget, Class, Found, Reader, SuperSite};
+use crate::ast::js_ts::field_class::JsFieldClass;
+use crate::ast::js_ts::new_sites::NewBinding;
+use crate::ast::js_ts::super_calls::{JsBase, JsMember};
+use crate::ast::{JsBindingCache, ParsedFile};
+use crate::call_graph::FunctionId;
+use std::collections::BTreeSet;
+use tree_sitter::Node;
+
+/// Classes on one way up. A way that comes back to a class ends here, too.
+const MAX_CLASSES: usize = 16;
+
+impl<'a> Reader<'a> {
+    pub(in crate::resolution::super_calls) fn read_field(
+        &mut self,
+        file: &'a str,
+        parsed: &'a ParsedFile,
+        node: Node<'a>,
+    ) -> Option<SuperSite> {
+        let call = parsed.js_ts_field_call(node)?;
+        let key = (file, call.class.id(), call.field);
+        let class = match self.field_classes.get(&key) {
+            Some(known) => *known,
+            None => {
+                let from = Class {
+                    file,
+                    parsed,
+                    node: call.class,
+                };
+                let found = self.field_class(from, call.field);
+                self.field_classes.insert(key, found);
+                found
+            }
+        }?;
+        Some(SuperSite {
+            caller: None,
+            own: Vec::new(),
+            field: true,
+            found: Found::Methods {
+                targets: vec![self.instance_method(class, call.name)?],
+                certain: true,
+            },
+        })
+    }
+
+    /// The class written for `field` in `class` or in the nearest class above that declares it.
+    fn field_class(&mut self, mut class: Class<'a>, field: &str) -> Option<Class<'a>> {
+        for _ in 0..MAX_CLASSES {
+            if class.node.has_error() {
+                return None;
+            }
+            let parsed = class.parsed;
+            match parsed.js_ts_field_class(class.node, field, self.cache(class)) {
+                JsFieldClass::Absent => class = self.base(class)?,
+                JsFieldClass::Type(ident) => return self.typed_class(class, ident),
+                JsFieldClass::New(ident) => {
+                    let binding = parsed.js_ts_new_binding(ident, self.cache(class)).ok()?;
+                    let NewBinding::Local(node) = binding else {
+                        return self.outside_class(class, parsed.node_text(&ident));
+                    };
+                    return self.plain_class(Class { node, ..class }, &[], [class.file].into());
+                }
+                JsFieldClass::Other => return None,
+            }
+        }
+        None
+    }
+
+    /// The class that a type name means.
+    fn typed_class(&mut self, at: Class<'a>, ident: Node<'a>) -> Option<Class<'a>> {
+        let name = at.parsed.node_text(&ident);
+        if !at.parsed.js_ts_is_module_type(ident) {
+            return None;
+        }
+        match at.parsed.js_ts_module_class(name, self.cache(at), true) {
+            Some(node) => self.plain_class(Class { node, ..at }, &[], [at.file].into()),
+            None => self.outside_class(at, name),
+        }
+    }
+
+    /// The class behind an `import` or an `import type` of `name`.
+    fn outside_class(&mut self, at: Class<'a>, name: &'a str) -> Option<Class<'a>> {
+        let mut files = BTreeSet::from([at.file]);
+        let budget = &mut Budget::new();
+        let types = &self.cg.js_ts_exports.get(at.file)?.type_only_imports;
+        let (member, found) = match types.get(name) {
+            Some(target) => {
+                let (module, member) = target.as_ref()?;
+                let found = self.exported(at.file, module, member, &mut files, budget);
+                (member.as_str(), found)
+            }
+            None => (name, self.imported(at.file, name, &mut files, budget)),
+        };
+        let (class, exports_readable) = found.ok()?;
+        exports_readable.then(|| self.plain_class(class, &[name, member], files))?
+    }
+
+    /// `class`, if no interface or type alias on the way has its name.
+    fn plain_class(
+        &self,
+        class: Class<'a>,
+        names: &[&str],
+        files: BTreeSet<&'a str>,
+    ) -> Option<Class<'a>> {
+        let own = class.name();
+        let mut names = names.to_vec();
+        names.extend(own.as_deref());
+        let other = |file: &&str| self.files[*file].js_ts_declares_other_type(&names);
+        (!files.iter().any(other)).then_some(class)
+    }
+
+    fn instance_method(&mut self, mut class: Class<'a>, name: &str) -> Option<FunctionId> {
+        for _ in 0..MAX_CLASSES {
+            if !class_readable(class) {
+                return None;
+            }
+            let member = class
+                .parsed
+                .js_ts_instance_method(class.node, name, self.cache(class))?;
+            if let JsMember::Method(method) = member {
+                let id = identity(class.parsed, method, class.file)?;
+                let listed = self.cg.functions.get(name)?.contains(&id);
+                let ambiguous = self.cg.method_class_span_ambiguous.contains(&id);
+                let unproven = self.cg.js_ts_unproven_instance_methods.contains(&id)
+                    && class.parsed.js_ts_method_slot_unproven_with(&method, true);
+                return (listed && !ambiguous && !unproven).then_some(id);
+            }
+            class = self.base(class)?;
+        }
+        None
+    }
+
+    fn base(&mut self, class: Class<'a>) -> Option<Class<'a>> {
+        match class.parsed.js_ts_base(class.node, self.cache(class)) {
+            JsBase::Local(node) => Some(Class { node, ..class }),
+            JsBase::Import(local) => self
+                .imported(class.file, local, &mut BTreeSet::new(), &mut Budget::new())
+                .ok()
+                .filter(|(_, exports_readable)| *exports_readable)
+                .map(|(class, _)| class),
+            JsBase::None | JsBase::Unknown => None,
+        }
+    }
+
+    fn cache(&mut self, class: Class<'a>) -> &mut JsBindingCache<'a> {
+        self.caches
+            .entry(class.file)
+            .or_insert_with(JsBindingCache::for_sites)
+    }
+}

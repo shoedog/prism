@@ -13,6 +13,7 @@ mod export_facts;
 #[cfg(test)]
 mod export_facts_coverage_tests;
 pub mod exports;
+pub(crate) mod field_class;
 mod imports;
 mod local_bindings;
 pub(crate) mod new_sites;

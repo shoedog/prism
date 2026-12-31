@@ -1,0 +1,1235 @@
+=== f-param-private
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-public
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(public db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-protected
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(protected db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-readonly
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(readonly db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-decorated
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+declare function Inject(x?: any): any;
+export class K {
+  constructor(@Inject(Db) private readonly db: Db, @Inject() private o: Other) {}
+  go() {
+    this.db.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-decorated-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+declare function Injectable(x?: any): any;
+@Injectable()
+export class K {
+  constructor(private readonly db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-annotated
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  private b!: Db;
+  c?: Db;
+  d: Db | null = null;
+  e: undefined | Db;
+  readonly g: Db;
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+    this.c?.open(); //= Db.open
+    this.c!.open(); //= Db.open
+    this.d!.open(); //= Db.open
+    this.e.open(); //= Db.open
+    this.g.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-init-new
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a = new Db();
+  private readonly b = new Db();
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-private-name
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  #a: Db;
+  #b = new Db();
+  go() {
+    this.#a.open(); //= Db.open
+    this.#b.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-ctor-param
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  b;
+  constructor(a: Db, b: Other) {
+    this.a = a;
+    this.b = b;
+  }
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-generic
+--- use.ts
+import { Repo } from "./repo";
+export class K {
+  constructor(private r: Repo<string>) {}
+  go() {
+    this.r.open(); //= Repo.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- repo.ts
+export class Repo<T> {
+  open(): T { return null as any }
+}
+=== m-decorated
+--- use.ts
+import { Svc } from "./svc";
+import { Other } from "./other";
+export class K {
+  constructor(private s: Svc) {}
+  go() {
+    this.s.open(); //= Svc.open
+    this.s.read(); //= Svc.read
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- svc.ts
+declare function Injectable(): any;
+declare function Span(): any;
+@Injectable()
+export class Svc {
+  open() { return 1 }
+  @Span()
+  read() { return 1 }
+}
+=== m-decorated-class-arrow
+--- use.ts
+declare function decorate(value: unknown, context: unknown): any;
+@decorate
+class Provider {
+  open = () => 1;
+  replaced = () => 1;
+  constructor() {
+    this.replaced = () => 2;
+  }
+  overloaded(x: number): number;
+  overloaded(x: number) {
+    return x;
+  }
+}
+class Caller {
+  f!: Provider;
+  invoke() {
+    this.f.open(); //= Provider.open
+    this.f.replaced(); //= -
+    this.f.overloaded(1); //= -
+  }
+}
+=== i-type-only
+--- use.ts
+import type { Db } from "./db";
+import { type Other } from "./other";
+export class K {
+  constructor(private r: Db, private o: Other) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-renamed
+--- use.ts
+import { Db as D } from "./db";
+import type { Other as O } from "./other";
+export class K {
+  constructor(private r: D, private o: O) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-default
+--- use.ts
+import D from "./dd";
+import type E from "./dd";
+export class K {
+  constructor(private r: D, private e: E) {}
+  go() {
+    this.r.open(); //= Dd.open
+    this.e.open(); //= Dd.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+export default class Dd {
+  open() { return 1 }
+}
+=== i-default-name
+--- use.ts
+import D from "./dd";
+export class K {
+  constructor(private r: D) {}
+  go() {
+    this.r.open(); //= Dd.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+class Dd {
+  open() { return 1 }
+}
+export default Dd;
+=== i-barrel
+--- use.ts
+import { Db } from "./index";
+import type { Other } from "./index";
+export class K {
+  constructor(private r: Db, private o: Other) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export { Other } from "./other";
+=== i-same-file
+--- use.ts
+class Db {
+  open() { return 1 }
+}
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-later-class
+--- use.ts
+export class K {
+  constructor(private r: Zz) {}
+  go() {
+    this.r.open(); //= Zz.open
+  }
+}
+abstract class Zz {
+  open() { return 1 }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-same-named
+--- use.ts
+import { Db } from "./sub/db";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- sub/db.ts
+export class Db {
+  open() { return 9 }
+}
+=== t-mock
+--- use.ts
+import { Db } from "./db";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- .mocks./db.ts
+export class Db {
+  open() { return 0 }
+}
+=== m-inherited
+--- use.ts
+import { Low } from "./low";
+export class K {
+  constructor(private r: Low) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.r.low(); //= Low.low
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- low.ts
+import { Db } from "./db";
+export class Low extends Db {
+  low() { return 1 }
+}
+=== m-own-field-fn
+--- use.ts
+class Q {
+  open = () => 1;
+  read = function () { return 1 };
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= Q.open
+    this.r.read(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-field-hides-base
+--- use.ts
+class Q {
+  open() { return 1 }
+}
+class S extends Q {
+  open: any = null;
+}
+class T extends Q {
+  constructor(public open: any) { super() }
+}
+class U extends Q {
+  constructor() { super(); this.open = () => 2 }
+}
+export class K {
+  constructor(private s: S, private t: T, private u: U) {}
+  go() {
+    this.s.open(); //= -
+    this.t.open(); //= -
+    this.u.open(); //= Q.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-accessor
+--- use.ts
+class Q {
+  get open() { return () => 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-static
+--- use.ts
+class Q {
+  static open() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    (this.r as any).open(); //= -
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-abstract
+--- use.ts
+abstract class Q {
+  abstract open(): number;
+}
+class R extends Q {
+  open() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-outside-base
+--- use.ts
+import { X } from "pkg";
+import { Other } from "./other";
+class Q extends X {
+  own() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= Q.own
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-index
+--- use.ts
+class Q {
+  [k: string]: any;
+  own() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= Q.own
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-subclass
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class Sub extends Db {
+  open() { return 4 }
+}
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-self
+--- use.ts
+export class Node {
+  constructor(private next: Node) {}
+  open() {
+    this.next.open(); //= Node.open
+  }
+}
+export class Other {
+  open() { return 2 }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-nested
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go(xs: any[]) {
+    xs.map(function () {
+      this.db.open(); //= -
+    });
+    xs.map(() => {
+      this.db.open(); //= Db.open
+    });
+    const o = {
+      go() {
+        this.db.open(); //= -
+      },
+    };
+    const h = () => {
+      this.db.open(); //= Db.open
+    };
+    return [o, h];
+  }
+  arrow = () => {
+    this.db.open(); //= Db.open
+  };
+  fn = function () {
+    this.db.open(); //= -
+  };
+  get size() {
+    return this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-this-param
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go(this: any) {
+    this.db.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-inner-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    return class {
+      db = new Other();
+      go() {
+        this.db.open(); //= Other.open
+      }
+    };
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-class-expression
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export const K = class {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+};
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-static-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  static a = new Other();
+  a = new Db();
+  static b: Db;
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= -
+  }
+  static run() {
+    this.a.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-inherited-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+class B {
+  constructor(protected db: Db) {}
+}
+export class K extends B {
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-plain-is-no-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(db: Db) {}
+  go() {
+    (this as any).db.open(); //= -
+    (this).db.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-union-other
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db | Other;
+  b: Db & Other;
+  c: Db[];
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= -
+    this.c.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-interface
+--- use.ts
+import { IDb } from "./idb";
+export class K {
+  constructor(private r: IDb) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- idb.ts
+export interface IDb { open(): number }
+export type TDb = IDb;
+=== f-alias
+--- use.ts
+import { Db } from "./db";
+type A = Db;
+export class K {
+  constructor(private r: A) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-type-param
+--- use.ts
+import { Db } from "./db";
+export class K<Db> {
+  constructor(private r: Db) {}
+  go() {
+    (this.r as any).open(); //= -
+    this.r.open(); //= -
+  }
+  other<Q>(q: Q) {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-namespace
+--- use.ts
+import * as D from "./db";
+export class K {
+  constructor(private r: D.Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-cast
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    (this.db as unknown as Other).open(); //= -
+    (<any>this.db).open(); //= -
+    this.db.x.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-require
+--- use.ts
+import D = require("./dd");
+export class K {
+  constructor(private r: D) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+class Dd {
+  open() { return 1 }
+}
+export = Dd;
+=== i-interface-hides-star
+--- use.ts
+import { Db } from "./index";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export interface Db { open(): number }
+=== i-two-stars
+--- use.ts
+import { Db } from "./index";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export * from "./db2";
+--- db2.ts
+export class Db {
+  open() { return 5 }
+}
+=== w-shadowed-type
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export function f() {
+  class Db {
+    open() { return 7 }
+  }
+  return class K {
+    constructor(private r: Db) {}
+    go() {
+      this.r.open(); //= -
+    }
+  };
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-accessor-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  get a() { return new Other() as any }
+  get b(): Db { return new Db() }
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-twice
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  constructor(private a: Other) {}
+  go() {
+    this.a.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-merged
+--- use.ts
+class Q {
+  own() { return 1 }
+}
+interface Q {
+  open(): number;
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-declaration-file
+--- use.ts
+import { Lib } from "./lib";
+import { Other } from "./other";
+export class K {
+  constructor(private r: Lib) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- lib.d.ts
+export declare class Lib {
+  open(): number;
+}
+=== f-js-init
+--- use.js
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a = new Db();
+  constructor() {
+    this.b = new Other();
+  }
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= Other.open
+  }
+}
+--- db.js
+export class Db {
+  open() { return 1 }
+}
+--- other.js
+export class Other {
+  open() { return 2 }
+}
+=== m-provider-parse-error
+--- use.ts
+import { Provider } from "./provider";
+class Caller {
+  f!: Provider;
+  invoke() {
+    this.f.open(); //= -
+  }
+}
+--- provider.ts
+export class Provider {
+  open() { return 1 }
+  broken = ;
+}
+=== m-computed-field
+--- use.ts
+import { Hides, Own, Tagged } from "./provider";
+class Caller {
+  a!: Hides;
+  b!: Tagged;
+  c!: Own;
+  invoke() {
+    this.a.open(); //= -
+    this.b.open(); //= Base.open
+    this.c.open(); //= -
+  }
+}
+class Computed {
+  ["f"]!: Hides;
+  g!: Tagged;
+  invoke() {
+    this.f.open(); //= -
+    this.g.open(); //= -
+  }
+}
+--- provider.ts
+class Base {
+  open() { return 1 }
+}
+export class Hides extends Base {
+  ["open"] = () => 2;
+}
+export class Tagged extends Base {
+  [Symbol.toStringTag] = "tagged";
+}
+export class Own {
+  ["open"] = () => 3;
+  open() { return 4 }
+}
+=== w-second-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  b = new Db();
+  c;
+  constructor() {
+    this.a = new Other() as any;
+    this.c = new Db();
+  }
+  swap() {
+    this.b = new Other();
+    this.c = new Other();
+  }
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+    this.c.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}

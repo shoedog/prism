@@ -471,6 +471,14 @@ impl ParsedFile {
 
     /// Direct methods and bounded arrow fields share instance-slot authority.
     pub(crate) fn js_ts_method_slot_unproven(&self, method: &Node<'_>) -> bool {
+        self.js_ts_method_slot_unproven_with(method, false)
+    }
+
+    pub(crate) fn js_ts_method_slot_unproven_with(
+        &self,
+        method: &Node<'_>,
+        allow_decorated_class: bool,
+    ) -> bool {
         if !matches!(
             self.language,
             Language::JavaScript | Language::TypeScript | Language::Tsx
@@ -505,7 +513,7 @@ impl ParsedFile {
                 || slot.child_by_field_name("value") != Some(*method)
                 || body.has_error()
                 || modifiers
-                || decorated_class
+                || (decorated_class && !allow_decorated_class)
             {
                 return true;
             }

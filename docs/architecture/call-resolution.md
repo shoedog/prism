@@ -1604,6 +1604,34 @@ CommonJS, object literals, `super.m.call(..)` and `super["m"](..)` are also outs
 Limit: a review loads the files with a method of the called name, not a class between without it;
 the call then has no target from here.
 
+## `this.f.m()` on a field whose class is written (JS/TS)
+
+Prism reads the type annotation on `f` or on a parameter property such as
+`constructor(private f: C)`. In TypeScript and TSX, an unannotated field initializer or
+parameter-property default of the form `new C()` also supplies the class. An annotation can
+name `C`, `C<T>`, or one of those types unioned with `null` or `undefined`. Prism follows
+module imports and readable re-exports to a single class, including
+`import type`. Type arguments do not participate in member lookup.
+
+The lookup starts at the enclosing instance class, including inside lexical arrow functions.
+It takes the nearest declaration of `f` along readable bases, then looks up `m` on the class
+written for that field. Each walk examines at most 16 classes. A readable instance method
+body or eligible arrow-valued field produces one Exact `field_typed` target. The lookup uses the
+class as written and ignores control-flow narrowing, subclass overrides and later writes to
+`f`. Decorators on either class are allowed. A decorator on the arrow-valued member itself
+still prevents the proof. The implementation reuses the `super.m()` index and module reader
+(`src/resolution/super_calls/js_ts/field.rs`, syntax in `src/ast/js_ts/field_class.rs`).
+
+The existing resolution ladder handles casts, multi-field receivers, static callers, an explicit
+`this` parameter and ordinary nested functions.
+Type aliases, interfaces, type parameters, qualified type names, import-equals and unions
+with a second class are outside the lookup. A nearer type declaration, conflicting type
+declarations on the export route, a duplicate field or an accessor or method in place of `f`
+can also stop it. A signature, accessor, abstract member or overload in place of `m`, or an
+unreadable base before `m` is found, prevents an Exact target from this rule. The member lookup
+also stops at a provider class or base with a parse error or a static block. The separate
+constructor assignment rule can still resolve a field declared with an interface type.
+
 ## JavaScript and TypeScript `new C()` links (#892)
 
 `new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the
