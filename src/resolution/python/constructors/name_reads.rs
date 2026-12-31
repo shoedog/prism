@@ -5,6 +5,7 @@
 //! a call what that binding rules out. It only removes targets and takes "certain" away.
 
 use super::bindings::{ancestors, Value};
+use super::reexports::Exports;
 use super::{import_path, source_call, stdlib, CallGraph, CallSiteOrigin, Position, Universe};
 use crate::call_graph::CallSite;
 use crate::languages::Language;
@@ -107,24 +108,24 @@ pub(super) fn index(universe: &Universe<'_>, cg: &CallGraph, listed: bool, out: 
         ) else {
             continue;
         };
+        let read = Reader {
+            universe,
+            cg,
+            modules: listed.then_some(&modules),
+            scopes,
+            file: &caller.file,
+        };
         for site in sites {
             if site.origin != CallSiteOrigin::Source
                 || site.source_callee_name.is_some()
-                || !cg.functions.contains_key(&site.callee_name)
                 || out.get(site).is_some()
             {
                 continue;
             }
-            let Some((call, text)) = source_call(site, module.file) else {
+            let Some((call, _)) = source_call(site, module.file) else {
                 continue;
             };
-            let read = Reader {
-                universe,
-                modules: listed.then_some(&modules),
-                scopes,
-                file: &caller.file,
-            };
-            if let Some(rules) = read.call(call, text) {
+            if let Some(rules) = read.call(call) {
                 out.insert(site, rules);
             }
         }
@@ -133,6 +134,7 @@ pub(super) fn index(universe: &Universe<'_>, cg: &CallGraph, listed: bool, out: 
 
 struct Reader<'a> {
     universe: &'a Universe<'a>,
+    cg: &'a CallGraph,
     /// `None`: no import can be said to lead outside.
     modules: Option<&'a Modules>,
     scopes: &'a FileScopes,
@@ -148,16 +150,38 @@ enum Bound {
 }
 
 impl Reader<'_> {
-    fn call(&self, call: Node<'_>, text: &str) -> Option<Rules> {
-        let head = text.split('.').next()?;
-        let qualified = head.len() < text.len();
+    fn call(&self, call: Node<'_>) -> Option<Rules> {
+        let file = self.universe.modules[self.file].file;
+        let mut node = call.child_by_field_name("function")?;
+        let mut tail = Vec::new();
+        while node.kind() == "attribute" {
+            tail.push(file.node_text(&node.child_by_field_name("attribute")?));
+            node = node.child_by_field_name("object")?;
+        }
+        if node.kind() != "identifier" {
+            return None;
+        }
+        let head = file.node_text(&node);
+        let known = |name: &str| self.cg.functions.contains_key(name);
+        let known_name = known(tail.first().copied().unwrap_or(head));
+        let qualified = !tail.is_empty();
+        if qualified && !known_name {
+            return None;
+        }
+        tail.reverse();
         match self.bound(call, head)? {
-            Bound::Nothing | Bound::Hidden | Bound::Class if qualified => None,
-            Bound::Hidden => Some(Rules::LikelyBuiltin),
-            Bound::Nothing | Bound::Class => Some(Rules::NoFunction),
-            Bound::Imports(names, in_function) => {
-                self.imports(&names, text, qualified, in_function)
+            Bound::Hidden if !qualified && known_name => Some(Rules::LikelyBuiltin),
+            Bound::Nothing | Bound::Class if !qualified && known_name => Some(Rules::NoFunction),
+            Bound::Imports(names, in_function)
+                if known_name
+                    || names
+                        .iter()
+                        .filter_map(|name| name.member.as_deref())
+                        .any(known) =>
+            {
+                self.imports(&names, head, &tail, in_function)
             }
+            _ => None,
         }
     }
 
@@ -170,8 +194,21 @@ impl Reader<'_> {
             Some(Read::Imports(names)) => return Some(Bound::Imports(names.to_vec(), true)),
             Some(Read::Other) => return None,
             Some(Read::Module) => {}
-            // In the header of a definition at module level; a class body has names of its own.
-            None if ancestors(call).any(|n| n.kind() == "class_definition") => return None,
+            // Some regions have their own names without a recorded scope.
+            None if ancestors(call).any(|n| {
+                matches!(
+                    n.kind(),
+                    "class_definition"
+                        | "lambda"
+                        | "list_comprehension"
+                        | "set_comprehension"
+                        | "dictionary_comprehension"
+                        | "generator_expression"
+                )
+            }) =>
+            {
+                return None
+            }
             None => {}
         }
         let module = &self.universe.modules[self.file];
@@ -206,25 +243,28 @@ impl Reader<'_> {
     fn imports(
         &self,
         names: &[Imported],
-        text: &str,
-        qualified: bool,
+        head: &str,
+        tail: &[&str],
         in_function: bool,
     ) -> Option<Rules> {
         let mut lasts = BTreeSet::new();
         let mut outside = true;
         let mut held = false;
         for name in names {
-            let module: String = name.module.split_whitespace().collect();
+            let mut module: String = name.module.split_whitespace().collect();
             // `import a.b` binds `a`; `a.b.f()` names the module `a.b`.
-            let module = match (&name.member, text.rsplit_once('.')) {
-                (None, Some((path, _))) => {
-                    let tail = path.split_once('.').map(|(_, tail)| tail);
-                    tail.map_or(module.clone(), |tail| format!("{module}.{tail}"))
-                }
-                _ => module,
-            };
+            if name.member.is_none() && tail.len() > 1 {
+                module.push('.');
+                module.push_str(&tail[..tail.len() - 1].join("."));
+            }
             let modules = match self.modules {
-                Some(modules) if !module.starts_with('.') && !self.held(modules, &module) => {
+                Some(modules)
+                    if !module.starts_with('.')
+                        && !self.held(modules, &module)
+                        && !name.member.as_deref().is_some_and(|member| {
+                            self.held(modules, &format!("{module}.{member}"))
+                        }) =>
+                {
                     modules
                 }
                 _ => {
@@ -236,8 +276,8 @@ impl Reader<'_> {
             lasts.extend(module.rsplit('.').next().map(str::to_owned));
         }
         if held {
-            return (!qualified && lasts.is_empty())
-                .then(|| self.other_file(names, text, in_function))
+            return (tail.is_empty() && lasts.is_empty())
+                .then(|| self.other_file(names, head, in_function))
                 .flatten();
         }
         Some(if outside {
@@ -281,6 +321,16 @@ impl Reader<'_> {
                 continue;
             };
             if file == self.file {
+                return None;
+            }
+            if names.len() == 1
+                && self
+                    .cg
+                    .functions
+                    .get(text)
+                    .is_some_and(|ids| ids.iter().filter(|id| id.file == self.file).count() == 1)
+                && Exports::returns_to(self.universe, self.file, &name.module, member, text)
+            {
                 return None;
             }
             back |= !self

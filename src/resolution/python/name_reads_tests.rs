@@ -66,11 +66,12 @@ pub(super) fn check(json: &str) {
                 ));
             }
             let mut certain = found.iter().filter_map(|target| target.strip_suffix('!'));
-            assert_eq!(
-                certain.any(|target| target != call.runs),
-                call.limit,
-                "{name}"
-            );
+            if certain.any(|target| target != call.runs) != call.limit {
+                wrong.push(format!(
+                    "{name}: Python runs {}, prism returned {found:?}",
+                    call.runs
+                ));
+            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

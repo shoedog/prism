@@ -329,7 +329,7 @@
     "line": 8,
     "runs": "pkg/a.py:1",
     "head": [
-     "pkg/a.py:1?"
+     "pkg/a.py:1!"
     ]
    }
   ]
@@ -379,6 +379,140 @@
     "runs": "pkg/tools.py:1",
     "head": [
      "pkg/tools.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-module-default-comprehension": {
+  "files": {
+   "app.py": "from json import dumps\nimport impl\n\ndef go(xs=[dumps(1) for dumps in [impl.dumps]]):\n    return xs\n",
+   "impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-module-default-lambda": {
+  "files": {
+   "app.py": "from json import dumps\nimport impl\n\ndef go(fn=lambda dumps: dumps(1)):\n    return fn(impl.dumps)\n",
+   "impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-namespace": {
+  "files": {
+   "app.py": "from ns import sub\n\ndef go():\n    return sub.f(1)\n",
+   "ns/sub.py": "def f(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "ns/sub.py:1",
+    "head": [
+     "ns/sub.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-namespace-local-src-alias": {
+  "files": {
+   "app.py": "def go():\n    from ns import sub as s\n    return s.f(1)\n",
+   "src/ns/sub.py": "def f(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "src/ns/sub.py:1",
+    "head": [
+     "src/ns/sub.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-qualified-formatting": {
+  "files": {
+   "app.py": "import json\n\ndef go():\n    spaced = json . dumps(1)\n    broken = (json\n              .dumps(2))\n    return spaced, broken\n",
+   "pkg/__init__.py": "",
+   "pkg/json.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "outside",
+    "head": []
+   },
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r1-renamed-held": {
+  "files": {
+   "app.py": "from pkg.impl import dumps as encode\n\ndef go():\n    return encode(1)\n",
+   "pkg/__init__.py": "",
+   "pkg/impl.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "pkg/impl.py:1",
+    "head": [
+     "pkg/impl.py:1!"
+    ]
+   }
+  ]
+ },
+ "r1-renamed-outside": {
+  "files": {
+   "app.py": "from json import dumps as encode\n\ndef go():\n    return encode(1)\n",
+   "pkg/__init__.py": "",
+   "pkg/json.py": "def dumps(n):\n    return n + 10\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r1-reexport-with-same-file-decoy": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "def f(n):\n    return n\n\ndef decoy():\n    def f(n):\n        return -n\n    return f\n\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 11,
+    "runs": "pkg/a.py:1",
+    "head": [
+     "pkg/a.py:1?",
+     "pkg/a.py:5?"
     ]
    }
   ]

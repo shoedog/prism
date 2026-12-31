@@ -53,25 +53,48 @@ The Python bare-name census drops cross-file candidates when its file never bind
 At the end of full Python resolution, what binding does the name at this call read? The nearest
 function scope comes from `src/resolution/python/local_names.rs` and `local_names/extract.rs`. The
 module's bindings and the rules for these call sites live in the constructor index
-(`src/resolution/python/constructors.rs` and `constructors/name_reads.rs`). (1) With no binding,
-there is no repository function to call. If the file can bind names out of sight, for example
-through `locals` or `eval`, a target with a builtin's name stays only possible. (2) A class of the
-caller's file rules out function targets. The constructor rule answers for the class. (3) When only
-imports bind the name and no repository file can be the imported module, the targets drop. For a
-nonstandard module, a function in a file with the same last module segment stays possible, since the
-repository can be installed under another name. (4) If an import can name a repository file, the
-earlier targets stay except for functions in the caller's file. Those stay possible if the import
-can lead back to them. (5) For `q.f()` where `f` is a class of module `q`, the function candidate
-drops and the constructor link appears if its proof succeeds. An outside base can prevent that
-proof. (6) An indirect candidate from `x.f = g` stays only possible if `g` is in a test file other
-than the caller's. The module check uses the repository listing, including files outside the loaded
-set. It looks for the dotted name from the root or a folder without `__init__.py`, and for
-nonstandard modules also from folders above the caller. Without a listing it cannot place an import
-outside the repository. ASCII and letters U+00C0–U+00FF can be read by spelling because they already
-have their NFKC form. Other non-ASCII identifiers still make the scope read decline. Assignments,
-star imports, names installed through `global` or by other product code, class-body calls and
-mangled spellings keep the earlier behavior. A `try`/`except` import with one outside branch, a
-decorator in a class body inside a function, and receiver calls on a rebound `self` remain limits.
+(`src/resolution/python/constructors.rs` and `constructors/name_reads.rs`). The filtered kinds
+are `FreeSingle`, `FreeMulti`, `LocalDef` and `ImportQualified`. (1) An unqualified name with no
+binding drops those kinds and `ImportMember` if the binding census is complete. If the census is
+incomplete, for instance after a parse error or a mention of `locals` or `eval`, a builtin name
+demotes the pool if it contains a filtered kind. (2) A class of the caller's file rules out the
+same function candidates as a name with no binding. The constructor rule answers for the class.
+(3) When only imports bind the name and none can name a repository file, a standard library import
+drops the same kinds as rule 1 if its top-level name is absent from the listing's module census.
+Otherwise, among the filtered kinds, only targets outside the caller's file whose file name matches
+a last module segment survive. A surviving match demotes the pool. `ImportMember` is exempt from
+that filter because the repository can be installed under another name. (4) For an unqualified
+call whose imports are all potentially in-repository, only filtered targets in the caller's file
+can drop. An unresolved route that might lead back keeps a same-file target and demotes the pool.
+A direct import back keeps the earlier grade, as does a single proved package re-export when the
+caller has one function of that name. The route check for a same-file module binding requires an
+imported member. (5) For `q.f()`, a
+proved class binding drops the same function kinds as rule 1 before checking for an initializer.
+The qualified class proof uses module-level imports and can decline for star imports, namespace
+packages or unrecorded scopes. A qualified constructor link requires an empty ladder result or
+an `ImportQualified` pool and can fail for a base outside the repository. (6) An indirect
+`FreeSingle` candidate from `x.f = g` is demoted if `g` is in a test file other than the caller's.
+
+The module check uses the repository listing, including files outside the loaded set. It looks for
+the dotted module or module plus imported member from the root or a folder without `__init__.py`,
+and for nonstandard modules also from folders above the caller. Membership keeps a route open.
+Proof of a re-export requires the relevant parsed files. Without a listing no import is classified
+as outside, and relative imports are treated as potentially in-repository. ASCII and Latin-1
+identifier letters in U+00C0–U+00FF can be read by spelling because they already have their NFKC
+form. The range also contains the symbols × and ÷, which Python excludes from identifiers. Other
+non-ASCII identifiers still make the scope read decline. Assignments, star imports, names installed
+through `global` or by other product code, class-body calls, mangled spellings and calls in
+unrecorded lambda or comprehension regions keep the earlier behavior. A `try`/`except` import with
+one outside branch, a decorator in a class body inside a function, and receiver calls on a rebound
+`self` remain limits.
+
+Known limits of the name read:
+
+- A script run from its own package folder can import a sibling with a standard library name.
+- A re-export can be missed when the import root is outside the caller's ancestor folders.
+- A decorator or metaclass can turn a class into a function.
+- A local alias can lose its target when a Latin-1 letter now lets the file's scopes be read.
+- Product code can replace a member of a standard library module.
 
 Full resolution removes the candidates of a Python call `x.prop(..)` that prism classifies as property accessors (`src/resolution/python/accessors.rs`, #1133): Python reads `x.prop`, which runs the getter with no argument (or takes a cached value), and calls what it returned, so a class-owned `def` decorated `property`, `cached_property`, `cache_readonly`, `classproperty`, `abstractproperty` or `hybrid_property` (last segment, any place in the stack) or `@x.getter`/`.setter`/`.deleter`/`.expression`/`.comparator`/`.update_expression` with `x` ending in the decorated name leaves every candidate pool after the ladder, with no promotion and no later rung; a site left empty drops as `PythonAccessor` (`dropped_python_accessor` in `nav call-stats`). The attribute it reads is recorded as below. `ex = property(_ex)` and an in-repo decorator that wraps `property` are not recognised.
 Python reads and writes of an accessor (`src/resolution/python/attribute_access.rs`, `class_slots.rs`, `class_lineage.rs`, #1133) become nav-only records: `property_access` for `o.x`, also as the called attribute of `o.x(..)` or inside a target (`o.x[k] = v`), and `property_write` for `o.x = v`, `o.x += v` and `del o.x`, each pointing to a definition prism classifies as an accessor of that role. A cached value can satisfy a read without running the getter. A record belongs to the innermost indexed function whose body contains the site, once per site and accessor; in a lambda body, in a class body, and in a nested definition's default or decorator only called attributes are recorded, for the enclosing function. The class of `o` comes from the evidence method calls use (`self` in an instance method, an annotated formal, a constructed local, the last two through a proven import too; an outer function lends its evidence while no scope in between binds the name). The evidence is about one binding of `o`: where another one can reach the access, whatever its form (an assignment before it, in the same statement or in a loop around it, an import, `del`, a capture, a walrus in a nested default, a walrus anywhere in the statement, a comprehension or class body that binds the name, `global`, `nonlocal`), nothing is Exact: a rebound `self` reads the accessor of its class as NameOnly, any other receiver is unknown. The class body is read top to bottom through definitions, assignments and literal `__slots__` (last binding wins, `@Base.x.setter` copies the other roles of `Base.x`, differing branches leave several objects; a `__slots__` that is computed or bound twice can hold any name; after `coords = tuple`, where `tuple` is an accessor of the body, `coords` is not known: a second name of an accessor is not followed); any other statement that binds or deletes the name leaves the answer open, and a branch that leaves it unbound adds what the base holds. Then one same-file base is asked, also when the header has a keyword such as `metaclass=`, but not for a receiver whose class is reached through an import. One accessor of the role is Exact if nothing else can fill the slot (a stub or a value on another path makes it NameOnly); several are NameOnly, and so is a read where the class or a followed base defines `__getattribute__` (with several bases, or a base in another file, it is not looked for). Exact is the binding by the declared class, as for a method call: an object of a subclass can run its own accessor; where the hierarchy is known, a typed receiver keeps those getters beside the Exact one as NameOnly, `self` does not. A class that binds the name to something else (`x = ..`, a `def`), stores `self.x` with every base in the file and none holding `x`, or has no bases and no `metaclass=` or `**kw` in its header, settles the access without an edge (counted for plain reads in `property_access_settled_without_accessor`); `__getattribute__` in the class or a followed base keeps it open, and so does `__getattr__` for the last two. At a receiver other than the method's own `self`, a settled plain read still keeps as NameOnly the getters of its subclasses, those of the classes above it where it only annotates the name (`x: T` binds nothing) and a base is not known, and all for a class with `Protocol` as a direct base, provided the name has at most three getters in the repository. Subclasses are found by base name, through import aliases, relative and star imports, dotted names, assignments and renaming re-exports; a computed base counts as any class. So does a name that the module it is imported from does not bind, if that module has an undecorated `def __getattr__` (or `async def`) at its top level, or if the import is relative and the module is not found or has no `import *`. An `import *` is followed, and counts as any class if it names a relative module that is not found. Otherwise such a name counts only as itself. Of a module are read: classes, imports, `x = Base`, `import *` for a name the module does not bind itself, and an undecorated `def __getattr__` (or `async def`) at its top level (any name it does not show). Not read: a module `__getattr__` that stands under an `if`, is decorated or comes from another module, and a star import that replaces an earlier binding. A class of the repository that is itself named `Protocol` counts as the protocol base. The getters kept beside a known class are those of the older rule, `@property` and `@cached_property`: a subclass's `cache_readonly` is not among them, nor is a getter that a subclass gets from a sibling base. A known class that leaves the question open gives `self` nothing and any other receiver the older rule. An unknown receiver keeps the older rule, and so does a class receiver (`cls.x`, `C.x`), beside its Exact edge to a `classproperty`: a plain read goes to every `@property`/`@cached_property` of the name, at most three, NameOnly; a write, a called attribute or a read inside a target gets nothing, so a metaclass property or a class-side hybrid can execute and go unrecorded. Limits: a quoted annotation is unknown and no base beyond the first same-file one is followed, both as for `o.m()`; `@y.setter def x` with another name than `y` is an ordinary method; a descriptor class written by hand (`__get__`) gets no edge; `__getattr__` run because a getter or an unset slot raises `AttributeError`, a member replaced by `__setattr__`, `setattr`, a class decorator or a metaclass, `@dataclass(slots=True)` over a property of a base, `@staticmethod` over `@property`, a private name (`__x`) looked up through a subclass and names equal only after NFKC are not seen.

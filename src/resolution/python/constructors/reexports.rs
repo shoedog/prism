@@ -14,6 +14,7 @@ pub(super) enum Base<'a> {
 #[derive(Clone)]
 enum Lookup<'a> {
     Found(Base<'a>),
+    Function(&'a str, Node<'a>),
     Absent,
     Unknown,
 }
@@ -22,6 +23,7 @@ enum Lookup<'a> {
 pub(super) struct Exports<'a> {
     seen: BTreeMap<(String, String), Lookup<'a>>,
     constructor: bool,
+    functions: bool,
     /// The wide reading, for a base class of `super()`: star imports are asked as well.
     wide: bool,
     test_changes: Option<&'a Changes>,
@@ -56,6 +58,22 @@ impl<'a> Exports<'a> {
             test_changes,
             ..Self::default()
         }
+    }
+
+    pub(super) fn returns_to(
+        universe: &'a Universe<'a>,
+        path: &str,
+        module: &str,
+        member: &str,
+        name: &str,
+    ) -> bool {
+        let mut exports = Self {
+            functions: true,
+            ..Self::constructors(None)
+        };
+        matches!(universe.imported(path, module, member, &mut exports),
+            Lookup::Function(file, def) if file == path && def.child_by_field_name("name")
+                .is_some_and(|node| universe.modules[file].file.node_text(&node) == name))
     }
 
     /// The third reading: every class the name can stand for, through star imports and
@@ -198,13 +216,19 @@ impl<'a> Universe<'a> {
         let mut result = if module.suite.names.contains_key(name) {
             match module.suite.single(name).map(|binding| binding.value) {
                 Some(Value::Class(class)) => Lookup::Found(Base::Class(path, class)),
+                Some(Value::Function(def))
+                    if exports.functions
+                        && def.parent().is_some_and(|parent| parent.kind() == "module") =>
+                {
+                    Lookup::Function(path, def)
+                }
                 Some(Value::Import {
                     module,
                     member: Some(member),
                 }) if !exports.constructor || exports.wide || package.is_some() => {
                     // A declared binding whose import cannot be proved still competes.
                     match self.imported(path, module, member, exports) {
-                        Lookup::Found(base) => Lookup::Found(base),
+                        found @ (Lookup::Found(_) | Lookup::Function(..)) => found,
                         _ => Lookup::Unknown,
                     }
                 }
