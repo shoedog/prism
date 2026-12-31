@@ -17,7 +17,7 @@ impl ParsedFile {
         if !matches!(self.language, Language::TypeScript | Language::Tsx)
             || node.kind() != "member_expression"
             || node.has_error()
-            || self.language.is_in_erased_type_context(node)
+            || self.is_in_erased_type_context(node)
             || node.child_by_field_name("optional_chain").is_some()
         {
             return None;

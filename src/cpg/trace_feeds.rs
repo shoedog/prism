@@ -350,6 +350,7 @@ impl CodePropertyGraph {
         let mut stage_vetoes = ReturnVetoes::default();
         stage_vetoes.go_variant = vetoes.go_variant.clone();
         stage_vetoes.track_go_entries = vetoes.track_go_entries;
+        stage_vetoes.pools = vetoes.pools;
         macro_rules! walk_on {
             ($walk:expr) => {
                 self.walk_on(

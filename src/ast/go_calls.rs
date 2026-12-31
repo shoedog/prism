@@ -233,7 +233,10 @@ impl ParsedFile {
                 });
             }
         }
-        self.language.call_function_name(call)
+        if self.is_in_erased_type_context(*call) {
+            return None;
+        }
+        self.language.call_function_name_in_value(call)
     }
 
     pub fn call_function_qualifier<'t>(&self, call: &Node<'t>) -> Option<Node<'t>> {

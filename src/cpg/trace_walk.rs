@@ -20,7 +20,7 @@ use super::trace_descent::{DescentGates, LossReason};
 use super::trace_feeds::FeedStage;
 use super::trace_frames::StackId;
 use super::trace_vetoes::ReturnVetoes;
-use super::walk_proofs::{ProofCache, ProofCtx};
+use super::walk_proofs::{ProofCache, ProofCtx, Storeless};
 use super::{
     BoundaryKind, CodePropertyGraph, CpgNode, FlowConfidence, Relation, TaintCrossingPolicy,
 };
@@ -69,6 +69,10 @@ pub(super) struct Hop<'a> {
     pub relation: Relation,
     pub label: Option<FlowConfidence>,
     pub crossed: bool,
+    /// The walk may push a frame for one of several certain targets.
+    pub pools: bool,
+    /// The bodies such a frame was asked for (`ProofCache::go_storeless`).
+    pub storeless: &'a Storeless,
     /// The stack after an admitted return crossing, as the frame rule answers (`None` elsewhere,
     /// and for the node-keyed walk, which has no rule).
     pub ret: Option<StackId>,
@@ -588,6 +592,8 @@ impl CodePropertyGraph {
                     relation,
                     label,
                     crossed,
+                    pools: vetoes.keeps_pools(),
+                    storeless: &proof_cache.go_storeless,
                     ret,
                     zero_gate: &zero_gate,
                 };
