@@ -5,8 +5,11 @@
 //! a call what that binding rules out. It only removes targets and takes "certain" away.
 
 use super::bindings::{ancestors, Value};
+use super::class_decorators;
 use super::reexports::Exports;
-use super::{import_path, source_call, stdlib, CallGraph, CallSiteOrigin, Position, Universe};
+use super::{
+    import_path, source_call, stdlib, CallGraph, CallSiteOrigin, FunctionId, Position, Universe,
+};
 use crate::ast::ParsedFile;
 use crate::call_graph::CallSite;
 use crate::languages::Language;
@@ -30,6 +33,7 @@ pub(super) enum Rules {
     /// Imported from another file: no function of the caller's file, unless that import can lead
     /// back (`true`), and then it is only possible.
     OtherFile(bool),
+    SameFile(FunctionId),
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -199,7 +203,7 @@ impl Reader<'_> {
             // their own without a recorded scope.
             None if ancestors(call).any(|n| {
                 n.kind() == "class_definition"
-                    || region_binds(self.universe.modules[self.file].file, n, name)
+                    || region_binds(self.universe.modules[self.file].file, n, call, name)
             }) =>
             {
                 return None
@@ -222,7 +226,10 @@ impl Reader<'_> {
                 stdlib::builtin(name).then_some(Bound::Hidden)
             };
         };
-        if module.class(name).is_some() {
+        if module
+            .class(name)
+            .is_some_and(|class| class_decorators::binds_class(self.universe, self.file, class))
+        {
             return Some(Bound::Class);
         }
         let names = bindings.iter().map(|binding| match binding.value {
@@ -251,6 +258,26 @@ impl Reader<'_> {
             if name.member.is_none() && tail.len() > 1 {
                 module.push('.');
                 module.push_str(&tail[..tail.len() - 1].join("."));
+            }
+            let writes = &self.universe.writes;
+            if name
+                .member
+                .as_deref()
+                .is_some_and(|member| writes.outside_rebound(&module, member))
+                || tail.split_last().is_some_and(|(last, prefix)| {
+                    if let Some(member) = &name.member {
+                        let mut owner = format!("{module}.{member}");
+                        if !prefix.is_empty() {
+                            owner.push('.');
+                            owner.push_str(&prefix.join("."));
+                        }
+                        writes.outside_rebound(&owner, last)
+                    } else {
+                        writes.outside_rebound(&module, last)
+                    }
+                })
+            {
+                return None;
             }
             let modules = match self.modules {
                 Some(modules)
@@ -318,15 +345,12 @@ impl Reader<'_> {
             if file == self.file {
                 return None;
             }
-            if names.len() == 1
-                && self
-                    .cg
-                    .functions
-                    .get(text)
-                    .is_some_and(|ids| ids.iter().filter(|id| id.file == self.file).count() == 1)
-                && Exports::returns_to(self.universe, self.file, &name.module, member, text)
-            {
-                return None;
+            if names.len() == 1 {
+                if let Some(def) =
+                    Exports::returns_to(self.universe, self.file, &name.module, member, text)
+                {
+                    return Some(Rules::SameFile(def));
+                }
             }
             back |= !self
                 .universe
@@ -339,8 +363,19 @@ impl Reader<'_> {
     }
 }
 
-/// Whether a lambda has a parameter `name`, or a comprehension a loop variable.
-fn region_binds(file: &ParsedFile, region: Node<'_>, name: &str) -> bool {
+fn region_binds(file: &ParsedFile, region: Node<'_>, call: Node<'_>, name: &str) -> bool {
+    if region.kind() == "lambda"
+        && region.child_by_field_name("body").is_some_and(|body| {
+            body.byte_range().contains(&call.start_byte())
+                && crate::resolution::python::local_names::extract::binds_walrus(
+                    body,
+                    file.source.as_bytes(),
+                    name,
+                )
+        })
+    {
+        return true;
+    }
     let mut cursor = region.walk();
     let mut parts = region.children(&mut cursor);
     parts.any(|part| {
@@ -390,13 +425,13 @@ impl CallGraph {
             )
         };
         if site.origin == CallSiteOrigin::IndirectResolution {
-            // `x.f = g` in another file, `g` a function of a test: no other program runs it.
-            for callee in &mut outcome.resolved {
-                if callee.kind == ResolutionKind::FreeSingle
-                    && &callee.target.file != caller
-                    && classify_file(&callee.target.file).is_test
-                {
-                    callee.confidence = ResolutionConfidence::NameOnly;
+            if !classify_file(caller).is_test {
+                for callee in &mut outcome.resolved {
+                    if callee.kind == ResolutionKind::FreeSingle
+                        && classify_file(&callee.target.file).is_test
+                    {
+                        callee.confidence = ResolutionConfidence::NameOnly;
+                    }
                 }
             }
             return outcome;
@@ -423,6 +458,7 @@ impl CallGraph {
                 possible |= own && *back;
                 !own || *back
             }
+            Rules::SameFile(def) => &callee.target.file != caller || callee.target == def,
         });
         if possible {
             for callee in &mut outcome.resolved {

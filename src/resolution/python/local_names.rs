@@ -15,6 +15,8 @@ pub(crate) struct FileScopes {
     // Ordered byte boundaries. Each scope applies until the next boundary.
     positions: Vec<(usize, Option<ScopeId>)>,
     scopes: Vec<Scope>,
+    // The legacy verdict requires ASCII identifiers.
+    non_ascii_identifiers: bool,
     /// The file's binding census for R5 (#1087, `bare_import`).
     #[serde(default)]
     pub(super) bare: super::bare_import::FileBindings,
@@ -109,6 +111,9 @@ impl FileScopes {
     }
 
     pub(super) fn verdict(&self, at: usize, name: &str) -> Option<Verdict<'_>> {
+        if self.non_ascii_identifiers {
+            return None;
+        }
         let idx = self.positions.partition_point(|&(start, _)| start <= at);
         let mut scope = &self.scopes[self.positions[..idx].last()?.1?];
         // Python mangles __x inside a class but leaves __x__ alone.

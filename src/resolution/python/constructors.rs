@@ -673,7 +673,13 @@ impl CallGraph {
                             .or_insert_with(|| reexports::Exports::constructors(test_changes)),
                     )
                 };
-                if class.is_some() && qualifier.is_some() {
+                if qualifier.is_some()
+                    && class.is_some_and(|(file, name)| {
+                        universe.modules[file].class(name).is_some_and(|node| {
+                            class_decorators::binds_class(&universe, file, node)
+                        })
+                    })
+                {
                     index.name_reads.insert(site, name_reads::Rules::NoFunction);
                 }
                 let require_proven_bases = !matches!(legacy, Some((_, _, true)));

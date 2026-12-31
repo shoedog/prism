@@ -15,7 +15,10 @@ pub(super) fn file(path: &str, parsed: &ParsedFile) -> Option<FileScopes> {
         path,
         parsed,
         src,
-        facts: FileScopes::default(),
+        facts: FileScopes {
+            non_ascii_identifiers: !src.is_ascii() && has_identifier(&root, src, str::is_ascii),
+            ..FileScopes::default()
+        },
         class_nonlocals: Vec::new(),
     };
     walk.visit(root, Context::default());
@@ -384,14 +387,38 @@ pub(in crate::resolution::python) fn stable_identifier(name: &str) -> bool {
 }
 
 pub(in crate::resolution::python) fn has_unstable_identifier(n: &Node<'_>, src: &[u8]) -> bool {
-    if n.kind() == "identifier" && !stable_identifier(n.utf8_text(src).unwrap_or("\u{fffd}")) {
+    has_identifier(n, src, stable_identifier)
+}
+
+fn has_identifier(n: &Node<'_>, src: &[u8], accepted: fn(&str) -> bool) -> bool {
+    if n.kind() == "identifier" && !accepted(n.utf8_text(src).unwrap_or("\u{fffd}")) {
         return true;
     }
     let mut cursor = n.walk();
     let found = n
         .named_children(&mut cursor)
-        .any(|c| has_unstable_identifier(&c, src));
+        .any(|c| has_identifier(&c, src, accepted));
     found
+}
+
+/// Comprehensions and lambda defaults keep the surrounding walrus scope.
+pub(in crate::resolution::python) fn binds_walrus(node: Node<'_>, src: &[u8], name: &str) -> bool {
+    if node.kind() == "named_expression"
+        && node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            == Some(name)
+    {
+        return true;
+    }
+    let nested_body = (node.kind() == "lambda")
+        .then(|| node.child_by_field_name("body"))
+        .flatten();
+    let mut cursor = node.walk();
+    let binds = node
+        .named_children(&mut cursor)
+        .any(|child| Some(child) != nested_body && binds_walrus(child, src, name));
+    binds
 }
 
 fn text(n: &Node<'_>, src: &[u8]) -> String {

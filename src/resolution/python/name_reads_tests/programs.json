@@ -188,15 +188,19 @@
     "file": "app.py",
     "line": 5,
     "runs": "app.py:3",
+    "limit": true,
     "head": [
-     "app.py:3!"
+     "app.py:3!",
+     "app.py:9!"
     ]
    },
    {
     "file": "app.py",
     "line": 11,
     "runs": "app.py:9",
+    "limit": true,
     "head": [
+     "app.py:3!",
      "app.py:9!"
     ]
    }
@@ -511,8 +515,7 @@
     "line": 11,
     "runs": "pkg/a.py:1",
     "head": [
-     "pkg/a.py:1?",
-     "pkg/a.py:5?"
+     "pkg/a.py:1!"
     ]
    }
   ]
@@ -528,6 +531,332 @@
     "line": 9,
     "runs": "outside",
     "head": []
+   }
+  ]
+ },
+ "r2-lambda-walrus": {
+  "files": {
+   "impl.py": "def dumps(n):\n    return n + 10\n",
+   "app.py": "from json import dumps\nimport impl\ndef go(fn=lambda: ((dumps := impl.dumps), dumps(1))[1]):\n    return fn()\ndef comp(fn=lambda: ([(dumps := impl.dumps) for n in [1]], dumps(1))[1]):\n    return fn()\ndef default(fn=lambda: (lambda cb=(dumps := impl.dumps): cb, dumps(1))[1]):\n    return fn()\ndef control(fn=lambda: ((lambda: (dumps := impl.dumps)), (other := 1), dumps(1))[2]):\n    return fn()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 9,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-flat-reexport": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from app import f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "app.py:1",
+    "head": [
+     "app.py:1!"
+    ]
+   }
+  ]
+ },
+ "r2-package-to-shim-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .shim import f\n",
+   "pkg/shim.py": "from .a import f\n",
+   "pkg/a.py": "def f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 5,
+    "runs": "pkg/a.py:1",
+    "head": [
+     "pkg/a.py:1!"
+    ]
+   }
+  ]
+ },
+ "r2-reexport-cycle": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from loop import f\n",
+   "loop.py": "from shim import f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "import fails",
+    "head": [
+     "app.py:1?"
+    ]
+   }
+  ]
+ },
+ "r2-reexport-rebound": {
+  "files": {
+   "app.py": "def f(n):\n    return n + 10\ndef go(n):\n    from shim import f\n    return f(n)\n",
+   "shim.py": "from app import f\n",
+   "patch.py": "import shim\nfrom impl import replacement\nshim.f = replacement\n",
+   "impl.py": "def replacement(n):\n    return n\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "impl.py:1",
+    "head": [
+     "app.py:1?"
+    ]
+   }
+  ]
+ },
+ "r2-final-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "from typing import final\n@final\ndef f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 7,
+    "runs": "pkg/a.py:2",
+    "head": [
+     "pkg/a.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-local-final-reexport": {
+  "files": {
+   "pkg/__init__.py": "from .a import f\n",
+   "pkg/a.py": "def final(fn):\n    def replacement(n):\n        return -n\n    return replacement\n@final\ndef f(n):\n    return n + 10\ndef go(n):\n    from pkg import f\n    return f(n)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/a.py",
+    "line": 10,
+    "runs": "pkg/a.py:2",
+    "head": [
+     "pkg/a.py:5?"
+    ]
+   }
+  ]
+ },
+ "r2-class-decorator": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@replace\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-metaclass": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def meta(name, bases, ns, **kw):\n    def Handler():\n        return \"function\"\n    return Handler\nclass Handler(metaclass=meta):\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-keyword": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def meta(name, bases, ns, **kw):\n    def Handler():\n        return \"function\"\n    return Handler\nopts = {\"metaclass\": meta}\nclass Handler(**opts):\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:2",
+    "head": [
+     "widget.py:2!"
+    ]
+   }
+  ]
+ },
+ "r2-class-plain": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "def replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:6",
+    "head": [
+     "widget.py:6!"
+    ]
+   }
+  ]
+ },
+ "r2-class-dataclass": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "from dataclasses import dataclass\ndef replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@dataclass(init=False)\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:8",
+    "head": [
+     "widget.py:8!"
+    ]
+   }
+  ]
+ },
+ "r2-class-final": {
+  "files": {
+   "app.py": "import widget\ndef go():\n    return widget.Handler()\n",
+   "widget.py": "import typing as t\ndef replace(cls):\n    def Handler():\n        return \"function\"\n    return Handler\n@t.final\nclass Handler:\n    def __init__(self):\n        self.x = 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "widget.py:8",
+    "head": [
+     "widget.py:8!"
+    ]
+   }
+  ]
+ },
+ "r2-latin1-legacy-alias": {
+  "files": {
+   "impl.py": "def parse(x):\n    return x\ndef dumps(x):\n    return x\n",
+   "app.py": "import impl\nfrom json import dumps\ndef go():\n    café = 1\n    parse = impl.parse\n    return parse(café)\ndef control():\n    return dumps(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "impl.py:1",
+    "head": [
+     "impl.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-product-stdlib-write": {
+  "files": {
+   "app.py": "from json import dumps\nfrom json import loads\ndef go():\n    return dumps(1)\ndef other():\n    return loads(\"1\")\n",
+   "encoder.py": "def dumps(x):\n    return \"patched\"\ndef loads(x):\n    return x\n",
+   "bootstrap.py": "import json as codec\nfrom encoder import dumps\ncodec.dumps = dumps\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "encoder.py:1",
+    "head": [
+     "encoder.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-test-stdlib-write": {
+  "files": {
+   "app.py": "from json import dumps\nfrom json import loads\ndef go():\n    return dumps(1)\ndef other():\n    return loads(\"1\")\n",
+   "encoder.py": "def dumps(x):\n    return \"patched\"\ndef loads(x):\n    return x\n",
+   "tests/test_patch.py": "import json as codec\nfrom encoder import dumps\ncodec.dumps = dumps\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 4,
+    "runs": "encoder.py:1",
+    "head": []
+   },
+   {
+    "file": "app.py",
+    "line": 6,
+    "runs": "outside",
+    "head": []
+   }
+  ]
+ },
+ "r2-shared-test-callback": {
+  "files": {
+   "tests/__init__.py": "",
+   "tests/support.py": "def relay():\n    return \"fixture\"\nclass Box:\n    pass\nbox = Box()\nbox.cb = relay\n",
+   "tests/test_app.py": "from tests.support import box\ndef run():\n    return box.cb()\n",
+   "app.py": "from tests.support import box\ndef run():\n    return box.cb()\n"
+  },
+  "calls": [
+   {
+    "file": "tests/test_app.py",
+    "line": 3,
+    "runs": "tests/support.py:1",
+    "head": [
+     "tests/support.py:1!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "tests/support.py:1",
+    "head": [
+     "tests/support.py:1?"
+    ]
    }
   ]
  }
