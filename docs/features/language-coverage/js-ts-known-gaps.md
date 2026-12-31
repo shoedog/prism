@@ -203,6 +203,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   More known limits of the alias certificate, none of them counted.
 
   Answered, although a tool may load another file (no real case is known):
+  - an extensionless esbuild alias with `resolveExtensions: ['.test.ts', '.ts']` can load `format.test.ts` while the `paths` proof certifies `format.ts`;
   - a package whose `main` names a `.js` file that exists only as its TypeScript twin, beside a root `index.js`: CommonJS falls back to the index;
   - an `extends` parent in a workspace package, where a nested manifest has a `tsconfig` field, or where the subpath exists both without extension and as `.json`;
   - a repository package declared only in `peerDependencies` with a range its version does not satisfy: npm 7 installs the registry copy;

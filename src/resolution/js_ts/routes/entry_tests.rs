@@ -847,6 +847,82 @@ fn entry_requires_a_readable_matching_esbuild_extension_list() {
 }
 
 #[test]
+fn entry_requires_extension_names_to_hold_plain_lists() {
+    let config = "apps/lib/esbuild.config.cjs";
+    let check_case = |head: &str, field: &str, suffix: &str, rival: bool, want: &str| {
+        let script = format!(
+            "const path = require('node:path'); {head}\nmodule.exports = {{ {field} alias: {{ '@acme/ui/format': path.resolve(__dirname, '../../packages/ui/format{suffix}') }} }};"
+        );
+        let mut files = vec![(config, script.as_str())];
+        if rival {
+            files.push((
+                "packages/ui/format.test.ts",
+                "export function f() { return 2; }",
+            ));
+        }
+        let label = if field.is_empty() { head } else { field };
+        check(&[(label, SPEC, &files, want)]);
+    };
+    let getter = "get resolveExtensions() { return ['.test.ts', '.ts'] },";
+    let template = "[`resolveExtensions`]: ['.test.ts', '.ts'],";
+    for field in [getter, template] {
+        check_case("", field, "", true, CONFLICT);
+    }
+    for field in [
+        "resolveExtensions() { return ['.ts'] },",
+        "['resolveExtensions']: ['.ts'],",
+        "resolveExtensions: [`.ts`],",
+        "resolveExtensions: [, '.ts'],",
+    ] {
+        check_case("", field, "", false, CONFLICT);
+    }
+    for (head, field) in [
+        ("const resolveExtensions = ['.ts'];", "resolveExtensions,"),
+        ("function read({ resolveExtensions: list }) {}", ""),
+        (
+            "console.log('resolveExtensions');",
+            "resolveExtensions: ['.ts'],",
+        ),
+        (
+            "const config = {}; config['resolveExtensions'] = ['.ts'];",
+            "",
+        ),
+    ] {
+        check_case(head, field, "", false, CONFLICT);
+    }
+    check_case(
+        "// resolveExtensions",
+        "'resolveExtensions': ['.ts'],",
+        "",
+        false,
+        FORMAT,
+    );
+    check_case(
+        "const config = {}; config.resolveExtensions = ['.ts',];",
+        "",
+        "",
+        false,
+        FORMAT,
+    );
+    check_case("", getter, ".ts", true, FORMAT);
+
+    let jest = "apps/lib/jest.config.json";
+    let json = |list: &str| {
+        format!(
+            r#"{{"moduleFileExtensions":{list},"moduleNameMapper":{{"^@acme/ui/format$":"<rootDir>/../../packages/ui/format"}}}}"#
+        )
+    };
+    let plain = json(r#"["ts"]"#);
+    let mixed = json(r#"["ts",null]"#);
+    let scalar = json(r#""ts""#);
+    check(&[
+        ("JSON plain list", SPEC, &[(jest, &plain)], FORMAT),
+        ("JSON mixed list", SPEC, &[(jest, &mixed)], CONFLICT),
+        ("JSON scalar", SPEC, &[(jest, &scalar)], CONFLICT),
+    ]);
+}
+
+#[test]
 fn entry_refuses_a_named_unread_table_value_elsewhere() {
     let jest =
         "module.exports = { moduleNameMapper: { '^@acme/ui/format$': require('./helper') } };";

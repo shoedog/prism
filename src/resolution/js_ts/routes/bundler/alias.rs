@@ -40,7 +40,7 @@ use super::super::super::paths_syntax::norm;
 use super::super::alias::candidate::{meets, Meets, Occupancy};
 use super::super::manifest::{join, RouteInventory};
 use super::super::{identity, RouteProof, UnknownReason};
-use super::values::{Entry, Extensions, Key};
+use super::values::{Entry, Key, Tables};
 use super::{above, regex_name, Bundlers, Table};
 use std::collections::BTreeSet;
 
@@ -141,21 +141,24 @@ pub(in super::super) struct Ask<'q> {
 
 impl Ask<'_> {
     /// A path in `node_modules` names the in-repo package only with evidence of the link.
-    fn names(&self, inv: &RouteInventory, path: &str, extensions: &Extensions) -> Names {
+    fn names(&self, inv: &RouteInventory, path: &str, tables: &Tables) -> Names {
         let package = self.proof == RouteProof::PackageSource;
+        let possible = if package {
+            &tables.package_extensions.possible
+        } else {
+            &tables.alias_extensions
+        };
         let extension_conflict = |p: &str| {
             let added = self.answer.strip_prefix(p).unwrap_or_default();
             let index_ext = added.strip_prefix("/index");
             let missing = package
-                && extensions
+                && tables
+                    .package_extensions
                     .common
                     .as_ref()
                     .is_some_and(|list| !list.contains(index_ext.unwrap_or(added)));
             let taken = |stem: &str| {
-                let listed = extensions
-                    .possible
-                    .iter()
-                    .filter(|e| package || *e != ".d.ts");
+                let listed = possible.iter().filter(|e| package || *e != ".d.ts");
                 let mut names = listed.map(|e| format!("{stem}{e}"));
                 names.any(|n| n != self.answer && (self.occupancy)(&n).is_some())
             };
@@ -218,11 +221,7 @@ impl Table {
     fn named(&self, inv: &RouteInventory, ask: &Ask<'_>) -> Option<Names> {
         let readings = self.tables.entries.iter().flat_map(|e| mapped(e, ask.spec));
         let hit = readings
-            .map(|to| {
-                to.map_or(Names::Unread, |p| {
-                    ask.names(inv, &p, &self.tables.extensions)
-                })
-            })
+            .map(|to| to.map_or(Names::Unread, |p| ask.names(inv, &p, &self.tables)))
             .reduce(worse);
         let regex = || self.names.iter().any(|n| regex_name(n, ask.spec));
         match hit {

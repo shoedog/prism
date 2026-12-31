@@ -33,7 +33,8 @@ pub(super) struct Tables {
     /// A part of a table is in a form the reader of the names (`bundler.rs`) does not follow, so
     /// the text may hold an entry that nothing names.
     pub(super) hidden: bool,
-    pub(super) extensions: Extensions,
+    pub(super) alias_extensions: BTreeSet<String>,
+    pub(super) package_extensions: Extensions,
 }
 
 #[derive(Debug, Default)]
@@ -645,51 +646,119 @@ impl<'s> Reader<'s> {
 
     /// The extensions a list of the file may name. A list that is not all strings may take one
     /// from anywhere in the file. Only listed ones count: `x.test.ts` beside `x.ts` is ordinary.
-    fn extensions(&self) -> Extensions {
-        let (mut out, mut unread) = (Extensions::default(), false);
+    fn alias_extensions(&self) -> BTreeSet<String> {
+        let (mut out, mut unread) = (BTreeSet::new(), false);
+        let strings = |root: Node<'_>, out: &mut BTreeSet<String>| {
+            walk(root, &mut |n| {
+                out.extend(self.string(n).and_then(extension));
+            });
+        };
         walk(self.root, &mut |n| {
             let key = match n.kind() {
                 "pair" => n.child_by_field_name("key"),
                 "member_expression" => n.child_by_field_name("property"),
-                "subscript_expression" => n.child_by_field_name("index"),
                 "shorthand_property_identifier" => Some(n),
                 _ => None,
             };
-            let key = key.and_then(|k| match k.kind() {
-                "computed_property_name" => k.named_child(0),
-                _ => Some(k),
-            });
             let named = key.and_then(|k| self.key(k));
-            let Some(key) = named.filter(|k| EXTENSION_KEYS.contains(&k.as_str())) else {
+            if !named.is_some_and(|k| ALIAS_EXTENSION_KEYS.contains(&k.as_str())) {
                 return;
-            };
+            }
             let list = n.child_by_field_name("value").map(peel);
             let list = list.filter(|v| {
                 let plain = |i: &Node<'_>| self.string(*i).is_some_and(|s| s != "...");
                 v.kind() == "array" && children(*v).iter().all(plain)
             });
             match list {
-                Some(v) => out.read(
-                    children(v)
-                        .into_iter()
-                        .map(|item| configured_extension(&key, self.string(item)?)),
-                ),
+                Some(v) => strings(v, &mut out),
                 None => unread = true,
             }
         });
         if unread {
-            out.read(std::iter::once(None));
-            out.possible.insert(".json".to_owned());
-            walk(self.root, &mut |n| {
-                out.possible.extend(self.string(n).and_then(extension));
-            });
+            out.insert(".json".to_owned());
+            strings(self.root, &mut out);
         }
         out
     }
+
+    fn package_extensions(&self) -> Extensions {
+        let mut out = Extensions::default();
+        walk(self.root, &mut |n| {
+            let name = match n.kind() {
+                "string" => self.string(n).unwrap_or_default(),
+                "string_fragment" if n.parent().is_some_and(|p| p.kind() == "template_string") => {
+                    self.text(n)
+                }
+                kind if kind.ends_with("identifier")
+                    || kind == "shorthand_property_identifier_pattern" =>
+                {
+                    self.text(n)
+                }
+                _ => return,
+            };
+            if !package_extension_key(name) {
+                return;
+            }
+            match extension_value(n).and_then(|v| self.extension_items(v)) {
+                Some(items) => out.read(
+                    items
+                        .into_iter()
+                        .map(|item| configured_extension(name, item)),
+                ),
+                None => out.read(std::iter::once(None)),
+            }
+        });
+        out
+    }
+
+    fn extension_items(&self, array: Node<'_>) -> Option<Vec<&'s str>> {
+        if array.kind() != "array" {
+            return None;
+        }
+        let mut cursor = array.walk();
+        let mut items = Vec::new();
+        let mut comma = false;
+        for child in array.children(&mut cursor).filter(|c| !c.is_extra()) {
+            match child.kind() {
+                "[" | "]" => continue,
+                "," if comma => (),
+                "string" if !comma => items.push(self.string(child)?),
+                _ => return None,
+            }
+            comma = !comma;
+        }
+        Some(items)
+    }
 }
 
-/// Keys whose value is the list of extensions a tool adds to a path.
-const EXTENSION_KEYS: [&str; 3] = ["moduleFileExtensions", "extensions", "resolveExtensions"];
+const ALIAS_EXTENSION_KEYS: [&str; 2] = ["moduleFileExtensions", "extensions"];
+
+fn package_extension_key(name: &str) -> bool {
+    name == "resolveExtensions" || ALIAS_EXTENSION_KEYS.contains(&name)
+}
+
+/// The value of an ordinary property or a direct property assignment.
+fn extension_value(key: Node<'_>) -> Option<Node<'_>> {
+    let parent = key.parent()?;
+    match parent.kind() {
+        "pair"
+            if parent.child_by_field_name("key") == Some(key)
+                && matches!(key.kind(), "property_identifier" | "string") =>
+        {
+            parent.child_by_field_name("value")
+        }
+        "member_expression" if parent.child_by_field_name("property") == Some(key) => {
+            let assignment = parent.parent()?;
+            if assignment.kind() != "assignment_expression"
+                || assignment.child_by_field_name("left") != Some(parent)
+            {
+                return None;
+            }
+            assignment.child_by_field_name("right")
+        }
+        _ => None,
+    }
+}
 
 fn configured_extension(key: &str, text: &str) -> Option<String> {
     if key == "resolveExtensions" && !text.starts_with('.') {
@@ -729,7 +798,8 @@ pub(super) fn script<'s>(
     let mut out = Tables {
         open,
         hidden,
-        extensions: reader.extensions(),
+        alias_extensions: reader.alias_extensions(),
+        package_extensions: reader.package_extensions(),
         ..Tables::default()
     };
     for (kind, value, held) in found {
@@ -777,12 +847,19 @@ pub(super) fn json(config_dir: &str, value: &serde_json::Value) -> Tables {
     walk(value, &mut |k, v| match k {
         "rootDir" => roots.push(v),
         "projects" => projects = true,
-        k if EXTENSION_KEYS.contains(&k) => match v.as_array() {
-            Some(list) => out
-                .extensions
-                .read(list.iter().map(|e| configured_extension(k, e.as_str()?))),
-            None => out.extensions.read(std::iter::once(None)),
-        },
+        k if package_extension_key(k) => {
+            if ALIAS_EXTENSION_KEYS.contains(&k) {
+                let list = v.as_array().into_iter().flatten();
+                out.alias_extensions
+                    .extend(list.filter_map(|e| extension(e.as_str()?)));
+            }
+            match v.as_array() {
+                Some(list) => out
+                    .package_extensions
+                    .read(list.iter().map(|e| configured_extension(k, e.as_str()?))),
+                None => out.package_extensions.read(std::iter::once(None)),
+            }
+        }
         k if ALIAS_KEYS.contains(&k) => tables.push((k == "moduleNameMapper", v)),
         _ => {}
     });
