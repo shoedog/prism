@@ -106,21 +106,29 @@ impl super::CallGraph {
         }
     }
 
-    /// #891 (D2): the grade a resolved callee reports. A cross-file R5 `free_single` hit from
-    /// a caller parsed as JS/TS/TSX names its target by spelling only (another script's global
-    /// of the name can be the real target), so it reports NameOnly with the same kind and
-    /// target (owner decision 2026-10-13: demote, do not drop). Only the reported call grade
-    /// changes: the data-flow builder decides by the binding grade (`resolve_call_site_binding`)
-    /// and every DataFlow edge keeps main's label.
+    /// #891 (D2): a cross-file R5 `free_single` hit from a caller parsed as JS/TS/TSX names its
+    /// target by spelling only (another script's global of the name can be the real target).
+    pub(crate) fn js_ts_foreign_free_single(
+        &self,
+        site: &super::CallSite,
+        callee: &super::ResolvedCallee<'_>,
+    ) -> bool {
+        callee.kind == super::ResolutionKind::FreeSingle
+            && callee.target.file != site.caller.file
+            && self.js_anonymous.parsed_js_family(&site.caller.file)
+    }
+
+    /// The grade a resolved callee reports: NameOnly, with the same kind and target, for the
+    /// JS/TS answers that only a spelling chose (`js_ts_foreign_free_single`,
+    /// `js_ts_argument_name`; owner decision 2026-10-13: demote, do not drop). Only the reported
+    /// call grade changes: the data-flow builder decides by the binding grade
+    /// (`resolve_call_site_binding`) and every DataFlow edge keeps main's label.
     pub(crate) fn reported_confidence(
         &self,
         site: &super::CallSite,
         callee: &super::ResolvedCallee<'_>,
     ) -> super::ResolutionConfidence {
-        if callee.kind == super::ResolutionKind::FreeSingle
-            && callee.target.file != site.caller.file
-            && self.js_anonymous.parsed_js_family(&site.caller.file)
-        {
+        if self.js_ts_foreign_free_single(site, callee) || self.js_ts_argument_name(site, callee) {
             super::ResolutionConfidence::NameOnly
         } else {
             callee.confidence

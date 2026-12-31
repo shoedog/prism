@@ -41,17 +41,12 @@ fn resolved(
     let [site] = sites.as_slice() else {
         return Err(format!("expected one recorded site: {sites:?}"));
     };
-    let targets = graph.call_graph.resolve_call_site(site);
+    // The binding outcome is what the props edges read.
+    let targets = graph.call_graph.resolve_call_site_binding(site).resolved;
     let [target] = targets.as_slice() else {
         return Err(format!("resolver returned {targets:?}"));
     };
-    // #891: every cross-file `free_single` hit from a JS-family caller is NameOnly.
-    let confidence = if kind == Some(ResolutionKind::FreeSingle) {
-        ResolutionConfidence::NameOnly
-    } else {
-        ResolutionConfidence::Exact
-    };
-    if target.confidence != confidence
+    if target.confidence != ResolutionConfidence::Exact
         || target.target.file != target_file
         || target.target.name != callee
         || kind.is_some_and(|kind| target.kind != kind)

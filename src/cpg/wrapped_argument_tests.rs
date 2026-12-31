@@ -375,6 +375,26 @@ fn import_target_binds() {
     }
 }
 
+/// `show` after `const show = later((p) => ..)` reports a NameOnly call; the data flow keeps the
+/// edge of the binding grade (Refs #1086).
+#[test]
+fn a_function_argument_keeps_its_edge() {
+    let source = "const show = later((p: string) => { sink(p); });\nfunction run(x: string) {\n  show(x as string);\n}\n";
+    let files = parse_files(Language::TypeScript, &[("a", source)], "ts");
+    let read = source.find("x as").unwrap();
+    let formal = source.find("p: string").unwrap();
+    assert_eq!(
+        crossings(&CodePropertyGraph::build(&files)),
+        [crossing(
+            "run",
+            (read, read + 1),
+            "show",
+            "p",
+            (formal, formal + 1)
+        )]
+    );
+}
+
 #[test]
 fn repeated_calls_on_a_line_take_their_own_arguments() {
     for (first, second) in [("x", "y"), ("x as string", "y as string")] {

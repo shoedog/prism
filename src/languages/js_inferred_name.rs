@@ -18,6 +18,11 @@ pub(crate) struct JsInferredName<'a> {
 }
 
 impl JsInferredName<'_> {
+    /// `const x = f(() => ..)`: `x` holds what `f` returns, not this function.
+    pub(crate) fn is_call_argument(&self) -> bool {
+        self.source == JsInferredNameSource::WrappedDeclarator
+    }
+
     pub(crate) fn is_property(&self, source: &str) -> bool {
         match self.source {
             JsInferredNameSource::Pair | JsInferredNameSource::Field => true,

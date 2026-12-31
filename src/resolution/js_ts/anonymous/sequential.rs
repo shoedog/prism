@@ -37,6 +37,11 @@ where
             {
                 proof.property_methods.insert(id.clone());
             }
+            if crate::languages::js_inferred_name::js_inferred_name_source(owner)
+                .is_some_and(|inferred| inferred.is_call_argument())
+            {
+                proof.call_arguments.insert(id.clone());
+            }
             proof.expression_scopes.record(owner, &id);
             let supported = file_supported && parsed.anonymous_evaluation_supported(owner);
             proof.owners.insert(id.clone(), supported);

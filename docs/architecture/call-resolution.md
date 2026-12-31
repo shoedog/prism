@@ -1299,6 +1299,11 @@ algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) n
 follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
+`x()` and `<x>` after `const x = f(() => ..)` report NameOnly in the same way when the target is that
+inline function (`local_def`; `src/resolution/js_ts/argument_name.rs`, Refs #1086): `x` holds what `f`
+returns. A proven React wrapper (`useCallback`, `memo`, `forwardRef`) and a followed returned value bind
+before the same-name fallback and stay Exact.
+
 ## Go Import Identity Facts (#1088)
 
 Go import identity facts (#1088, PRs 1b and 1c): the Go dispatch pass builds a module-path directory index
