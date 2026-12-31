@@ -130,3 +130,70 @@ fn js_field_class_cached_reexport_refuses_new_competitor() {
     assert_eq!(rebuilt.cpg_loaded_from_cache(), Some(false));
     assert_eq!(query(&repo, rebuilt), cold);
 }
+
+#[test]
+fn js_field_class_declarations_invalidate_stored_edges() {
+    let _guard = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _restore = EnvRestore(std::env::var_os(DIRTY_LOAD_OVERRIDE));
+    std::env::set_var(DIRTY_LOAD_OVERRIDE, "1");
+
+    for (ext, declaration) in [("js", "d.ts"), ("mjs", "d.mts"), ("cjs", "d.cts")] {
+        for via_barrel in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            let write =
+                |path: &str, text: &str| std::fs::write(root.path().join(path), text).unwrap();
+            let provider = format!("value.{ext}");
+            let import = format!("./{provider}");
+            let spec = if via_barrel {
+                write("barrel.ts", &format!("export {{ Value }} from '{import}';"));
+                "./barrel"
+            } else {
+                &import
+            };
+            write(CALLER, &format!("import type {{ Value }} from '{spec}';\nexport class Caller {{\n  constructor(private f: Value) {{}}\n  invoke() {{ return this.f.m(); }}\n}}"));
+            write(&provider, "export class Value { m() { return 1; } }");
+            write("real.ts", "export class Real { m() { return 2; } }");
+
+            let shadow = format!("value.{declaration}");
+            let initial = load_repo(root.path()).unwrap();
+            for (step, present) in [("initial", false), ("added", true), ("removed", false)] {
+                if present {
+                    write(&shadow, "export { Real as Value } from './real';");
+                } else if step == "removed" {
+                    std::fs::remove_file(root.path().join(&shadow)).unwrap();
+                }
+                let repo = Arc::new(load_repo(root.path()).unwrap());
+                if ext != "js" {
+                    assert_eq!(repo.file_hashes, initial.file_hashes);
+                    assert_eq!(repo.manifest_hashes, initial.manifest_hashes);
+                }
+                let index = NavigationIndex::build(&repo);
+                let from = if via_barrel { "barrel.ts" } else { CALLER };
+                assert!(
+                    matches!(index.cpg().call_graph.js_module_route(from, &import),
+                    Some(prism::resolution::js_ts::routes::JsModuleRoute::File { file, .. }) if file == &provider)
+                );
+                let cold = query(&repo, Arc::new(index));
+                check_exact(&cold, (!present).then_some((provider.as_str(), 1)), step);
+
+                let cached = || NavigationIndex::build_cached_under(&repo, cache.path());
+                let rebuilt = cached();
+                assert_eq!(
+                    rebuilt.cpg_loaded_from_cache(),
+                    Some(false),
+                    "{step}: {ext}"
+                );
+                assert_eq!(query(&repo, Arc::new(rebuilt)), cold, "{step}: rebuilt");
+                let warm = Arc::new(cached());
+                assert_eq!(query(&repo, Arc::clone(&warm)), cold, "{step}: warm");
+                assert_eq!(warm.cpg_loaded_from_cache(), Some(true), "{step}: {ext}");
+                assert_eq!(
+                    warm.call_edges_loaded_from_cache(),
+                    Some(true),
+                    "{step}: {ext}"
+                );
+            }
+        }
+    }
+}

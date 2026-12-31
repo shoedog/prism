@@ -1649,11 +1649,14 @@ also stops at a provider class or base with a parse error or a static block. The
 constructor assignment rule can still resolve a field declared with an interface type.
 Each visited class is checked for same-name type declarations in its own file. The arms
 of a switch share one type scope for shadowing and local class merges. A namespace-local
-import-equals alias shadows an outer type of the same name. Quoted constructor names
-also introduce parameter properties. Escaped class keys stop the lookup. The arrow
-write check sees through commented parentheses and treats an escaped property write as
-an unknown key. Private field names are read only from the enclosing class, and private
-method names are outside this lookup.
+import-equals alias shadows an outer type of the same name. Outer type names require
+each enclosing namespace to have a single declaration in a closed scope, including
+the outer name of a dotted declaration. A top-level script namespace can merge across
+files. Quoted constructor names also introduce parameter properties. Escaped class keys
+stop the lookup. The field proof checks every arrow slot for writes, peeling parentheses
+and erased TypeScript wrappers from the write receiver. An escaped property write
+counts as an unknown key. Private field names are read only from the enclosing class,
+and private method names are outside this lookup.
 
 An explicit type-only export claims its name before star exports. Both class walks keep
 the original caller's project. A non-relative hop from another file requires a path row
@@ -1662,7 +1665,8 @@ own imports can use that file's route. Each relative hop must agree with the str
 module route (rule F), including re-exports. The route builder adds one row per distinct
 missing relative hop reached by the bounded field walk, using the existing repository
 snapshot. A missing, ambiguous or different strict target leaves the ladder's answer
-in place. These route checks apply to field calls.
+in place. For each hop to JavaScript, the field proof also checks the matching declaration
+path and records its availability for cache reuse.
 
 ## JavaScript and TypeScript `new C()` links (#892)
 

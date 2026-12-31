@@ -268,13 +268,16 @@ pub struct RouteRecord {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct JsModuleRoutes {
     pub rows: BTreeMap<(String, String), RouteRecord>,
-    /// The file and directory names the rows were computed over
-    /// (`JsPathsSnapshot::entry_names`): the names no topology entry holds.
+    /// The entry names digest and the declaration paths checked by the field proof.
     names: Option<String>,
     /// Alias rows whose exported callable lies in a referenced project although the row's
     /// file does not (counted in `alias_reference_output`).
     #[serde(default)]
     terminal_referenced: BTreeSet<(String, String)>,
+}
+
+fn declaration_competes(snapshot: &JsPathsSnapshot, path: &str) -> bool {
+    matches!(snapshot.occupancy(path), Some(0 | 2))
 }
 
 /// Answers routes over one snapshot and one indexed file set; memoizes config reads.
@@ -576,6 +579,7 @@ impl crate::call_graph::CallGraph {
         let mut resolver = Resolver::new(snapshot);
         let mut projects = BTreeMap::new();
         let mut extra = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
         self.js_anonymous.super_calls = crate::resolution::super_calls::compute(
             self,
             files,
@@ -590,23 +594,36 @@ impl crate::call_graph::CallGraph {
                             .entry(key)
                             .or_insert_with(|| router.record(from, spec))
                     });
-                    return matches!(&row.route, JsModuleRoute::File { file: target, .. } if target == file);
-                }
-                from == caller || {
+                    if !matches!(&row.route, JsModuleRoute::File { file: target, .. } if target == file)
+                    {
+                        return false;
+                    }
+                } else if from != caller {
                     let project = projects
                         .entry(caller.to_owned())
                         .or_insert_with(|| resolver.project(caller));
                     let row = self
                         .js_ts_path_modules
                         .get(&(from.to_owned(), spec.to_owned()));
-                    matches!((project.as_ref(), row), (Some(project), Some(row))
+                    if !matches!((project.as_ref(), row), (Some(project), Some(row))
                         if matches!(&row.via, PathVia::Project(via) if via == project))
+                    {
+                        return false;
+                    }
                 }
+                rule_f::field_declaration(file).is_none_or(|path| {
+                    !*declarations.entry(path.clone()).or_insert_with(|| {
+                        self.indexed_files.contains(&path)
+                            || (inputs.is_some() && declaration_competes(snapshot, &path))
+                    })
+                })
             },
         );
         if inputs.is_some() {
             self.js_module_routes.rows.extend(extra);
-            self.js_module_routes.names = snapshot.entry_names();
+            self.js_module_routes.names = snapshot.entry_names().map(|names| {
+                serde_json::to_string(&(names, declarations)).expect("route inputs serialize")
+            });
         }
     }
 
@@ -622,7 +639,24 @@ impl crate::call_graph::CallGraph {
         let Some(inputs) = inputs else {
             return self.js_module_routes.rows.is_empty();
         };
-        if self.js_module_routes.names == inputs.js_paths_snapshot.entry_names() {
+        let snapshot = &inputs.js_paths_snapshot;
+        let names = snapshot.entry_names();
+        if let Some(stored) = &self.js_module_routes.names {
+            let Ok((saved_names, declarations)) =
+                serde_json::from_str::<(String, BTreeMap<String, bool>)>(stored)
+            else {
+                return false;
+            };
+            if declarations.iter().any(|(path, &present)| {
+                (self.indexed_files.contains(path) || declaration_competes(snapshot, path))
+                    != present
+            }) {
+                return false;
+            }
+            if names.as_ref() == Some(&saved_names) {
+                return true;
+            }
+        } else if names.is_none() {
             return true;
         }
         let keys: BTreeSet<_> = self.js_module_routes.rows.keys().cloned().collect();

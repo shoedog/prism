@@ -1,5 +1,6 @@
 //! JS/TS receiver writes: constructor field types, member writes, closer bindings.
 
+use super::props_keys::strip_transparent_wrappers;
 use crate::ast::{is_js_ts_function_like, is_plain_ident, JsTsReceiverBindingEvidence, ParsedFile};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -306,62 +307,40 @@ impl ParsedFile {
         receiver: &str,
         member: Option<&str>,
     ) -> bool {
-        self.js_ts_target_any_member(target, receiver, &mut |key| {
-            key.is_none() || member.is_none() || key == member
+        any_write_member(target, &mut |target| {
+            target.child_by_field_name("object").is_some_and(|mut n| {
+                while n.kind() == "parenthesized_expression" && n.named_child_count() == 1 {
+                    n = n.named_child(0).unwrap();
+                }
+                self.node_text(&n) == receiver
+            }) && (target.kind() == "subscript_expression"
+                || member.is_none()
+                || target
+                    .child_by_field_name("property")
+                    .is_some_and(|n| Some(self.node_text(&n)) == member))
         })
     }
 
-    pub(super) fn js_ts_target_any_member<'a>(
+    pub(super) fn js_ts_field_write_keys<'a>(
         &'a self,
         target: Node<'a>,
-        receiver: &str,
-        matches_key: &mut impl FnMut(Option<&'a str>) -> bool,
-    ) -> bool {
-        if matches!(target.kind(), "member_expression" | "subscript_expression") {
-            return target.child_by_field_name("object").is_some_and(|mut n| {
-                while n.kind() == "parenthesized_expression" {
-                    let mut cursor = n.walk();
-                    let mut children = n.named_children(&mut cursor).filter(|n| !n.is_extra());
-                    let Some(child) = children.next() else {
-                        return false;
-                    };
-                    if children.next().is_some() {
-                        return false;
-                    }
-                    n = child;
-                }
-                self.node_text(&n) == receiver
-            }) && if target.kind() == "subscript_expression" {
-                matches_key(None)
-            } else {
-                target.child_by_field_name("property").is_some_and(|n| {
-                    let key = self.node_text(&n);
-                    matches_key((!key.contains('\\')).then_some(key))
-                })
-            };
-        }
-        if matches!(
-            target.kind(),
-            "pair_pattern" | "assignment_pattern" | "object_assignment_pattern"
-        ) {
-            return target
-                .child_by_field_name(if target.kind() == "pair_pattern" {
-                    "value"
-                } else {
-                    "left"
-                })
-                .is_some_and(|n| self.js_ts_target_any_member(n, receiver, matches_key));
-        }
-        if matches!(
-            target.kind(),
-            "object_pattern" | "array_pattern" | "rest_pattern" | "parenthesized_expression"
-        ) {
-            let mut cursor = target.walk();
-            return target
-                .named_children(&mut cursor)
-                .any(|n| self.js_ts_target_any_member(n, receiver, matches_key));
-        }
-        false
+        keys: &mut BTreeSet<Option<&'a str>>,
+    ) {
+        any_write_member(target, &mut |target| {
+            if target
+                .child_by_field_name("object")
+                .and_then(strip_transparent_wrappers)
+                .is_some_and(|n| n.kind() == "this")
+            {
+                keys.insert(
+                    target
+                        .child_by_field_name("property")
+                        .map(|n| self.node_text(&n))
+                        .filter(|key| !key.contains('\\')),
+                );
+            }
+            false
+        });
     }
 
     pub(super) fn js_ts_direct_new_constructor(
@@ -536,5 +515,29 @@ impl ParsedFile {
             current = scope.parent();
         }
         true
+    }
+}
+
+fn any_write_member<'a>(
+    target: Node<'a>,
+    matches_member: &mut impl FnMut(Node<'a>) -> bool,
+) -> bool {
+    match target.kind() {
+        "member_expression" | "subscript_expression" => matches_member(target),
+        "pair_pattern" | "assignment_pattern" | "object_assignment_pattern" => target
+            .child_by_field_name(if target.kind() == "pair_pattern" {
+                "value"
+            } else {
+                "left"
+            })
+            .is_some_and(|n| any_write_member(n, matches_member)),
+        "object_pattern" | "array_pattern" | "rest_pattern" | "parenthesized_expression" => {
+            let mut cursor = target.walk();
+            let found = target
+                .named_children(&mut cursor)
+                .any(|n| any_write_member(n, matches_member));
+            found
+        }
+        _ => false,
     }
 }

@@ -1795,3 +1795,312 @@ export class Host {
   }
 }
 console.log(new Host().run());
+=== declaration-js-direct
+--- use.ts
+import type { Value } from "./value.js";
+import type { Control } from "./control.js";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.js
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.js
+export class Control { m() { return 3; } }
+=== declaration-js-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.js";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.js
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.js
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.js";
+=== declaration-mjs-direct
+--- use.ts
+import type { Value } from "./value.mjs";
+import type { Control } from "./control.mjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.mjs
+export class Value { m() { return 1; } }
+--- value.d.mts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.mjs
+export class Control { m() { return 3; } }
+=== declaration-mjs-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.mjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.mjs
+export class Value { m() { return 1; } }
+--- value.d.mts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.mjs
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.mjs";
+=== declaration-cjs-direct
+--- use.ts
+import type { Value } from "./value.cjs";
+import type { Control } from "./control.cjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.cjs
+export class Value { m() { return 1; } }
+--- value.d.cts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.cjs
+export class Control { m() { return 3; } }
+=== declaration-cjs-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.cjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.cjs
+export class Value { m() { return 1; } }
+--- value.d.cts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.cjs
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.cjs";
+=== namespace-reopened
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Value = P.Alt;
+}
+export namespace App {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Host(new P.Alt()).run());
+=== namespace-dotted
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Value = P.Alt;
+}
+export namespace App.Inner {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Inner.Host(new P.Alt()).run());
+=== namespace-script
+--- alias.ts
+namespace P { export class Alt { m() { return 2; } } }
+namespace App { export import Value = P.Alt; }
+--- use.ts
+class Value { m() { return 1; } }
+namespace App {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Host(new P.Alt()).run());
+=== namespace-single
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Alias = P.Alt;
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= Value.m
+    }
+  }
+}
+console.log(new App.Host(new Value()).run());
+=== legacy-escaped-write
+--- use.ts
+class Service {
+  n = 0;
+  m = () => 1;
+  constructor() { this.\u006e = 2; }
+}
+export function run(s: Service) {
+  return s.m(); //= Service.m@param
+}
+=== legacy-commented-write
+--- use.ts
+class Service {
+  m = () => 1;
+  changeOther() {
+    function change(this: { m: () => number }) { (/* other */ this).m = () => 2; }
+    change.call({ m: () => 0 });
+  }
+}
+export function run(s: Service) {
+  return s.m(); //= Service.m@param
+}
+=== arrow-write-as
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this as Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-non-null
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this!.m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-satisfies
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (this satisfies Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-assertion
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (<Value>this).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-undecorated
+--- use.ts
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this as Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== declaration-jsx-direct
+--- use.ts
+import type { Value } from "./value.jsx";
+import type { Control } from "./control.jsx";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.jsx
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.jsx
+export class Control { m() { return 3; } }

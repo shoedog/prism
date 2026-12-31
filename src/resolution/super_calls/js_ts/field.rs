@@ -146,11 +146,13 @@ impl<'a> Reader<'a, '_> {
                 let id = identity(class.parsed, method, class.file)?;
                 let listed = self.cg.functions.get(name)?.contains(&id);
                 let ambiguous = self.cg.method_class_span_ambiguous.contains(&id);
-                let unproven = self.cg.js_ts_unproven_instance_methods.contains(&id)
-                    && !self
-                        .members(class)?
-                        .allows_unproven_arrow(class.parsed, method, name);
-                return (listed && !ambiguous && !unproven).then_some(id);
+                let proven = if method.kind() == "arrow_function" {
+                    self.members(class)?
+                        .proves_arrow(class.parsed, method, name)
+                } else {
+                    !self.cg.js_ts_unproven_instance_methods.contains(&id)
+                };
+                return (listed && !ambiguous && proven).then_some(id);
             }
             class = self.base(class, caller)?;
         }

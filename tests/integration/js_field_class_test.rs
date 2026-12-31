@@ -79,6 +79,7 @@ fn site_failures(
             let (want, kind) = match want.split_once('@') {
                 Some((want, "self")) => (want, ResolutionKind::SelfReceiver),
                 Some((want, "super")) => (want, ResolutionKind::SuperCall),
+                Some((want, "param")) => (want, ResolutionKind::TypedParam),
                 Some((_, kind)) => panic!("unknown resolution kind {kind}"),
                 None => (want, ResolutionKind::FieldTyped),
             };
@@ -270,4 +271,44 @@ fn js_field_class_commented_and_escaped_writes() {
 #[test]
 fn js_field_class_quoted_constructor() {
     check(&["r2-quoted-constructor", "r2-quoted-control"]);
+}
+
+#[test]
+fn js_field_class_declaration_competitors() {
+    check(&[
+        "declaration-js-direct",
+        "declaration-js-barrel",
+        "declaration-jsx-direct",
+        "declaration-mjs-direct",
+        "declaration-mjs-barrel",
+        "declaration-cjs-direct",
+        "declaration-cjs-barrel",
+    ]);
+}
+
+#[test]
+fn js_field_class_merged_namespaces() {
+    check(&[
+        "namespace-reopened",
+        "namespace-dotted",
+        "namespace-script",
+        "namespace-single",
+    ]);
+}
+
+#[test]
+fn js_field_class_preserves_legacy_arrow_targets() {
+    check(&["legacy-escaped-write", "legacy-commented-write"]);
+}
+
+#[test]
+fn js_field_class_wrapped_arrow_writes() {
+    check(&[
+        "arrow-write-as",
+        "arrow-write-non-null",
+        "arrow-write-satisfies",
+        "arrow-write-assertion",
+        "arrow-write-undecorated",
+        "r2-no-write",
+    ]);
 }

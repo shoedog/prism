@@ -118,6 +118,10 @@ A class on the way with a computed field such as `['m'] = () => 2` gets no answe
 - An `instanceof` guard can narrow the type beyond the written class used here.
 - The field proof refuses relative routes that rule F cannot certify, including competing
   `.js` and `.ts` files, relative directory package entries, and `moduleSuffixes`.
+- A matching `.d.ts`, `.d.mts`, or `.d.cts` beside a JavaScript source prevents the field
+  proof from taking that route, including through a barrel.
+- A field annotation in a reopened or globally mergeable namespace cannot use an outer
+  type name as proof of the field's class.
 
 See [call resolution](../../architecture/call-resolution.md#thisfm-on-a-field-whose-class-is-written-jsts).
 

@@ -85,8 +85,7 @@ impl<'a> JsFieldMembers<'a> {
         }
     }
 
-    /// The ordinary proof can reject an arrow because its class is decorated.
-    pub(crate) fn allows_unproven_arrow(
+    pub(crate) fn proves_arrow(
         &mut self,
         parsed: &'a ParsedFile,
         arrow: Node<'a>,
@@ -109,10 +108,7 @@ impl<'a> JsFieldMembers<'a> {
             let mut stack: Vec<_> = slot.parent().into_iter().collect();
             while let Some(node) = stack.pop() {
                 if let Some(target) = parsed.js_ts_write_target(node) {
-                    parsed.js_ts_target_any_member(target, "this", &mut |key| {
-                        writes.insert(key);
-                        false
-                    });
+                    parsed.js_ts_field_write_keys(target, &mut writes);
                 }
                 let mut cursor = node.walk();
                 stack.extend(node.named_children(&mut cursor));
@@ -288,8 +284,44 @@ impl ParsedFile {
                 let own_name = scope.kind() == "class" && named(scope);
                 !parameter
                     && !own_name
+                    && self.js_ts_namespace_is_closed(scope)
                     && !(local_type_scope(scope) && scope_declares(scope, &declares_name))
             })
+    }
+
+    fn js_ts_namespace_is_closed(&self, namespace: Node<'_>) -> bool {
+        let Some(name) = self.js_ts_namespace_root_name(namespace) else {
+            return true;
+        };
+        let Some(scope) = std::iter::successors(namespace.parent(), |n| n.parent())
+            .find(|&n| n.kind() == "program" || local_type_scope(n))
+        else {
+            return false;
+        };
+        (scope.kind() != "program" || self.js_ts_is_module())
+            && !scope_declares(scope, &|other| {
+                other != namespace
+                    && self.js_ts_namespace_root_name(other).as_deref() == Some(&name)
+            })
+    }
+
+    fn js_ts_namespace_root_name(&self, node: Node<'_>) -> Option<std::borrow::Cow<'_, str>> {
+        if !matches!(node.kind(), "internal_module" | "module") {
+            return None;
+        }
+        let mut name = node.child_by_field_name("name")?;
+        while let Some(object) = name.child_by_field_name("object") {
+            name = object;
+        }
+        if name.kind() != "identifier" {
+            return None;
+        }
+        let text = self.node_text(&name);
+        if text.contains('\\') {
+            Self::js_ts_decoded_identifier(text).map(Into::into)
+        } else {
+            Some(text.into())
+        }
     }
 
     /// Whether the module declares another type with one of these names.
@@ -364,6 +396,7 @@ fn type_declared(statement: Node<'_>, named: &dyn Fn(Node<'_>) -> bool) -> bool 
         | "type_alias_declaration"
         | "enum_declaration"
         | "internal_module"
+        | "module"
         | "import_alias" => named(statement),
         _ => false,
     }
