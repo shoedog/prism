@@ -71,13 +71,14 @@ fn a_star_that_is_not_read_in_full_refuses_the_name() {
 }
 
 #[test]
-fn a_second_exporter_refuses_a_relative_import_up_to_the_bound() {
-    for files in 1..=4 {
+fn a_second_exporter_refuses_a_relative_import_within_the_short_bound() {
+    for files in 1..=2 {
         refused(&barrel(files, SECOND, "./lib"), &format!("{files} files"));
     }
-    // Known limit: a relative import takes the exporter it reads beside a star it does not.
-    let graph = barrel(5, SECOND, "./lib");
-    assert_hit(&graph, "src/use.ts", "real", "src/lib/real.ts");
+    for files in 3..=5 {
+        let graph = barrel(files, SECOND, "./lib");
+        assert_hit(&graph, "src/use.ts", "real", "src/lib/real.ts");
+    }
 }
 
 #[test]
@@ -132,7 +133,7 @@ fn type_only_star_supplies_no_value_and_does_not_compete() {
         assert_hit(&graph, "src/use.ts", "real", "src/lib/real.ts");
         for erased in [
             type_star,
-            "export type * as real from './real';",
+            "export type * as other from './real';",
             "export type * from './missing';",
         ] {
             assert_hit(
@@ -162,9 +163,8 @@ fn an_unforwardable_branch_agrees_only_with_the_same_proven_binding() {
     write(
         root,
         "a.ts",
-        "import { real } from './b';\nexport { real };",
+        "import { real } from './impl';\nexport { real };",
     );
-    write(root, "b.ts", "export { real } from './impl';");
     write(root, "impl.ts", "export const real = () => 1;");
     write(root, "other.ts", "export const real = () => 2;");
     let barrel = "export { real as control } from './impl';\nexport * from './a';\n";

@@ -20,6 +20,8 @@ pub enum PathVia {
     /// The path of the config that owns the importer.
     Project(String),
     Certified,
+    /// A short relative table supplemented by proved deeper answers.
+    Relative,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -31,16 +33,14 @@ pub struct PathModule {
 /// Exports by file and name, re-exports followed.
 pub type ExportTable = BTreeMap<String, BTreeMap<String, ResolvedJsExport>>;
 
-/// The strict relative step of C8: the merged lane's, and its answer is the only occupant of
-/// every form of the target, platform variants included.
-pub(crate) fn strict_step(
-    resolver: &Resolver<'_>,
+/// Require the candidate to be the only occupant of the target's forms.
+pub(super) fn strict_step(
     snapshot: &JsPathsSnapshot,
-    indexed: &BTreeSet<String>,
     from: &str,
     spec: &str,
+    candidate: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    let to = resolver.relative(from, spec, indexed, false)?;
+    let to = candidate()?;
     let p = super::paths_syntax::norm(super::paths_syntax::dir(from), spec)?;
     super::routes::sole_occupant(snapshot, &p, &to).then_some(to)
 }
@@ -57,7 +57,7 @@ pub(crate) fn hops(facts: &crate::ast::js_ts::exports::JsExportFacts) -> Vec<&St
 
 impl CallGraph {
     /// The ESM named and default imports of every JS-family file.
-    fn esm_member_imports(&self) -> impl Iterator<Item = (&String, &ImportBinding)> {
+    pub(super) fn esm_member_imports(&self) -> impl Iterator<Item = (&String, &ImportBinding)> {
         let js = |f: &String| Language::from_path(f).is_some_and(|l| l.is_js_family());
         let files = self.import_bindings.iter().filter(move |(f, _)| js(f));
         files.flat_map(|(file, bindings)| {
@@ -140,7 +140,11 @@ impl CallGraph {
         }
         let resolver = Resolver::new(snapshot);
         let indexed = self.indexed_files.clone();
-        let step = |from: &str, spec: &str| strict_step(&resolver, snapshot, &indexed, from, spec);
+        let step = |from: &str, spec: &str| {
+            strict_step(snapshot, from, spec, || {
+                resolver.relative(from, spec, &indexed, false)
+            })
+        };
         self.export_table(PathVia::Certified, &step);
     }
 
@@ -184,6 +188,14 @@ impl CallGraph {
         caller: &str,
     ) -> Option<(String, &ExportTable)> {
         if module.trim().starts_with('.') {
+            if let Some(row) = self
+                .js_ts_path_modules
+                .get(&(caller.to_owned(), module.to_owned()))
+            {
+                if row.via == PathVia::Relative {
+                    return Some((row.file.clone(), self.js_ts_path_exports.get(&row.via)?));
+                }
+            }
             let file = self.resolve_js_ts_member_module(module, caller)?;
             return Some((file, &self.js_ts_resolved_exports));
         }
@@ -246,7 +258,9 @@ pub(crate) fn prime_certified(
         for file in &now {
             let facts = files.get(file).map(|p| p.extract_js_ts_export_facts());
             for module in facts.iter().flat_map(hops) {
-                let to = strict_step(&resolver, snapshot, indexed, file, module);
+                let to = strict_step(snapshot, file, module, || {
+                    resolver.relative(file, module, indexed, false)
+                });
                 frontier.extend(to.filter(|t| !seen.contains(t)));
             }
         }

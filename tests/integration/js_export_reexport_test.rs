@@ -292,15 +292,13 @@ fn barrel_chain(hops: usize, line: &str) -> CallGraph {
     CallGraph::build(&files(&sources))
 }
 
-/// `MAX_REEXPORT_DEPTH` is 4: named and star-only chains bind up to it. A longer one gives no
-/// `import_member` and is counted (F5: the star-only form too).
 #[test]
-fn barrel_chain_binds_up_to_four_files_and_fails_closed_past_them() {
+fn barrel_chain_without_a_snapshot_stops_at_two_hops() {
     for line in [
         "export { process } from 'NEXT';\n",
         "export * from 'NEXT';\n",
     ] {
-        for hops in [3, 4] {
+        for hops in [1, 2] {
             let cg = barrel_chain(hops, line);
             assert_eq!(
                 resolve_kind(&cg, "app.ts", "run", "process"),
@@ -309,7 +307,7 @@ fn barrel_chain_binds_up_to_four_files_and_fails_closed_past_them() {
             );
             assert_eq!(cg.js_export_chain_unresolved, 0, "{hops} {line}");
         }
-        let cg = barrel_chain(5, line);
+        let cg = barrel_chain(3, line);
         assert!(resolve_kind(&cg, "app.ts", "run", "process")
             .iter()
             .all(|(_, k)| *k != ResolutionKind::ImportMember));
@@ -324,7 +322,7 @@ fn star_only_reexport_cycle_fails_closed_and_counts() {
     // `js_export_chain_unresolved` telemetry entirely -- the cycle guard in
     // candidate-name collection returned silently instead of counting,
     // unlike the depth-exceeded branch right next to it (see
-    // `barrel_chain_binds_up_to_four_files_and_fails_closed_past_them` above).
+    // the depth limit test above).
     let fs = files(&[
         ("a.ts", "export * from './b';\n", Language::TypeScript),
         ("b.ts", "export * from './a';\n", Language::TypeScript),

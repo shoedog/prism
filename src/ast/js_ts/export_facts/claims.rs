@@ -179,7 +179,11 @@ impl ParsedFile {
                 declaration = inner?;
             }
             return match declaration.kind() {
-                "interface_declaration" | "type_alias_declaration" => Some(()),
+                "interface_declaration" | "type_alias_declaration"
+                    if use_for != ClaimUse::Barrel =>
+                {
+                    Some(())
+                }
                 "lexical_declaration" | "variable_declaration" => {
                     let mut cursor = declaration.walk();
                     let mut names = BTreeSet::new();

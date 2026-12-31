@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 mod memo;
+pub(crate) use memo::extend_relative;
 
 /// Depth bound for re-export chain / barrel resolution: a longer chain, or a cycle, resolves
 /// to nothing. The bound also decides whether an `export *` was read in full: past it the star
@@ -26,6 +27,7 @@ mod memo;
 /// Measured on nine JS/TS repositories: three files below the barrel link 1,479 calls more than
 /// two, four files 50 more than three, and 5, 6, 8 and 32 link no other call.
 pub const MAX_REEXPORT_DEPTH: usize = 4;
+const RELATIVE_REEXPORT_DEPTH: usize = 2;
 
 /// What a single exported name refers to, before whole-program chain
 /// resolution.
@@ -246,9 +248,13 @@ enum ExportProjection {
     CallerPaths,
 }
 
+type BindingName<'a> = dyn Fn(&str, &str) -> Result<Option<String>, ()> + 'a;
+
 struct ExportResolver<'a> {
     module: &'a dyn Fn(&str, &str) -> Option<String>,
     projection: ExportProjection,
+    limit: usize,
+    binding_name: Option<&'a BindingName<'a>>,
 }
 
 // Import-forward eligibility is about the raw literal. The legacy module
@@ -306,7 +312,7 @@ fn namespace_identity_with_star_check<const CHECK_COMPETING_STAR: bool>(
     depth: usize,
     visiting: &mut BTreeSet<(String, String)>,
 ) -> Result<Option<ResolvedJsExport>, ()> {
-    if depth > MAX_REEXPORT_DEPTH {
+    if depth > RELATIVE_REEXPORT_DEPTH {
         return Err(());
     }
     let key = (file.to_string(), name.to_string());
@@ -412,9 +418,10 @@ fn skipped_star(
     file: &str,
     name: &str,
     visited: &mut BTreeSet<(String, String)>,
+    limit: usize,
 ) -> bool {
     let key = (file.to_owned(), name.to_owned());
-    if visited.len() > MAX_REEXPORT_DEPTH || !visited.insert(key.clone()) {
+    if visited.len() > limit || !visited.insert(key.clone()) {
         return true;
     }
     let result = match raw.get(file) {
@@ -429,8 +436,9 @@ fn skipped_star(
                     module_path,
                     imported,
                 },
-            ) => resolve_module(file, module_path)
-                .is_none_or(|target| skipped_star(raw, resolve_module, &target, imported, visited)),
+            ) => resolve_module(file, module_path).is_none_or(|target| {
+                skipped_star(raw, resolve_module, &target, imported, visited, limit)
+            }),
             Some(_) => false,
             None => {
                 facts.skipped_expr_count > facts.skipped_decl_reasons.values().sum::<usize>()
@@ -438,7 +446,7 @@ fn skipped_star(
                         && facts.module_value_bindings.contains(name))
                     || facts.star_reexports.iter().any(|module_path| {
                         resolve_module(file, module_path).is_none_or(|target| {
-                            skipped_star(raw, resolve_module, &target, name, visited)
+                            skipped_star(raw, resolve_module, &target, name, visited, limit)
                         })
                     })
             }
@@ -455,7 +463,7 @@ fn skipped_star(
 /// as the value resolution below, since this is itself a chain traversal.
 fn collect_candidate_names(
     raw: &BTreeMap<String, JsExportFacts>,
-    resolve_module: &dyn Fn(&str, &str) -> Option<String>,
+    resolver: &ExportResolver<'_>,
     file: &str,
     depth: usize,
     visited_files: &mut BTreeSet<String>,
@@ -472,12 +480,12 @@ fn collect_candidate_names(
         // dropped -- `resolve_one_inner` sees `conflicted` before `named`.
         names.extend(facts.conflicted.iter().cloned());
         if !facts.star_reexports.is_empty() {
-            if depth < MAX_REEXPORT_DEPTH {
+            if depth < resolver.limit {
                 for module_path in &facts.star_reexports {
-                    if let Some(target_file) = resolve_module(file, module_path) {
+                    if let Some(target_file) = (resolver.module)(file, module_path) {
                         let sub = collect_candidate_names(
                             raw,
-                            resolve_module,
+                            resolver,
                             &target_file,
                             depth + 1,
                             visited_files,
@@ -507,14 +515,19 @@ fn collect_candidate_names(
 /// `visited` ((file, name) pairs currently on the resolution stack).
 enum ExportLookup {
     NoTarget,
+    DepthLimit,
     BlockedClaim,
     // The binding is known, but this branch cannot supply a callable target.
-    ForwardingRefused(ResolvedJsExport),
-    Resolved(ResolvedJsExport, bool),
+    ForwardingRefused(Candidate),
+    Resolved(Candidate),
 }
 
-/// A star-barrel candidate: `(file, local_name, is_class, span, wrapped)`.
-type BarrelCandidate = (String, String, bool, Option<(usize, usize)>, bool);
+#[derive(PartialEq, Eq)]
+struct Candidate {
+    hit: ResolvedJsExport,
+    is_class: bool,
+    binding: Option<(String, String)>,
+}
 
 fn resolve_one(
     raw: &BTreeMap<String, JsExportFacts>,
@@ -547,6 +560,26 @@ fn resolve_one_inner(
     let Some(facts) = raw.get(file) else {
         return ExportLookup::NoTarget;
     };
+    let binding_name = match resolver.binding_name.map(|lookup| lookup(file, name)) {
+        Some(Ok(binding)) => binding,
+        Some(Err(())) => return ExportLookup::BlockedClaim,
+        None => None,
+    };
+    let terminal = |hit: ResolvedJsExport, is_class| {
+        let binding = resolver.binding_name.map(|_| {
+            (
+                file.to_owned(),
+                binding_name
+                    .clone()
+                    .unwrap_or_else(|| hit.local_name.clone()),
+            )
+        });
+        ExportLookup::Resolved(Candidate {
+            hit,
+            is_class,
+            binding,
+        })
+    };
 
     // F3 (review-fix wave, codex MAJOR 1): a name with 2+ raw fact
     // insertions in this file is poisoned -- it must resolve to NO binding,
@@ -570,7 +603,7 @@ fn resolve_one_inner(
                 local,
                 start_line,
                 end_line,
-            } => ExportLookup::Resolved(
+            } => terminal(
                 ResolvedJsExport {
                     file: file.to_string(),
                     local_name: local.clone(),
@@ -581,7 +614,7 @@ fn resolve_one_inner(
                 false,
             ),
             // Class identity participates in conflicts, never callable projection.
-            JsExportTarget::Class(local) | JsExportTarget::Local(local) => ExportLookup::Resolved(
+            JsExportTarget::Class(local) | JsExportTarget::Local(local) => terminal(
                 ResolvedJsExport {
                     file: file.to_string(),
                     local_name: local.clone(),
@@ -601,13 +634,13 @@ fn resolve_one_inner(
             } => {
                 let nonrelative_forward = matches!(target, JsExportTarget::ImportForward { .. })
                     && !raw_relative_literal(module_path);
-                if hops + 1 > MAX_REEXPORT_DEPTH {
+                if hops >= resolver.limit {
                     telemetry.chain_unresolved += 1;
                     // Preserve the claim even when the next hop exceeds the bound.
                     if nonrelative_forward {
                         return ExportLookup::BlockedClaim;
                     }
-                    return ExportLookup::NoTarget;
+                    return ExportLookup::DepthLimit;
                 }
                 let target_file =
                     if nonrelative_forward && resolver.projection == ExportProjection::Legacy {
@@ -618,7 +651,7 @@ fn resolve_one_inner(
                 let Some(target_file) = target_file else {
                     // A non-relative imported-local claim must not disappear
                     // from a star barrel when this projection cannot resolve it.
-                    if nonrelative_forward {
+                    if nonrelative_forward || resolver.binding_name.is_some() {
                         return ExportLookup::BlockedClaim;
                     }
                     return ExportLookup::NoTarget;
@@ -634,24 +667,35 @@ fn resolve_one_inner(
                 );
                 // Every failed recursive exit retains a newly admitted claim:
                 // absent member/facts, empty stars, cycles and the depth bound.
-                if nonrelative_forward && matches!(result, ExportLookup::NoTarget) {
+                if (nonrelative_forward || resolver.binding_name.is_some())
+                    && matches!(result, ExportLookup::NoTarget | ExportLookup::DepthLimit)
+                {
                     return ExportLookup::BlockedClaim;
                 }
-                let ExportLookup::Resolved(hit, is_class) = result else {
-                    return result;
+                let (mut candidate, eligible) = match result {
+                    ExportLookup::Resolved(candidate) => (candidate, true),
+                    ExportLookup::ForwardingRefused(candidate) => (candidate, false),
+                    _ => return result,
                 };
+                if let Some(binding) = binding_name.filter(|binding| binding.is_empty()) {
+                    candidate.binding = Some((file.to_owned(), binding));
+                }
+                if !eligible {
+                    return ExportLookup::ForwardingRefused(candidate);
+                }
+                let hit = &candidate.hit;
                 if matches!(target, JsExportTarget::ImportForward { .. })
-                    && (is_class
+                    && (candidate.is_class
                         || !raw.get(&hit.file).is_some_and(|f| {
                             f.forwardable_function_locals.contains(&hit.local_name)
                         }))
                 {
-                    if !is_class && hit.span.is_some() {
-                        return ExportLookup::ForwardingRefused(hit);
+                    if !candidate.is_class && hit.span.is_some() {
+                        return ExportLookup::ForwardingRefused(candidate);
                     }
                     return ExportLookup::BlockedClaim;
                 }
-                ExportLookup::Resolved(hit, is_class)
+                ExportLookup::Resolved(candidate)
             }
         };
     }
@@ -661,13 +705,16 @@ fn resolve_one_inner(
     if name == "default" || facts.star_reexports.is_empty() {
         return ExportLookup::NoTarget;
     }
-    if hops + 1 > MAX_REEXPORT_DEPTH {
+    if hops >= resolver.limit {
         telemetry.chain_unresolved += 1;
-        return ExportLookup::NoTarget;
+        return ExportLookup::DepthLimit;
     }
     // The span is part of the key: two claims on one `(file, local)` with different
     // spans are different targets (S1).
-    let mut candidates: BTreeMap<BarrelCandidate, bool> = BTreeMap::new();
+    let mut candidate = None;
+    let mut eligible = false;
+    let mut depth_limited = false;
+    let mut conflict = false;
     for module_path in &facts.star_reexports {
         let Some(target_file) = (resolver.module)(file, module_path) else {
             continue;
@@ -676,7 +723,7 @@ fn resolve_one_inner(
         // spuriously "cycle" each other out, only a genuine repeated
         // (file, name) on ONE path should.
         let mut branch_visited = visited.clone();
-        let (hit, is_class, eligible) = match resolve_one(
+        let hit = match resolve_one(
             raw,
             resolver,
             &target_file,
@@ -685,37 +732,32 @@ fn resolve_one_inner(
             &mut branch_visited,
             telemetry,
         ) {
-            ExportLookup::Resolved(hit, is_class) => (hit, is_class, true),
-            ExportLookup::ForwardingRefused(hit) => (hit, false, false),
+            ExportLookup::Resolved(hit) => {
+                eligible = true;
+                hit
+            }
+            ExportLookup::ForwardingRefused(hit) => hit,
             ExportLookup::BlockedClaim => return ExportLookup::BlockedClaim,
             ExportLookup::NoTarget => continue,
-        };
-        *candidates
-            .entry((hit.file, hit.local_name, is_class, hit.span, hit.wrapped))
-            .or_default() |= eligible;
-    }
-    match candidates.len() {
-        0 => ExportLookup::NoTarget,
-        1 => {
-            let ((file, local_name, is_class, span, wrapped), eligible) =
-                candidates.into_iter().next().unwrap();
-            let hit = ResolvedJsExport {
-                file,
-                local_name,
-                span,
-                via_unresolved_star: false,
-                wrapped,
-            };
-            if eligible {
-                ExportLookup::Resolved(hit, is_class)
-            } else {
-                ExportLookup::ForwardingRefused(hit)
+            ExportLookup::DepthLimit => {
+                depth_limited = true;
+                continue;
             }
+        };
+        if candidate.as_ref().is_some_and(|prior| prior != &hit) {
+            conflict = true;
         }
-        _ => {
-            telemetry.barrel_conflicts += 1;
-            ExportLookup::BlockedClaim
-        }
+        candidate = Some(hit);
+    }
+    if conflict {
+        telemetry.barrel_conflicts += 1;
+        return ExportLookup::BlockedClaim;
+    }
+    match candidate {
+        Some(hit) if eligible => ExportLookup::Resolved(hit),
+        Some(hit) => ExportLookup::ForwardingRefused(hit),
+        None if depth_limited => ExportLookup::DepthLimit,
+        None => ExportLookup::NoTarget,
     }
 }
 
@@ -871,13 +913,13 @@ mod tests {
     #[test]
     fn a_reexport_chain_resolves_up_to_the_bound_and_fails_closed_past_it() {
         for star in [false, true] {
-            for hops in 1..=MAX_REEXPORT_DEPTH {
+            for hops in 1..=RELATIVE_REEXPORT_DEPTH {
                 let out = chain(hops, star);
                 assert_eq!(out.resolved["index.ts"]["process"].file, "impl.ts");
                 assert_eq!(out.chain_unresolved, 0, "hops {hops} star {star}");
             }
             // F5: the star-only form counts too.
-            let out = chain(MAX_REEXPORT_DEPTH + 1, star);
+            let out = chain(RELATIVE_REEXPORT_DEPTH + 1, star);
             assert!(!out.resolved.contains_key("index.ts"), "star {star}");
             assert!(out.chain_unresolved > 0, "star {star}");
         }
