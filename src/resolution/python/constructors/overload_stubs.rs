@@ -1,6 +1,7 @@
 //! Keep overload signatures in the inventory and out of Python call targets.
 
 use super::bindings::{ancestors, children, descendants, Suite, Value};
+use super::name_reads::Modules;
 use super::reexports::Exports;
 use super::{
     source_call, CallGraph, CallSite, CallSiteOrigin, FunctionId, Module, Position, Universe,
@@ -33,25 +34,23 @@ impl Overloads {
         }
         let libraries = LIBRARIES
             .into_iter()
-            .filter(|name| {
-                !universe.writes.typing_overload_rebound(name)
-                    && !universe
-                        .paths
-                        .iter()
-                        .any(|path| shadows_library(path, name))
-            })
+            .filter(|name| !universe.writes.typing_overload_rebound(name))
             .collect::<BTreeSet<_>>();
         if libraries.is_empty() {
             return Self::default();
         }
+        let held = Modules::new(universe.paths);
         let stubs = universe
             .modules
             .iter()
             .flat_map(|(&path, module)| {
-                cg.python_local_names
-                    .get(path)
-                    .into_iter()
-                    .flat_map(|scopes| file_stubs(path, module, scopes, universe, &libraries))
+                // The import can lead to a file of the repository.
+                let mut libraries = libraries.clone();
+                libraries.retain(|name| !held.held(universe.paths, path, name));
+                match cg.python_local_names.get(path) {
+                    Some(scopes) => file_stubs(path, module, scopes, universe, &libraries),
+                    None => Vec::new(),
+                }
             })
             .collect::<BTreeSet<_>>();
         if stubs.is_empty() {
@@ -76,25 +75,6 @@ impl Overloads {
             imports,
         }
     }
-}
-
-fn shadows_library(path: &str, library: &str) -> bool {
-    let mut parts = path.split('/').peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_some() {
-            if part == library {
-                return true;
-            }
-        } else if let Some(suffix) = part
-            .strip_prefix(library)
-            .and_then(|rest| rest.strip_prefix('.'))
-        {
-            return matches!(suffix, "py" | "pyc" | "so" | "pyd")
-                || suffix.ends_with(".so")
-                || suffix.ends_with(".pyd");
-        }
-    }
-    false
 }
 
 fn file_stubs(

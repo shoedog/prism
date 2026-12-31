@@ -329,5 +329,23 @@
     "limit": true
    }
   ]
+ },
+ "b18-typing-inside-a-package": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/api/__init__.py": "",
+   "pkg/api/typing/__init__.py": "",
+   "pkg/m.py": "from typing import overload\n\n\nclass Box:\n    @overload\n    def get(self, a: int) -> int: ...\n    @overload\n    def get(self, a: str) -> str: ...\n    def get(self, a):\n        return a\n\n    def go(self):\n        return self.get(1)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/m.py",
+    "line": 13,
+    "runs": "pkg/m.py:9",
+    "head": [
+     "pkg/m.py:9!"
+    ]
+   }
+  ]
  }
 }
