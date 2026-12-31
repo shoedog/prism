@@ -1314,10 +1314,11 @@ algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) n
 follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
-`x()` and `<x>` after `const x = f(() => ..)` report NameOnly in the same way when the target is that
+`x()` after `const x = f(() => ..)`, and `<X />` after `const X = ..`, report NameOnly in the same way when the target is that
 inline function (`local_def`; `src/resolution/js_ts/argument_name.rs`, Refs #1086): `x` holds what `f`
 returns. A proven React wrapper (`useCallback`, `memo`, `forwardRef`) and a followed returned value bind
-before the same-name fallback and stay Exact.
+before the same-name fallback and stay Exact. Another function `x` of the file that this declaration
+hides is NameOnly too.
 
 ## Go Import Identity Facts (#1088)
 
