@@ -97,7 +97,10 @@ prism resolves a bare call `f()` or element `<F />` by asking what the nearest b
 | Binding of the called name | Today | Tracked |
 |---|---|---|
 | `function f() {}`, `const f = () => {}`, `const f = useCallback(() => {}, [])` | Bound to that function | — |
-| `const x = call(() => …)` with any other call taking an inline function | Bound by name to the inline function (`local_def`, Exact). Right for `debounce`-like wrappers; **wrong** when the call returns something else: `const H = React.lazy(() => import('./H'))` binds `<H />` to the loader arrow, and `useMemo(() => () => …)` binds the factory | not tracked |
+| `const x = call(() => …)` where name search finds the inline argument | Reports NameOnly (possible), including through parentheses and TypeScript assertions around the initializer or argument. The candidate can be right for `debounce`-like wrappers or wrong when `React.lazy` supplies a loader or `useMemo` supplies a factory. For the first argument, `memo`, `forwardRef`, `X.memo` and `X.forwardRef` keep their prior grade through the same callee wrappers. An optional member such as `X?.memo` is outside this spelling exception. Two inline functions on one line can still share one identity | #1086 |
+| First inline argument of a local identity helper | Keeps its prior grade when the callee is an identifier proved to name a local synchronous non-generator function. A bare optional call is allowed. The function must return its unique, unwritten first required identifier parameter (skipping a leading TypeScript `this`) as an arrow expression or a single return with only a directive prologue and empty statements. The callee and return are read through parentheses, `as`, `satisfies`, `!` and angle assertions. Direct `eval` in the formals disqualifies the helper. Other unproved wrappers, including aliases and imported helpers, report NameOnly | #1086 |
+| `const render = renderer.register(() => …)` when the method returns the outer function `render` | The outer function can report NameOnly. The returned-value route does not follow the method | #1086 |
+| `x = make(x = () => 7)` | The nested assignment can still give a wrong Exact target | #1086 |
 | `import { f } from './x'`, `import f from './x'`, `import * as N`; `N.f()` | Bound through the module's export facts | §2 |
 | `const h = f`, `const h = N.f`, `const { f: h } = N` (flat pattern), chains of these up to 8 links | Followed to what they name (#372); a longer chain is not followed | — |
 | `let`/`var` aliases, a binding written later, `c ? f : g`, object-literal and array members, patterns with a rest, nested, computed-key or default entry | Not followed; falls back to name search (§1.2) | refusal slice, §1.2 |
@@ -187,7 +190,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 
 - **tsconfig `paths` aliases** (#352). The merged lane follows the options of the one config that owns the importer (`moduleResolution` `node`). Slice 1a adds Exact edges wherever every config above the importer, every module mode and every bundler table agree on one `.ts`/`.tsx` file. Still without an edge:
   - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), which includes every installed base (`@vue/tsconfig`, `expo/tsconfig.base`, `@tsconfig/*`, `@react-native/typescript-config`), so a stock create-vue, Expo or React Native project gets no alias edge; one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
-  - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
+  - an alias whose export goes on through a package or more than four files below the barrel (`MAX_REEXPORT_DEPTH`), or whose export crosses another alias on the certified route;
   - `import * as ns` and `require` through an alias the merged lane does not follow;
   - the props of an object literal through such an alias, and those of a JSX element unless the imported file declares the component or names it by one relative re-export (#1256): a member element, a wrapped component, `export *`, a longer chain and an import exported again get no props edge (the element's call may still be `Exact`);
   - an import in a file with a parse error (no ESM named import is recorded; the vendored TSX grammar does not parse `` styled.div<{ a?: T }>`..` ``); relative imports still bind there;
@@ -203,6 +206,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   More known limits of the alias certificate, none of them counted.
 
   Answered, although a tool may load another file (no real case is known):
+  - an extensionless esbuild alias with `resolveExtensions: ['.test.ts', '.ts']` can load `format.test.ts` while the `paths` proof certifies `format.ts`;
   - a package whose `main` names a `.js` file that exists only as its TypeScript twin, beside a root `index.js`: CommonJS falls back to the index;
   - an `extends` parent in a workspace package, where a nested manifest has a `tsconfig` field, or where the subpath exists both without extension and as `.json`;
   - a repository package declared only in `peerDependencies` with a range its version does not satisfy: npm 7 installs the registry copy;
@@ -216,7 +220,27 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - suffix fallbacks that TypeScript has: a target `x.jsx` or `x.tsx` with only `x.ts`, and `x.ts` with only `x.tsx`;
   - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
-- **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
+- **Packages** (#352). Bare specifiers resolve through tsconfig `paths` and, for a linked workspace package, through an exact `exports` key `./SUB` whose value is one `.ts`/`.tsx` source string. No edge:
+  - the bare name of a package, and a package without `exports` (`main`, `types`);
+  - conditions, arrays, `null`, `*` and folder keys, `publishConfig.directory`;
+  - a value that names a build output, a `.js` twin or a declaration file;
+  - a repository without a TypeScript config;
+  - a matching bundler or test-runner entry elsewhere whose replacement does not lead to the certified file;
+  - an importer listed by an in-repository absolute `files` path in a project with an unproved parent;
+  - a re-export through a package name, and `new C()` of an imported class;
+  - npm packages and `node:` builtins.
+
+  Limits of the workspace package proof:
+  - Keys computed in code can redirect the import and are counted as `bundler_computed_alias` above the importer without forcing refusal.
+  - Tools that ignore `exports` can pick a different file, including webpack 4, webpack with `exportsFields: []`, and Browserify with a `browser` map keyed by subpath.
+  - Plugins can redirect relative steps behind an entry, and a matching captured table entry blocks a step unless its value leads to the same file.
+  - A test can replace the target with a runtime module mock.
+  - A project can reach the importer only through another file's import and remap the package through `paths` in a preset outside the repository.
+  - A project selected with `-p` can use a config filename Prism does not capture.
+  - An exact key beside a matching wildcard that leads to a different file yields no answer.
+- **Re-export walks** (#352).
+  - The two-hop relative table uses the direct import's file selection, including when `impl.js` sits beside `impl.ts`, a folder has a `package.json`, or NodeNext disallows a folder import. It can keep a target beside a star that names a package or missing file or reaches beyond two hops.
+  - Added relative answers require a paths snapshot and a fully proved walk of at most four hops. An imported-local re-export through an alias can block the deeper proof, even when it reaches the same binding. A short answer survives a deeper alias branch.
 - **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when the object literal or the class itself writes `m` (#985); every other `obj.m()` reports the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
   - The relative module reader picks the same file as a direct import on main when `q.js` sits beside `q.ts`.
   - A write through another name for the same value can escape the proof.
@@ -228,6 +252,8 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - Writes in the caller or an import-and-export barrel can escape the proof.
   - Shorthand members (`{ m }`) and members that name a helper (`m: helper`) account for 20 correct calls that became NameOnly and are follow-up work.
   - Objects assembled with `Object.assign`, inherited static members and CommonJS objects are outside this proof.
+  - `N.m()` through a namespace import is proved over at most two re-export hops; a longer chain keeps its target as NameOnly.
+  - A value imported through a workspace package entry is not followed to its member.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;
   - wrong: when the namespace export proof fails, the fallback matches files by stem (private function-expression names excluded), so `N.f()` can name `other/x.ts:f`, NameOnly;

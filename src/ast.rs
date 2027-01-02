@@ -36,6 +36,7 @@ mod js_binding_returned;
 mod js_binding_root;
 mod js_binding_site;
 mod js_binding_values;
+pub(crate) use js_binding_values::js_ts_call_argument_fallback;
 mod js_binding_walk;
 mod js_binding_writes;
 mod js_cjs_anonymous;
@@ -447,7 +448,7 @@ pub struct ParsedFile {
     cpp_template_header_ranges: std::sync::OnceLock<cpp_templates::HeaderRanges>,
     /// Lazily-extracted JS/TS export facts: a pure function of the parsed
     /// file, shared by the P1 loader priming and the call-graph build.
-    js_export_facts: std::sync::OnceLock<js_ts::exports::JsExportFacts>,
+    js_export_facts: std::sync::OnceLock<js_ts::export_facts::ExportFacts>,
     /// Per-file JavaScript-family read and receiver-selection facts.
     js_name_reads: std::sync::OnceLock<js_ts::proto_writes::NameReadIndex>,
     /// Lazily-built: the type arguments of tagged templates, ``tag<T>`x` `` (`references.rs`).

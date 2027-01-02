@@ -40,6 +40,9 @@ where
             if let Some((member, exported)) = parsed.js_ts_written_member(owner, &mut cache) {
                 proof.written_members.insert(member, (exported, id.clone()));
             }
+            if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
+                proof.call_arguments.insert(id.clone());
+            }
             proof.expression_scopes.record(owner, &id);
             let supported = file_supported && parsed.anonymous_evaluation_supported(owner);
             proof.owners.insert(id.clone(), supported);

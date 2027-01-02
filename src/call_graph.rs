@@ -1864,7 +1864,7 @@ impl CallGraph {
         cg.apply_js_paths(scope_inputs);
         cg.apply_js_module_routes(files, scope_inputs);
         profile.next("call_graph.apply_js_export_resolution");
-        cg.apply_js_export_resolution();
+        cg.apply_js_export_resolution_with_inputs(files, scope_inputs);
         profile.next("call_graph.indirect");
         cg.recompute_indirect_calls_in(files, all_files);
         cg
@@ -1930,37 +1930,6 @@ impl CallGraph {
         I: IntoIterator<Item = (&'a String, &'a ParsedFile)>,
     {
         js_ts_facts::extract(files)
-    }
-
-    /// P4: whole-program resolution of JS/TS export facts — recomputed from
-    /// `js_ts_exports` (raw, per-file) into `js_ts_resolved_exports`
-    /// (following re-export chains/barrels, depth-bounded, cycle-safe), the
-    /// same "recompute from scratch on the merged graph" pattern as
-    /// `apply_go_registrations`/`apply_go_interface_dispatch`: a barrel's
-    /// resolution can depend on an unchanged file elsewhere, so it can't be
-    /// incrementally patched per changed file.
-    pub fn apply_js_export_resolution(&mut self) {
-        self.clear_js_export_resolution();
-        let indexed_files = &self.indexed_files;
-        let resolve_module = |from: &str, module_path: &str| {
-            resolve_js_ts_relative_module(module_path, from, indexed_files)
-        };
-        let resolution =
-            crate::ast::js_ts::exports::resolve_js_exports(&self.js_ts_exports, &resolve_module);
-        self.js_ts_namespace_exports = crate::ast::js_ts::exports::resolve_js_namespace_exports(
-            &self.js_ts_exports,
-            &resolve_module,
-        );
-        self.js_ts_resolved_exports = resolution.resolved;
-        self.js_export_chain_unresolved = resolution.chain_unresolved;
-        self.js_export_barrel_conflicts = resolution.barrel_conflicts;
-    }
-
-    fn clear_js_export_resolution(&mut self) {
-        self.js_ts_resolved_exports.clear();
-        self.js_ts_namespace_exports.clear();
-        self.js_export_chain_unresolved = 0;
-        self.js_export_barrel_conflicts = 0;
     }
 
     /// Terminal owner proof for the bounded recovered-instance lane. Classes
@@ -4425,22 +4394,14 @@ impl CallGraph {
                     };
                 }
             }
-            // Slice V: a `const` taking its value from a call to one in-repo function `H` is
-            // followed to `H`'s returned-value fact. A site the fact does not prove resolves
-            // as `kept` says (the base reason).
+            // Keep the fallback reason when following a call result.
             if matches!(binding, JsBinding::Alias | JsBinding::MayCall) {
-                if let Some((hook, path)) = parsed.js_ts_follow_returned(ident, callee, cache) {
-                    let kept = if binding == JsBinding::Alias {
-                        "alias"
-                    } else {
-                        "may_call"
-                    };
-                    return JsLocalBinding::Returned {
-                        hook,
-                        path,
-                        kept: kept.to_string(),
-                    };
+                let followed = parsed.js_ts_follow_returned(ident, callee, cache);
+                let kept = parsed.js_ts_may_call_reason(ident, callee, binding, cache);
+                if let Some((hook, path)) = followed {
+                    return JsLocalBinding::Returned { hook, path, kept };
                 }
+                return JsLocalBinding::MayCall(kept);
             }
             binding
         } else if ident.kind() == "member_expression" {

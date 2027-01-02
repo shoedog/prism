@@ -291,13 +291,7 @@ fn extract_const_function_expression_export() {
     assert_eq!(facts.named.get("process"), Some(&verified("process", 1)));
 }
 
-// F4 (review-fix wave, codex MAJOR 2): a variable-declarator export fact must
-// only be recorded when the initializer is an arrow function or function
-// expression (the spec's 1c forms). Any other initializer (identifier,
-// ternary, call, literal, ...) is out of scope: recording it risks R4c
-// binding the export to an unrelated same-named declaration elsewhere in the
-// file (e.g. a nested function), since the "local" target here is just the
-// declarator's own name, not a verified function.
+// An unsupported initializer claims the export name without proving a callable.
 
 #[test]
 fn extract_const_ternary_export_is_skipped_and_counted() {
@@ -308,7 +302,7 @@ fn extract_const_ternary_export_is_skipped_and_counted() {
     )
     .unwrap();
     let facts = parsed.extract_js_ts_export_facts();
-    assert!(!facts.named.contains_key("f"));
+    assert_eq!(facts.named.get("f"), Some(&JsExportTarget::ExplicitClaim));
     assert_eq!(facts.skipped_expr_count, 1);
 }
 
@@ -324,7 +318,7 @@ fn extract_const_identifier_export_is_skipped_and_counted() {
     )
     .unwrap();
     let facts = parsed.extract_js_ts_export_facts();
-    assert!(!facts.named.contains_key("f"));
+    assert_eq!(facts.named.get("f"), Some(&JsExportTarget::ExplicitClaim));
     assert_eq!(facts.skipped_expr_count, 1);
 }
 

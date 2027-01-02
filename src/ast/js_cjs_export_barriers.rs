@@ -7,9 +7,10 @@ use tree_sitter::Node;
 impl ParsedFile {
     pub(super) fn js_ts_cjs_export_object_safe(&self) -> bool {
         let root = self.tree.root_node();
-        if root.has_error() {
-            return false;
-        }
+        !root.has_error() && self.js_ts_cjs_export_object_uses_safe(root)
+    }
+
+    pub(super) fn js_ts_cjs_export_object_uses_safe(&self, root: Node<'_>) -> bool {
         // #627: a named function expression is a producer-side export claim only in a file with
         // no ESM export; beside one it stays refused (the shared export table would otherwise make
         // it authoritative for ESM and destructured consumers). Since #664 no CommonJS export

@@ -1596,9 +1596,7 @@ impl CallGraph {
 
         // Look up (base_owner, name) in the methods index, filtered to the
         // base class's exact span in the same file.
-        let ids = self
-            .methods
-            .get(&(base_owner.to_string(), name.to_string()))?;
+        let ids = self.methods_for(caller, base_owner, name)?;
         let in_base: Vec<&FunctionId> = ids
             .iter()
             .filter(|fid| {
@@ -2853,10 +2851,7 @@ impl CallGraph {
                 }
 
                 // R5: cross-file free functions only, preserving legacy static exclusion.
-                let nonstatic: Vec<&FunctionId> = free
-                    .into_iter()
-                    .filter(|fid| !self.static_for(caller, &fid.file, name))
-                    .collect();
+                let nonstatic = self.cross_file_free_candidates(caller, name);
                 // S1b-3b (SPEC §3.8 (8), carry-forward 4 as narrowed 2026-09-29): a name bound
                 // in-file to a declaration that provably holds no function, a duplicate
                 // declaration, or a recovered import is not a repo-wide function of that

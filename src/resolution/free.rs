@@ -47,6 +47,21 @@ pub(super) fn candidates<'a>(
 // the unfiltered pool's, foreign-family targets are then removed, and a pool
 // left empty refuses with no later rung consulted (#585).
 impl super::CallGraph {
+    pub(super) fn cross_file_free_candidates<'a>(
+        &'a self,
+        caller: &FunctionId,
+        name: &str,
+    ) -> Vec<&'a FunctionId> {
+        // A spelling alone gains no certainty when overloads leave the pool.
+        self.functions_with_overloads_for(caller, name)
+            .into_iter()
+            .flatten()
+            .filter(|fid| {
+                !self.method_owners.contains_key(*fid) && !self.static_for(caller, &fid.file, name)
+            })
+            .collect()
+    }
+
     /// The one tail every public full resolution ends with: anonymous-callable admission
     /// first, then the language-family filter. The order is load-bearing. Admission clears a
     /// multi-target pool at a site it cannot prove, so filtering first could narrow
@@ -61,6 +76,7 @@ impl super::CallGraph {
         let outcome = self.admit_anonymous_exact(site, outcome);
         let outcome = self.js_ts_argument_follow(site, outcome);
         let outcome = outcome.retain_family(&site.caller.file);
+        let outcome = self.admit_python_name_read(site, outcome);
         let outcome = self.refuse_python_accessors(outcome);
         let outcome = self.admit_python_class_method(site, outcome);
         let outcome = self.admit_python_super_call(site, outcome);
@@ -69,7 +85,8 @@ impl super::CallGraph {
         let mut outcome = self.weigh_cpp_overloads(site, outcome);
         self.demote_cross_file_cpp_templates(site, &mut outcome);
         self.doubt_cpp_rivals(site, &mut outcome);
-        self.refuse_multi_occurrence(site, outcome)
+        let outcome = self.refuse_multi_occurrence(site, outcome);
+        self.refuse_python_overload_stubs(site, outcome)
     }
 
     /// A site inside a Rust file that was populated as more than one module occurrence
@@ -120,7 +137,8 @@ impl super::CallGraph {
 
     /// The grade a resolved callee reports: NameOnly, with the same kind and target, for the
     /// JS/TS answers that only a spelling chose (`js_ts_foreign_free_single`,
-    /// `js_ts_member_name_guess`; owner decision 2026-10-13: demote, do not drop). Only the reported
+    /// `js_ts_member_name_guess`, `js_ts_argument_name`; owner decision 2026-10-13: demote, do not
+    /// drop). Only the reported
     /// call grade changes: the data-flow builder decides by the binding grade
     /// (`resolve_call_site_binding`) and every DataFlow edge keeps main's label.
     pub(crate) fn reported_confidence(
@@ -130,6 +148,7 @@ impl super::CallGraph {
     ) -> super::ResolutionConfidence {
         if self.js_ts_foreign_free_single(site, callee)
             || self.js_ts_member_name_guess(site, callee)
+            || self.js_ts_argument_name(site, callee)
         {
             super::ResolutionConfidence::NameOnly
         } else {

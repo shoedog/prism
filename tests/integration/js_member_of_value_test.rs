@@ -512,6 +512,22 @@ fn a_reexported_value_is_followed_to_the_literal() {
             "export * from './value';\nexport * from './second';",
             guess,
         ),
+        // The barrel's own `Q` hides the one behind the star.
+        (
+            "own namespace re-export",
+            "export * from './value';\nexport * as Q from './second';",
+            guess,
+        ),
+        (
+            "own namespace",
+            "export * from './value';\nexport namespace Q { export const z = 1; }",
+            guess,
+        ),
+        (
+            "own enum",
+            "export * from './value';\nexport enum Q { Red }",
+            guess,
+        ),
     ] {
         let files = [
             ("lib/q/index.ts", index),

@@ -65,6 +65,8 @@ struct FileProofs {
     /// `(value, member)` -> whether the declaration exports the value, and the function that it
     /// writes as that member.
     written_members: BTreeMap<(String, String), (bool, FunctionId)>,
+    /// Inline arguments whose inferred names do not establish a binding.
+    call_arguments: BTreeSet<FunctionId>,
     expression_scopes: function_expression::ExpressionScopes,
     owners: BTreeMap<FunctionId, bool>,
     sites: BTreeMap<Span, BindingEvidence>,
@@ -112,10 +114,12 @@ impl ProofIndex {
             self.files.retain(|file, _| !files.contains(file));
             for proof in self.files.values_mut() {
                 let property_methods = std::mem::take(&mut proof.property_methods);
+                let call_arguments = std::mem::take(&mut proof.call_arguments);
                 let expression_scopes = std::mem::take(&mut proof.expression_scopes);
                 let written_members = std::mem::take(&mut proof.written_members);
                 *proof = FileProofs {
                     property_methods,
+                    call_arguments,
                     expression_scopes,
                     written_members,
                     ..Default::default()
@@ -150,6 +154,11 @@ impl ProofIndex {
     ) -> Option<&(bool, FunctionId)> {
         let members = &self.files.get(file)?.written_members;
         members.get(&(value.to_owned(), member.to_owned()))
+    }
+    pub(crate) fn is_call_argument(&self, id: &FunctionId) -> bool {
+        self.files
+            .get(&id.file)
+            .is_some_and(|p| p.call_arguments.contains(id))
     }
     fn site(&self, site: &CallSite) -> Option<&BindingEvidence> {
         let file = self.files.get(&site.caller.file)?;
@@ -224,6 +233,9 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
         }
         if let Some((member, exported)) = parsed.js_ts_written_member(owner, &mut cache) {
             proof.written_members.insert(member, (exported, id.clone()));
+        }
+        if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
+            proof.call_arguments.insert(id.clone());
         }
         proof.expression_scopes.record(owner, &id);
         let supported = file_supported && parsed.anonymous_evaluation_supported(owner);

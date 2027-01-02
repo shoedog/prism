@@ -9,6 +9,8 @@ pub(in crate::resolution::python::constructors) struct Changes {
     pub(super) unknown_slots: Names,
     pub(super) methods: BTreeMap<(String, String), BTreeSet<String>>,
     pub(super) builtins: BTreeSet<String>,
+    pub(super) outside: Names,
+    pub(super) typing_overloads: BTreeSet<String>,
 }
 
 impl Changes {
@@ -36,6 +38,10 @@ impl Changes {
             self.methods.entry(class).or_default().extend(methods);
         }
         self.builtins.extend(other.builtins);
+        self.typing_overloads.extend(other.typing_overloads);
+        for (module, members) in other.outside {
+            self.outside.entry(module).or_default().extend(members);
+        }
     }
 
     pub(in crate::resolution::python::constructors) fn slot(&self, file: &str, name: &str) -> bool {
@@ -63,6 +69,26 @@ pub(in crate::resolution::python::constructors) struct Writes {
 }
 
 impl Writes {
+    pub(in crate::resolution::python::constructors) fn typing_overload_rebound(
+        &self,
+        module: &str,
+    ) -> bool {
+        std::iter::once(&self.repository)
+            .chain(self.tests.values())
+            .any(|changes| changes.typing_overloads.contains(module))
+    }
+
+    pub(in crate::resolution::python::constructors) fn outside_rebound(
+        &self,
+        module: &str,
+        member: &str,
+    ) -> bool {
+        self.repository
+            .outside
+            .get(module)
+            .is_some_and(|names| names.contains(member))
+    }
+
     pub(in crate::resolution::python::constructors) fn method_slot(
         &self,
         file: &str,

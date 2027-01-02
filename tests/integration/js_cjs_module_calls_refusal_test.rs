@@ -388,7 +388,7 @@ fn consumer_refusals_keep_main() {
         mk_fn(
             "require-with-function-argument",
             "const m = require('./m')(function () {});\nfunction run() { m(1); }\n",
-            &["app.js:m@1-1 Exact/local_def"],
+            &["app.js:m@1-1 NameOnly/local_def"],
         ),
         mk(
             "member-optional-chain",

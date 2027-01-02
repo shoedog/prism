@@ -97,9 +97,9 @@ fn r1_opus_w1_default_hoc_and_callable_forms() {
     }
 }
 #[test]
-fn r1_opus_w2_revisited_file_depth_cut() {
+fn r1_opus_w2_revisited_file_is_no_cycle() {
     for ext in ["jsx", "tsx"] {
-        keeps_base(
+        let cg = graph(
             ext,
             &[
                 (
@@ -110,8 +110,9 @@ fn r1_opus_w2_revisited_file_depth_cut() {
                 ("lib/c", "export function f(){}"),
                 ("app", APP),
             ],
-            "f",
         );
+        // The one target stays; a namespace proof follows two hops, so it is no certain one.
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib/c", "f", 1)]);
     }
 }
 #[test]
@@ -219,10 +220,8 @@ fn r1_rule2_uncertain_and_competing_stars_keep_base() {
                 "{other}"
             );
             let mut want = base_rows(&cg, "f");
-            // The proof per export: an unreadable `unrelated` does not hide `f`. Known limit: the
-            // export facts do not record the name of `export * as f`, so `import { f } from
-            // './lib'` and `const h = ns.f; h()` are Exact beside it too.
-            if ["export const unrelated=make();", "export * as f from './a';"].contains(&other) {
+            // The proof per export: an unreadable `unrelated` does not hide `f`.
+            if other == "export const unrelated=make();" {
                 let certain = exact(ext, "lib/a", "f", 5);
                 want[0] = want[0].replace(&guess(ext, "lib/a", "f", 5), &certain);
             }
@@ -321,19 +320,21 @@ fn r1_positive_named_star_and_import_forward_candidates() {
 fn r1_depth_budget_preserves_decoys() {
     for ext in ["jsx", "tsx"] {
         for export in ["export * from", "export {f} from"] {
-            let one = format!("{export} './a';");
-            let two = format!("{export} './b';");
-            let three = format!("{export} './c';");
+            let [one, two, three, four, five] =
+                ["a", "b", "d", "e", "c"].map(|next| format!("{export} './{next}';"));
             let cg = graph(
                 ext,
                 &[
                     ("lib/index", &one),
                     ("lib/a", &two),
                     ("lib/b", &three),
+                    ("lib/d", &four),
+                    ("lib/e", &five),
                     ("lib/c", LIB),
                     ("app", APP),
                 ],
             );
+            // Five files: one more than `MAX_REEXPORT_DEPTH`.
             assert_eq!(rows(&cg, "run", "f"), base_rows(&cg, "f"));
         }
     }

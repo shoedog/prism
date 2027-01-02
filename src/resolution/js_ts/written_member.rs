@@ -27,6 +27,10 @@ impl CallGraph {
                 && binding.eligible
                 && binding.kind == ImportBindingKind::MemberImport
         })?;
+        // A walk that follows its own hops takes no entry of a workspace package (#352).
+        if self.js_ts_package_module(&binding.module_path, caller) {
+            return None;
+        }
         let (file, _) = self.js_ts_import_module(&binding.module_path, caller)?;
         let name = binding.member.as_deref()?;
         let id = self.js_ts_exported_member(&file, name, &site.callee_name, 0)??;
