@@ -367,21 +367,13 @@ impl NavigationIndex {
                     if resolved.kind == ResolutionKind::PythonConstructorCall {
                         continue; // Incoming constructor sites are indexed by target identity.
                     }
-                    // P5 S3: `func_value_field` deliberately breaks the
-                    // name-correlation invariant every other `ResolutionKind`
-                    // upholds (`cmd.Run()` legitimately resolves to a target
-                    // named `helper`, not `Run`) — `scoped_caller_site_match_count`
-                    // exists to disambiguate MODULE-SCOPED variants of the SAME
-                    // callee name (`bucket_key == target_name` / a `::name`
-                    // suffix), which does not apply here. The site is already
-                    // fully precise (one CallSite -> its resolved targets), so
-                    // count it directly rather than gating on name match.
+                    // `cmd.Run()` can run `helper`, an alias is filed under its own name, and
+                    // `super(..)` runs a `constructor`. Each proof names the target of this
+                    // one site, so count it once; the name match below is for `X::name` keys.
                     let count = if resolved.kind == ResolutionKind::FuncValueField
                         || cg.js_ts_alias_route_hit(site)
+                        || cg.js_ts_super_constructor_target(site) == Some(&resolved.target)
                     {
-                        // Slice L: a followed alias is filed under its own spelling, so the
-                        // name match below cannot see it; the alias route already proved this
-                        // site's target, so count it once.
                         1
                     } else {
                         let suffix = format!("::{}", resolved.target.name);

@@ -64,6 +64,7 @@ enum Found {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Form {
     SuperMethod,
+    SuperConstructor,
     /// `this.m()`.
     This,
     /// `this.f.m()`.
@@ -73,7 +74,7 @@ enum Form {
 impl Form {
     fn kind(self) -> ResolutionKind {
         match self {
-            Self::SuperMethod => ResolutionKind::SuperCall,
+            Self::SuperMethod | Self::SuperConstructor => ResolutionKind::SuperCall,
             Self::This => ResolutionKind::SelfReceiver,
             Self::Field => ResolutionKind::FieldTyped,
         }
@@ -90,10 +91,11 @@ struct SuperSite {
     found: Found,
 }
 
-/// The indexed `super.m()`, `this.m()` and `this.f.m()` calls by file and byte span.
+/// The indexed `super` and `this` calls by file and byte span.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SuperCalls {
     sites: BTreeMap<String, BTreeMap<(usize, usize), SuperSite>>,
+    constructor_callers: BTreeMap<FunctionId, Vec<CallSite>>,
 }
 
 pub(crate) fn compute(
@@ -119,6 +121,7 @@ pub(crate) fn compute(
                 _ if is_java => Form::SuperMethod,
                 Some("this") => Form::This,
                 Some(receiver) if may_be_field(receiver) => Form::Field,
+                None if site.callee_name == "super" => Form::SuperConstructor,
                 _ => Form::SuperMethod,
             };
             let on_this = matches!(form, Form::This | Form::Field);
@@ -138,11 +141,21 @@ pub(crate) fn compute(
                     Form::This => js.read_this(file, parsed, call),
                     Form::Field => js.read_field(file, parsed, call),
                     Form::SuperMethod => js.read(file, parsed, call),
+                    Form::SuperConstructor => js.read_constructor(file, parsed, call),
                 })
             };
             if let Some(mut found) = found {
                 if found.form == Form::SuperMethod {
                     found.settle(cg);
+                }
+                if let Some(target) = found.constructor_target() {
+                    if found.caller.as_ref() != Some(&site.caller) {
+                        continue;
+                    }
+                    out.constructor_callers
+                        .entry(target.clone())
+                        .or_default()
+                        .push(site.clone());
                 }
                 out.sites
                     .entry(file.clone())
@@ -188,6 +201,16 @@ fn identity(parsed: &ParsedFile, node: Node<'_>, file: &str) -> Option<FunctionI
 }
 
 impl SuperSite {
+    fn constructor_target(&self) -> Option<&FunctionId> {
+        match &self.found {
+            Found::Methods {
+                targets,
+                certain: true,
+            } if self.form == Form::SuperConstructor => targets.first(),
+            _ => None,
+        }
+    }
+
     /// A target has to be a function of the graph, and its identity (file, name, lines) must not
     /// be that of an own method.
     fn settle(&mut self, cg: &CallGraph) {
@@ -205,6 +228,55 @@ impl SuperSite {
 }
 
 impl CallGraph {
+    /// The declared constructor reached by a proven JS/TS `super(..)` site.
+    pub fn js_ts_super_constructor_target(&self, site: &CallSite) -> Option<&FunctionId> {
+        if site.callee_name != "super" || site.origin != CallSiteOrigin::Source {
+            return None;
+        }
+        let call = self
+            .js_anonymous
+            .super_calls
+            .sites
+            .get(&site.caller.file)?
+            .get(&(site.start_byte, site.end_byte))?;
+        (call.caller.as_ref() == Some(&site.caller)).then(|| call.constructor_target())?
+    }
+
+    pub(crate) fn constructor_callers(
+        &self,
+        target: &FunctionId,
+    ) -> impl Iterator<Item = &CallSite> {
+        self.python_constructors.callers(target).chain(
+            self.js_anonymous
+                .super_calls
+                .constructor_callers
+                .get(target)
+                .into_iter()
+                .flatten(),
+        )
+    }
+
+    /// Spelling candidates plus the proven `super(..)` sites for this occurrence owner.
+    pub(crate) fn caller_sites_at<'a>(
+        &'a self,
+        (file, name, start): (&'a str, &'a str, usize),
+    ) -> impl Iterator<Item = &'a CallSite> {
+        let constructors = &self.js_anonymous.super_calls.constructor_callers;
+        let declared = (name == "constructor").then(|| {
+            self.functions
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(move |id| id.file == file && id.start_line == start)
+                .flat_map(|id| constructors.get(id).into_iter().flatten())
+        });
+        self.callers
+            .get(name)
+            .into_iter()
+            .flatten()
+            .chain(declared.into_iter().flatten())
+    }
+
     /// One of the last steps of a full resolution: the method found above the class is the only
     /// candidate, or else the own methods go from them.
     pub(crate) fn admit_super_call<'a>(
@@ -221,7 +293,7 @@ impl CallGraph {
             return outcome;
         };
         let runs = call.caller.as_ref() == Some(&site.caller);
-        if call.form != Form::SuperMethod
+        if matches!(call.form, Form::This | Form::Field)
             && (!runs
                 || outcome
                     .resolved
@@ -230,6 +302,9 @@ impl CallGraph {
                     .count()
                     == 1)
         {
+            return outcome;
+        }
+        if call.form == Form::SuperConstructor && !runs {
             return outcome;
         }
         match &call.found {

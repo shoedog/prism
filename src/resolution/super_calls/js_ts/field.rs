@@ -116,7 +116,7 @@ impl<'a> Reader<'a, '_> {
             let parsed = class.parsed;
             match self.members(class)?.field_class(parsed, field) {
                 JsFieldClass::Absent if field.starts_with('#') => return None,
-                JsFieldClass::Absent => class = self.base(class, caller)?,
+                JsFieldClass::Absent => class = self.base(class, caller, &mut BTreeSet::new())?,
                 JsFieldClass::Type(ident) => return self.typed_class(class, ident, caller),
                 JsFieldClass::New(ident) => {
                     let binding = parsed.js_ts_new_binding(ident, self.cache(class)).ok()?;
@@ -201,22 +201,21 @@ impl<'a> Reader<'a, '_> {
                 };
                 return (listed && !ambiguous && proven).then_some(id);
             }
-            class = self.base(class, caller)?;
+            class = self.base(class, caller, &mut BTreeSet::new())?;
         }
         None
     }
 
-    fn base(&mut self, class: Class<'a>, caller: &str) -> Option<Class<'a>> {
+    pub(super) fn base(
+        &mut self,
+        class: Class<'a>,
+        caller: &str,
+        files: &mut BTreeSet<&'a str>,
+    ) -> Option<Class<'a>> {
         match class.parsed.js_ts_base(class.node, self.cache(class)) {
             JsBase::Local(node) => Some(Class { node, ..class }),
             JsBase::Import(local) => self
-                .imported(
-                    class.file,
-                    local,
-                    &mut BTreeSet::new(),
-                    &mut Budget::new(),
-                    Some(caller),
-                )
+                .imported(class.file, local, files, &mut Budget::new(), Some(caller))
                 .ok()
                 .filter(|(_, exports_readable)| *exports_readable)
                 .map(|(class, _)| class),
@@ -251,7 +250,7 @@ impl<'a> Reader<'a, '_> {
 }
 
 /// Only a callable inside this class can execute the call.
-fn instance_caller(
+pub(super) fn instance_caller(
     file: &str,
     parsed: &ParsedFile,
     node: Node<'_>,

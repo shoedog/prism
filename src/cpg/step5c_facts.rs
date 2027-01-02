@@ -58,6 +58,14 @@ pub(super) fn collect<'a>(
                         };
                         for site in sites {
                             let Some(parsed) = parsed else { break };
+                            // Construction can discard the constructor body's return value.
+                            if resolver
+                                .graph()
+                                .js_ts_super_constructor_target(site)
+                                .is_some()
+                            {
+                                continue;
+                            }
                             let Some(assignment) =
                                 parsed.assignment_for_exact_call(site.start_byte, site.end_byte)
                             else {

@@ -185,7 +185,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -223,7 +223,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -304,7 +304,7 @@ import { Base } from "./base";
 export class Job extends Base {
   constructor() {
     (() =>
-    super(1) //= -
+    super(1) //= Base.constructor@super
     )();
   }
   go() {
@@ -368,7 +368,7 @@ class Base extends Top {
 }
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= -
@@ -459,3 +459,49 @@ class Job extends Base {
     this.run(); //= Base.run@self
   }
 }
+=== js-super-type-import
+--- use.ts
+import type { Base } from "./base";
+class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} }
+=== js-super-prototype-barrel
+--- use.ts
+import { Base } from "./index";
+class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+}
+--- index.ts
+export { Base } from "./base";
+Object.setPrototypeOf(Job, Other);
+--- base.ts
+export class Base { constructor(x: number) {} }
+=== js-super-merged-namespace
+--- use.ts
+import { Base } from "./base";
+class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} }
+export namespace Base { export const flag = true; }
+=== js-super-js-collision
+--- use.ts
+import { Base } from "./base.js";
+class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} }
+--- base.js
+export class Base { constructor(x) {} }

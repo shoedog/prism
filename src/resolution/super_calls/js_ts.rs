@@ -88,6 +88,63 @@ impl<'a, 'r> Reader<'a, 'r> {
         })
     }
 
+    pub(super) fn read_constructor(
+        &mut self,
+        file: &'a str,
+        parsed: &'a ParsedFile,
+        node: Node<'a>,
+    ) -> Option<SuperSite> {
+        let class = parsed.js_ts_super_constructor_call(node)?;
+        let caller = field::instance_caller(file, parsed, node, class)?;
+        let from = Class {
+            file,
+            parsed,
+            node: class,
+        };
+        let mut files = BTreeSet::from([file]);
+        let base = self.base(from, file, &mut files)?;
+        files.insert(base.file);
+        if !class_readable(from)
+            || !class_readable(base)
+            || base.parsed.js_ts_class_decorated(base.node)
+            || rewrites_unseen(base.parsed)
+            || !files.iter().all(|&file| self.file_readable(file))
+        {
+            return None;
+        }
+        let target = identity(
+            base.parsed,
+            base.parsed.js_ts_own_constructor(base.node)?,
+            base.file,
+        )?;
+        for owner in [&caller, &target] {
+            let mut at_line = self
+                .cg
+                .functions
+                .get(&owner.name)?
+                .iter()
+                .filter(|id| id.file == owner.file && id.start_line == owner.start_line);
+            if at_line.next() != Some(owner)
+                || at_line.next().is_some()
+                || self.cg.method_class_span_ambiguous.contains(owner)
+            {
+                return None;
+            }
+        }
+        if target == caller {
+            return None;
+        }
+        Some(SuperSite {
+            caller: Some(caller),
+            own: Vec::new(),
+            form: Form::SuperConstructor,
+            found: Found::Methods {
+                targets: vec![target],
+                certain: true,
+            },
+        })
+    }
+
     fn walk(&mut self, from: Class<'a>, name: &str, is_static: bool, budget: &mut Budget) -> Found {
         let mut class = from;
         let mut certain = class_readable(from);
@@ -320,6 +377,13 @@ impl<'a, 'r> Reader<'a, 'r> {
 
 fn class_readable(class: Class<'_>) -> bool {
     !class.node.has_error() && !has_static_block(class.node)
+}
+
+fn rewrites_unseen(parsed: &ParsedFile) -> bool {
+    let root = parsed.tree.root_node();
+    root.has_error()
+        || ((parsed.source.contains("eval") || parsed.source.contains("\\u"))
+            && parsed.js_ts_direct_eval_anywhere(&root))
 }
 
 fn has_static_block(class: Node<'_>) -> bool {

@@ -1811,6 +1811,27 @@ stops at bases reached through a workspace package, `require`, a mixin or `exten
 The earlier same-file ladder can still report an incorrect Exact for a called getter or for a
 base method hidden by a field or parameter property.
 
+## `super(..)` in a JavaScript or TypeScript constructor (#1086)
+
+Exact (`super_call`) names the constructor that the class written after `extends` declares.
+A lexical arrow inside the constructor keeps that context. The class binding follows the
+base reader and strict module routes used by the instance rules above. A same-file JavaScript
+base is eligible. Imports and their re-exports must lead through TypeScript sources, and
+workspace packages are excluded. Conditional or computed bases, calls, qualified names,
+type-only imports and `require` supply no class. Merged declarations follow the base reader's
+refusals.
+
+The constructor reader is shared with `new C()`, including its treatment of overloads.
+An implicit constructor supplies no target, even when an ancestor has a written constructor.
+A decorated base, a parse error or direct `eval` in the base file, or a static block on either
+class prevents certainty. A decorator on the calling class alone is allowed. Exact describes
+the written base, independently of runtime changes. The `super.m()` prototype guard still
+refuses names such as `setPrototypeOf` in the caller, base or re-export files it reads.
+
+These sites participate in ordinary call resolution and argument binding. The spelling index
+keeps the call under `super`. The reverse constructor lookup is keyed by function identity
+and is rebuilt with the `SuperCalls` proof index.
+
 ## JavaScript and TypeScript `new C()` links (#892)
 
 `new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the

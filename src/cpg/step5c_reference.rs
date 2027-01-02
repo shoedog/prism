@@ -45,6 +45,9 @@ impl CodePropertyGraph {
             .iter()
             .flat_map(|(caller, sites)| sites.iter().map(move |site| (caller, site)));
         for (caller_id, site) in sites {
+            if cg.js_ts_super_constructor_target(site).is_some() {
+                continue;
+            }
             let Some(caller_parsed) = files.get(&caller_id.file) else {
                 continue;
             };

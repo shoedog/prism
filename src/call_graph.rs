@@ -4474,13 +4474,9 @@ impl CallGraph {
             .unwrap_or(CallKind::Call)
     }
 
-    /// Caller sites targeting a function named `name`, including `::`-scoped
-    /// keys: the `callers` map is keyed by the raw callee text, so a qualified
-    /// call `T::name()` lives under `"T::name"`, not `"name"`. Returns sites
-    /// under both the bare key and any `"*::name"` key. Over-collection is safe:
-    /// every consumer re-resolves each site via `resolve_call_site` and filters
-    /// by exact target, so scoped keys only add *true* callers (S3 — mirrors the
-    /// navigation-side `scoped_caller_sites`).
+    /// Calls that write `name` or `X::name`: the `callers` map is keyed by the written callee.
+    /// Too many is safe, since every consumer resolves each site and filters by the exact
+    /// target (S3, as `scoped_caller_sites` in navigation).
     fn caller_sites_scoped(&self, name: &str) -> Vec<&CallSite> {
         let suffix = format!("::{name}");
         let mut out: Vec<&CallSite> = Vec::new();
@@ -4538,7 +4534,7 @@ impl CallGraph {
             for site in self
                 .caller_sites_scoped(&target.name)
                 .into_iter()
-                .chain(self.python_constructors.callers(&target))
+                .chain(self.constructor_callers(&target))
             {
                 let resolved = self.resolve_call_site(site);
                 let hit = resolved.iter().any(|c| c.target == &target);
@@ -4567,6 +4563,7 @@ impl CallGraph {
                 resolved.iter().any(|c| {
                     c.target.file == target_file
                         && c.kind != crate::resolution::ResolutionKind::PythonConstructorCall
+                        && self.js_ts_super_constructor_target(site).is_none()
                 })
             })
             .chain(
@@ -4575,7 +4572,7 @@ impl CallGraph {
                     .into_iter()
                     .flatten()
                     .filter(|id| id.file == target_file)
-                    .flat_map(|id| self.python_constructors.callers(id)),
+                    .flat_map(|id| self.constructor_callers(id)),
             )
             .collect()
     }
