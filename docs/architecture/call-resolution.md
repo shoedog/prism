@@ -1840,6 +1840,28 @@ missing relative hop reached by the bounded field walk, using the existing repos
 snapshot. A missing, ambiguous or different strict target leaves the ladder's answer
 in place.
 
+## `this.m()` in a TypeScript instance member (#1086)
+
+In `.ts` and `.tsx` sources, including inside lexical arrows, Prism starts the
+`this.f.m()` member lookup at the class around the call. The first class that declares `m`
+decides, including a concrete method in the enclosing abstract class. A field, parameter
+property, accessor, abstract signature or overload can hide an inherited method without
+supplying a target. An earlier single Exact target takes precedence.
+
+Exact (`self_receiver`) means the one callable that the written class of `this` and its proven
+base chain bind, independent of subclass overrides and runtime changes. The walk examines up
+to 16 classes and uses the field rule's strict module routes, including readable re-exports.
+A base absent from the review's loaded files stops the walk. The file of a base is the
+one that the module route of an import names, with the limits of that route: the same file as for a
+plain imported function or `super.m()` at that place.
+
+Static members, static blocks and plain JavaScript use the earlier ladder. A merged namespace
+can declare a static member, and a competing `base.js` beside `base.ts` makes the imported
+base uncertain. The rule also leaves `this.constructor()` to the earlier ladder. The walk
+stops at bases reached through a workspace package, `require`, a mixin or `extends N.Base`.
+The earlier same-file ladder can still report an incorrect Exact for a called getter or for a
+base method hidden by a field or parameter property.
+
 ## JavaScript and TypeScript `new C()` links (#892)
 
 `new C()` gives one Exact link (`js_constructor_call`) from the function that holds it to the

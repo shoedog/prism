@@ -317,6 +317,7 @@ and loss reason. Inactive assertions emit no record. Restore
 | `s4-7` | C | `M3/commonjs-export-shorthand-and-module-scope-require-binding` |
 | `s4-8` | C | `M3/type-only-import-cannot-admit-a-runtime-arrow-target` |
 | `s5-9` | C | `M3/static-and-instance-arrow-fields-select-different-owners` |
+| `s5-9b` | C | `M3/static-and-instance-arrow-fields-select-different-owners-typed` |
 | `s5-10` | C | `M3/conflicting-star-reexports-do-not-admit-either-arrow` |
 | `s5-11` | C | `M3/escaped-free-call-identifier-denotes-the-lexical-arrow` |
 | `s5-12` | C | `M3/enclosing-call-result-does-not-prove-inferred-arrow-identity` |

@@ -1,9 +1,7 @@
-//! `this.f.m()` where the source writes the class of `f`: `constructor(private f: C)`, `f: C` or
-//! `f = new C()`. The target is the method that the written class binds: its own, or the nearest
-//! one above it. As for a parameter `f: C`, a subclass that overrides `m`, a later write to the
-//! field and a decorator do not change what the written type binds.
+//! TypeScript instance calls on the written class of `this` or of a field `this.f`. The nearest
+//! declaration, starting at the written class, decides which method it binds.
 
-use super::{identity, Budget, Class, Found, Reader, SuperSite};
+use super::{identity, Budget, Class, Form, Found, Reader, SuperSite};
 use crate::ast::js_ts::field_class::{JsFieldClass, JsFieldMembers};
 use crate::ast::js_ts::new_sites::NewBinding;
 use crate::ast::js_ts::super_calls::JsBase;
@@ -17,6 +15,29 @@ use tree_sitter::Node;
 const MAX_CLASSES: usize = 16;
 
 impl<'a> Reader<'a, '_> {
+    pub(in crate::resolution::super_calls) fn read_this(
+        &mut self,
+        file: &'a str,
+        parsed: &'a ParsedFile,
+        node: Node<'a>,
+    ) -> Option<SuperSite> {
+        if !ts_source(file) {
+            return None;
+        }
+        let (class, name) = parsed.js_ts_this_call(node)?;
+        // An implicit derived constructor also supplies the `constructor` property.
+        if name == "constructor" {
+            return None;
+        }
+        let caller = instance_caller(file, parsed, node, class)?;
+        let class = Class {
+            file,
+            parsed,
+            node: class,
+        };
+        self.instance_site(class, name, caller, Form::This)
+    }
+
     pub(in crate::resolution::super_calls) fn read_field(
         &mut self,
         file: &'a str,
@@ -27,11 +48,7 @@ impl<'a> Reader<'a, '_> {
             return None;
         }
         let call = parsed.js_ts_field_call(node)?;
-        let owner = parsed.js_ts_new_caller(node).ok()?;
-        if !call.class.byte_range().contains(&owner.start_byte()) {
-            return None;
-        }
-        let caller = identity(parsed, owner, file)?;
+        let caller = instance_caller(file, parsed, node, call.class)?;
         let key = (file, call.class.id(), call.field);
         let class = match self.field_classes.get(&key) {
             Some(known) => *known,
@@ -46,17 +63,43 @@ impl<'a> Reader<'a, '_> {
                 found
             }
         }?;
-        let key = (file, class.file, class.node.id(), call.name);
-        if !self.field_methods.contains_key(&key) {
-            let method = self.instance_method(class, call.name, file);
-            self.field_methods.insert(key, method);
+        self.instance_site(class, call.name, caller, Form::Field)
+    }
+
+    fn instance_site(
+        &mut self,
+        class: Class<'a>,
+        name: &'a str,
+        caller: FunctionId,
+        form: Form,
+    ) -> Option<SuperSite> {
+        let file = self.files.get_key_value(&caller.file)?.0.as_str();
+        let key = (file, class.file, class.node.id(), name);
+        if !self.instance_methods.contains_key(&key) {
+            let method = self.instance_method(class, name, file);
+            self.instance_methods.insert(key, method);
+        }
+        let target = self.instance_methods.get(&key)?.as_ref()?;
+        // The CPG identifies a callable by file, name and start line. A static arrow
+        // beside an instance arrow can share that identity even within one class.
+        if form == Form::This
+            && self
+                .cg
+                .functions
+                .get(name)?
+                .iter()
+                .filter(|id| id.file == target.file && id.start_line == target.start_line)
+                .nth(1)
+                .is_some()
+        {
+            return None;
         }
         Some(SuperSite {
             caller: Some(caller),
             own: Vec::new(),
-            field: true,
+            form,
             found: Found::Methods {
-                targets: vec![self.field_methods.get(&key)?.clone()?],
+                targets: vec![target.clone()],
                 certain: true,
             },
         })
@@ -205,4 +248,18 @@ impl<'a> Reader<'a, '_> {
             .entry(class.file)
             .or_insert_with(JsBindingCache::for_sites)
     }
+}
+
+/// Only a callable inside this class can execute the call.
+fn instance_caller(
+    file: &str,
+    parsed: &ParsedFile,
+    node: Node<'_>,
+    class: Node<'_>,
+) -> Option<FunctionId> {
+    let owner = parsed.js_ts_new_caller(node).ok()?;
+    if !class.byte_range().contains(&owner.start_byte()) {
+        return None;
+    }
+    identity(parsed, owner, file)
 }

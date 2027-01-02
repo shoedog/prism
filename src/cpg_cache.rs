@@ -544,6 +544,7 @@ mod stream;
 /// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
 ///   which functions are call arguments.
 /// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
+/// - v342: TypeScript instance `this.m()` uses the written class and its bases. The call index stores its form (#1086).
 /// - v343: the Python constructor index also stores Exact calls to an imported module’s own
 ///   undecorated function (#1087).
 const CACHE_VERSION: u32 = 343;

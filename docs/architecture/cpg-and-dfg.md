@@ -220,14 +220,14 @@ the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
 CPG cache (currently v343) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
-provenance, direct call result bindings, JS/TS written field class call edges,
-and Python and Go later-argument reads. It also stores the proof for a Python
-`m.f()` call to the imported module's own undecorated definition. Its Exact call
-edge supplies the ordinary argument-to-formal data-flow edge. The proof needs
-loaded package initializers even in a diff-scoped build and uses the standard
-import and visible-write contract in [Python call resolution rule 7](call-resolution.md).
-Bare calls, re-exports, decorated functions, packages installed from below
-`src/`, and submodules loaded only by another file do not gain edges from this rule.
+provenance, direct call result bindings, JS/TS written field class call edges, and
+Python and Go later-argument reads. Version 342 also stores the call form and Exact targets
+for [TypeScript instance `this.m()`](call-resolution.md#thism-in-a-typescript-instance-member-1086).
+These edges follow the written class and its proven bases, independently of subclass overrides
+and runtime changes. Version 343 stores the proof for a Python `m.f()` call to the imported
+module's own undecorated definition. Its Exact call edge supplies the ordinary
+argument-to-formal data-flow edge. The proof needs loaded package initializers even in a
+diff-scoped build; its contract is [Python call resolution rule 7](call-resolution.md).
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. For Go forwarded interface calls, the pre-forwarding
 ordinary target still governs ordinary return flow and certification. New bodies can add

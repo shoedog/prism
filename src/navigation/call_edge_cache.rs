@@ -208,6 +208,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v180: calls through an exact `exports` key of a workspace package (#352, CPG v337).
 // v181: JS/TS `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086, CPG v338).
 // v182: `this.f.m()` in JS/TS on a field whose class the source writes (CPG v339).
+// v185: TypeScript instance `this.m()` uses the written class and its bases (Refs #1086, CPG v342).
 // v186: Exact calls to a Python module's own undecorated function (#1087, CPG v343).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 186;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 const PROGRAMS: &str = include_str!("../fixtures/js_field_class.txt");
 
 /// The files of a program, in order.
-fn program(name: &str) -> Vec<(&'static str, &'static str)> {
-    let (_, text) = PROGRAMS
+fn program(programs: &'static str, name: &str) -> Vec<(&'static str, &'static str)> {
+    let (_, text) = programs
         .split("=== ")
         .filter_map(|p| p.split_once('\n'))
         .find(|(n, _)| *n == name)
@@ -30,8 +30,12 @@ fn class_of(text: &str, line: usize) -> &str {
     name.and_then(|n| n.split([' ', '<']).next()).unwrap_or("")
 }
 
-fn failures(name: &str) -> Vec<String> {
-    let files = program(name);
+pub(super) fn failures(
+    programs: &'static str,
+    name: &str,
+    confidence_limit: ResolutionConfidence,
+) -> Vec<String> {
+    let files = program(programs, name);
     let graph = if files.iter().any(|(path, _)| path.ends_with(".json")) {
         let root = tempfile::tempdir().unwrap();
         for (path, source) in &files {
@@ -56,7 +60,7 @@ fn failures(name: &str) -> Vec<String> {
     };
     files
         .iter()
-        .flat_map(|&(file, text)| site_failures(name, file, text, &files, &graph))
+        .flat_map(|&(file, text)| site_failures(name, file, text, &files, &graph, confidence_limit))
         .collect()
 }
 
@@ -66,6 +70,7 @@ fn site_failures(
     text: &str,
     files: &[(&str, &str)],
     graph: &CallGraph,
+    confidence_limit: ResolutionConfidence,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     for (line, row) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
@@ -94,10 +99,12 @@ fn site_failures(
             for site in sites {
                 seen = true;
                 for callee in graph.resolve_call_site_full(site).resolved {
-                    if callee.confidence != ResolutionConfidence::Exact {
+                    if callee.confidence > confidence_limit {
                         continue;
                     }
-                    assert_eq!(callee.kind, kind, "{name}/{file}:{line}");
+                    if want != "-" {
+                        assert_eq!(callee.kind, kind, "{name}/{file}:{line}");
+                    }
                     let target = callee.target;
                     let text = files.iter().find(|f| f.0 == target.file).unwrap().1;
                     let class = class_of(text, target.start_line);
@@ -117,7 +124,10 @@ fn site_failures(
 }
 
 fn check(names: &[&str]) {
-    let failures: Vec<_> = names.iter().flat_map(|n| failures(n)).collect();
+    let failures: Vec<_> = names
+        .iter()
+        .flat_map(|n| failures(PROGRAMS, n, ResolutionConfidence::Exact))
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

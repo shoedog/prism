@@ -59,18 +59,38 @@ enum Found {
     },
 }
 
+/// For calls on `this`, the ladder's single Exact target takes precedence. A new target belongs
+/// only to the function that runs the call, which can also be the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Form {
+    SuperMethod,
+    /// `this.m()`.
+    This,
+    /// `this.f.m()`.
+    Field,
+}
+
+impl Form {
+    fn kind(self) -> ResolutionKind {
+        match self {
+            Self::SuperMethod => ResolutionKind::SuperCall,
+            Self::This => ResolutionKind::SelfReceiver,
+            Self::Field => ResolutionKind::FieldTyped,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SuperSite {
     /// The function that runs the call. A function around a nested class lists the call too.
     caller: Option<FunctionId>,
     /// The methods of the class around the call that have the called name.
     own: Vec<FunctionId>,
-    /// `this.f.m()` in JS/TS. The target can also be the caller.
-    field: bool,
+    form: Form,
     found: Found,
 }
 
-/// The `super.m()` calls by file and byte span.
+/// The indexed `super.m()`, `this.m()` and `this.f.m()` calls by file and byte span.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SuperCalls {
     sites: BTreeMap<String, BTreeMap<(usize, usize), SuperSite>>,
@@ -95,9 +115,15 @@ pub(crate) fn compute(
         }
         for site in sites {
             let span = (site.start_byte, site.end_byte);
-            let field = !is_java && site.qualifier.as_deref().is_some_and(may_be_field);
+            let form = match site.qualifier.as_deref() {
+                _ if is_java => Form::SuperMethod,
+                Some("this") => Form::This,
+                Some(receiver) if may_be_field(receiver) => Form::Field,
+                _ => Form::SuperMethod,
+            };
+            let on_this = matches!(form, Form::This | Form::Field);
             if site.origin != CallSiteOrigin::Source
-                || !(field || starts_at_super(parsed, span, is_java))
+                || !(on_this || starts_at_super(parsed, span, is_java))
                 || out.sites.get(file).is_some_and(|f| f.contains_key(&span))
             {
                 continue;
@@ -108,13 +134,14 @@ pub(crate) fn compute(
                         .read(file, parsed, call)
                 })
             } else {
-                node_at(parsed, span, "call_expression").and_then(|call| match field {
-                    true => js.read_field(file, parsed, call),
-                    false => js.read(file, parsed, call),
+                node_at(parsed, span, "call_expression").and_then(|call| match form {
+                    Form::This => js.read_this(file, parsed, call),
+                    Form::Field => js.read_field(file, parsed, call),
+                    Form::SuperMethod => js.read(file, parsed, call),
                 })
             };
             if let Some(mut found) = found {
-                if !found.field {
+                if found.form == Form::SuperMethod {
                     found.settle(cg);
                 }
                 out.sites
@@ -194,7 +221,7 @@ impl CallGraph {
             return outcome;
         };
         let runs = call.caller.as_ref() == Some(&site.caller);
-        if call.field
+        if call.form != Form::SuperMethod
             && (!runs
                 || outcome
                     .resolved
@@ -214,10 +241,7 @@ impl CallGraph {
                 let callee = |target| ResolvedCallee {
                     target,
                     confidence,
-                    kind: match call.field {
-                        true => ResolutionKind::FieldTyped,
-                        false => ResolutionKind::SuperCall,
-                    },
+                    kind: call.form.kind(),
                 };
                 return ResolutionOutcome::hit(targets.iter().map(callee).collect());
             }
