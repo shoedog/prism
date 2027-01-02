@@ -544,7 +544,9 @@ mod stream;
 /// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
 ///   which functions are call arguments.
 /// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
-const CACHE_VERSION: u32 = 339;
+/// - v343: the Python constructor index also stores Exact calls to an imported module’s own
+///   undecorated function (#1087).
+const CACHE_VERSION: u32 = 343;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1097,7 +1099,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 339);
+        assert_eq!(super::CACHE_VERSION, 343);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

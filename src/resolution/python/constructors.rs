@@ -15,6 +15,7 @@ mod classes;
 mod descriptors;
 mod hooks;
 mod initializers;
+mod module_calls;
 mod mutations;
 mod name_reads;
 mod overload_stubs;
@@ -38,6 +39,7 @@ pub(crate) struct ConstructorCalls {
     class_methods: class_methods::ClassMethods,
     super_calls: super_calls::SuperCalls,
     name_reads: name_reads::NameReads,
+    module_calls: module_calls::ModuleCalls,
     pub(in crate::resolution) overloads: overload_stubs::Overloads,
 }
 
@@ -110,6 +112,7 @@ struct Module<'a> {
     /// Whether `__all__`, as written, hands a star importer no dunder name; read once.
     plain_all: std::cell::OnceCell<bool>,
     import_machinery: std::cell::OnceCell<bool>,
+    writes_itself: std::cell::OnceCell<bool>,
 }
 
 impl<'a> Module<'a> {
@@ -502,6 +505,7 @@ impl CallGraph {
                         path_changed,
                         plain_all: Default::default(),
                         import_machinery: Default::default(),
+                        writes_itself: Default::default(),
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_unstable_identifier(
                                 &root,
@@ -769,6 +773,7 @@ impl CallGraph {
         if !for_scope {
             let listed = inputs.is_some_and(|i| i.python_source_paths.is_some());
             name_reads::index(&universe, self, listed, &mut index.name_reads);
+            index.module_calls = module_calls::index(&universe, self);
         }
         index.overloads = std::mem::take(&mut self.python_constructors.overloads);
         self.python_constructors = index;

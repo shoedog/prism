@@ -81,6 +81,39 @@ packages or unrecorded scopes. A qualified constructor link requires an empty la
 an `ImportQualified` pool and can fail for a base outside the repository. (6) An indirect
 `FreeSingle` candidate from `x.f = g` with a target in a test file is demoted for a product caller.
 
+(7) A source call `m.f()` gets one Exact target when a direct import binds `m` to a
+repository module and that file itself has one undecorated module-level `def f`
+(`constructors/module_calls.rs`). The import may be `from . import m`,
+`from .. import m`, `from a.b import m`, or `import a.b.m as m`. It must be
+unconditional and precede the call in the calling module or in the same function
+body. A competing binding or a local shadow prevents the proof.
+
+Exact means that under Python's standard import of the repository's files, with
+the writes visible in the loaded source, the attribute read by the call is bound
+only to that definition. As for constructors and class methods, the proof does
+not model alternate import machinery (`sys.meta_path`, path hooks, or changes to
+`__package__`), replacement of `__code__` or a module's `__class__`, native code,
+or writes from fixtures, `conftest.py`, or helpers in another test file.
+
+Every package from the repository root to the module must have a loaded
+`__init__.py` and an unambiguous binding for its child. Any star import on the
+route refuses the proof, even before an initializer explicitly imports its
+child. A submodule with the same name as a package function can replace that
+function when imported, so the proof refuses that name. A module-level
+`__getattr__` on the route also refuses, since a circular
+import can read an attribute before its definition runs. The rule checks
+visible writes to names on the route and treats a computed `setattr` or
+`delattr` name or exposure of a module dictionary via `m.__dict__` or `vars(m)`
+as a potential write to any name of that module. It refuses namespace access
+through `globals()`, `locals()`, `vars()`, `exec` or `sys.modules` in the
+modules on the route and when reading the caller's global import. A test file's
+own writes count for its calls.
+
+Bare calls, function re-exports, decorated functions (including proved
+`typing.final`), and multi-attribute calls such as `a.b.m.f()` keep the existing
+resolution. The proof follows repository-root regular packages and does not infer
+packages installed from below `src/` or submodules loaded only by another file.
+
 The module check uses the repository listing, including files outside the loaded set. It looks for
 the dotted module or module plus imported member from the root or a folder without `__init__.py`,
 and for nonstandard modules also from folders above the caller. Membership keeps a route open.

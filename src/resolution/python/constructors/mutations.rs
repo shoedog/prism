@@ -145,6 +145,7 @@ enum Kind {
     Call,
     Global,
     Identifier,
+    Attribute,
 }
 
 static KINDS: LazyLock<Vec<Option<Kind>>> = LazyLock::new(|| {
@@ -161,6 +162,7 @@ static KINDS: LazyLock<Vec<Option<Kind>>> = LazyLock::new(|| {
         ("call", Kind::Call),
         ("global_statement", Kind::Global),
         ("identifier", Kind::Identifier),
+        ("attribute", Kind::Attribute),
     ] {
         kinds[grammar.id_for_node_kind(name, true) as usize] = Some(kind);
     }
@@ -181,7 +183,8 @@ pub(super) fn collect<'a>(
     let calls_can_write = ["setattr", "delattr", "patch"]
         .iter()
         .any(|name| source.contains(name));
-    let track_attributes = source.contains('.') || calls_can_write;
+    let may_use_vars = source.contains("vars");
+    let track_attributes = source.contains('.') || calls_can_write || may_use_vars;
     if !track_attributes && !package && !source.contains("global") {
         return (BTreeSet::new(), false);
     }
@@ -249,7 +252,7 @@ pub(super) fn collect<'a>(
                 }
             }
             Kind::Delete => children(node).for_each(target),
-            Kind::Call if calls_can_write || package => {
+            Kind::Call if calls_can_write || may_use_vars || package => {
                 let Some(op) = node
                     .child_by_field_name("function")
                     .map(|n| file.node_text(&n))
@@ -257,7 +260,7 @@ pub(super) fn collect<'a>(
                     continue;
                 };
                 let tail = op.rsplit('.').next().unwrap_or(op);
-                if calls_can_write {
+                if calls_can_write || may_use_vars {
                     calls.push((node, op, tail));
                 }
                 if package && package_path_call(op, tail) {
@@ -267,6 +270,18 @@ pub(super) fn collect<'a>(
             Kind::Global => globals.extend(children(node).map(|name| file.node_text(&name))),
             Kind::Identifier if package && file.node_text(&node) == "__path__" => {
                 path_changed |= package_path_escapes(node);
+            }
+            Kind::Attribute
+                if node
+                    .child_by_field_name("attribute")
+                    .is_some_and(|attr| file.node_text(&attr) == "__dict__") =>
+            {
+                // A dictionary can escape under a second name before the store.
+                dotted.extend(
+                    node.child_by_field_name("object")
+                        .and_then(|object| reference(file, object))
+                        .map(|object| qualified(&object, "*")),
+                );
             }
             _ => {}
         }
@@ -313,6 +328,13 @@ pub(super) fn collect<'a>(
         let Some(args) = call.child_by_field_name("arguments") else {
             continue;
         };
+        if may_use_vars && operator_is(op, "vars", &aliases, &assignments) {
+            if let Some(object) =
+                argument(file, args, 0, &[]).and_then(|node| reference(file, node))
+            {
+                writer.record(qualified(&object, "*"), &mut changes);
+            }
+        }
         let multiple = patch_method("multiple");
         if multiple || slot_write {
             let Some(first) = argument(file, args, 0, &["target", "obj", "object"]) else {
@@ -332,6 +354,9 @@ pub(super) fn collect<'a>(
                 // patch.multiple accepts both an object and a dotted string.
                 let mut objects = strings.read(first);
                 objects.extend(object);
+                for object in &objects {
+                    writer.record(qualified(object, "*"), &mut changes);
+                }
                 for keyword in children(args).filter(|n| n.kind() == "keyword_argument") {
                     if let Some(name) = keyword
                         .child_by_field_name("name")
@@ -350,9 +375,12 @@ pub(super) fn collect<'a>(
                 (object, argument(file, args, 1, &["attribute", "name"]))
             {
                 let names = strings.attribute_names(key);
-                if names.is_empty() && (setattr || patch_object) {
-                    if let Some(class) = strings.class_reference(first, &object) {
-                        writer.record_unknown_slot(&class, &mut changes);
+                if names.is_empty() {
+                    writer.record(qualified(&object, "*"), &mut changes);
+                    if setattr || patch_object {
+                        if let Some(class) = strings.class_reference(first, &object) {
+                            writer.record_unknown_slot(&class, &mut changes);
+                        }
                     }
                 }
                 for name in names {
@@ -533,6 +561,7 @@ impl Writer<'_, '_> {
             let legacy_route = legacy && plausible(binding);
             let (class, method) = target.rsplit_once('.').unwrap_or(("", ""));
             let method_route = !method.is_empty()
+                && method != "*"
                 && tail
                     .rsplit_once('.')
                     .is_none_or(|(owner, _)| plausible(owner));
