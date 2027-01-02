@@ -1,6 +1,6 @@
 //! Exact `m.f()` links through a direct module import (#1087).
 
-use super::bindings::{ancestors, children, descendants};
+use super::bindings::ancestors;
 use super::mutations::{special_slot, Changes};
 use super::routes::{has_root, regular_packages};
 use super::{import_path, source_call, CallGraph, CallSiteOrigin, FunctionId, Module, Position};
@@ -85,8 +85,8 @@ fn receiver<'a>(call: Node<'a>, file: &'a ParsedFile) -> Option<&'a str> {
     (object.kind() == "identifier").then(|| file.node_text(&object))
 }
 
-/// The nearest executing function body, or the module for a top-level call. A class
-/// suite reads its own namespace. Definition headers can have different scopes.
+/// The nearest executing function body; the call graph has no record of a module-level
+/// call. A class suite reads its own namespace. Definition headers can have different scopes.
 fn executing_body(call: Node<'_>, has_scope: bool) -> Option<Node<'_>> {
     let mut child = call;
     for parent in ancestors(call) {
@@ -104,7 +104,6 @@ fn executing_body(call: Node<'_>, has_scope: bool) -> Option<Node<'_>> {
             {
                 return None
             }
-            "module" => return Some(parent),
             _ => child = parent,
         }
     }
@@ -174,10 +173,15 @@ impl<'u, 'a> Proofs<'u, 'a> {
     fn changed(&self, file: &str, name: &str) -> bool {
         // The shared write census interprets these spellings as class slots.
         special_slot(name)
-            || [Some(&self.universe.writes.repository), self.tests]
-                .into_iter()
-                .flatten()
-                .any(|changes| changes.rebound(file, name) || changes.any_name(file))
+            || [
+                Some(&self.universe.writes.repository),
+                self.tests,
+                // A test package runs its own initializer before the call.
+                self.universe.writes.tests.get(file),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|changes| changes.rebound(file, name) || changes.any_name(file))
     }
 
     fn imported_module(
@@ -198,16 +202,15 @@ impl<'u, 'a> Proofs<'u, 'a> {
         }
         let body = executing_body(call, read.is_some())?;
         let local = matches!(read, Some(Read::Imports(_)));
-        let namespace = module.namespace(Some(scopes));
-        if namespace.registry || namespace.own {
+        if module.namespace(Some(scopes)).escapes() {
             return None;
         }
         let binding = match read {
-            Some(Read::Imports(_)) if body.kind() == "block" => bodies
+            Some(Read::Imports(_)) => bodies
                 .entry((file, body.start_byte()))
                 .or_insert_with(|| Suite::read(body, module.file))
                 .single(head)?,
-            Some(Read::Module) | None if body.kind() == "module" || read.is_some() => {
+            Some(Read::Module) => {
                 if self.changed(file, head) {
                     return None;
                 }
@@ -354,8 +357,7 @@ impl<'u, 'a> Proofs<'u, 'a> {
             && module.suite.stars.is_empty()
             && !module.suite.names.contains_key("__getattr__")
             && !module.globals.contains("__getattr__")
-            && !module.writes_itself()
-            && !module.namespace(self.scopes.get(path)).registry
+            && !module.namespace(self.scopes.get(path)).escapes()
             && !self.changed(path, "__getattr__")
             && !self.changed(path, "__path__")
     }
@@ -378,48 +380,6 @@ impl<'u, 'a> Proofs<'u, 'a> {
     fn has_child(&self, file: &str, name: &str) -> bool {
         file.strip_suffix("/__init__.py")
             .is_some_and(|dir| has_root(&format!("{dir}/{name}"), self.universe.paths))
-    }
-}
-
-impl Module<'_> {
-    /// The code holds its own namespace as an object, so it can bind a name out of sight.
-    fn writes_itself(&self) -> bool {
-        *self.writes_itself.get_or_init(|| {
-            ["globals", "locals", "vars", "exec", "modules"]
-                .iter()
-                .any(|word| self.file.source.contains(word))
-                && descendants(self.file.tree.root_node())
-                    .any(|node| node.kind() == "identifier" && own_namespace(self.file, node))
-        })
-    }
-}
-
-fn own_namespace(file: &ParsedFile, node: Node<'_>) -> bool {
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    let attribute = parent.child_by_field_name("attribute") == Some(node);
-    let keyword =
-        parent.kind() == "keyword_argument" && parent.child_by_field_name("name") == Some(node);
-    match file.node_text(&node) {
-        "globals" | "locals" | "exec" => {
-            !keyword && (!attribute || file.node_text(&parent).starts_with("builtins."))
-        }
-        // `vars(x)` exposes another object's namespace and goes through the write census.
-        "vars" => {
-            !keyword
-                && (!attribute || file.node_text(&parent).starts_with("builtins."))
-                && !(parent.kind() == "call"
-                    && parent
-                        .child_by_field_name("arguments")
-                        .is_some_and(|args| children(args).next().is_some()))
-        }
-        "modules" if attribute => true,
-        "modules" => ancestors(node)
-            .find(|n| n.kind() == "import_from_statement")
-            .and_then(|import| import.child_by_field_name("module_name"))
-            .is_some_and(|from| file.node_text(&from) == "sys"),
-        _ => false,
     }
 }
 

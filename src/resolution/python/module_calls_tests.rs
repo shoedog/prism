@@ -372,6 +372,12 @@ fn python_module_calls_cached_and_partial_edits_match_cold() {
             "def f(renamed, extra=0):\n    return renamed\n",
             certain("renamed"),
         ),
+        (
+            "app.py",
+            "from top.sub import other as m\ndef go(x):\n    return m.f(x)\n",
+            Snapshot::default(),
+        ),
+        ("app.py", CALL, certain("renamed")),
     ] {
         sources.insert(path.into(), text.into());
         let files = parse(&sources);

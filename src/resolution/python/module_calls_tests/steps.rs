@@ -1,4 +1,4 @@
-use super::{targets, CALL, DEF};
+use super::{targets, targets_in, CALL, DEF};
 
 const DOTTED: &str = "import top.sub.mod as m\ndef go(x):\n    return m.f(x)\n";
 const EXACT: &[&str] = &["top/sub/mod.py Exact"];
@@ -282,14 +282,91 @@ fn python_namespace_checks_follow_the_binding_and_execution_scope() {
         ("comprehension body and first iterable", "snapshots = [vars() for i in range(1)]\n", "snapshots = [i for i in vars()]\n"),
         ("sys alias", "import sys as s\ndef helper(s): return s.modules\n", "import sys as s\ndef helper(): return s.modules\n"),
         ("shadowed imports", "def helper(sys): return sys.modules\n", "def helper():\n    import sys as s\n    return (s).modules\n"),
+        ("eval", "def helper(eval): return eval('')\n", "eval('globals().clear()')\n"),
+        ("builtins module", "def helper(builtins): return builtins.globals()\n", "import builtins\ndef helper(): builtins.exec('')\n"),
+        ("global statement", "def helper():\n    exec = print\n    exec('')\n", "def helper():\n    global exec\n    exec('')\n"),
+        ("builtin as a value", "table = vars(object)\n", "snapshot = vars\n"),
+        ("parentheses", "table = (vars)(object)\n", "table = (vars)()\n"),
+        ("later and nested iterable", "x = [i for j in range(1) for i in vars()]\n", "x = [i for i in (j for j in vars())]\n"),
         ("from sys import modules", "def helper(modules): return modules\n", "from sys import modules as registry\n"),
     ] {
         cases.push((label, resolve(&format!("{CALL}{safe}"), "", "", DEF, &[]), EXACT));
         cases.push((label, resolve(&format!("{CALL}{unsafe_code}"), "", "", DEF, &[]), &[][..]));
         cases.push((label, resolve(CALL, "", safe, DEF, &[]), EXACT));
         cases.push((label, resolve(CALL, "", unsafe_code, DEF, &[]), &[][..]));
+        cases.push((label, resolve(CALL, "", "", &format!("{DEF}{safe}"), &[]), EXACT));
+        cases.push((label, resolve(CALL, "", "", &format!("{DEF}{unsafe_code}"), &[]), &[][..]));
     }
     check(&cases);
+}
+
+#[test]
+fn python_module_calls_inside_other_scopes_of_a_function() {
+    let import = "from top.sub import mod as m\n";
+    let at = |code: &str| resolve(&format!("{import}{code}"), "", "", DEF, &[]);
+    check(&[
+        (
+            "lambda",
+            at("def go():\n    return lambda x: m.f(x)\n"),
+            EXACT,
+        ),
+        (
+            "comprehension",
+            at("def go(xs):\n    return [m.f(x) for x in xs]\n"),
+            EXACT,
+        ),
+        (
+            "nested function",
+            at("def go():\n    def inner(x):\n        return m.f(x)\n"),
+            EXACT,
+        ),
+        (
+            "default value",
+            at("def go():\n    def inner(x=m.f(1)): pass\n"),
+            &[],
+        ),
+        (
+            "class suite",
+            at("def go():\n    class C:\n        x = m.f(1)\n"),
+            &[],
+        ),
+        (
+            "mangled head",
+            resolve(
+                "from top.sub import mod as __m\nclass C:\n    def go(self): return __m.f(1)\n",
+                "",
+                "",
+                DEF,
+                &[],
+            ),
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn python_module_calls_in_a_test_package_read_its_initializer() {
+    let at = |init: &str| {
+        let files = [
+            (
+                "tests/test_app.py",
+                "from tests.pkg import mod as m\ndef go(x):\n    return m.f(x)\n",
+            ),
+            ("tests/__init__.py", ""),
+            ("tests/pkg/__init__.py", init),
+            ("tests/pkg/mod.py", DEF),
+        ];
+        targets_in(&files, &files.map(|(path, _)| path), "tests/test_app.py")
+    };
+    check(&[
+        ("plain", at(""), &["tests/pkg/mod.py Exact"]),
+        ("search path", at("__path__.insert(0, 'redirect')\n"), &[]),
+        (
+            "attribute",
+            at("import tests.pkg as own\nown.mod = object()\n"),
+            &[],
+        ),
+    ]);
 }
 
 #[test]

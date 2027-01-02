@@ -95,6 +95,11 @@ not model alternate import machinery (`sys.meta_path`, path hooks, changes to
 `__package__`, or `__path__` changed through `globals()`, `exec` or a star
 import), replacement of `__code__` or a module's `__class__`, native code, or
 writes from fixtures, `conftest.py`, or helpers in another test file.
+The writes of another file are read as the rules for classes read them: an
+assignment, `del`, `setattr`, `delattr` or `patch` on a name that an import binds
+to the module. A write through a module that a third file holds, through
+`sys.modules`, a call result, a parameter or a container, and a search path
+changed from outside are not seen (#1420).
 
 1. **Loading.** Every enclosing package from the repository root must have a
    loaded `__init__.py` with a stable `__path__` and no access to `sys.modules`.
@@ -115,7 +120,7 @@ writes from fixtures, `conftest.py`, or helpers in another test file.
    import of a same-named child can replace a package function.
 4. **The calling file.** The import must bind the receiver at the call.
    In the calling file and the packages whose attributes are read, uses of
-   builtin `globals` or `exec` prevent the proof. A direct argument-free
+   builtin `globals`, `exec` or `eval` prevent the proof. A direct argument-free
    `locals()` or `vars()` call counts at module or class scope. In a
    function it exposes that function's namespace. Registry access counts
    through `modules` on a name imported as `sys` or through

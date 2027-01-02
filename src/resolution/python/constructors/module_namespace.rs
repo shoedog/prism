@@ -21,9 +21,14 @@ impl Module<'_> {
 }
 
 impl Namespace {
+    /// Code can bind a name of this module, or replace a module, out of sight.
+    pub(super) fn escapes(&self) -> bool {
+        self.own || self.registry
+    }
+
     fn read(file: &ParsedFile, scopes: Option<&FileScopes>) -> Self {
         let mut result = Self::default();
-        if !["globals", "locals", "vars", "exec", "modules"]
+        if !["globals", "locals", "vars", "exec", "eval", "modules"]
             .iter()
             .any(|word| file.source.contains(word))
         {
@@ -70,10 +75,7 @@ impl Namespace {
                 if name == "modules" && origins(object).any(|origin| origin == ("sys", None)) {
                     result.registry = true;
                 }
-                if origins(object).any(|origin| origin == ("builtins", None))
-                    || file.node_text(&object) == "builtins"
-                        && binding_scope(object.start_byte(), "builtins").is_none()
-                {
+                if origins(object).any(|origin| origin == ("builtins", None)) {
                     result.note(parent, name);
                 }
             } else if is_read(node) {
@@ -91,7 +93,7 @@ impl Namespace {
     }
 
     fn note(&mut self, op: Node<'_>, name: &str) {
-        if !matches!(name, "globals" | "locals" | "vars" | "exec") {
+        if !matches!(name, "globals" | "locals" | "vars" | "exec" | "eval") {
             return;
         }
         let op = through_parentheses(op);
@@ -99,7 +101,7 @@ impl Namespace {
             parent.kind() == "call" && parent.child_by_field_name("function") == Some(op)
         });
         match name {
-            "exec" | "globals" => self.own = true,
+            "exec" | "eval" | "globals" => self.own = true,
             "vars" | "locals" => {
                 if let Some(call) = call {
                     if runs_in_function(op)

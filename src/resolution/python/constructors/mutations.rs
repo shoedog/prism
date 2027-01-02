@@ -409,7 +409,7 @@ pub(super) fn collect<'a>(
             writes.repository.extend(changes);
         }
     }
-    (globals.into_iter().collect(), path_changed && !test_source)
+    (globals.into_iter().collect(), path_changed)
 }
 
 fn operator_is<'a>(

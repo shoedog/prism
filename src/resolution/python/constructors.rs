@@ -113,7 +113,6 @@ struct Module<'a> {
     /// Whether `__all__`, as written, hands a star importer no dunder name; read once.
     plain_all: std::cell::OnceCell<bool>,
     import_machinery: std::cell::OnceCell<bool>,
-    writes_itself: std::cell::OnceCell<bool>,
     namespace: std::cell::OnceCell<module_namespace::Namespace>,
 }
 
@@ -507,7 +506,6 @@ impl CallGraph {
                         path_changed,
                         plain_all: Default::default(),
                         import_machinery: Default::default(),
-                        writes_itself: Default::default(),
                         namespace: Default::default(),
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_unstable_identifier(
