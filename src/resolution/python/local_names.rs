@@ -72,6 +72,21 @@ pub(super) enum Verdict<'a> {
 }
 
 impl FileScopes {
+    pub(super) fn binding_scope(&self, at: usize, name: &str) -> Option<ScopeId> {
+        let idx = self.positions.partition_point(|&(start, _)| start <= at);
+        let mut id = self.positions[..idx].last()?.1?;
+        loop {
+            let scope = &self.scopes[id];
+            match scope.bindings.get(name) {
+                Some(Binding::Global) => return None,
+                None | Some(Binding::Nonlocal | Binding::NonlocalWrite | Binding::NonlocalKeep) => {
+                    id = scope.parent?;
+                }
+                Some(_) => return Some(id),
+            }
+        }
+    }
+
     pub(super) fn looks_up_module(&self, at: usize, name: &str) -> bool {
         let idx = self.positions.partition_point(|&(start, _)| start <= at);
         let Some(mut id) = self.positions[..idx].last().and_then(|&(_, scope)| scope) else {

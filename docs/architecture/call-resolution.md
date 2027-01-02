@@ -91,23 +91,35 @@ body. A competing binding or a local shadow prevents the proof.
 Exact means that under Python's standard import of the repository's files, with
 the writes visible in the loaded source, the attribute read by the call is bound
 only to that definition. As for constructors and class methods, the proof does
-not model alternate import machinery (`sys.meta_path`, path hooks, or changes to
-`__package__`), replacement of `__code__` or a module's `__class__`, native code,
+not model alternate import machinery (`sys.meta_path`, path hooks, changes to
+`__package__`, or `__path__` changed through `globals()`, `exec` or a star import), replacement of `__code__` or a module's `__class__`, native code,
 or writes from fixtures, `conftest.py`, or helpers in another test file.
 
-Every package from the repository root to the module must have a loaded
-`__init__.py` and an unambiguous binding for its child. Any star import on the
-route refuses the proof, even before an initializer explicitly imports its
-child. A submodule with the same name as a package function can replace that
-function when imported, so the proof refuses that name. A module-level
-`__getattr__` on the route also refuses, since a circular
-import can read an attribute before its definition runs. The rule checks
-visible writes to names on the route and treats a computed `setattr` or
-`delattr` name or exposure of a module dictionary via `m.__dict__` or `vars(m)`
-as a potential write to any name of that module. It refuses namespace access
-through `globals()`, `locals()`, `vars()`, `exec` or `sys.modules` in the
-modules on the route and when reading the caller's global import. A test file's
-own writes count for its calls.
+1. **Loading.** Every enclosing package from the repository root must have a
+   loaded `__init__.py` with a stable `__path__` and no access to `sys.modules`.
+   Star imports and namespace access do not matter in an initializer that is
+   only loaded. The constructor route checks competing files for the full
+   target module path.
+2. **Package attribute reads.** `from a.b import m` reads `m` on `a.b`.
+   `from . import m` reads `m` on the resolved relative package.
+   `import a.b.m as x` reads `b` on `a` and `m` on `a.b`. At each of those
+   reads, star imports, a module-level `__getattr__`, a competing child
+   binding, or a visible or dynamic write that may change the child or the
+   hook prevent the proof. A computed `setattr` or `delattr` name or access
+   to a module dictionary through `m.__dict__` or `vars(m)` can affect any
+   name in that module.
+3. **The target module.** The file must bind the name to one undecorated
+   module-level function. Star imports, dynamic namespace access,
+   `__getattr__`, and visible writes can make that binding uncertain. An
+   import of a same-named child can replace a package function.
+4. **The calling file.** The import must bind the receiver at the call.
+   In the calling file and the packages whose attributes are read, uses of
+   builtin `globals` or `exec` prevent the proof. A direct argument-free
+   `locals()` or `vars()` call counts at module or class scope. In a
+   function it exposes that function's namespace. Registry access counts
+   through `modules` on a name imported as `sys` or through
+   `from sys import modules`, including import aliases. A test file's own
+   writes count for its calls.
 
 Bare calls, function re-exports, decorated functions (including proved
 `typing.final`), and multi-attribute calls such as `a.b.m.f()` keep the existing

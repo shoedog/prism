@@ -20,8 +20,9 @@ pub(super) fn index<'a>(universe: &Universe<'a>, cg: &CallGraph) -> ModuleCalls 
     if universe.listing_failed {
         return out;
     }
-    let mut shared = Proofs::new(universe, None);
+    let mut shared = Proofs::new(universe, &cg.python_local_names, None);
     let mut test_proofs = BTreeMap::new();
+    let mut source_routes = SourceRoutes::default();
     let mut bodies = BTreeMap::new();
     for (caller, sites) in &cg.calls {
         let file = caller.file.as_str();
@@ -36,7 +37,7 @@ pub(super) fn index<'a>(universe: &Universe<'a>, cg: &CallGraph) -> ModuleCalls 
         let proofs = match universe.writes.tests.get(file) {
             Some(changes) => test_proofs
                 .entry(file)
-                .or_insert_with(|| Proofs::new(universe, Some(changes))),
+                .or_insert_with(|| Proofs::new(universe, &cg.python_local_names, Some(changes))),
             None => &mut shared,
         };
         for site in sites {
@@ -63,7 +64,7 @@ pub(super) fn index<'a>(universe: &Universe<'a>, cg: &CallGraph) -> ModuleCalls 
             else {
                 continue;
             };
-            let Some(target) = proofs.target(&import, &site.callee_name) else {
+            let Some(target) = proofs.target(&import, &site.callee_name, &mut source_routes) else {
                 continue;
             };
             out.0
@@ -110,19 +111,62 @@ fn executing_body(call: Node<'_>, has_scope: bool) -> Option<Node<'_>> {
     None
 }
 
+struct ModuleImport {
+    module: String,
+    reads: AttributeReads,
+}
+
+enum AttributeReads {
+    None,
+    Last,
+    All,
+}
+
+#[derive(Default)]
+struct SourceRoutes<'a>(BTreeMap<String, Option<&'a str>>);
+
+impl<'a> SourceRoutes<'a> {
+    fn get(&mut self, universe: &Universe<'a>, module: &str) -> Option<&'a str> {
+        if let Some(&path) = self.0.get(module) {
+            return path;
+        }
+        let path = match universe.constructor_route(module) {
+            Route::File(path) => universe
+                .modules
+                .get_key_value(path.as_str())
+                .map(|(&path, _)| path),
+            _ => None,
+        };
+        self.0.insert(module.to_owned(), path);
+        path
+    }
+}
+
 struct Proofs<'u, 'a> {
     universe: &'u Universe<'a>,
+    scopes: &'u BTreeMap<String, FileScopes>,
     tests: Option<&'u Changes>,
     routes: BTreeMap<String, Option<&'a str>>,
+    packages: BTreeMap<String, bool>,
+    attributes: BTreeMap<String, bool>,
+    dotted: BTreeMap<String, bool>,
     targets: BTreeMap<(&'a str, String), Option<FunctionId>>,
 }
 
 impl<'u, 'a> Proofs<'u, 'a> {
-    fn new(universe: &'u Universe<'a>, tests: Option<&'u Changes>) -> Self {
+    fn new(
+        universe: &'u Universe<'a>,
+        scopes: &'u BTreeMap<String, FileScopes>,
+        tests: Option<&'u Changes>,
+    ) -> Self {
         Self {
             universe,
+            scopes,
             tests,
             routes: BTreeMap::new(),
+            packages: BTreeMap::new(),
+            attributes: BTreeMap::new(),
+            dotted: BTreeMap::new(),
             targets: BTreeMap::new(),
         }
     }
@@ -144,7 +188,7 @@ impl<'u, 'a> Proofs<'u, 'a> {
         call: Node<'a>,
         head: &str,
         bodies: &mut BTreeMap<(&'a str, usize), Suite<'a>>,
-    ) -> Option<String> {
+    ) -> Option<ModuleImport> {
         if head.starts_with('_') && !head.starts_with("__") && head[1..].contains("__") {
             return None;
         }
@@ -154,13 +198,17 @@ impl<'u, 'a> Proofs<'u, 'a> {
         }
         let body = executing_body(call, read.is_some())?;
         let local = matches!(read, Some(Read::Imports(_)));
+        let namespace = module.namespace(Some(scopes));
+        if namespace.registry || namespace.own {
+            return None;
+        }
         let binding = match read {
             Some(Read::Imports(_)) if body.kind() == "block" => bodies
                 .entry((file, body.start_byte()))
                 .or_insert_with(|| Suite::read(body, module.file))
                 .single(head)?,
             Some(Read::Module) | None if body.kind() == "module" || read.is_some() => {
-                if module.writes_itself() || self.changed(file, head) {
+                if self.changed(file, head) {
                     return None;
                 }
                 module
@@ -182,21 +230,39 @@ impl<'u, 'a> Proofs<'u, 'a> {
             return None;
         }
         let mut module = import_path(file, &spelled)?;
-        if let Some(member) = member {
+        let reads = if let Some(member) = member {
             module.push('.');
             module.push_str(member);
-        }
+            AttributeReads::Last
+        } else if module.contains('.') {
+            AttributeReads::All
+        } else {
+            AttributeReads::None
+        };
         if !local && self.has_child(file, head) {
             let dir = file.strip_suffix("/__init__.py")?.replace('/', ".");
             if module != format!("{dir}.{head}") {
                 return None;
             }
         }
-        Some(module)
+        Some(ModuleImport { module, reads })
     }
 
-    fn target(&mut self, module: &str, name: &str) -> Option<FunctionId> {
-        let path = self.route(module)?;
+    fn target(
+        &mut self,
+        import: &ModuleImport,
+        name: &str,
+        source_routes: &mut SourceRoutes<'a>,
+    ) -> Option<FunctionId> {
+        let path = self.route(&import.module, source_routes)?;
+        let attributes = match import.reads {
+            AttributeReads::None => true,
+            AttributeReads::Last => self.attribute(&import.module),
+            AttributeReads::All => self.dotted_attributes(&import.module),
+        };
+        if !attributes {
+            return None;
+        }
         let key = (path, name.to_owned());
         if let Some(target) = self.targets.get(&key) {
             return target.clone();
@@ -206,41 +272,92 @@ impl<'u, 'a> Proofs<'u, 'a> {
         target
     }
 
-    /// Memoize both failed and proved routes. Recursion checks the root and every
-    /// intervening initializer even when a from-import starts at a deeper package.
-    fn route(&mut self, module: &str) -> Option<&'a str> {
+    fn route(&mut self, module: &str, source_routes: &mut SourceRoutes<'a>) -> Option<&'a str> {
         if let Some(path) = self.routes.get(module) {
             return *path;
         }
-        let path = self.read_route(module);
+        let path = source_routes.get(self.universe, module).filter(|path| {
+            let stem = path.strip_suffix("/__init__.py").unwrap_or(path);
+            stem.rsplit_once('/')
+                .is_none_or(|(package, _)| self.load_package(package, source_routes))
+                && self.module_is_stable(path)
+        });
         self.routes.insert(module.to_owned(), path);
         path
     }
 
-    fn read_route(&mut self, module: &str) -> Option<&'a str> {
-        if let Some((parent, child)) = module.rsplit_once('.') {
-            let init = self.route(parent)?;
-            if !init.ends_with("/__init__.py")
-                || self.changed(init, child)
-                || self.universe.package_hop(parent, child).is_none()
-            {
-                return None;
-            }
+    /// Loading a package needs its path and registry entry, independent of any
+    /// later read of a child attribute.
+    fn load_package(&mut self, package: &str, source_routes: &mut SourceRoutes<'a>) -> bool {
+        if let Some(&loaded) = self.packages.get(package) {
+            return loaded;
         }
-        let Route::File(path) = self.universe.constructor_route(module) else {
-            return None;
+        let init = format!("{package}/__init__.py");
+        let loaded = package
+            .rsplit_once('/')
+            .is_none_or(|(parent, _)| self.load_package(parent, source_routes))
+            && self
+                .universe
+                .modules
+                .get(init.as_str())
+                .is_some_and(|facts| {
+                    facts.normalized_names
+                        && !facts.file.tree.root_node().has_error()
+                        && !facts.path_changed
+                        && !facts.suite.names.contains_key("__path__")
+                        && !facts.globals.contains("__path__")
+                        && !self.changed(&init, "__path__")
+                        && !facts.namespace(self.scopes.get(&init)).registry
+                });
+        self.packages.insert(package.to_owned(), loaded);
+        loaded
+    }
+
+    fn dotted_attributes(&mut self, module: &str) -> bool {
+        let Some((parent, _)) = module.rsplit_once('.') else {
+            return true;
         };
-        let (&path, module) = self.universe.modules.get_key_value(path.as_str())?;
-        (module.normalized_names
+        if let Some(&proved) = self.dotted.get(module) {
+            return proved;
+        }
+        let proved = self.dotted_attributes(parent) && self.attribute(module);
+        self.dotted.insert(module.to_owned(), proved);
+        proved
+    }
+
+    fn attribute(&mut self, module: &str) -> bool {
+        if let Some(&proved) = self.attributes.get(module) {
+            return proved;
+        }
+        let proved = module.rsplit_once('.').is_some_and(|(parent, child)| {
+            let init = format!("{}/__init__.py", parent.replace('.', "/"));
+            let Some(facts) = self.universe.modules.get(init.as_str()) else {
+                return false;
+            };
+            let namespace = facts.namespace(self.scopes.get(&init));
+            facts.suite.stars.is_empty()
+                && !facts.globals.contains("__getattr__")
+                && !namespace.own
+                && !self.changed(&init, "__getattr__")
+                && !self.changed(&init, child)
+                && self.universe.package_hop(parent, child).is_some()
+        });
+        self.attributes.insert(module.to_owned(), proved);
+        proved
+    }
+
+    fn module_is_stable(&self, path: &str) -> bool {
+        let module = &self.universe.modules[path];
+        module.normalized_names
             && !module.file.tree.root_node().has_error()
             && !module.path_changed
             && module.suite.stars.is_empty()
             && !module.suite.names.contains_key("__getattr__")
             && !module.globals.contains("__getattr__")
             && !module.writes_itself()
+            && !module.namespace(self.scopes.get(path)).registry
             && !self.changed(path, "__getattr__")
-            && !self.changed(path, "__path__"))
-        .then_some(path)
+            && !self.changed(path, "__path__")
     }
 
     fn definition(&self, path: &'a str, name: &str) -> Option<FunctionId> {

@@ -8,6 +8,10 @@ fn a_call_through_an_import_has_the_function_that_the_modules_bind() {
 }
 
 fn targets(files: &[(&str, &str)], changed: &[&str]) -> Vec<String> {
+    targets_in(files, changed, "app.py")
+}
+
+fn targets_in(files: &[(&str, &str)], changed: &[&str], caller: &str) -> Vec<String> {
     let dir = tempfile::TempDir::new().unwrap();
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -27,7 +31,7 @@ fn targets(files: &[(&str, &str)], changed: &[&str]) -> Vec<String> {
         .calls
         .values()
         .flatten()
-        .find(|site| site.caller.file == "app.py" && site.callee_name == "f")
+        .find(|site| site.caller.file == caller && site.callee_name == "f")
         .unwrap();
     let resolved = graph.resolve_call_site_full(site).resolved;
     resolved
@@ -149,9 +153,21 @@ fn python_module_calls_refuse_dynamic_namespaces() {
 
 #[test]
 fn python_module_calls_refuse_unproved_package_and_module_bindings() {
+    let files = [
+        ("app.py", CALL),
+        (
+            "top/__init__.py",
+            "def __getattr__(name): return object()\n",
+        ),
+        ("top/sub/__init__.py", ""),
+        ("top/sub/mod.py", DEF),
+    ];
+    assert_eq!(
+        targets(&files, &files.map(|(path, _)| path)),
+        ["top/sub/mod.py Exact"],
+    );
     refuses(&[
         ("root replaces submodule", CALL, "import sys\nsys.modules['top.sub.mod'] = object()\n", "", DEF, ""),
-        ("root getattr", CALL, "def __getattr__(name): return object()\n", "", DEF, ""),
         ("module getattr", CALL, "", "", "def __getattr__(name): return lambda x: 0\nfrom app import go\ngo(1)\ndef f(value): return value\n", "import top.sub.mod\n"),
         ("other binding first", CALL, "", "mod = object()\nfrom . import mod\n", DEF, ""),
         ("other binding last", CALL, "", "from . import mod\nmod = object()\n", DEF, ""),
@@ -193,6 +209,9 @@ fn python_module_calls_leave_function_reexports_and_decorators_to_the_ladder() {
         ),
     ]);
 }
+
+#[path = "module_calls_tests/steps.rs"]
+mod steps;
 
 #[test]
 fn python_module_calls_respect_lexical_bindings() {

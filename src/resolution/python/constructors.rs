@@ -16,6 +16,7 @@ mod descriptors;
 mod hooks;
 mod initializers;
 mod module_calls;
+mod module_namespace;
 mod mutations;
 mod name_reads;
 mod overload_stubs;
@@ -113,6 +114,7 @@ struct Module<'a> {
     plain_all: std::cell::OnceCell<bool>,
     import_machinery: std::cell::OnceCell<bool>,
     writes_itself: std::cell::OnceCell<bool>,
+    namespace: std::cell::OnceCell<module_namespace::Namespace>,
 }
 
 impl<'a> Module<'a> {
@@ -506,6 +508,7 @@ impl CallGraph {
                         plain_all: Default::default(),
                         import_machinery: Default::default(),
                         writes_itself: Default::default(),
+                        namespace: Default::default(),
                         normalized_names: file.source.is_ascii()
                             || !super::local_names::extract::has_unstable_identifier(
                                 &root,
