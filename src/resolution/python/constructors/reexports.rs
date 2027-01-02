@@ -25,6 +25,7 @@ pub(super) struct Exports<'a> {
     seen: BTreeMap<(String, String), Lookup<'a>>,
     constructor: bool,
     functions: bool,
+    overload_stubs: Option<&'a BTreeSet<FunctionId>>,
     /// The wide reading, for a base class of `super()`: star imports are asked as well.
     wide: bool,
     test_changes: Option<&'a Changes>,
@@ -78,6 +79,58 @@ impl<'a> Exports<'a> {
         };
         let id = crate::anon_owner::emitted_identity(universe.modules[file].file, &def, file)?;
         (file == path && id.name == name).then_some(id)
+    }
+
+    pub(super) fn overloads(stubs: &'a BTreeSet<FunctionId>) -> Self {
+        Self {
+            functions: true,
+            overload_stubs: Some(stubs),
+            ..Self::constructors(None)
+        }
+    }
+
+    pub(super) fn overloaded_function(
+        &mut self,
+        universe: &'a Universe<'a>,
+        path: &str,
+        module: &str,
+        member: &str,
+    ) -> Option<FunctionId> {
+        let Lookup::Function(file, def) = universe.imported(path, module, member, self) else {
+            return None;
+        };
+        let id = crate::anon_owner::emitted_identity(universe.modules[file].file, &def, file)?;
+        self.overload_stubs?
+            .iter()
+            .any(|stub| stub.file == id.file && stub.name == id.name)
+            .then_some(id)
+    }
+
+    fn overload_implementation(
+        &self,
+        path: &str,
+        module: &Module<'a>,
+        name: &str,
+    ) -> Option<Binding<'a>> {
+        let stubs = self.overload_stubs?;
+        let mut bindings = module
+            .suite
+            .names
+            .get(name)?
+            .iter()
+            .copied()
+            .filter(|binding| {
+                !matches!(binding.value, Value::Function(_))
+                    || !crate::resolution::python::accessors::function_id(
+                        path,
+                        module.file,
+                        &binding.statement,
+                    )
+                    .is_some_and(|id| stubs.contains(&id))
+            });
+        let binding = bindings.next()?;
+        (binding.direct && !binding.statement.has_error() && bindings.next().is_none())
+            .then_some(binding)
     }
 
     /// The third reading: every class the name can stand for, through star imports and
@@ -218,7 +271,11 @@ impl<'a> Universe<'a> {
             return Lookup::Unknown;
         }
         let mut result = if module.suite.names.contains_key(name) {
-            match module.suite.single(name) {
+            match module
+                .suite
+                .single(name)
+                .or_else(|| exports.overload_implementation(path, module, name))
+            {
                 Some(Binding {
                     value: Value::Function(_),
                     statement,

@@ -47,6 +47,21 @@ pub(super) fn candidates<'a>(
 // the unfiltered pool's, foreign-family targets are then removed, and a pool
 // left empty refuses with no later rung consulted (#585).
 impl super::CallGraph {
+    pub(super) fn cross_file_free_candidates<'a>(
+        &'a self,
+        caller: &FunctionId,
+        name: &str,
+    ) -> Vec<&'a FunctionId> {
+        // A spelling alone gains no certainty when overloads leave the pool.
+        self.functions_with_overloads_for(caller, name)
+            .into_iter()
+            .flatten()
+            .filter(|fid| {
+                !self.method_owners.contains_key(*fid) && !self.static_for(caller, &fid.file, name)
+            })
+            .collect()
+    }
+
     /// The one tail every public full resolution ends with: anonymous-callable admission
     /// first, then the language-family filter. The order is load-bearing. Admission clears a
     /// multi-target pool at a site it cannot prove, so filtering first could narrow
@@ -70,7 +85,8 @@ impl super::CallGraph {
         let mut outcome = self.weigh_cpp_overloads(site, outcome);
         self.demote_cross_file_cpp_templates(site, &mut outcome);
         self.doubt_cpp_rivals(site, &mut outcome);
-        self.refuse_multi_occurrence(site, outcome)
+        let outcome = self.refuse_multi_occurrence(site, outcome);
+        self.refuse_python_overload_stubs(site, outcome)
     }
 
     /// A site inside a Rust file that was populated as more than one module occurrence

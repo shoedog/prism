@@ -45,6 +45,9 @@ mod constructor_tests;
 #[cfg(test)]
 #[path = "python/name_reads_tests.rs"]
 mod name_reads_tests;
+#[cfg(test)]
+#[path = "python/overload_stubs_tests.rs"]
+mod overload_stubs_tests;
 
 #[cfg(test)]
 mod class_method_tests;
