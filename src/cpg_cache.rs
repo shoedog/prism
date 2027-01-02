@@ -537,7 +537,8 @@ mod stream;
 /// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
 ///   behind three or more written fields (#1257). Same layout.
 /// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
-const CACHE_VERSION: u32 = 329;
+/// - v334: a JS/TS re-export chain is followed through four files, not two.
+const CACHE_VERSION: u32 = 334;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1090,7 +1091,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 329);
+        assert_eq!(super::CACHE_VERSION, 334);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

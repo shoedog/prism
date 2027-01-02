@@ -153,10 +153,10 @@ fn generated_graphs_preserve_all_fields_and_namespace() {
     assert!(out.chain_unresolved > 0);
     assert!(out.barrel_conflicts > 0);
     assert!(out.resolved["barrel.ts"]["real"].via_unresolved_star);
-    assert!(out.resolved[&format!("chain{}.ts", MAX_REEXPORT_DEPTH - 1)].contains_key("real"));
+    assert!(out.resolved[&format!("chain{}.ts", RELATIVE_REEXPORT_DEPTH - 1)].contains_key("real"));
     assert!(!out
         .resolved
-        .contains_key(&format!("chain{}.ts", MAX_REEXPORT_DEPTH)));
+        .contains_key(&format!("chain{}.ts", RELATIVE_REEXPORT_DEPTH)));
     let namespaces = namespace(&raw, &module);
     assert_eq!(namespaces["a.ts"]["real"].file, "a.ts");
     assert!(!namespaces.contains_key("barrel.ts"));
