@@ -102,10 +102,10 @@ to the module. A write through a module that a third file holds, through
 changed from outside are not seen (#1420).
 
 1. **Loading.** Every enclosing package from the repository root must have a
-   loaded `__init__.py` with a stable `__path__` and no access to `sys.modules`.
-   Star imports and namespace access do not matter in an initializer that is
-   only loaded. The constructor route checks competing files for the full
-   target module path.
+   loaded `__init__.py` with a stable `__path__` and no module registry access.
+   An initializer that is only loaded may use its own namespace or star
+   imports. The constructor route checks competing files for the full target
+   module path.
 2. **Package attribute reads.** `from a.b import m` reads `m` on `a.b`.
    `from . import m` reads `m` on the resolved relative package.
    `import a.b.m as x` reads `b` on `a` and `m` on `a.b`. At each of those
@@ -122,10 +122,15 @@ changed from outside are not seen (#1420).
    In the calling file and the packages whose attributes are read, uses of
    builtin `globals`, `exec` or `eval` prevent the proof. A direct argument-free
    `locals()` or `vars()` call counts at module or class scope. In a
-   function it exposes that function's namespace. Registry access counts
-   through `modules` on a name imported as `sys` or through
-   `from sys import modules`, including import aliases. A test file's own
-   writes count for its calls.
+   function it exposes that function's namespace. Imports of `sys`, `builtins`,
+   and members of `builtins` are recognized by name throughout the file, including
+   aliases and names rebound elsewhere. Reading `sys.modules` or importing
+   `modules` from `sys` counts as registry access. Using an imported `sys` or
+   `builtins` module as a value counts as an escape. Attribute reads are checked
+   by name, as is a first call argument followed by a plain string literal naming
+   a harmless attribute. A test file's own writes count for its calls. Writes in
+   test package initializers count for both the calling and imported files they
+   enclose.
 
 Bare calls, function re-exports, decorated functions (including proved
 `typing.final`), and multi-attribute calls such as `a.b.m.f()` keep the existing

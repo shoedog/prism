@@ -1,11 +1,13 @@
 //! Whether a file holds its own namespace or the module registry as an object (rule 7).
 
-use super::bindings::{ancestors, children, descendants, imports};
+use super::bindings::{ancestors, children, descendants, imports, plain_string};
 use super::{Module, Value};
 use crate::ast::ParsedFile;
 use crate::resolution::python::local_names::FileScopes;
 use std::collections::BTreeMap;
 use tree_sitter::Node;
+
+const NAMESPACE_BUILTINS: [&str; 5] = ["globals", "locals", "vars", "exec", "eval"];
 
 #[derive(Default)]
 pub(super) struct Namespace {
@@ -28,14 +30,14 @@ impl Namespace {
 
     fn read(file: &ParsedFile, scopes: Option<&FileScopes>) -> Self {
         let mut result = Self::default();
-        if !["globals", "locals", "vars", "exec", "eval", "modules"]
-            .iter()
+        if !["sys", "builtins"]
+            .into_iter()
+            .chain(NAMESPACE_BUILTINS)
             .any(|word| file.source.contains(word))
         {
             return result;
         }
         let root = file.tree.root_node();
-        let binding_scope = |at, name| scopes.and_then(|scopes| scopes.binding_scope(at, name));
         let mut imported = BTreeMap::<_, Vec<_>>::new();
         for stmt in descendants(root)
             .filter(|node| matches!(node.kind(), "import_statement" | "import_from_statement"))
@@ -44,65 +46,64 @@ impl Namespace {
                 let Value::Import { module, member } = value else {
                     continue;
                 };
-                if module == "sys" && member == Some("modules") {
-                    result.registry = true;
-                }
-                if matches!(module, "sys" | "builtins") {
-                    imported
-                        .entry((binding_scope(stmt.start_byte(), name), name))
-                        .or_default()
-                        .push((module, member));
+                match (module, member) {
+                    ("sys", Some("modules")) => result.registry = true,
+                    ("sys", None) | ("builtins", _) => {
+                        imported.entry(name).or_default().push((module, member));
+                    }
+                    _ => {}
                 }
             }
         }
-        let origins = |node: Node<'_>| {
+        for node in descendants(root).filter(|node| node.kind() == "identifier" && is_read(*node)) {
             let name = file.node_text(&node);
-            imported
-                .get(&(binding_scope(node.start_byte(), name), name))
-                .into_iter()
-                .flatten()
-                .copied()
-        };
-        for node in descendants(root).filter(|node| node.kind() == "identifier") {
-            let Some(parent) = node.parent() else {
-                continue;
-            };
-            let name = file.node_text(&node);
-            if parent.child_by_field_name("attribute") == Some(node) {
-                let Some(object) = parent.child_by_field_name("object").and_then(identifier) else {
-                    continue;
-                };
-                if name == "modules" && origins(object).any(|origin| origin == ("sys", None)) {
-                    result.registry = true;
+            for &(module, member) in imported.get(name).into_iter().flatten() {
+                if let Some(member) = member {
+                    result.note(node, member);
+                } else {
+                    result.read_module(file, node, module);
                 }
-                if origins(object).any(|origin| origin == ("builtins", None)) {
-                    result.note(parent, name);
-                }
-            } else if is_read(node) {
-                for (_, member) in origins(node).filter(|(module, _)| *module == "builtins") {
-                    if let Some(member) = member {
-                        result.note(node, member);
-                    }
-                }
-                if binding_scope(node.start_byte(), name).is_none() {
-                    result.note(node, name);
-                }
+            }
+            if NAMESPACE_BUILTINS.contains(&name)
+                && scopes
+                    .and_then(|scopes| scopes.binding_scope(node.start_byte(), name))
+                    .is_none()
+            {
+                result.note(node, name);
             }
         }
         result
     }
 
-    fn note(&mut self, op: Node<'_>, name: &str) {
-        if !matches!(name, "globals" | "locals" | "vars" | "exec" | "eval") {
+    fn read_module(&mut self, file: &ParsedFile, node: Node<'_>, module: &str) {
+        let object = through_parentheses(node);
+        let Some(parent) = object.parent() else {
             return;
+        };
+        let attribute = parent
+            .child_by_field_name("attribute")
+            .filter(|_| parent.child_by_field_name("object") == Some(object));
+        let (op, name) = match attribute {
+            Some(attr) => (parent, Some(file.node_text(&attr))),
+            None => (object, literal_attribute_argument(file, object, parent)),
+        };
+        if module == "sys" {
+            self.registry |= name.is_none_or(|name| name == "modules");
+        } else if let Some(name) = name {
+            self.note(op, name);
+        } else {
+            self.own = true;
         }
-        let op = through_parentheses(op);
-        let call = op.parent().filter(|parent| {
-            parent.kind() == "call" && parent.child_by_field_name("function") == Some(op)
-        });
+    }
+
+    fn note(&mut self, op: Node<'_>, name: &str) {
         match name {
             "exec" | "eval" | "globals" => self.own = true,
             "vars" | "locals" => {
+                let op = through_parentheses(op);
+                let call = op.parent().filter(|parent| {
+                    parent.kind() == "call" && parent.child_by_field_name("function") == Some(op)
+                });
                 if let Some(call) = call {
                     if runs_in_function(op)
                         || call.child_by_field_name("arguments").is_some_and(|args| {
@@ -121,11 +122,20 @@ impl Namespace {
     }
 }
 
-fn identifier(mut node: Node<'_>) -> Option<Node<'_>> {
-    while node.kind() == "parenthesized_expression" {
-        node = children(node).next()?;
+fn literal_attribute_argument<'a>(
+    file: &'a ParsedFile,
+    object: Node<'_>,
+    args: Node<'_>,
+) -> Option<&'a str> {
+    let call = args.parent()?;
+    let mut arguments = children(args);
+    if call.kind() == "call"
+        && call.child_by_field_name("arguments") == Some(args)
+        && arguments.next() == Some(object)
+    {
+        return plain_string(file, arguments.next()?);
     }
-    (node.kind() == "identifier").then_some(node)
+    None
 }
 
 fn through_parentheses(mut node: Node<'_>) -> Node<'_> {
@@ -183,6 +193,7 @@ fn is_read(node: Node<'_>) -> bool {
     for parent in ancestors(node) {
         let field = |name| parent.child_by_field_name(name) == Some(child);
         match parent.kind() {
+            "attribute" => return !field("attribute"),
             "keyword_argument" => return !field("name"),
             "default_parameter" | "typed_default_parameter" => return !field("name"),
             "typed_parameter" => return field("type"),

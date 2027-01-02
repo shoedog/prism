@@ -20,7 +20,16 @@ pub(super) fn index<'a>(universe: &Universe<'a>, cg: &CallGraph) -> ModuleCalls 
     if universe.listing_failed {
         return out;
     }
-    let mut shared = Proofs::new(universe, &cg.python_local_names, None);
+    let test_writes = test_writes_by_file(universe);
+    let proofs_for = |calling_test_writes| {
+        Proofs::new(
+            universe,
+            &cg.python_local_names,
+            &test_writes,
+            calling_test_writes,
+        )
+    };
+    let mut shared = proofs_for(&[]);
     let mut test_proofs = BTreeMap::new();
     let mut source_routes = SourceRoutes::default();
     let mut bodies = BTreeMap::new();
@@ -34,10 +43,10 @@ pub(super) fn index<'a>(universe: &Universe<'a>, cg: &CallGraph) -> ModuleCalls 
         if !module.normalized_names || module.file.tree.root_node().has_error() {
             continue;
         }
-        let proofs = match universe.writes.tests.get(file) {
+        let proofs = match test_writes.get(file) {
             Some(changes) => test_proofs
                 .entry(file)
-                .or_insert_with(|| Proofs::new(universe, &cg.python_local_names, Some(changes))),
+                .or_insert_with(|| proofs_for(changes.as_slice())),
             None => &mut shared,
         };
         for site in sites {
@@ -141,10 +150,47 @@ impl<'a> SourceRoutes<'a> {
     }
 }
 
+type TestWrites<'u, 'a> = BTreeMap<&'a str, Vec<&'u Changes>>;
+
+/// A file sees its own test writes and writes from the packages that load it.
+fn test_writes_by_file<'u, 'a>(universe: &'u Universe<'a>) -> TestWrites<'u, 'a> {
+    let tests = &universe.writes.tests;
+    let packages: BTreeMap<_, _> = tests
+        .iter()
+        .filter_map(|(file, changes)| Some((file.strip_suffix("/__init__.py")?, changes)))
+        .collect();
+    if packages.is_empty() {
+        return tests
+            .iter()
+            .filter_map(|(file, changes)| {
+                let (&path, _) = universe.modules.get_key_value(file.as_str())?;
+                Some((path, vec![changes]))
+            })
+            .collect();
+    }
+    universe
+        .modules
+        .keys()
+        .filter_map(|&file| {
+            let stem = file.strip_suffix("/__init__.py").unwrap_or(file);
+            let changes: Vec<_> = tests
+                .get(file)
+                .into_iter()
+                .chain(
+                    stem.match_indices('/')
+                        .filter_map(|(end, _)| packages.get(&stem[..end]).copied()),
+                )
+                .collect();
+            (!changes.is_empty()).then_some((file, changes))
+        })
+        .collect()
+}
+
 struct Proofs<'u, 'a> {
     universe: &'u Universe<'a>,
     scopes: &'u BTreeMap<String, FileScopes>,
-    tests: Option<&'u Changes>,
+    test_writes: &'u TestWrites<'u, 'a>,
+    calling_test_writes: &'u [&'u Changes],
     routes: BTreeMap<String, Option<&'a str>>,
     packages: BTreeMap<String, bool>,
     attributes: BTreeMap<String, bool>,
@@ -156,12 +202,14 @@ impl<'u, 'a> Proofs<'u, 'a> {
     fn new(
         universe: &'u Universe<'a>,
         scopes: &'u BTreeMap<String, FileScopes>,
-        tests: Option<&'u Changes>,
+        test_writes: &'u TestWrites<'u, 'a>,
+        calling_test_writes: &'u [&'u Changes],
     ) -> Self {
         Self {
             universe,
             scopes,
-            tests,
+            test_writes,
+            calling_test_writes,
             routes: BTreeMap::new(),
             packages: BTreeMap::new(),
             attributes: BTreeMap::new(),
@@ -173,15 +221,10 @@ impl<'u, 'a> Proofs<'u, 'a> {
     fn changed(&self, file: &str, name: &str) -> bool {
         // The shared write census interprets these spellings as class slots.
         special_slot(name)
-            || [
-                Some(&self.universe.writes.repository),
-                self.tests,
-                // A test package runs its own initializer before the call.
-                self.universe.writes.tests.get(file),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|changes| changes.rebound(file, name) || changes.any_name(file))
+            || std::iter::once(&self.universe.writes.repository)
+                .chain(self.calling_test_writes.iter().copied())
+                .chain(self.test_writes.get(file).into_iter().flatten().copied())
+                .any(|changes| changes.rebound(file, name) || changes.any_name(file))
     }
 
     fn imported_module(

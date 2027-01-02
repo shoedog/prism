@@ -572,6 +572,334 @@
    }
   ]
  },
+ "g01-assigned-sys-alias": {
+  "files": {
+   "app.py": "from top.sub import mod as m\nfrom top.sub.mod import K\n\ndef mf():\n    return m.f(1)\n\ndef cm():\n    return K.cm()\n\ndef ctor():\n    return K().tag\n\nclass Child(K):\n    def base(self):\n        return super().marker()\n\ndef check():\n    return [mf(), cm(), ctor(), Child().base()]\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nclass K:\n    @classmethod\n    def cm(cls):\n        return 'old-cm'\n    def __init__(self):\n        self.tag = 'old-init'\n    def marker(self):\n        return 'old-marker'\n\ndef replacement(x):\n    return 'new-f'\nclass Replacement:\n    @classmethod\n    def cm(cls):\n        return 'new-cm'\n    def __init__(self):\n        self.tag = 'new-init'\n    def marker(self):\n        return 'new-marker'\nimport sys\nregistry_owner = sys\nregistry_owner.modules[__name__].f = replacement\nregistry_owner.modules[__name__].K = Replacement\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "top/sub/mod.py:12",
+    "head": []
+   }
+  ]
+ },
+ "g02-assigned-builtins-alias": {
+  "files": {
+   "app.py": "from top.sub import mod as m\nfrom top.sub.mod import K\n\ndef mf():\n    return m.f(1)\n\ndef cm():\n    return K.cm()\n\ndef ctor():\n    return K().tag\n\nclass Child(K):\n    def base(self):\n        return super().marker()\n\ndef check():\n    return [mf(), cm(), ctor(), Child().base()]\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nclass K:\n    @classmethod\n    def cm(cls):\n        return 'old-cm'\n    def __init__(self):\n        self.tag = 'old-init'\n    def marker(self):\n        return 'old-marker'\n\ndef replacement(x):\n    return 'new-f'\nclass Replacement:\n    @classmethod\n    def cm(cls):\n        return 'new-cm'\n    def __init__(self):\n        self.tag = 'new-init'\n    def marker(self):\n        return 'new-marker'\nimport builtins as b\nbuiltins = b\nbuiltins.exec('f = replacement; K = Replacement')\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "top/sub/mod.py:12",
+    "head": []
+   }
+  ]
+ },
+ "g03-sys-in-a-class-suite": {
+  "files": {
+   "app.py": "from top.sub import mod as m\nfrom top.sub.mod import K\n\ndef mf():\n    return m.f(1)\n\ndef cm():\n    return K.cm()\n\ndef ctor():\n    return K().tag\n\nclass Child(K):\n    def base(self):\n        return super().marker()\n\ndef check():\n    return [mf(), cm(), ctor(), Child().base()]\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nclass K:\n    @classmethod\n    def cm(cls):\n        return 'old-cm'\n    def __init__(self):\n        self.tag = 'old-init'\n    def marker(self):\n        return 'old-marker'\n\ndef replacement(x):\n    return 'new-f'\nclass Replacement:\n    @classmethod\n    def cm(cls):\n        return 'new-cm'\n    def __init__(self):\n        self.tag = 'new-init'\n    def marker(self):\n        return 'new-marker'\ndef configure():\n    import sys\n    class Config:\n        sys.modules[__name__].f = replacement\n        sys.modules[__name__].K = Replacement\nconfigure()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "top/sub/mod.py:12",
+    "head": []
+   }
+  ]
+ },
+ "g04-sys-in-the-function-body": {
+  "files": {
+   "app.py": "from top.sub import mod as m\nfrom top.sub.mod import K\n\ndef mf():\n    return m.f(1)\n\ndef cm():\n    return K.cm()\n\ndef ctor():\n    return K().tag\n\nclass Child(K):\n    def base(self):\n        return super().marker()\n\ndef check():\n    return [mf(), cm(), ctor(), Child().base()]\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nclass K:\n    @classmethod\n    def cm(cls):\n        return 'old-cm'\n    def __init__(self):\n        self.tag = 'old-init'\n    def marker(self):\n        return 'old-marker'\n\ndef replacement(x):\n    return 'new-f'\nclass Replacement:\n    @classmethod\n    def cm(cls):\n        return 'new-cm'\n    def __init__(self):\n        self.tag = 'new-init'\n    def marker(self):\n        return 'new-marker'\ndef configure():\n    import sys\n    sys.modules[__name__].f = replacement\n    sys.modules[__name__].K = Replacement\nconfigure()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "top/sub/mod.py:12",
+    "head": []
+   }
+  ]
+ },
+ "g05-sys-passed-as-a-value": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nimport sys\nfrom helper import mutate\nmutate(sys, __name__)\n",
+   "helper.py": "def replacement(x):\n    return 'new-f'\ndef mutate(owner, name):\n    owner.modules[name].f = replacement\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "helper.py:1",
+    "head": []
+   }
+  ]
+ },
+ "g06-imported-exec-in-a-class-suite": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\ndef replacement(x):\n    return 'new-f'\ndef configure(namespace):\n    from builtins import exec as e\n    class Config:\n        e('f = replacement', namespace)\nconfigure(f.__globals__)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:3",
+    "head": []
+   }
+  ]
+ },
+ "g07-sys-argv": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nimport sys\nargs = sys.argv\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g08-getattr-sys-frozen": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nimport sys\nfrozen = getattr(sys, \"frozen\", False)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g09-monkeypatch-sys-argv": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nimport sys\nfrom helper import monkeypatch\nmonkeypatch.setattr(sys, \"argv\", [])\n",
+   "helper.py": "class Monkeypatch:\n    def setattr(self, obj, name, value):\n        setattr(obj, name, value)\nmonkeypatch = Monkeypatch()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g10-builtins-print": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nimport builtins\nprinter = builtins.print\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g11-self-modules": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\nclass Config:\n    def __init__(self):\n        self.modules = []\n    def read(self):\n        return self.modules\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g12-sys-platform-in-a-class-suite": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\ndef configure():\n    import sys\n    class Config:\n        platform = sys.platform\nconfigure()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:1",
+    "head": [
+     "top/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "g13-getattr-sys-modules": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\ndef replacement(x):\n    return 'new-f'\nimport sys\ngetattr(sys, 'modules')[__name__].f = replacement\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:3",
+    "head": []
+   }
+  ]
+ },
+ "g14-getattr-builtins-exec": {
+  "files": {
+   "app.py": "from top.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "top/__init__.py": "",
+   "top/sub/__init__.py": "",
+   "top/sub/mod.py": "def f(x):\n    return 'old-f'\ndef replacement(x):\n    return 'new-f'\nimport builtins\ngetattr(builtins, 'exec')('f = replacement')\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 3,
+    "runs": "top/sub/mod.py:3",
+    "head": []
+   }
+  ]
+ },
+ "h01-write-in-the-target-package": {
+  "files": {
+   "test_app.py": "from tests.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "tests/__init__.py": "",
+   "tests/sub/__init__.py": "from . import mod\nfrom new import replacement\nmod.f = replacement\n",
+   "tests/sub/mod.py": "def f(x):\n    return 'old-f'\n",
+   "new.py": "def replacement(x):\n    return 'new-f'\n"
+  },
+  "calls": [
+   {
+    "file": "test_app.py",
+    "line": 3,
+    "runs": "new.py:1",
+    "head": []
+   }
+  ]
+ },
+ "h02-write-in-the-outer-target-package": {
+  "files": {
+   "test_app.py": "from tests.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "tests/__init__.py": "from .sub import mod\nfrom new import replacement\nmod.f = replacement\n",
+   "tests/sub/__init__.py": "",
+   "tests/sub/mod.py": "def f(x):\n    return 'old-f'\n",
+   "new.py": "def replacement(x):\n    return 'new-f'\n"
+  },
+  "calls": [
+   {
+    "file": "test_app.py",
+    "line": 3,
+    "runs": "new.py:1",
+    "head": []
+   }
+  ]
+ },
+ "h03-write-in-the-calling-test-package": {
+  "files": {
+   "tests/caller/test_app.py": "from tests.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "tests/__init__.py": "",
+   "tests/sub/__init__.py": "",
+   "tests/sub/mod.py": "def f(x):\n    return 'old-f'\n",
+   "tests/caller/__init__.py": "from tests.sub import mod\nfrom new import replacement\nmod.f = replacement\n",
+   "new.py": "def replacement(x):\n    return 'new-f'\n"
+  },
+  "calls": [
+   {
+    "file": "tests/caller/test_app.py",
+    "line": 3,
+    "runs": "new.py:1",
+    "head": []
+   }
+  ]
+ },
+ "h04-clean-initializer": {
+  "files": {
+   "test_app.py": "from tests.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "tests/__init__.py": "",
+   "tests/sub/__init__.py": "",
+   "tests/sub/mod.py": "def f(x):\n    return 'old-f'\n"
+  },
+  "calls": [
+   {
+    "file": "test_app.py",
+    "line": 3,
+    "runs": "tests/sub/mod.py:1",
+    "head": [
+     "tests/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
+ "h05-write-in-an-unrelated-test-file": {
+  "files": {
+   "test_app.py": "from tests.sub import mod as m\ndef go():\n    return m.f(1)\n",
+   "tests/__init__.py": "",
+   "tests/sub/__init__.py": "",
+   "tests/sub/mod.py": "def f(x):\n    return 'old-f'\n",
+   "tests/test_other.py": "from tests.sub import mod\nfrom new import replacement\nmod.f = replacement\n",
+   "new.py": "def replacement(x):\n    return 'new-f'\n"
+  },
+  "calls": [
+   {
+    "file": "test_app.py",
+    "line": 3,
+    "runs": "tests/sub/mod.py:1",
+    "head": [
+     "tests/sub/mod.py:1!"
+    ]
+   }
+  ]
+ },
  "r01-from-dot-import-module": {
   "files": {
    "pkg/__init__.py": "",
