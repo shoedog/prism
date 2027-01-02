@@ -37,6 +37,9 @@ where
             {
                 proof.property_methods.insert(id.clone());
             }
+            if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
+                proof.call_arguments.insert(id.clone());
+            }
             proof.expression_scopes.record(owner, &id);
             let supported = file_supported && parsed.anonymous_evaluation_supported(owner);
             proof.owners.insert(id.clone(), supported);

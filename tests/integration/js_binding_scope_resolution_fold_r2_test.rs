@@ -26,14 +26,17 @@ fn w1_self_call_nested_does_not_crash_and_keeps_base() {
     check(
         src,
         &["jsx", "tsx"],
-        &["L1 f: Exact local_def f@1-1", "L1 f: Exact local_def f@1-1"],
+        &[
+            "L1 f: NameOnly local_def f@1-1",
+            "L1 f: NameOnly local_def f@1-1",
+        ],
     );
 }
 
 #[test]
 fn w1_self_call_module_scope_d4_route_does_not_crash_and_keeps_base() {
     let src = "export const f = f(() => 1);\nexport function run(){ return f(); }\n";
-    check(src, &["jsx", "tsx"], &["L2 f: Exact local_def f@1-1"]);
+    check(src, &["jsx", "tsx"], &["L2 f: NameOnly local_def f@1-1"]);
 }
 
 #[test]
@@ -43,9 +46,9 @@ fn w1_mutual_self_call_does_not_crash_and_keeps_base() {
         src,
         &["jsx", "tsx"],
         &[
-            "L1 a: Exact local_def a@1-1",
-            "L1 a: Exact local_def a@1-1",
-            "L1 b: Exact local_def b@1-1",
+            "L1 a: NameOnly local_def a@1-1",
+            "L1 a: NameOnly local_def a@1-1",
+            "L1 b: NameOnly local_def b@1-1",
         ],
     );
 }
@@ -56,7 +59,7 @@ fn w1_member_self_call_does_not_crash_and_keeps_base() {
     check(
         src,
         &["jsx", "tsx"],
-        &["L1 f: Exact local_def f@1-1", "L1 x: drop UnknownName"],
+        &["L1 f: NameOnly local_def f@1-1", "L1 x: drop UnknownName"],
     );
 }
 
@@ -81,8 +84,8 @@ fn w1_local_use_callback_self_reference_does_not_crash_and_keeps_base() {
         src,
         &["jsx", "tsx"],
         &[
-            "L1 useCallback: Exact local_def useCallback@1-1",
-            "L1 useCallback: Exact local_def useCallback@1-1",
+            "L1 useCallback: NameOnly local_def useCallback@1-1",
+            "L1 useCallback: NameOnly local_def useCallback@1-1",
         ],
     );
 }

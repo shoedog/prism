@@ -6,7 +6,7 @@ use super::js_wrapped_export_test::graph;
 use prism::call_graph::CallGraph;
 
 /// Every call site of `file`, as `L<line> <callee>: <outcome>`.
-fn sites(cg: &CallGraph, file: &str) -> Vec<String> {
+pub(super) fn sites(cg: &CallGraph, file: &str) -> Vec<String> {
     let mut out = Vec::new();
     for site in cg.calls.values().flatten() {
         if site.caller.file != file {
@@ -40,7 +40,7 @@ fn sites(cg: &CallGraph, file: &str) -> Vec<String> {
     out
 }
 
-fn check(files: &[(&str, &str)], caller: &str, want: &[&str]) {
+pub(super) fn check(files: &[(&str, &str)], caller: &str, want: &[&str]) {
     assert_eq!(sites(&graph(files), caller), want, "caller {caller}");
 }
 
