@@ -24,6 +24,13 @@ pub enum PathVia {
     Relative,
 }
 
+impl PathVia {
+    /// Whether a certificate of the route table gave the row, for an alias or a package entry.
+    fn certified(&self) -> bool {
+        matches!(self, Self::Certified | Self::Package)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PathModule {
     pub file: String,
@@ -172,7 +179,7 @@ impl CallGraph {
                 let module = self
                     .js_ts_path_modules
                     .get(&(file.clone(), b.module_path.clone()))
-                    .filter(|m| !matches!(m.via, PathVia::Project(_)))?;
+                    .filter(|m| m.via.certified())?;
                 let table = self.js_ts_path_exports.get(&module.via)?;
                 let member = b.member.as_ref().unwrap_or(&b.local);
                 let export = table.get(&module.file)?.get(member)?;
@@ -238,7 +245,7 @@ impl CallGraph {
     pub(crate) fn js_ts_certified_module(&self, module: &str, importer: &str) -> bool {
         self.js_ts_path_modules
             .get(&(importer.to_owned(), module.to_owned()))
-            .is_some_and(|m| !matches!(m.via, PathVia::Project(_)))
+            .is_some_and(|m| m.via.certified())
     }
 }
 

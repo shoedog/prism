@@ -676,6 +676,7 @@ impl<'a> Configs<'a> {
         self.governing(importer).iter().all(|config| {
             !config.external_parent
                 && !config.unproven
+                && !config.config_dir_substitution
                 && !(index && config.resolution.as_deref() == Some("classic"))
         })
     }

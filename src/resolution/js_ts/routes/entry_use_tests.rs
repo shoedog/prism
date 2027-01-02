@@ -61,6 +61,33 @@ fn every_form_of_use_reaches_the_declaration() {
     assert_eq!(targets(MAIN, &named, &change, "f"), Vec::<String>::new());
 }
 
+/// The walk behind an entry has the bound of the alias tables, and the rule about rivals holds at
+/// its last step too.
+#[test]
+fn a_package_entry_reaches_through_the_longer_walk() {
+    let named = format!("import {{ f }} from '{SPEC}';\nexport function run() {{ f(); }}\n");
+    let (a, b, c) = ("packages/ui/a.ts", "packages/ui/b.ts", "packages/ui/c.ts");
+    let (d, e) = ("packages/ui/d.ts", "packages/ui/e.ts");
+    let (to_a, to_b) = ("export * from './a';\n", "export { f } from './b';\n");
+    let (to_c, to_d) = ("export * from './c';\n", "export { f } from './d';\n");
+    let four = [(FORMAT, to_a), (a, to_b), (b, to_c), (c, F)];
+    assert_eq!(targets(MAIN, &named, &four, "f"), [format!("{c}#f")]);
+    let redirect = r#"module.exports = {moduleNameMapper: {'^\\./c$': '<rootDir>/mock.ts'}};"#;
+    let mut change = four.to_vec();
+    change.push(("apps/web/jest.config.cjs", redirect));
+    assert_eq!(targets(MAIN, &named, &change, "f"), Vec::<String>::new());
+    let to_e = "export { f } from './e';\n";
+    let six = [
+        (FORMAT, to_a),
+        (a, to_b),
+        (b, to_c),
+        (c, to_d),
+        (d, to_e),
+        (e, F),
+    ];
+    assert_eq!(targets(MAIN, &named, &six, "f"), Vec::<String>::new());
+}
+
 #[test]
 fn package_export_hops_require_table_agreement() {
     let main = format!("import {{ f }} from '{SPEC}';\nexport function run() {{ f(); }}");
