@@ -1,6 +1,7 @@
 //! The programs of the second review round of #1125: a configuration that may send the
 //! specifier elsewhere, for a reason the text shows, no longer agrees in silence.
 use super::alias_review_tests::{configs, rows};
+use super::alias_tests::{answer, checkout, exact, graph};
 
 const PATH: &str = "import path from 'path';\n";
 const REQUIRE: &str = "const path = require('path');\n";
@@ -65,6 +66,8 @@ fn a_listed_extension_beside_the_file_refuses_an_extensionless_value() {
     };
     let (listed, silent) = (vite("extensions: ['.ts', '.json'],"), vite(""));
     let pushed = format!("{PATH}const config = {{ resolve: {{ alias: {{ '@': path.resolve(__dirname, 'src') }} }} }};\nconfig.resolve.extensions = ['.mock.js', '.ts'];\nexport default config;\n");
+    let subscript = pushed.replace(".extensions =", "['extensions'] =");
+    let computed = vite("['extensions']: ['.mock.js', '.ts'],");
     let package = r#"{"name":"x","jest":{"moduleFileExtensions":["json","ts"],"moduleNameMapper":{"^@/(.*)$":"<rootDir>/src/$1"}}}"#;
     let json = ("src/x.json", "{}");
     let stub = ("src/x.mock.js", "exports.f = 1;\n");
@@ -85,6 +88,8 @@ fn a_listed_extension_beside_the_file_refuses_an_extensionless_value() {
         (&[(JEST, &first), test, types], "@/x", SRC),
         (&[(JEST, &last), stub], "@/x", SRC),
         (&[(v, &silent), json], "@/x", SRC),
+        (&[(v, &subscript), stub], "@/x", SRC),
+        (&[(v, &computed), stub], "@/x", SRC),
         // A value with its extension names one file.
         (&[(JEST, &exact), json], "@/x", SRC),
         // A directory: the file beside it and the ones beside its index.
@@ -100,6 +105,39 @@ fn a_listed_extension_beside_the_file_refuses_an_extensionless_value() {
         ),
         (&[(JEST, &mock), index], "@/y", "src/y/index.ts"),
     ]);
+}
+
+#[test]
+fn paths_alias_keeps_its_target_with_esbuild_resolve_extensions() {
+    let importer = "apps/web/src/main.ts";
+    let mut actual = Vec::new();
+    for list in ["['.ts', '.test.ts']", "['.test.ts', '.ts']"] {
+        let esbuild = exports(
+            REQUIRE,
+            &format!("resolveExtensions: {list}, alias: {{ '@app/format': path.resolve(__dirname, 'src/format') }}"),
+        );
+        let (_d, root) = checkout(&[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@app/format":["./src/format"]}}}"#,
+            ),
+            ("esbuild.config.cjs", &esbuild),
+            ("src/format.ts", "export function f() { return 1 }"),
+            ("src/format.test.ts", "export function f() { return 2 }"),
+            (
+                importer,
+                "import { f } from '@app/format'\nexport const result = f()",
+            ),
+        ]);
+        let cg = graph(&root);
+        let edges: Vec<_> = exact(&cg, importer, "f")
+            .into_iter()
+            .flat_map(|(_, to)| to)
+            .collect();
+        actual.push((answer(&cg, importer, "@app/format"), edges));
+    }
+    let expected = ("src/format.ts".into(), vec!["src/format.ts#f".into()]);
+    assert_eq!(actual, [expected.clone(), expected]);
 }
 
 // A table the reader did not read completely agrees only when `bundler_computed_alias` counts it.

@@ -1,15 +1,16 @@
-//! js-modules slices 0 and 1a (#352): the module route of a JS/TS import specifier.
+//! js-modules (#352): the module route of a JS/TS import specifier.
 //!
 //! Contract. [`JsModuleRouter::js_module_route`]`(importer, specifier)` answers, for one
 //! importer file and one specifier, one of the four classes below. The table is POSITIVE: it
 //! lists what is proven to resolve, and every other shape is `Unknown` with a named reason.
 //! - `File { file, proof }`: exactly one in-repo source file (rule F, `routes/rule_f.rs`).
 //!   `File` names the file that runs; a `.d.ts` describes it and never competes. Proofs: the
-//!   relative form, and `Alias`, certificate A (`routes/alias.rs`) for a specifier a tsconfig
-//!   `paths` key claims. Package-entry proofs are a later slice.
+//!   relative form; `Alias`, certificate A (`routes/alias.rs`) for a specifier a tsconfig
+//!   `paths` key claims; and `PackageSource`, certificate E (`routes/entry.rs`) for an exact
+//!   `exports` key of a workspace package that names a source file. The other forms of a
+//!   package entry are not read.
 //! - `InRepoPackage { dir, reason }`: certificate P (`routes/identity.rs`): the specifier names
-//!   the in-repo workspace package at `dir`; no entry certificate names a file yet (`reason` is
-//!   always `EntryUncertified`).
+//!   the in-repo workspace package at `dir`; certificate E names no file, for `reason`.
 //! - `External { kind }`: certificate N (`routes/external.rs`): `Builtin` (a `node:` specifier or
 //!   a Node builtin name nothing in the repository claims) or `Dependency` (the nearest
 //!   `package.json` that declares the name does so only with registry versions).
@@ -17,7 +18,7 @@
 //!
 //! Resolver profiles covered: Node ESM and CommonJS, TypeScript `node10`, `node16`, `bundler`
 //! and Classic. Two profiles that name different files refuse; a profile that names nothing
-//! does not (owner decision D4 of 2026-12-22: slice 0 records no profile, certificate E will).
+//! does not (owner decision D4 of 2026-12-22; no profile is recorded).
 //!
 //! Rule F: the candidates are the path itself with a source extension, its emitted-name
 //! substitution (`.js` to `.ts`/`.tsx`, ..) and the path plus an extension some profile adds
@@ -38,7 +39,9 @@
 //! its reasons (`alias_*`, `no_file`, `ambient_claim`, `ambient_unread`, `browser_map`), never a
 //! package or external route.
 //!
-//! Claims on every other one, in the order they are asked (`decide`): `#` imports; an exact
+//! Certificates P and E are asked first for a specifier that no config claims and no bundler or
+//! test-runner table above the importer names or may name. Where E names no file, the claims on
+//! every specifier no config claims are asked, in this order (`decide`): `#` imports; an exact
 //! `declare module`; a bundler, jest or
 //! babel configuration on the chain whose text declares, in a table `routes/bundler.rs` reads,
 //! an entry naming the package, or that cannot be read (option (b)); a `browser` map; TypeScript's Classic walk;
@@ -55,8 +58,9 @@
 //! no import binding for (a side-effect or dynamic import) has no row.
 //!
 //! One resolution decision depends on this table: an ESM named or default import binds through
-//! its `Alias` rows where the merged paths lane has none (`path_modules.rs`). The props of a
-//! JSX element through such an import also read the row's `limits.bundler_elsewhere`
+//! its `Alias` and `PackageSource` rows where the merged paths lane has none
+//! (`path_modules.rs`); the walk from `super.m()` does not take a `PackageSource` row. The props
+//! of a JSX element through such an import also read the row's `limits.bundler_elsewhere`
 //! (`certified_props.rs`, #1256). The call-graph
 //! build computes it after `apply_js_paths` (`CallGraph::apply_js_module_routes`) and keeps it as
 //! `CallGraph::js_module_routes` (read with
@@ -76,6 +80,13 @@ mod bundler;
 mod configs;
 #[cfg(test)]
 mod coverage_tests;
+mod entry;
+#[cfg(test)]
+mod entry_store_tests;
+#[cfg(test)]
+mod entry_tests;
+#[cfg(test)]
+mod entry_use_tests;
 mod external;
 mod identity;
 mod manager;
@@ -129,8 +140,16 @@ pub enum ExternalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageReason {
-    /// Certificate E (one source file for the package entry) is not built (slice 0).
+    /// A form of the package entry that certificate E (`routes/entry.rs`) does not read.
     EntryUncertified,
+    /// The `exports` value is no indexed `.ts`/`.tsx` file as written (a build output, usually).
+    EntryNoSource,
+    /// The plain subpath, which tools without `exports` read, names something else.
+    EntryAmbiguous,
+    /// Another route may name another file (E4 of `routes/entry.rs`).
+    EntryConflict,
+    /// `moduleSuffixes` or `rootDirs` in a config of the importer.
+    EntryConfigOption,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -319,7 +338,7 @@ impl<'a> JsModuleRouter<'a> {
         Self {
             snapshot,
             indexed,
-            configs: configs::Configs::new(&snapshot.configs, &snapshot.module_inventory),
+            configs: configs::Configs::new(snapshot),
             bundlers: bundler::Bundlers::new(&snapshot.module_inventory),
             // The snapshot also scanned the directories the indexing walk skips.
             ambient: snapshot
@@ -383,6 +402,52 @@ impl<'a> JsModuleRouter<'a> {
         self.record(importer, specifier).route
     }
 
+    pub(super) fn strict_relative_file(&self, importer: &str, spec: &str) -> Option<String> {
+        if !is_relative(spec) || spec.trim() != spec {
+            return None;
+        }
+        let JsModuleRoute::File { file, .. } = self.js_module_route(importer, spec) else {
+            return None;
+        };
+        let explicit_extension = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+            .iter()
+            .any(|ext| spec.ends_with(ext));
+        let p = super::paths_syntax::norm(super::paths_syntax::dir(importer), spec)?;
+        let index = file
+            .strip_prefix(&p)
+            .is_some_and(|rest| rest.starts_with('/'));
+        if !self.configs.strict_relative_config(importer, index) {
+            return None;
+        }
+        if (!explicit_extension || index) && self.requires_esm_extension(importer)? {
+            return None;
+        }
+        Some(file)
+    }
+
+    fn requires_esm_extension(&self, importer: &str) -> Option<bool> {
+        if importer.ends_with(".cjs") || importer.ends_with(".cts") {
+            return Some(false);
+        }
+        if importer.ends_with(".mjs") || importer.ends_with(".mts") {
+            return Some(true);
+        }
+        if !importer.ends_with(".js") && !self.configs.may_use_node_esm_rules() {
+            return Some(false);
+        }
+        let mut dir = super::paths_syntax::dir(importer);
+        loop {
+            if let Some(bytes) = self.snapshot.module_inventory.packages.get(dir) {
+                let package = manifest::package_json(bytes.as_deref())?;
+                return Some(package.get("type").and_then(|v| v.as_str()) == Some("module"));
+            }
+            if dir.is_empty() {
+                return Some(false);
+            }
+            dir = super::paths_syntax::dir(dir);
+        }
+    }
+
     /// The route with its census class and link proof.
     pub fn record(&self, importer: &str, spec: &str) -> RouteRecord {
         let f = rule_f::RuleF {
@@ -422,8 +487,27 @@ impl<'a> JsModuleRouter<'a> {
         };
         let bundler = self.bundlers.verdict(importer, spec);
         let mut limits = AliasLimits::default();
-        let (route, link) = if claim.matched == configs::AliasMatch::None {
-            self.decide(importer, spec, &f, bundler, builtin, named)
+        // Certificates P and E, only where neither a config nor a table above the importer has
+        // a say: those keep their answer. They come before `decide`, since E asks every rival
+        // itself (a file for the Classic walk that is the entry's own file is none).
+        let unclaimed = claim.matched == configs::AliasMatch::None;
+        let silent = matches!(bundler, bundler::Verdict::Silent { .. });
+        let package = (unclaimed && silent)
+            .then(|| self.package(importer, spec, named.filter(|_| !builtin)))
+            .flatten();
+        let (route, link) = if let Some((link, Ok((file, l)))) = package {
+            limits = l;
+            let proof = RouteProof::PackageSource;
+            (JsModuleRoute::File { file, proof }, Some(link))
+        } else if unclaimed {
+            let (mut route, link) = self.decide(importer, spec, &f, bundler, builtin, named);
+            // Where E refused, its reason says why a package in the repository names no file.
+            if let (JsModuleRoute::InRepoPackage { reason, .. }, Some((_, Err(why)))) =
+                (&mut route, package)
+            {
+                *reason = why;
+            }
+            (route, link)
         } else {
             let answer = if builtin || spec.starts_with('#') {
                 Err(UnknownReason::AliasSpecifierForm)
@@ -560,7 +644,7 @@ impl crate::call_graph::CallGraph {
             let indexed = self.indexed_files.clone();
             let router = JsModuleRouter::new(snapshot, &indexed).with_ambient(ambient_names(files));
             self.js_module_routes.rows = router.rows(keys);
-            self.certify_path_modules(snapshot);
+            self.certify_path_modules(snapshot, &router);
             let terminals = self.certified_terminals();
             self.js_module_routes.terminal_referenced = terminals
                 .into_iter()

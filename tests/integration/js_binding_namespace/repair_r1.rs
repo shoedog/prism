@@ -93,9 +93,9 @@ fn r1_opus_w1_default_hoc_and_callable_forms() {
     }
 }
 #[test]
-fn r1_opus_w2_revisited_file_depth_cut() {
+fn r1_opus_w2_revisited_file_is_no_cycle() {
     for ext in ["jsx", "tsx"] {
-        keeps_base(
+        let cg = graph(
             ext,
             &[
                 (
@@ -106,8 +106,8 @@ fn r1_opus_w2_revisited_file_depth_cut() {
                 ("lib/c", "export function f(){}"),
                 ("app", APP),
             ],
-            "f",
         );
+        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib/c", "f", 1)]);
     }
 }
 #[test]
@@ -309,19 +309,21 @@ fn r1_positive_named_star_and_import_forward_candidates() {
 fn r1_depth_budget_preserves_decoys() {
     for ext in ["jsx", "tsx"] {
         for export in ["export * from", "export {f} from"] {
-            let one = format!("{export} './a';");
-            let two = format!("{export} './b';");
-            let three = format!("{export} './c';");
+            let [one, two, three, four, five] =
+                ["a", "b", "d", "e", "c"].map(|next| format!("{export} './{next}';"));
             let cg = graph(
                 ext,
                 &[
                     ("lib/index", &one),
                     ("lib/a", &two),
                     ("lib/b", &three),
+                    ("lib/d", &four),
+                    ("lib/e", &five),
                     ("lib/c", LIB),
                     ("app", APP),
                 ],
             );
+            // Five files: one more than `MAX_REEXPORT_DEPTH`.
             assert_eq!(rows(&cg, "run", "f"), base_rows(&cg, "f"));
         }
     }

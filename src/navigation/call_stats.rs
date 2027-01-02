@@ -582,7 +582,7 @@ pub(crate) fn call_stats_with_go_import_trace(
             .map(|f| f.ctor_skips)
             .sum::<usize>(),
         // P4: JS/TS export-fact re-export chain/barrel telemetry (ast::js_ts::exports::
-        // resolve_js_exports, depth-bounded at MAX_REEXPORT_DEPTH). The primary
+        // resolve_js_exports, depth-bounded at two files). The primary
         // signal is `kinds`/`kind_exact`/`kind_nameonly`'s "import_member" count
         // rising and `unresolved_unknown_name` dropping (no new ResolutionKind/
         // DropReason needed); these two counters cover the fail-closed cases

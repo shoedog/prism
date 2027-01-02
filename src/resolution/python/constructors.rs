@@ -16,6 +16,8 @@ mod descriptors;
 mod hooks;
 mod initializers;
 mod mutations;
+mod name_reads;
+mod overload_stubs;
 mod reexports;
 mod routes;
 mod stdlib;
@@ -35,6 +37,8 @@ pub(crate) struct ConstructorCalls {
     incoming: BTreeMap<FunctionId, Vec<CallSite>>,
     class_methods: class_methods::ClassMethods,
     super_calls: super_calls::SuperCalls,
+    name_reads: name_reads::NameReads,
+    pub(in crate::resolution) overloads: overload_stubs::Overloads,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -499,7 +503,7 @@ impl CallGraph {
                         plain_all: Default::default(),
                         import_machinery: Default::default(),
                         normalized_names: file.source.is_ascii()
-                            || !super::local_names::extract::has_non_ascii_identifier(
+                            || !super::local_names::extract::has_unstable_identifier(
                                 &root,
                                 file.source.as_bytes(),
                             ),
@@ -553,6 +557,8 @@ impl CallGraph {
                 !inputs.repo_root.as_os_str().is_empty() && inputs.python_source_paths.is_none()
             }),
         };
+        self.python_constructors.overloads =
+            overload_stubs::Overloads::index(&universe, self, files);
         let mut memo = BTreeMap::new();
         let mut bindings = BTreeMap::new();
         let mut exports = BTreeMap::new();
@@ -671,6 +677,15 @@ impl CallGraph {
                             .or_insert_with(|| reexports::Exports::constructors(test_changes)),
                     )
                 };
+                if qualifier.is_some()
+                    && class.is_some_and(|(file, name)| {
+                        universe.modules[file].class(name).is_some_and(|node| {
+                            class_decorators::binds_class(&universe, file, node)
+                        })
+                    })
+                {
+                    index.name_reads.insert(site, name_reads::Rules::NoFunction);
+                }
                 let require_proven_bases = !matches!(legacy, Some((_, _, true)));
                 let proof = if let Some((file, class)) = class {
                     memo.entry((
@@ -700,7 +715,13 @@ impl CallGraph {
                 };
                 if legacy.is_none()
                     && (proof.is_none()
-                        || !for_scope && !self.resolve_call_site_binding(site).resolved.is_empty())
+                        || !for_scope
+                            && !self.resolve_call_site_binding(site).resolved.iter().all(
+                                |callee| {
+                                    qualifier.is_some()
+                                        && callee.kind == ResolutionKind::ImportQualified
+                                },
+                            ))
                 {
                     continue;
                 }
@@ -745,6 +766,11 @@ impl CallGraph {
         }
         index.super_calls =
             super_calls::index(&universe, self, for_scope, &mut index.class_methods);
+        if !for_scope {
+            let listed = inputs.is_some_and(|i| i.python_source_paths.is_some());
+            name_reads::index(&universe, self, listed, &mut index.name_reads);
+        }
+        index.overloads = std::mem::take(&mut self.python_constructors.overloads);
         self.python_constructors = index;
     }
 

@@ -531,7 +531,7 @@ fn opaque() -> BTreeMap<String, ParsedFile> {
         ),
         (
             "app/uni.py",
-            "caf\u{e9} = 1\n\n\ndef run():\n    return fast()  # row:non-ascii\n",
+            "\u{b5} = 1\n\n\ndef run():\n    return fast()  # row:non-ascii\n",
         ),
         (
             "app/broken.py",
@@ -625,32 +625,15 @@ fn negatives() -> BTreeMap<String, ParsedFile> {
     ])
 }
 
+/// Python reads neither from the call: the module binds no such name.
 #[test]
-fn an_import_in_another_function_keeps_main() {
+fn an_import_in_another_function_or_in_a_class_body_is_not_read() {
     let files = negatives();
     let graph = CallGraph::build(&files);
-    assert_eq!(
-        keeps_main(&graph, &files, "app/scopes.py", "helper(x)  # row:sibling"),
-        exact(
-            &files,
-            "pkg/impl.py",
-            "def helper",
-            ResolutionKind::FreeSingle
-        )
-    );
-}
-
-#[test]
-fn a_class_body_import_keeps_main_in_its_methods() {
-    let files = negatives();
-    let graph = CallGraph::build(&files);
-    assert!(keeps_main(
-        &graph,
-        &files,
-        "app/scopes.py",
-        "group(x)  # row:class-body"
-    )
-    .is_ok());
+    for anchor in ["helper(x)  # row:sibling", "group(x)  # row:class-body"] {
+        let reason = DropReason::UnknownName;
+        drops(&graph, &files, "app/scopes.py", anchor, reason);
+    }
 }
 
 #[test]
