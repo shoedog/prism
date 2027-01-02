@@ -216,12 +216,34 @@ fn stars_ignore_private_bindings_but_require_export_facts() {
             GUESS,
         ),
         (
-            "incomplete",
+            "a default that is not read",
             vec![
                 (
                     "q/index.ts",
                     "export * from './value'; export default build();",
                 ),
+                ("q/value.ts", LITERAL),
+            ],
+            IMPORT,
+            EXACT,
+        ),
+        (
+            "a class beside the value uses `this`",
+            vec![
+                (
+                    "q/index.ts",
+                    "export * from './value'; export * from './other';",
+                ),
+                ("q/value.ts", LITERAL),
+                ("q/other.ts", "export class C { n() { return this.x; } }"),
+            ],
+            IMPORT,
+            EXACT,
+        ),
+        (
+            "an export that is not read",
+            vec![
+                ("q/index.ts", "export * from './value'; export const Q = ;"),
                 ("q/value.ts", LITERAL),
             ],
             IMPORT,

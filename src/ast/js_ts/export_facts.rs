@@ -12,6 +12,8 @@ pub(in crate::ast) struct ExportFacts {
     facts: super::exports::JsExportFacts,
     binding_names: BTreeMap<String, String>,
     syntax_complete: bool,
+    /// Every export statement was read. `exports` does not count beside an ESM export.
+    statements_read: bool,
 }
 
 impl ParsedFile {
@@ -61,7 +63,7 @@ impl ParsedFile {
         (
             &exports.facts.esm_named_imports,
             self.js_ts_duplicate_value_exports(),
-            exports.syntax_complete,
+            exports.statements_read,
         )
     }
 
@@ -211,6 +213,7 @@ impl ParsedFile {
             facts,
             binding_names,
             syntax_complete,
+            statements_read: !unsupported_export && (has_esm_exports || syntax_complete),
         }
     }
 

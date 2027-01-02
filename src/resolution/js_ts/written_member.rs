@@ -131,12 +131,9 @@ impl CallGraph {
             None if name == "default" => return None,
             None => {}
         }
-        // As in skipped_star, a skipped expression can hide a claim. Skipped
-        // declarators already have explicit claim rows, so local names alone do
-        // not compete with a star.
-        if !self.js_anonymous.member_export_syntax_complete(file)
-            || facts.skipped_expr_count > facts.skipped_decl_reasons.values().sum()
-        {
+        // Every name that the file exports itself has a row, so only a file that is not fully
+        // read can hide one.
+        if !self.js_anonymous.member_exports_read(file) {
             return None;
         }
         let mut found = None;

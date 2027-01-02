@@ -70,7 +70,7 @@ struct FileProofs {
     written_members: WrittenMembers,
     imported_member_writes: ImportedMemberWrites,
     duplicate_member_exports: BTreeSet<String>,
-    member_export_syntax_complete: bool,
+    member_exports_read: bool,
     /// Inline arguments whose inferred names do not establish a binding.
     call_arguments: BTreeSet<FunctionId>,
     expression_scopes: function_expression::ExpressionScopes,
@@ -90,7 +90,7 @@ impl FileProofs {
         (self.written_members, self.imported_member_writes) =
             candidates.finish(parsed, cache, imports);
         self.duplicate_member_exports = duplicates;
-        self.member_export_syntax_complete = complete;
+        self.member_exports_read = complete;
     }
 }
 
@@ -141,7 +141,7 @@ impl ProofIndex {
                 let written_members = std::mem::take(&mut proof.written_members);
                 let imported_member_writes = std::mem::take(&mut proof.imported_member_writes);
                 let duplicate_member_exports = std::mem::take(&mut proof.duplicate_member_exports);
-                let member_export_syntax_complete = proof.member_export_syntax_complete;
+                let member_exports_read = proof.member_exports_read;
                 *proof = FileProofs {
                     property_methods,
                     call_arguments,
@@ -149,7 +149,7 @@ impl ProofIndex {
                     written_members,
                     imported_member_writes,
                     duplicate_member_exports,
-                    member_export_syntax_complete,
+                    member_exports_read,
                     ..Default::default()
                 };
             }
@@ -197,10 +197,10 @@ impl ProofIndex {
             .get(file)
             .is_some_and(|proof| proof.duplicate_member_exports.contains(name))
     }
-    pub(super) fn member_export_syntax_complete(&self, file: &str) -> bool {
+    pub(super) fn member_exports_read(&self, file: &str) -> bool {
         self.files
             .get(file)
-            .is_some_and(|proof| proof.member_export_syntax_complete)
+            .is_some_and(|proof| proof.member_exports_read)
     }
     pub(crate) fn is_call_argument(&self, id: &FunctionId) -> bool {
         self.files
