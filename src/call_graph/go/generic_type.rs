@@ -23,6 +23,7 @@
 
 use super::collection_receiver::{element_range, is_plain_name, list_items};
 use super::element_value::{Reader, Value};
+use super::function_value::{function_results, is_function_type};
 use super::method_result_receiver::{complete_package, declaration_root};
 use super::receiver_declaration::typed;
 use super::receiver_index::{GoReceiverCtx, GoReceiverFacts};
@@ -96,7 +97,7 @@ fn instance_base(ty: &str) -> Option<&str> {
 }
 
 /// Whether the type `raw`, after pointers and collections, is a type parameter of the
-/// declaration `decl` that writes it.
+/// declaration `decl` that writes it, or a function type with such a result.
 pub(super) fn is_type_parameter(
     facts: &GoReceiverFacts<'_>,
     parsed: &ParsedFile,
@@ -106,6 +107,11 @@ pub(super) fn is_type_parameter(
     let mut raw = raw.trim();
     loop {
         raw = raw.trim_start_matches('*').trim();
+        if is_function_type(raw) {
+            return function_results(raw)
+                .iter()
+                .any(|ty| is_type_parameter(facts, parsed, decl, ty));
+        }
         match element_range(facts, raw).and_then(|element| raw.get(element)) {
             Some(element) => raw = element.trim(),
             None => return parsed.go_type_parameter_binds_receiver(&decl, raw),

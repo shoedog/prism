@@ -350,7 +350,7 @@ fn make_shadowed_in_the_function_is_not_the_builtin() {
             (
                 "type options []*q.T\n\nfunc A(make func(int) []*Other, options int) {\n\txs := make(options)\n\txs[0].Run()\n}",
                 "xs[0].Run()",
-                KEPT,
+                OTHER_RUN,
             ),
             (
                 "func B() { xs := make(options, 3); xs[0].Run() }",
@@ -385,7 +385,7 @@ fn make_declared_in_another_file_is_not_the_builtin() {
             "var make = func(int) []*Other { return nil }",
             "options",
             "",
-            kept,
+            other,
         ),
         (
             "func make(int) []*Other { return nil }",

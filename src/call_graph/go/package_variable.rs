@@ -126,6 +126,7 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.beyond_fields = true;
         self.package_variable = true;
         self.given |= reader.given;
+        self.function_value |= reader.function_value;
         self.generic |= reader.generic;
         value
     }

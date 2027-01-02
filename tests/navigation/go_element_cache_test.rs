@@ -1,6 +1,6 @@
 //! A call on an element of a collection, on the result of a function, on a package variable, on an
-//! instance of a generic type, on a value that writes its type or behind three written fields (#1257)
-//! has the same answer without a cache, with a new one, from the CPG cache, from the call-edge sidecar
+//! instance of a generic type, on a value that writes its type, behind three written fields or on the result of a function value
+//! (#1257) has the same answer without a cache, with a new one, from the CPG cache, from the call-edge sidecar
 //! and after a partial rebuild.
 
 use super::go_concrete_cache_test::{EnvRestore, DIRTY_LOAD_OVERRIDE, ENV_LOCK};
@@ -15,20 +15,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CALLS: [&str; 8] = ["Run", "Go", "End", "Top", "Var", "Gen", "Giv", "Fld"];
+const CALLS: [&str; 9] = ["Run", "Go", "End", "Top", "Var", "Gen", "Giv", "Fld", "Fun"];
 /// The line of each of them in `methods`.
-const LINES: [usize; 8] = [5, 9, 13, 17, 21, 25, 29, 33];
+const LINES: [usize; 9] = [5, 9, 13, 17, 21, 25, 29, 33, 37];
 
 /// Line 6 is the tainted value.
 const USE: &str =
-    "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T, h H, d D3) {\n\tx := \"tainted\"\n\t\
+    "package p\n\nimport q \"example/q\"\n\nfunc f(s S, us []*q.T, h H, d D3, o Op) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n\t(*al)(u).Giv(x)\n\td.a.b.c.Fld(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n\t(*al)(u).Giv(x)\n\td.a.b.c.Fld(x)\n\to.open().Fun(x)\n}\n";
 /// The same text at the same places: only the package that `q` names is another one.
 const USE_R: &str =
-    "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T, h H, d D3) {\n\tx := \"tainted\"\n\t\
+    "package p\n\nimport q \"example/r\"\n\nfunc f(s S, us []*q.T, h H, d D3, o Op) {\n\tx := \"tainted\"\n\t\
     s.ts[0].Run(x)\n\tfor _, t := range s.ts {\n\t\tt.Go(x)\n\t}\n\tu := us[0]\n\tu.End(x)\n\t\
-    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n\t(*al)(u).Giv(x)\n\td.a.b.c.Fld(x)\n}\n";
+    rs, _ := rows()\n\trs[0].Top(x)\n\tclient.Var(x)\n\th.Box.Next.Gen(x)\n\t(*al)(u).Giv(x)\n\td.a.b.c.Fld(x)\n\to.open().Fun(x)\n}\n";
 const S: &str = "package p\n\nimport q \"example/q\"\n\ntype S struct{ ts []*q.T }\n";
 const ROWS: &str =
     "package p\n\nimport q \"example/q\"\n\nfunc rows() ([]*q.T, error) { return nil, nil }\n";
@@ -40,6 +40,8 @@ const NEW: &str = "package q\n\nfunc New() *T { return nil }\n";
 /// The type of the conversion, and the struct of the last of the three fields.
 const AL: &str = "package p\n\nimport \"example/q\"\n\ntype al = q.T\n";
 const DEEP: &str = "package p\n\nimport \"example/q\"\n\ntype D1 struct{ c *q.T }\n";
+/// The function type of the field `open`.
+const OPENER: &str = "package p\n\nimport q \"example/q\"\n\ntype opener func() *q.T\n";
 const S_R: &str = "package p\n\nimport q \"example/r\"\n\ntype S struct{ ts []*q.T }\n";
 
 /// The field, the generic type and its method, each in a file of its own. The method stands in
@@ -69,6 +71,11 @@ fn sources() -> BTreeMap<&'static str, String> {
         ("al.go", AL.to_string()),
         ("deep.go", DEEP.to_string()),
         (
+            "op.go",
+            "package p\n\ntype Op struct{ open opener }\n".to_string(),
+        ),
+        ("opener.go", OPENER.to_string()),
+        (
             "deeper.go",
             "package p\n\ntype D2 struct{ b D1 }\n\ntype D3 struct{ a D2 }\n".to_string(),
         ),
@@ -96,7 +103,7 @@ fn sources() -> BTreeMap<&'static str, String> {
 struct Step {
     name: &'static str,
     edits: Vec<(&'static str, String)>,
-    targets: [&'static [&'static str]; 8],
+    targets: [&'static [&'static str]; 9],
 }
 
 const O: &[&str] = &["o.go"];
@@ -108,7 +115,7 @@ fn base() -> Step {
     Step {
         name: "as written",
         edits: Vec::new(),
-        targets: [Q, Q, Q, Q, Q, G, Q, Q],
+        targets: [Q, Q, Q, Q, Q, G, Q, Q, Q],
     }
 }
 
@@ -119,14 +126,15 @@ fn steps() -> Vec<Step> {
         targets,
     };
     let step = |name, edits: &[_], [run, go, end]: [&'static [&'static str]; 3]| {
-        changed(name, edits, [run, go, end, Q, Q, G, Q, Q])
+        changed(name, edits, [run, go, end, Q, Q, G, Q, Q, Q])
     };
-    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top, Q, G, Q, Q]);
-    let var = |name, edits: &[_], var| changed(name, edits, [Q, Q, Q, Q, var, G, Q, Q]);
-    let gen = |name, edits: &[_], gen| changed(name, edits, [Q, Q, Q, Q, Q, gen, Q, Q]);
+    let rows = |name, edits: &[_], top| changed(name, edits, [Q, Q, Q, top, Q, G, Q, Q, Q]);
+    let var = |name, edits: &[_], var| changed(name, edits, [Q, Q, Q, Q, var, G, Q, Q, Q]);
+    let gen = |name, edits: &[_], gen| changed(name, edits, [Q, Q, Q, Q, Q, gen, Q, Q, Q]);
     let last = |name, edits: &[_], [giv, fld]: [&'static [&'static str]; 2]| {
-        changed(name, edits, [Q, Q, Q, Q, Q, G, giv, fld])
+        changed(name, edits, [Q, Q, Q, Q, Q, G, giv, fld, Q])
     };
+    let fun = |name, edits: &[_], fun| changed(name, edits, [Q, Q, Q, Q, Q, G, Q, Q, fun]);
     let without_run = methods("q", "T").replace(") Run(", ") Ran(");
     vec![
         step(
@@ -337,6 +345,33 @@ fn steps() -> Vec<Step> {
                 ),
             ],
             [Q, &[]],
+        ),
+        fun(
+            "the function type gives another type",
+            &[("opener.go", "package p\n\ntype opener func() *Other\n")],
+            O,
+        ),
+        fun(
+            "the file of the function type imports another package",
+            &[("opener.go", &OPENER.replace("example/q", "example/r"))],
+            R,
+        ),
+        fun(
+            "the function type gives two results",
+            &[("opener.go", "package p\n\ntype opener func() (*Other, error)\n")],
+            &[],
+        ),
+        fun(
+            "the function type is another one under a tag",
+            &[
+                ("opener.go", "package p\n"),
+                ("special.go", &format!("//go:build special\n\n{OPENER}")),
+                (
+                    "ordinary.go",
+                    "//go:build !special\n\npackage p\n\ntype opener func() *Other\n",
+                ),
+            ],
+            &[],
         ),
     ]
 }

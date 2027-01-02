@@ -76,9 +76,9 @@ fn control_a_nearer_value_is_no_instance() {
             ("func A(rows []fn, k int) { rows[k](1).Run() }", "rows[k](1).Run()", KEPT),
             ("func B(made []fn, k int) { made[k](1).Run() }", "made[k](1).Run()", KEPT),
             ("func C(made []fn, k int) {\n\to := made[k](1)\n\to.Run()\n}", "o.Run()", KEPT),
-            ("func D(none []fn0, k int) { none[k]().Run() }", "none[k]().Run()", KEPT),
-            ("func E(none []fn0) { none[0]().Run() }", "none[0]().Run()", KEPT),
-            ("func F(made func(int) *Other) { made(1).Run() }", "made(1).Run()", KEPT),
+            ("func D(none []fn0, k int) { none[k]().Run() }", "none[k]().Run()", OTHER_RUN),
+            ("func E(none []fn0) { none[0]().Run() }", "none[0]().Run()", OTHER_RUN),
+            ("func F(made func(int) *Other) { made(1).Run() }", "made(1).Run()", OTHER_RUN),
             ("func G() {\n\tmade := []fn{nil}\n\tk := 0\n\tmade[k](1).Run()\n}", "made[k](1).Run()", KEPT),
             // A package variable is no function.
             ("var fns []fn\n\nfunc H(k int) { fns[k](1).Run() }", "fns[k](1).Run()", KEPT),
@@ -113,12 +113,12 @@ fn new_of_a_value_is_no_instance() {
             (
                 "func A(o *Other) {\n\tset := []int{0}\n\tnew := func(int) *Other { return o }\n\tnew(set[0]).Run()\n}",
                 "new(set[0]).Run()",
-                KEPT,
+                OTHER_RUN,
             ),
             (
                 "func B(o *Other, set map[int]int, K int) {\n\tnew := func(int) *Other { return o }\n\tnew(set[K]).Run()\n}",
                 "new(set[K]).Run()",
-                KEPT,
+                OTHER_RUN,
             ),
         ],
     );
@@ -198,7 +198,7 @@ fn a_hidden_new_leads_to_no_method_of_the_generic_type() {
         let targets = answer(&graph, &source, "a/a.go", &format!("new({given}).Mark(x)")).0;
         assert_eq!(targets == ["G[E] a/g.go exact"], reaches, "{targets:?}");
         let mut rows = graph.go_registrations.iter();
-        let handed = rows.any(|row| row.target.name == "Mark" && row.enclosing.name == "f");
+        let handed = rows.any(|row| row.target.file == "a/g.go" && row.enclosing.name == "f");
         assert_eq!(handed, reaches, "handed on");
         let repo = Arc::new(prism::repo_loader::load_repo(root.path()).unwrap());
         let index = Arc::new(NavigationIndex::build(&repo));
@@ -290,7 +290,7 @@ fn control_other_values_keep_their_answers() {
             (
                 "func B(f func() *q.Box[int]) { f().Run() }",
                 "f().Run()",
-                KEPT,
+                Is::Direct("Box[E] q/g.go"),
             ),
             (
                 "func C() {\n\tf := q.NewBox[int]\n\tf().Run()\n}",

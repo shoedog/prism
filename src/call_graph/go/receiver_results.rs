@@ -130,11 +130,16 @@ pub(super) fn written_result(decl: Node<'_>, slot: (usize, usize)) -> Option<Nod
 pub(super) fn result_type(decl: Node<'_>, (position, arity): (usize, usize)) -> Option<Node<'_>> {
     let result = decl.child_by_field_name("result")?;
     (!result.has_error()).then_some(())?;
-    let types = match result.kind() {
+    let types = result_list(result);
+    (types.len() == arity).then(|| types[position])
+}
+
+/// The type of every result that the node `result` of a function type writes.
+pub(super) fn result_list(result: Node<'_>) -> Vec<Node<'_>> {
+    match result.kind() {
         "parameter_list" => expand_go_result_list(result),
         _ => vec![result],
-    };
-    (types.len() == arity).then(|| types[position])
+    }
 }
 
 fn expand_go_result_list(list: Node<'_>) -> Vec<Node<'_>> {

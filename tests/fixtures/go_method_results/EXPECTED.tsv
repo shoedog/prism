@@ -28,7 +28,7 @@ external-interface-embed	RED	main.go:111 ForeignMark	external/external.go:6:Fore
 struct-embeds-interface	RED	main.go:112 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 interface-result	RED	main.go:113 Mark	collision/foreign/api.go:6:Mark, collision/outer/types.go:8:Mark, main.go:131:Mark, main.go:8:Mark, main.go:9:Mark	—	—	MultiOwnerCollision
 same-name-other-owner	RED	main.go:122 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
-function-field	STAY	main.go:123 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
+function-field	RED	main.go:123 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 alias-owner	RED	main.go:136 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 defined-owner-and-result	RED	main.go:137 Mark	main.go:131:Mark	—	—	MultiOwnerCollision
 result-alias	RED	main.go:139 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
@@ -38,8 +38,8 @@ inner-scope	RED	main.go:154 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 captured-result	RED	main.go:157 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 captured-and-reassigned-receiver	RED	main.go:160 Mark	main.go:9:Mark	—	—	MultiOwnerCollision
 loop-assignment	RED	main.go:164 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
-method-value	STAY	main.go:177 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
-function-value	STAY	main.go:178 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+method-value	RED	main.go:177 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
+function-value	RED	main.go:178 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 generic-owner	RED	main.go:179 Mark	main.go:8:Mark	—	—	MultiOwnerCollision
 unnamed-result	STAY	main.go:180 Mark	—	—	—	MultiOwnerCollision
 typed-package-var	RED	main.go:181 Mark	main.go:8:Mark	—	—	MultiOwnerCollision

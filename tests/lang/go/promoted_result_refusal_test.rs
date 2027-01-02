@@ -472,11 +472,7 @@ fn a_function_in_an_ignored_file_declares_nothing() {
     all(
         &built,
         &[
-            (
-                "a/use.go",
-                "c.Make().End()",
-                Is::Possible(&["Right a/use.go"]),
-            ),
+            ("a/use.go", "c.Make().End()", Is::Direct("Right a/use.go")),
             // Red: an ordinary constructor.
             ("a/use.go", "d.Make().End()", Is::Direct("Wrong q/q.go")),
         ],

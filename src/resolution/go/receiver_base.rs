@@ -491,8 +491,38 @@ impl CallGraph {
         (implied == GoBuildImplication::Proven).then_some((written, one))
     }
 
+    /// The methods that the package of `owner` declares for an alias (`type A = T; func (A) M()`), or
+    /// for a name with no single declaration. They are kept under that name, not under `T`.
+    pub(crate) fn go_alias_receivers<'a, 'b>(
+        &'a self,
+        facts: &'b GoReceiverFacts<'_>,
+        owner: &'b GoOwnerIdentity,
+    ) -> impl Iterator<Item = &'a BTreeSet<GoMethodDeclaration>> + 'b
+    where
+        'a: 'b,
+    {
+        let mut first = owner.clone();
+        first.name.clear();
+        self.go_method_declarations
+            .range(first..)
+            .take_while(move |(written, _)| {
+                (&written.package_dir, &written.package_clause)
+                    == (&owner.package_dir, &owner.package_clause)
+            })
+            .filter(|(written, _)| {
+                facts.declaration_kinds.get(*written).is_some_and(|entry| {
+                    !matches!(
+                        entry.kind,
+                        GoDeclarationKind::Struct { .. }
+                            | GoDeclarationKind::DefinedNonInterface { .. }
+                    )
+                })
+            })
+            .map(|(_, methods)| methods)
+    }
+
     /// The methods of the generic type `owner`, by the receiver type that they write.
-    pub(super) fn go_generic_receivers<'a, 'b>(
+    pub(crate) fn go_generic_receivers<'a, 'b>(
         &'a self,
         owner: &'b GoOwnerIdentity,
     ) -> impl Iterator<Item = (&'a GoOwnerIdentity, &'a BTreeSet<GoMethodDeclaration>)> + 'b

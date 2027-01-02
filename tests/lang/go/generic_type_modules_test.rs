@@ -66,6 +66,12 @@ const CALLS: &[(&str, &str, bool)] = &[
     ("(&Mine[int]{})", "", false),
     ("new(Mine[int])", "", false),
     ("own5.Self()", "own5 *Mine[int]", false),
+    // Results of function values.
+    ("get()", "get func() *dep.Box[int]", true),
+    ("get2()", "get2 func() *Mine[int]", false),
+    ("open()", "open dep.Opener", true),
+    ("outer2.Open()", "outer2 Outer", true),
+    ("(outer3.Give)()", "outer3 Outer", true),
 ];
 
 /// Known limit: no reader goes through an alias of a plain struct, or through a dot import.
@@ -91,7 +97,8 @@ fn dep(own: Option<&str>) -> String {
     };
     format!(
         "package dep\n\n{import}type Box[E any] struct{{ v E }}\n\nfunc (*Box[E]) Hit(s string) {{\n\t\
-         println(s)\n}}\n\ntype Hold struct {{\n\tF   Box[int]\n\tOwn *{mine}\n}}\n\n\
+         println(s)\n}}\n\ntype Hold struct {{\n\tF   Box[int]\n\tOwn *{mine}\n\tOpen Opener\n}}\n\n\
+         type Opener func() *{mine}\n\nfunc (Hold) Give() *{mine} {{ return nil }}\n\n\
          type Gen[E any] struct{{ Own *{mine} }}\n\ntype Back = *{mine}\n\n\
          func Of[E any](e E) *Box[E] {{ return nil }}\n\nfunc Get() *Box[int] {{ return nil }}\n\n\
          func (b *Box[E]) Self() *Box[E] {{ return b }}\n\nvar Var = Of(1)\n\n\
