@@ -571,6 +571,7 @@ fn js_static_initializers_can_replace_written_methods() {
         "export class Q { static m() {} static x = ((this as typeof Q).m = m); }",
         "function patch(K) { K.m = m; } export class Q { static x = patch(Q); static m() {} }",
         "export const Q = class Self { static x = (Self.m = m); static m() {} };",
+        "export class Q { static m() {} x = (this.m = m); }",
     ] {
         let provider = format!("{REPLACEMENT}{class}\n");
         uses(class, &[("q.ts", &provider)], USE_Q, CLASS_GUESS);
@@ -578,7 +579,7 @@ fn js_static_initializers_can_replace_written_methods() {
     for class in [
         "export class Q { static x = 1; static m() {} }",
         "export class Q { static m() {} static x = this.name; }",
-        "export class Q { static m() {} x = (this.m = m); }",
+        "export class Q { static m() {} x = (this.other = m); }",
     ] {
         let provider = format!("{REPLACEMENT}{class}\n");
         uses(class, &[("q.ts", &provider)], USE_Q, CLASS_MEMBER);

@@ -1,132 +1,243 @@
-//! `export const Q = { m() {} }`, `export class C { static m() {} }`: the function that the
-//! source writes as member `m` of a module-level value.
-//!
-//! One writer only: the member is written once, nothing after it in the literal can replace it
-//! (a spread, a computed key), and the file does not write `Q.m`, any `Q[..]`, or `Q` itself.
-//! Not looked for: a write from another file or through another name of the object
-//! (`r = Q`), or a `Proxy`.
+//! Source proof for a function written as a member of a module-level object or class.
 use super::props_keys::{definite_key, is_transparent_wrapper, strip_transparent_wrappers};
 use crate::ast::js_binding::{is_class, JsBindingCache};
-use crate::ast::ParsedFile;
+use crate::ast::js_binding_walk::Walk;
+use crate::ast::{is_js_ts_function_like, ParsedFile};
+use crate::call_graph::FunctionId;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
-/// `(value, member)`. The value is its local name, or `default` for `export default`; the flag
-/// says that the declaration itself exports it under that name.
-pub(crate) type WrittenMember = ((String, String), bool);
+pub(crate) type WrittenMembers = BTreeMap<(String, String), (bool, FunctionId)>;
+pub(crate) type ImportedMemberWrites = BTreeMap<String, BTreeSet<Option<String>>>;
+
+#[derive(Default)]
+pub(crate) struct WrittenMemberCandidates<'a>(Vec<(Member<'a>, FunctionId)>);
+
+struct Member<'a> {
+    holder: Node<'a>,
+    entry: Node<'a>,
+    name: Option<Node<'a>>,
+    export: Option<Node<'a>>,
+}
+
+#[derive(Default)]
+struct ValueWrites<'a> {
+    keys: BTreeSet<Option<&'a str>>,
+    entries: BTreeMap<String, usize>,
+    last_unknown: usize,
+}
+
+impl<'a> WrittenMemberCandidates<'a> {
+    pub(crate) fn record(
+        &mut self,
+        parsed: &'a ParsedFile,
+        function: Node<'a>,
+        id: &FunctionId,
+        cache: &mut JsBindingCache<'a>,
+    ) {
+        if let Some(member) = parsed.js_ts_written_member_candidate(function, cache) {
+            self.0.push((member, id.clone()));
+        }
+    }
+
+    pub(crate) fn finish(
+        self,
+        parsed: &'a ParsedFile,
+        cache: &mut JsBindingCache<'a>,
+        imports: &BTreeSet<String>,
+    ) -> (WrittenMembers, ImportedMemberWrites) {
+        let names: BTreeMap<_, _> = self
+            .0
+            .iter()
+            .filter_map(|(m, _)| {
+                let name = parsed.node_text(&m.name?);
+                let class = m
+                    .holder
+                    .parent()
+                    .filter(|_| m.holder.kind() == "class_body");
+                Some((name, class))
+            })
+            .collect();
+        let (uses, imported_writes) = parsed.js_ts_written_member_uses(&names, imports, cache);
+        let mut values = BTreeMap::new();
+        let mut members = BTreeMap::new();
+        // A malformed declaration cannot establish a unique module binding.
+        if parsed.tree.root_node().has_error() || (!self.0.is_empty() && !parsed.js_ts_is_module())
+        {
+            return (members, imported_writes);
+        }
+        for (candidate, id) in self.0 {
+            let Member {
+                holder,
+                entry,
+                name,
+                export,
+            } = candidate;
+            let Some(member) = parsed.js_ts_entry_name(entry) else {
+                continue;
+            };
+            let Some(value) = values
+                .entry(holder.id())
+                .or_insert_with(|| parsed.js_ts_value_writes(holder, name, export))
+            else {
+                continue;
+            };
+            let name = name.map(|n| parsed.node_text(&n));
+            if value.entries.get(&member) != Some(&1)
+                || value.last_unknown > entry.start_byte()
+                || key_written(&value.keys, &member)
+                || name
+                    .and_then(|n| uses.get(n))
+                    .is_some_and(|keys| key_written(keys, &member))
+                || deferred_static_field(entry).is_some_and(|initializer| {
+                    key_written(&parsed.js_ts_field_write_keys(initializer, true), &member)
+                })
+            {
+                continue;
+            }
+            let exported_name = if export.is_some_and(|e| has(e, "default")) {
+                "default"
+            } else if let Some(name) = name {
+                name
+            } else {
+                continue;
+            };
+            if let Some(local) = name.filter(|&name| name != exported_name) {
+                members.insert((local.to_owned(), member.clone()), (false, id.clone()));
+            }
+            members.insert((exported_name.to_owned(), member), (export.is_some(), id));
+        }
+        (members, imported_writes)
+    }
+}
+
+fn key_written<K: std::borrow::Borrow<str> + Ord>(
+    keys: &BTreeSet<Option<K>>,
+    member: &str,
+) -> bool {
+    keys.iter()
+        .any(|key| key.as_ref().is_none_or(|key| key.borrow() == member))
+}
+
+fn has(node: Node<'_>, kind: &str) -> bool {
+    node.children(&mut node.walk())
+        .any(|child| child.kind() == kind)
+}
+
+fn field(node: Node<'_>) -> bool {
+    matches!(node.kind(), "public_field_definition" | "field_definition")
+}
+
+fn decorated_element(entry: Node<'_>) -> bool {
+    if entry.kind() == "decorator" || has(entry, "decorator") {
+        return true;
+    }
+    entry
+        .child_by_field_name("parameters")
+        .is_some_and(|parameters| {
+            parameters
+                .named_children(&mut parameters.walk())
+                .any(|param| has(param, "decorator"))
+        })
+}
+
+fn deferred_static_field(entry: Node<'_>) -> Option<Node<'_>> {
+    if !field(entry) || !has(entry, "static") {
+        return None;
+    }
+    entry
+        .child_by_field_name("value")
+        .and_then(strip_transparent_wrappers)
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                "arrow_function" | "function_expression" | "generator_function"
+            )
+        })
+}
+
+/// Climb only wrappers whose value is the node being wrapped.
+fn through_wrappers(mut node: Node<'_>) -> Node<'_> {
+    while let Some(parent) = node.parent().filter(|p| {
+        is_transparent_wrapper(p.kind())
+            && strip_transparent_wrappers(*p) == strip_transparent_wrappers(node)
+    }) {
+        node = parent;
+    }
+    node
+}
+
+fn member_of(node: Node<'_>) -> Option<Node<'_>> {
+    let parent = node.parent()?;
+    (matches!(parent.kind(), "member_expression" | "subscript_expression")
+        && parent.child_by_field_name("object") == Some(node))
+    .then_some(parent)
+}
 
 impl ParsedFile {
-    pub(crate) fn js_ts_written_member<'a>(
+    fn js_ts_written_member_candidate<'a>(
         &'a self,
         function: Node<'a>,
         cache: &mut JsBindingCache<'a>,
-    ) -> Option<WrittenMember> {
-        let mut entry = function;
-        while !matches!(
-            entry.kind(),
-            "method_definition" | "pair" | "public_field_definition" | "field_definition"
-        ) {
-            entry = entry.parent().filter(|n| {
-                is_transparent_wrapper(n.kind())
-                    || matches!(
-                        n.kind(),
-                        "pair" | "public_field_definition" | "field_definition"
-                    )
-            })?;
-        }
-        let holder = entry.parent()?;
-        let class = holder.kind() == "class_body";
-        let mut value = if class { holder.parent()? } else { holder };
-        let class_name = value
-            .child_by_field_name("name")
-            .map(|n| self.node_text(&n));
-        let has = |node: Node<'_>, token: &str| {
-            let mut cursor = node.walk();
-            let found = node.children(&mut cursor).any(|n| n.kind() == token);
-            found
-        };
-        // TypeScript puts method decorators beside the method.
-        let preceding = std::iter::successors(entry.prev_named_sibling(), Node::prev_named_sibling)
-            .find(|n| !n.is_extra());
-        if has(entry, "get")
-            || has(entry, "set")
-            || class
-                && (!has(entry, "static")
-                    || has(entry, "decorator")
-                    || has(value, "decorator")
-                    || preceding.is_some_and(|n| n.kind() == "decorator"))
-        {
-            return None;
-        }
-        let member = self.js_ts_entry_name(entry)?;
-        let static_method = class && entry.kind() == "method_definition";
-        let mut cursor = holder.walk();
-        for other in holder.named_children(&mut cursor) {
-            if static_method && other.kind() == "class_static_block" {
-                return None;
-            }
-            let counts = !other.is_extra() && !other.kind().ends_with("method_signature");
-            if other == entry || !counts || class && !has(other, "static") {
-                continue;
-            }
-            let other_name = self.js_ts_entry_name(other);
-            // Static fields run after the methods have been installed.
-            if static_method
-                && matches!(other.kind(), "field_definition" | "public_field_definition")
-                && (other_name.is_none()
-                    || other
-                        .child_by_field_name("value")
-                        .is_some_and(|initializer| {
-                            self.js_ts_static_initializer_can_write(initializer, class_name)
-                        }))
+    ) -> Option<Member<'a>> {
+        let entry = if function.kind() == "method_definition" {
+            function
+        } else {
+            let expression = through_wrappers(function);
+            let entry = expression.parent()?;
+            if !(field(entry) || entry.kind() == "pair")
+                || entry.child_by_field_name("value") != Some(expression)
             {
                 return None;
             }
-            match other_name {
-                Some(name) if name != member => {}
-                None if other.end_byte() <= entry.start_byte() => {}
-                _ => return None,
-            }
+            entry
+        };
+        let holder = entry.parent()?;
+        let mut value = match holder.kind() {
+            "object" => holder,
+            "class_body" if has(entry, "static") => holder.parent()?,
+            _ => return None,
+        };
+        if has(entry, "get") || has(entry, "set") {
+            return None;
         }
-        while let Some(parent) = value.parent() {
-            if is_transparent_wrapper(parent.kind()) {
-                value = parent;
-            } else if let Some(call) = self.js_ts_freeze_call(parent, cache) {
+        let mut name = value.child_by_field_name("name");
+        loop {
+            value = through_wrappers(value);
+            if let Some(call) = self.js_ts_freeze_call(value.parent()?, cache) {
                 value = call;
             } else {
                 break;
             }
         }
-        // The declaration: `const Q = <value>`, a class, or the value of `export default`.
-        let mut name = value.child_by_field_name("name");
         let mut statement = value;
-        if value.parent()?.kind() == "variable_declarator" {
-            name = value.parent()?.child_by_field_name("name");
-            statement = value.parent()?.parent()?;
-            if name?.kind() != "identifier" || !has(statement, "const") {
+        let parent = value.parent()?;
+        if parent.kind() == "variable_declarator"
+            && parent.child_by_field_name("value") == Some(value)
+        {
+            name = parent
+                .child_by_field_name("name")
+                .filter(|n| n.kind() == "identifier");
+            name?;
+            statement = parent.parent()?;
+            if !has(statement, "const") {
                 return None;
             }
-        } else if !is_class(value.kind()) && value.parent()?.kind() != "export_statement" {
+        } else if parent.kind() != "export_statement" && !is_class(value.kind()) {
             return None;
         }
-        let name = name.map(|n| self.node_text(&n));
+        if name.is_some_and(|n| self.node_text(&n).contains('\\')) {
+            return None;
+        }
         let outer = statement.parent()?;
-        let exported = outer.kind() == "export_statement";
-        if (if exported { outer.parent()? } else { outer }) != self.tree.root_node()
-            || class && exported && has(outer, "decorator")
-            || name.is_some_and(|name| {
-                self.js_ts_module_value_written(name)
-                    || self.js_ts_cjs_member_written(name, &member, cache)
-            })
-        {
-            return None;
-        }
-        // A CommonJS file can write its export again; the export facts keep the first value.
-        if !self.js_ts_is_module() {
-            return None;
-        }
-        let default = exported && has(outer, "default");
-        let value = if default { "default" } else { name? };
-        Some(((value.to_owned(), member), exported))
+        let export = (outer.kind() == "export_statement").then_some(outer);
+        (export.map_or(Some(outer), |n| n.parent())? == self.tree.root_node()).then_some(Member {
+            holder,
+            entry,
+            name,
+            export,
+        })
     }
 
     fn js_ts_freeze_call<'a>(
@@ -137,7 +248,11 @@ impl ParsedFile {
         let call = arguments.parent()?;
         if call.kind() != "call_expression"
             || call.child_by_field_name("arguments") != Some(arguments)
-            || arguments.named_child_count() != 1
+            || arguments
+                .named_children(&mut arguments.walk())
+                .filter(|n| !n.is_extra())
+                .count()
+                != 1
         {
             return None;
         }
@@ -152,45 +267,105 @@ impl ParsedFile {
             .then_some(call)
     }
 
-    fn js_ts_static_initializer_can_write(
-        &self,
-        initializer: Node<'_>,
-        name: Option<&str>,
-    ) -> bool {
-        let is_receiver = |n: Node<'_>| {
-            n.kind() == "this" || n.kind() == "identifier" && name == Some(self.node_text(&n))
-        };
-        let mut pending = vec![initializer];
-        while let Some(node) = pending.pop() {
-            let writes_receiver = self
-                .js_ts_write_target(node)
-                .and_then(strip_transparent_wrappers)
-                .is_some_and(is_receiver);
-            let writes_member = matches!(node.kind(), "member_expression" | "subscript_expression")
-                && node
-                    .child_by_field_name("object")
-                    .and_then(strip_transparent_wrappers)
-                    .is_some_and(is_receiver)
-                && self.member_is_write_target(node);
-            if writes_receiver || writes_member {
-                return true;
-            }
-            // Passing the receiver to a call or constructor can change its members.
-            if is_receiver(node)
-                && std::iter::successors(node.parent(), Node::parent)
-                    .take_while(|n| *n != initializer)
-                    .any(|n| n.kind() == "arguments")
-            {
-                return true;
-            }
-            let mut cursor = node.walk();
-            pending.extend(node.named_children(&mut cursor));
+    fn js_ts_value_writes<'a>(
+        &'a self,
+        holder: Node<'a>,
+        name: Option<Node<'a>>,
+        export: Option<Node<'a>>,
+    ) -> Option<ValueWrites<'a>> {
+        let mut writes = ValueWrites::default();
+        let class = holder.parent().filter(|_| holder.kind() == "class_body");
+        let class_name = class
+            .and_then(|n| n.child_by_field_name("name"))
+            .map(|n| self.node_text(&n));
+        if class.is_some_and(|n| has(n, "decorator")) || export.is_some_and(|n| has(n, "decorator"))
+        {
+            return None;
         }
-        false
+        if let Some(heritage) = class.and_then(|n| {
+            n.named_children(&mut n.walk())
+                .find(|child| child.kind() == "class_heritage")
+        }) {
+            writes
+                .keys
+                .extend(self.js_ts_field_write_keys(heritage, true));
+        }
+        for entry in holder
+            .named_children(&mut holder.walk())
+            .filter(|n| !n.is_extra())
+        {
+            if class.is_some() && (entry.kind() == "class_static_block" || decorated_element(entry))
+            {
+                return None;
+            }
+            let deferred = class.is_some() && deferred_static_field(entry).is_some();
+            if !deferred {
+                writes.keys.extend(self.js_ts_field_write_keys(entry, true));
+            }
+            if entry.kind().ends_with("method_signature")
+                || class.is_some() && !has(entry, "static")
+            {
+                continue;
+            }
+            let key = self.js_ts_entry_name(entry);
+            if class.is_some() && field(entry) {
+                if key.is_none()
+                    || !deferred
+                        && entry
+                            .child_by_field_name("value")
+                            .is_some_and(|initializer| {
+                                !self.js_ts_static_initializer_reads(
+                                    initializer,
+                                    class_name,
+                                    name.map(|n| self.node_text(&n)),
+                                )
+                            })
+                {
+                    return None;
+                }
+            }
+            if let Some(key) = key {
+                *writes.entries.entry(key).or_insert(0) += 1;
+            } else {
+                writes.last_unknown = entry.end_byte();
+            }
+        }
+        Some(writes)
     }
 
-    /// The name of an entry of an object literal or a class body; none for a spread, a computed
-    /// key and other names that are not plain text.
+    fn js_ts_static_initializer_reads(
+        &self,
+        initializer: Node<'_>,
+        class: Option<&str>,
+        local: Option<&str>,
+    ) -> bool {
+        let mut pending = vec![initializer];
+        while let Some(node) = pending.pop() {
+            let receiver = matches!(node.kind(), "this" | "super")
+                || reference_name(self, node)
+                    .is_some_and(|name| class == Some(&name) || local == Some(&name));
+            if receiver && !self.is_in_erased_type_context(node) {
+                let Some(mut member) = member_of(through_wrappers(node)) else {
+                    return false;
+                };
+                while let Some(next) = member_of(through_wrappers(member)) {
+                    member = next;
+                }
+                let value = through_wrappers(member);
+                if self.member_is_write_target(member)
+                    || value.parent().is_some_and(|p| {
+                        p.child_by_field_name("function") == Some(value)
+                            || p.child_by_field_name("constructor") == Some(value)
+                    })
+                {
+                    return false;
+                }
+            }
+            pending.extend(node.named_children(&mut node.walk()));
+        }
+        true
+    }
+
     fn js_ts_entry_name(&self, entry: Node<'_>) -> Option<String> {
         let name = ["key", "name", "property"]
             .iter()
@@ -198,4 +373,188 @@ impl ParsedFile {
             .or_else(|| (entry.kind() == "shorthand_property_identifier").then_some(entry))?;
         definite_key(self, name)
     }
+}
+
+fn reference_name<'a>(parsed: &'a ParsedFile, node: Node<'a>) -> Option<Cow<'a, str>> {
+    if !matches!(
+        node.kind(),
+        "identifier" | "shorthand_property_identifier" | "shorthand_property_identifier_pattern"
+    ) {
+        return None;
+    }
+    let text = parsed.node_text(&node);
+    if text.contains('\\') {
+        ParsedFile::js_ts_decoded_identifier(text).map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed(text))
+    }
+}
+
+impl ParsedFile {
+    /// Scan only when the file has imported names or a candidate value. Collect use refusals
+    /// and writes in the same pass, keyed by the actual module binding.
+    fn js_ts_written_member_uses<'a>(
+        &'a self,
+        locals: &BTreeMap<&str, Option<Node<'a>>>,
+        imports: &BTreeSet<String>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> (ImportedMemberWrites, ImportedMemberWrites) {
+        let mut uses = ImportedMemberWrites::new();
+        let mut writes = ImportedMemberWrites::new();
+        if locals.is_empty() && imports.is_empty() {
+            return (uses, writes);
+        }
+        let root = self.tree.root_node();
+        let mut pending = vec![root];
+        let mut direct_eval = false;
+        while let Some(node) = pending.pop() {
+            if matches!(
+                node.kind(),
+                "import_statement"
+                    | "export_clause"
+                    | "namespace_export"
+                    | "jsx_namespace_name"
+                    | "interface_declaration"
+                    | "implements_clause"
+                    | "ambient_declaration"
+            ) {
+                continue;
+            }
+            pending.extend(node.named_children(&mut node.walk()));
+            let Some(name) = reference_name(self, node) else {
+                continue;
+            };
+            let local = locals.get(name.as_ref());
+            let imported = imports.contains(name.as_ref());
+            if name == "eval"
+                && through_wrappers(node).parent().is_some_and(|p| {
+                    p.kind() == "call_expression"
+                        && p.child_by_field_name("function") == Some(through_wrappers(node))
+                })
+            {
+                direct_eval = true;
+            }
+            if local.is_none() && !imported
+                || self.is_in_erased_type_context(node)
+                || binding_occurrence(node)
+            {
+                continue;
+            }
+            match self.js_ts_binding_walk(node, &name, cache) {
+                Walk::Found(scope, None)
+                    if scope != root && local.copied().flatten() != Some(scope) =>
+                {
+                    continue
+                }
+                _ => {}
+            }
+            let value = through_wrappers(node);
+            let mut write = None;
+            if let Some(member) = member_of(value) {
+                if self.member_is_write_target(member) {
+                    write = Some(
+                        member
+                            .child_by_field_name("property")
+                            .and_then(|key| definite_key(self, key)),
+                    );
+                }
+            } else {
+                if local.is_some() && !self.js_ts_admitted_member_use(value) {
+                    uses.entry(name.to_string()).or_default().insert(None);
+                }
+                if imported && self.js_ts_builtin_argument(value) {
+                    write = Some(None);
+                }
+            }
+            if let Some(key) = write {
+                if local.is_some() {
+                    uses.entry(name.to_string())
+                        .or_default()
+                        .insert(key.clone());
+                }
+                if imported {
+                    writes.entry(name.into_owned()).or_default().insert(key);
+                }
+            }
+        }
+        for &name in locals.keys() {
+            let (bindings, annex_b) = self.js_ts_scope_lookup(root, name, cache);
+            if direct_eval || annex_b || bindings.is_some_and(|b| b.len() != 1) {
+                uses.entry(name.to_owned()).or_default().insert(None);
+            }
+        }
+        (uses, writes)
+    }
+
+    fn js_ts_admitted_member_use(&self, value: Node<'_>) -> bool {
+        let Some(parent) = value.parent() else {
+            return false;
+        };
+        match parent.kind() {
+            "export_statement" => {
+                has(parent, "default") && parent.child_by_field_name("value") == Some(value)
+            }
+            "jsx_opening_element" | "jsx_self_closing_element" | "jsx_closing_element" => {
+                parent.child_by_field_name("name") == Some(value)
+            }
+            "unary_expression" => has(parent, "typeof"),
+            "new_expression" => parent.child_by_field_name("constructor") == Some(value),
+            "binary_expression" => {
+                has(parent, "instanceof") && parent.child_by_field_name("right") == Some(value)
+            }
+            "extends_clause" => parent.child_by_field_name("value") == Some(value),
+            "class_heritage" => true,
+            _ => false,
+        }
+    }
+
+    fn js_ts_builtin_argument(&self, value: Node<'_>) -> bool {
+        let Some(arguments) = value
+            .parent()
+            .and_then(|p| {
+                if p.kind() == "spread_element" {
+                    p.parent()
+                } else {
+                    Some(p)
+                }
+            })
+            .filter(|p| p.kind() == "arguments")
+        else {
+            return false;
+        };
+        arguments
+            .parent()
+            .filter(|p| p.kind() == "call_expression")
+            .and_then(|p| p.child_by_field_name("function"))
+            .and_then(strip_transparent_wrappers)
+            .filter(|p| matches!(p.kind(), "member_expression" | "subscript_expression"))
+            .and_then(|p| p.child_by_field_name("object"))
+            .and_then(strip_transparent_wrappers)
+            .and_then(|n| reference_name(self, n))
+            .is_some_and(|name| matches!(name.as_ref(), "Object" | "Reflect"))
+    }
+}
+
+/// Binding patterns can also appear as assignment targets. Follow only the pattern edges
+/// until they reach a declaration, leaving the assignment forms to the reference scan.
+fn binding_occurrence(mut node: Node<'_>) -> bool {
+    while let Some(parent) = node.parent() {
+        let at = |field| parent.child_by_field_name(field) == Some(node);
+        match parent.kind() {
+            "variable_declarator" => return at("name"),
+            "catch_clause" => return at("parameter"),
+            "for_in_statement" => {
+                return at("left") && parent.child_by_field_name("kind").is_some()
+            }
+            "formal_parameters" => return true,
+            k if is_js_ts_function_like(k) || is_class(k) => return at("name") || at("parameter"),
+            "array_pattern" | "object_pattern" | "rest_pattern" => {}
+            "pair_pattern" if at("value") => {}
+            "assignment_pattern" | "object_assignment_pattern" if at("left") => {}
+            "required_parameter" | "optional_parameter" if at("pattern") || at("name") => {}
+            _ => return false,
+        }
+        node = parent;
+    }
+    false
 }

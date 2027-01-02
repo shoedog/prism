@@ -106,7 +106,7 @@ impl<'a> JsFieldMembers<'a> {
         }
         let writes = self
             .writes
-            .get_or_insert_with(|| parsed.js_ts_field_write_keys(body));
+            .get_or_insert_with(|| parsed.js_ts_field_write_keys(body, false));
         !writes.contains(&None) && !writes.contains(&Some(name))
     }
 }

@@ -262,15 +262,11 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 - **Re-export walks** (#352).
   - The two-hop relative table uses the direct import's file selection, including when `impl.js` sits beside `impl.ts`, a folder has a `package.json`, or NodeNext disallows a folder import. It can keep a target beside a star that names a package or missing file or reaches beyond two hops.
   - Added relative answers require a paths snapshot and a fully proved walk of at most four hops. An imported-local re-export through an alias can block the deeper proof, even when it reaches the same binding. A short answer survives a deeper alias branch.
-- **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when the object literal or the class itself writes `m` (#985); every other `obj.m()` reports the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
-  - The relative module reader picks the same file as a direct import on main when `q.js` sits beside `q.ts`.
-  - A write through another name for the same value can escape the proof.
-  - A lazy method can replace itself on its first call.
-  - A static initializer can replace a method through another method of the class (`static x = this.patch()`).
+- **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when a unique export route leads to a literal or class that writes a stable `m` (#985). Relative steps require a single candidate, and duplicate export claims refuse proof. The declaring binding must stay within the admitted reference forms, and the proof checks writes inside the value and through the imported name in the caller and forwarding barrels. Classes with decorators, static blocks, unknown static field keys, or unsafe static initializers refuse. Other calls retain the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
+  - A dependency can replace the `Object.freeze` used to construct the value.
   - An ES module with `declare const exports` can write its generated CommonJS exports.
-  - Unusual writes such as `Reflect.set` with a receiver argument, `Object['assign']`, `.call`, `eval`, and escaped names can escape the write check.
   - Two methods of the same name on one line can share a function identity.
-  - Writes in the caller or an import-and-export barrel can escape the proof.
+  - A file outside the caller, declaring file, or forwarding barrels can mutate the value.
   - Shorthand members (`{ m }`) and members that name a helper (`m: helper`) account for 20 correct calls that became NameOnly and are follow-up work.
   - Objects assembled with `Object.assign`, inherited static members and CommonJS objects are outside this proof.
   - `N.m()` through a namespace import is proved over at most two re-export hops; a longer chain keeps its target as NameOnly.

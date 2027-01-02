@@ -4,7 +4,7 @@
 //!
 //! - `Q` is a named or default import, its module resolves to one file, the export facts lead to
 //!   one value, and that value (a `const` object literal, a class) writes `m`
-//!   (`js_ts_written_member` in `ast`). Then that function is the one target, Exact
+//!   (`ast/js_ts/written_member.rs`). Then that function is the one target, Exact
 //!   `import_member`, and the other functions of the same name go.
 //! - `Q` is a namespace import and the export facts prove its member `m`.
 //!
@@ -22,6 +22,18 @@ impl CallGraph {
         qualifier: &str,
     ) -> Option<ResolutionOutcome<'_>> {
         let caller = &site.caller.file;
+        let member = &site.callee_name;
+        if self
+            .js_anonymous
+            .imported_member_written(caller, qualifier, member)
+            || !self
+                .js_ts_exports
+                .get(caller)?
+                .esm_named_imports
+                .contains(qualifier)
+        {
+            return None;
+        }
         let binding = self.import_bindings.get(caller)?.iter().find(|binding| {
             binding.local == qualifier
                 && binding.eligible
@@ -32,8 +44,11 @@ impl CallGraph {
             return None;
         }
         let (file, _) = self.js_ts_import_module(&binding.module_path, caller)?;
+        if !self.js_ts_written_member_step(caller, &binding.module_path, &file) {
+            return None;
+        }
         let name = binding.member.as_deref()?;
-        let id = self.js_ts_exported_member(&file, name, &site.callee_name, 0)??;
+        let id = self.js_ts_exported_member(&file, name, member, 0)??;
         let target = self.functions.get(&id.name)?.iter().find(|f| *f == id)?;
         Some(ResolutionOutcome::hit(exact(
             vec![target],
@@ -51,17 +66,44 @@ impl CallGraph {
         depth: usize,
     ) -> Option<Option<&FunctionId>> {
         let facts = self.js_ts_exports.get(file)?;
-        if facts.conflicted.contains(name) {
+        if facts.conflicted.contains(name) || self.js_anonymous.member_export_conflicted(file, name)
+        {
             return None;
         }
         if let Some((true, id)) = self.js_anonymous.written_member(file, name, member) {
             return Some(Some(id));
         }
         let next = |module: &str, name: &str| {
-            let file = self
-                .resolve_js_ts_member_module(module, file)
-                .filter(|_| depth < MAX_REEXPORT_DEPTH)?;
-            self.js_ts_exported_member(&file, name, member, depth + 1)
+            if depth == MAX_REEXPORT_DEPTH {
+                return None;
+            }
+            let to = self.resolve_js_ts_member_module(module, file)?;
+            if !self.js_ts_written_member_step(file, module, &to) {
+                return None;
+            }
+            // A barrel can import and mutate the same value even when its
+            // export uses `from` or a star instead of naming the local alias.
+            let changed = self
+                .import_bindings
+                .get(file)
+                .into_iter()
+                .flatten()
+                .any(|binding| {
+                    binding.kind == ImportBindingKind::MemberImport
+                        && binding.member.as_deref() == Some(name)
+                        && self
+                            .js_anonymous
+                            .imported_member_written(file, &binding.local, member)
+                        && (binding.module_path == module
+                            || self
+                                .resolve_js_ts_member_module(&binding.module_path, file)
+                                .as_deref()
+                                == Some(to.as_str()))
+                });
+            if changed {
+                return None;
+            }
+            self.js_ts_exported_member(&to, name, member, depth + 1)
         };
         match facts.named.get(name) {
             Some(
@@ -73,7 +115,9 @@ impl CallGraph {
                     module_path,
                     imported,
                 },
-            ) => return next(module_path, imported),
+            ) => {
+                return next(module_path, imported).filter(Option::is_some);
+            }
             // The export list and `export default R` name the local value.
             Some(
                 JsExportTarget::Local(local)
@@ -84,8 +128,16 @@ impl CallGraph {
                 return Some(Some(&written.1));
             }
             Some(_) => return None,
-            None if name == "default" || facts.module_value_bindings.contains(name) => return None,
+            None if name == "default" => return None,
             None => {}
+        }
+        // As in skipped_star, a skipped expression can hide a claim. Skipped
+        // declarators already have explicit claim rows, so local names alone do
+        // not compete with a star.
+        if !self.js_anonymous.member_export_syntax_complete(file)
+            || facts.skipped_expr_count > facts.skipped_decl_reasons.values().sum()
+        {
+            return None;
         }
         let mut found = None;
         for module in &facts.star_reexports {
@@ -96,6 +148,30 @@ impl CallGraph {
             found = found.or(hit);
         }
         Some(found)
+    }
+
+    fn js_ts_written_member_step(&self, from: &str, spec: &str, to: &str) -> bool {
+        if !super::routes::is_relative(spec.trim()) {
+            return true;
+        }
+        if self
+            .js_anonymous
+            .strict_member_steps
+            .as_ref()
+            .is_some_and(|steps| !steps.get(from).is_some_and(|specs| specs.contains(spec)))
+        {
+            return false;
+        }
+        const JS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
+        const TS: [&str; 4] = [".ts", ".tsx", ".mts", ".cts"];
+        for (exts, twins) in [(JS, TS), (TS, JS)] {
+            if let Some(stem) = exts.iter().find_map(|ext| to.strip_suffix(ext)) {
+                return !twins
+                    .iter()
+                    .any(|ext| self.indexed_files.contains(&format!("{stem}{ext}")));
+            }
+        }
+        true
     }
 
     /// Whether only a spelling chose this target of a call through an imported name.

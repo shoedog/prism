@@ -45,7 +45,11 @@ impl CallGraph {
         files: &BTreeMap<String, ParsedFile>,
         inputs: Option<&ScopeGraphBuildInputs>,
     ) {
-        self.resolve_js_relative_exports(inputs.map(|inputs| (files, &inputs.js_paths_snapshot)));
+        self.resolve_js_relative_exports(
+            inputs
+                .map(|inputs| (files, &inputs.js_paths_snapshot))
+                .filter(|(_, snapshot)| snapshot.is_captured()),
+        );
     }
 
     fn resolve_js_relative_exports(
@@ -53,6 +57,7 @@ impl CallGraph {
         proof: Option<(&BTreeMap<String, ParsedFile>, &JsPathsSnapshot)>,
     ) {
         self.clear_js_export_resolution();
+        self.js_anonymous.strict_member_steps = proof.map(|_| BTreeMap::new());
         let legacy =
             |from: &str, spec: &str| resolve_js_ts_relative_module(spec, from, &self.indexed_files);
         let base = resolve_js_exports(&self.js_ts_exports, &legacy);
@@ -79,6 +84,32 @@ impl CallGraph {
                 &requested,
                 &base,
             );
+            if self.js_anonymous.has_written_members() {
+                let mut steps = BTreeMap::<String, BTreeSet<String>>::new();
+                for ((from, spec), _) in &imports {
+                    steps.entry(from.clone()).or_default().insert(spec.clone());
+                }
+                let mut frontier: BTreeSet<_> = requested
+                    .keys()
+                    .cloned()
+                    .chain(self.js_ts_path_modules.values().map(|row| row.file.clone()))
+                    .collect();
+                let mut seen = BTreeSet::new();
+                for _ in 0..MAX_REEXPORT_DEPTH {
+                    for file in std::mem::take(&mut frontier) {
+                        if !seen.insert(file.clone()) {
+                            continue;
+                        }
+                        for spec in self.js_ts_exports.get(&file).into_iter().flat_map(hops) {
+                            if let Some(to) = modules.step(&file, spec) {
+                                steps.entry(file.clone()).or_default().insert(spec.clone());
+                                frontier.insert(to);
+                            }
+                        }
+                    }
+                }
+                self.js_anonymous.strict_member_steps = Some(steps);
+            }
             self.js_ts_path_modules
                 .extend(imports.into_iter().filter_map(|(key, file)| {
                     table.contains_key(&file).then_some((
@@ -99,6 +130,9 @@ impl CallGraph {
     }
 
     pub(crate) fn clear_js_export_resolution(&mut self) {
+        if let Some(steps) = &mut self.js_anonymous.strict_member_steps {
+            steps.clear();
+        }
         self.js_ts_path_modules
             .retain(|_, row| row.via != PathVia::Relative);
         self.js_ts_path_exports.remove(&PathVia::Relative);

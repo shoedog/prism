@@ -1426,16 +1426,16 @@ resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps
 R3 takes the functions named `m` of a file or directory that is spelled like the module. That is a guess
 and reports NameOnly (`import_qualified`) in the same way, with two exceptions.
 
-- **The value writes the member.** `Q` is a named or default import, its module resolves to one file
-  (relative, or a row of the path-module table), the export facts lead to one value, and that value is a
-  `const` object literal (also under `as`, `satisfies`, or a call to the unshadowed, unwritten
-  `Object.freeze`) or a class. It writes `m` once as a method, a function value or a static member.
-  A following spread or unknown key, a conflicting export, or a write to `Q`, `Q.m` or `Q[..]` in the
-  declaring file leaves the answer NameOnly. A decorator on the member, class or export also
-  refuses the proof. For a static method, a static block, an unknown static field key, or a static
-  initializer that writes through or passes the class or `this` refuses at any position. Otherwise the
-  written function is the one target, Exact `import_member`. The fact is per file (`written_members`
-  in the JS proof index) and is taken from the syntax by `js_ts_written_member`.
+- **The value writes the member.** A named or default import must reach one value through readable export facts. An explicit
+  claim hides a star, duplicate claims refuse proof, and a private name leaves the star visible. Each relative hop refuses JS/TS
+  files with the same stem and requires strict relative proof when a paths snapshot is available. A `const` object literal or class
+  must write `m` once. TypeScript wrappers and an unshadowed, unwritten `Object.freeze` with one argument are transparent.
+  A following spread or unknown object key refuses proof. Uses of the declaring binding are limited to exports, member access,
+  JSX, `typeof`, `new`, `instanceof`, `extends`, and types, following lexical scope. Reassignment and writes to `m` or an
+  unknown key refuse proof, including inside the value. Classes must have no decorators, static blocks, or unknown static
+  field keys. Other static initializers can be deferred function literals or use `this`, `super`, and the class name only for member
+  reads. The per-file proof index stores imported member writes so a caller or forwarding barrel that writes `m` or an unknown
+  key or passes the binding to `Object` or `Reflect` refuses Exact `import_member` and keeps NameOnly `import_qualified`.
 - **A namespace import with proof.** The whole-module proof (`js_ts_namespace_export_matches`) or the
   proof per export that `const h = N.m` uses (`js_ts_alias_member_outcome`), the latter only if every
   `export *` on the way was read (`via_unresolved_star`).

@@ -161,10 +161,10 @@ impl ParsedFile {
     pub(super) fn collect_js_ts_reexport_claims(
         &self,
         statement: Node<'_>,
-        out: &mut BTreeSet<String>,
+        out: &mut std::collections::BTreeMap<String, usize>,
     ) {
         self.visit_js_ts_explicit_exports(statement, ClaimUse::Barrel, |name| {
-            out.insert(name);
+            *out.entry(name).or_default() += 1;
         });
     }
 
