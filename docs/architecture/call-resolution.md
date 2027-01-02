@@ -1431,6 +1431,8 @@ The first argument keeps its existing grade when the callee is spelled `memo`, `
 exception applies when a bare callee directly names a same-file function whose entire body is
 `return p` or an arrow expression `p`, with `p` its first simple required parameter. The binding
 still uses the existing resolution route, and shadowed functions still report NameOnly.
+`const Page = lazy(() => import('./Page'))` with React's `lazy` binds as the default export of that module
+(`src/ast/js_binding_lazy.rs`), like `import Page from './Page'`; any other loader stays NameOnly.
 
 ## Go Import Identity Facts (#1088)
 

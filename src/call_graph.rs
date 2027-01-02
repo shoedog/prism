@@ -4394,6 +4394,14 @@ impl CallGraph {
                     };
                 }
             }
+            if binding == JsBinding::MayCall {
+                if let Some(module_path) = parsed.js_ts_lazy_module(ident, callee, cache) {
+                    return JsLocalBinding::AliasNamespaceMember {
+                        module_path,
+                        member: "default".to_string(),
+                    };
+                }
+            }
             // Keep the fallback reason when following a call result.
             if matches!(binding, JsBinding::Alias | JsBinding::MayCall) {
                 let followed = parsed.js_ts_follow_returned(ident, callee, cache);

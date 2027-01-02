@@ -207,7 +207,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v179: Python call edges omit overload stubs (#1087, CPG v336).
 // v180: calls through an exact `exports` key of a workspace package (#352, CPG v337).
 // v181: JS/TS `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086, CPG v338).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 181;
+// v184: React `lazy` components bind the default export of their module (Refs #1086, CPG v341).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 184;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -845,7 +846,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 181);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 184);
     }
 
     #[test]
