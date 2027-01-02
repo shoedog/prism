@@ -593,3 +593,34 @@ fn an_alias_props_edge_is_the_same_cold_warm_and_partial() {
         assert_eq!(snapshot(&rebuilt), snapshot(&expected), "{what}: partial");
     }
 }
+
+/// A name three files behind a relative barrel gives the barrel a longer table. The props of the
+/// other components that are imported through it keep their edge.
+#[test]
+fn a_longer_table_of_a_relative_barrel_keeps_the_props() {
+    let text = one("import { Card } from \"./ui\";", "Card");
+    let barrel = "export * from \"./Card\";\nexport { deep } from \"./a\";\n";
+    let user = "import { deep } from \"./ui\";\nexport function use() { return deep(); }\n";
+    let base = [
+        ("src/Card.tsx", CARD),
+        ("src/One.tsx", text.as_str()),
+        ("src/ui.ts", barrel),
+        ("src/a.ts", "export { deep } from \"./b\";\n"),
+        ("src/b.ts", "export { deep } from \"./c\";\n"),
+        ("src/c.ts", "export function deep() { return 1; }\n"),
+    ];
+    for with_user in [false, true] {
+        let mut files = base.to_vec();
+        if with_user {
+            files.push(("src/Use.ts", user));
+        }
+        let (_dir, session) = session(&files);
+        assert_eq!(callees(&session, "Card"), ["src/Card.tsx#Card"]);
+        if with_user {
+            let sites = exact(&session.index.cpg.call_graph, "src/Use.ts", "deep");
+            assert_eq!(sites[0].1, ["src/c.ts#deep"]);
+        }
+        let edges = cross_edges(&session.index.cpg);
+        assert!(edges.contains(EDGE), "user {with_user}: {edges:?}");
+    }
+}

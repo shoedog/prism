@@ -539,7 +539,9 @@ mod stream;
 /// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
 /// - v334: a JS/TS re-export chain is followed through four files, not two.
 /// - v336: Python overload stubs stay in the inventory and leave call targets (#1087).
-const CACHE_VERSION: u32 = 336;
+/// - v337: a call through an exact `exports` key of a workspace package that names a source file has
+///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
+const CACHE_VERSION: u32 = 337;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1092,7 +1094,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 336);
+        assert_eq!(super::CACHE_VERSION, 337);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

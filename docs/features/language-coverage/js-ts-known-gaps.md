@@ -203,6 +203,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   More known limits of the alias certificate, none of them counted.
 
   Answered, although a tool may load another file (no real case is known):
+  - an extensionless esbuild alias with `resolveExtensions: ['.test.ts', '.ts']` can load `format.test.ts` while the `paths` proof certifies `format.ts`;
   - a package whose `main` names a `.js` file that exists only as its TypeScript twin, beside a root `index.js`: CommonJS falls back to the index;
   - an `extends` parent in a workspace package, where a nested manifest has a `tsconfig` field, or where the subpath exists both without extension and as `.json`;
   - a repository package declared only in `peerDependencies` with a range its version does not satisfy: npm 7 installs the registry copy;
@@ -216,7 +217,24 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - suffix fallbacks that TypeScript has: a target `x.jsx` or `x.tsx` with only `x.ts`, and `x.ts` with only `x.tsx`;
   - a package declared by `file:` or `link:` outside a workspace, or only as a `workspace:*` peer dependency (`alias_declared_dependency`);
   - a `.js` re-export in a barrel behind an alias (`export * from './pick.js'`, where `pick.ts` is the source). It is ordinary in ESM packages: directus writes 680 of them, though its aliases already refuse for another reason.
-- **Packages.** Bare specifiers resolve only through tsconfig `paths`. Workspace packages (`package.json` `exports`/`main`/`types`), npm packages and `node:` builtins are external: no edge. Lane PKG, parked: #352.
+- **Packages** (#352). Bare specifiers resolve through tsconfig `paths` and, for a linked workspace package, through an exact `exports` key `./SUB` whose value is one `.ts`/`.tsx` source string. No edge:
+  - the bare name of a package, and a package without `exports` (`main`, `types`);
+  - conditions, arrays, `null`, `*` and folder keys, `publishConfig.directory`;
+  - a value that names a build output, a `.js` twin or a declaration file;
+  - a repository without a TypeScript config;
+  - a matching bundler or test-runner entry elsewhere whose replacement does not lead to the certified file;
+  - an importer listed by an in-repository absolute `files` path in a project with an unproved parent;
+  - a re-export through a package name, and `new C()` of an imported class;
+  - npm packages and `node:` builtins.
+
+  Limits of the workspace package proof:
+  - Keys computed in code can redirect the import and are counted as `bundler_computed_alias` above the importer without forcing refusal.
+  - Tools that ignore `exports` can pick a different file, including webpack 4, webpack with `exportsFields: []`, and Browserify with a `browser` map keyed by subpath.
+  - Plugins can redirect relative steps behind an entry, and a matching captured table entry blocks a step unless its value leads to the same file.
+  - A test can replace the target with a runtime module mock.
+  - A project can reach the importer only through another file's import and remap the package through `paths` in a preset outside the repository.
+  - A project selected with `-p` can use a config filename Prism does not capture.
+  - An exact key beside a matching wildcard that leads to a different file yields no answer.
 - **Re-export walks** (#352).
   - The two-hop relative table uses the direct import's file selection, including when `impl.js` sits beside `impl.ts`, a folder has a `package.json`, or NodeNext disallows a folder import. It can keep a target beside a star that names a package or missing file or reaches beyond two hops.
   - Added relative answers require a paths snapshot and a fully proved walk of at most four hops. An imported-local re-export through an alias can block the deeper proof, even when it reaches the same binding. A short answer survives a deeper alias branch.

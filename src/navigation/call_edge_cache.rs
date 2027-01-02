@@ -205,7 +205,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v172: Python call targets follow the binding read at the call (#1087, CPG v329).
 // v177: JS/TS re-export chains through four files (CPG v334).
 // v179: Python call edges omit overload stubs (#1087, CPG v336).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 179;
+// v180: calls through an exact `exports` key of a workspace package (#352, CPG v337).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 180;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -843,7 +844,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 179);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 180);
     }
 
     #[test]

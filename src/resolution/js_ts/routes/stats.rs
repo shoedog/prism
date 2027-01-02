@@ -112,7 +112,7 @@ pub(crate) fn route_stats(cg: &CallGraph) -> Option<serde_json::Value> {
                 matches!(
                     r.route,
                     JsModuleRoute::File {
-                        proof: RouteProof::Alias,
+                        proof: RouteProof::Alias | RouteProof::PackageSource,
                         ..
                     }
                 )

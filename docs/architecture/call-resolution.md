@@ -169,11 +169,11 @@ default expression and a live export of its operand cannot corroborate each othe
 exports claim their names before stars. The project paths and certified alias tables use four hops
 and require the star closure to be readable.
 
-JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
+JS/TS module routes (js-modules slices 0 and 1a and package entries, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
 every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
 binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists
 what is proven to resolve, and every other shape is `Unknown` with a reason, which is unproven, never external.
-`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A, below). `File` names the file that runs; a
+`File { file, proof }` with the `relative` proof is rule F (the `alias` proof is certificate A and `package_source` certificate E, below). `File` names the file that runs; a
 `.d.ts` describes it and never competes (TypeScript may stop at the declaration, which holds no callable).
 Exactly one candidate among the path with a source extension, its emitted-name substitution and the path plus an
 extension some profile adds (never `.cjs`/`.cts`; an added `.mjs`, `.mts` or `.jsx` beside a directory index is
@@ -197,7 +197,28 @@ manager proves only `workspace:*`, `^`, `~` or a range in the importer's own `pa
 Every other shape is `link_unproven`; an `overrides`/`resolutions` entry naming the package is
 `pkg_declared_elsewhere`, and a `pnpm-workspace.yaml` that could hold an `overrides` key outside a closed YAML
 subset (plain or simply quoted keys; a block of `key: scalar` lines or a one-line flow map) is `override_unread`
-(P and N). `reason` stays `entry_uncertified` until certificate E.
+(P and N).
+Certificate E (`routes/entry.rs`) names the file behind one `exports` key: `File` with the `package_source` proof.
+It reads `NAME/SUB` when the package's `exports` is an object whose keys all begin with `.`, the value at the key
+`./SUB` is one string `./PATH`, and there is no `publishConfig.directory`. The two paths must have plain
+segments, with no wildcards, traversal, escapes or `node_modules`. PATH must be an indexed `.ts` or `.tsx`
+source file exactly as written. E checks the plain path `D/SUB`, its index and its `package.json`.
+It checks JS and TS source and declaration extensions, `.json`, `.node`, and the source variants
+`.web`, `.native`, `.ios`, and `.android`. The source's own `.d.ts` twin is harmless.
+The other rivals include manifest leaves, installed copies, ambient modules, the Classic walk and
+`browser` maps. E requires authority for configurations that can govern the importer and checks
+matching `paths` keys across captured configurations for a possible different target.
+E asks the bundler and test-runner tables the snapshot reads. A matching entry elsewhere refuses if its
+value is unread or can replace the specifier. Computed keys are a counted limit above the importer.
+A claim by a governing TypeScript config or a table above the importer keeps its existing answer.
+When the base route is `InRepoPackage`, E can replace `entry_uncertified` with `entry_no_source` (no
+eligible source as written), `entry_ambiguous` (a rival at the plain path), `entry_conflict` (another
+route), or `entry_config_option` (a governing config lacks authority or may redirect the name).
+E keeps `entry_uncertified` for the bare name, a package without `exports`, conditions, arrays, `null`,
+wildcard and folder keys, `publishConfig.directory`, and a repository without a TypeScript config.
+An ESM named or default import binds through a `package_source` row as through a certified alias (below), with
+the same export table and the applicable limits counted. The `super.m()` walk follows a relative re-export to the first
+indexed file, so it does not take a `package_source` row and keeps the answer it had without one.
 `External { builtin | dependency }` is certificate N: the nearest `package.json` that declares the name does so
 only with registry versions (a closed list: semver range, dist-tag, `npm:`, `catalog:`, `patch:` of one);
 `@types/<name>` counts only when nothing declares the name. An override of it must be a registry version too. An

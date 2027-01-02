@@ -379,3 +379,19 @@ fn relative_depth_agrees_between_cold_partial_and_stored_builds() {
         original = partial;
     }
 }
+
+#[test]
+fn a_config_with_a_directory_variable_does_not_prove_a_longer_chain() {
+    for (include, target) in [
+        ("./**/*", Some(("impl.ts", 1))),
+        ("${configDir}/**/*", None),
+    ] {
+        let config = format!(
+            r#"{{"compilerOptions":{{"module":"ESNext","moduleResolution":"Bundler"}},"include":["{include}"]}}"#
+        );
+        let mut files = CHAIN.to_vec();
+        files.extend([("impl.ts", IMPL), ("tsconfig.json", config.as_str())]);
+        let dir = fixture(&files);
+        assert_target(&graph(dir.path()), "app.ts", target);
+    }
+}
