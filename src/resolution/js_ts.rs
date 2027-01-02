@@ -12,5 +12,6 @@ pub(crate) mod paths;
 pub(crate) mod paths_first_pass;
 pub mod paths_snapshot;
 pub(crate) mod paths_syntax;
+pub(crate) mod relative_exports;
 pub(crate) mod returns;
 pub mod routes;

@@ -537,6 +537,7 @@ mod stream;
 /// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
 ///   behind three or more written fields (#1257). Same layout.
 /// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
+/// - v334: a JS/TS re-export chain is followed through four files, not two.
 /// - v335: a call through an exact `exports` key of a workspace package that names a source file has
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
 const CACHE_VERSION: u32 = 335;

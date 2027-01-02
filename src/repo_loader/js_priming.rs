@@ -11,6 +11,7 @@ pub(super) fn prime_js_paths(
     files: &BTreeMap<String, ParsedFile>,
     js_paths_snapshot: &JsPathsSnapshot,
 ) {
+    crate::resolution::js_ts::relative_exports::prime_relative(files, js_paths_snapshot);
     // Prime every production proof/refusal dependency, including absent paths.
     if !js_paths_snapshot.configs.is_empty() {
         let indexed = files.keys().cloned().collect();

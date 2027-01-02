@@ -187,7 +187,7 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 
 - **tsconfig `paths` aliases** (#352). The merged lane follows the options of the one config that owns the importer (`moduleResolution` `node`). Slice 1a adds Exact edges wherever every config above the importer, every module mode and every bundler table agree on one `.ts`/`.tsx` file. Still without an edge:
   - an alias under a config whose `extends` parent is outside the checkout (`alias_config_external_parent`), which includes every installed base (`@vue/tsconfig`, `expo/tsconfig.base`, `@tsconfig/*`, `@react-native/typescript-config`), so a stock create-vue, Expo or React Native project gets no alias edge; one matched by `baseUrl` alone (`alias_base_url`), and one whose target is JavaScript;
-  - an alias whose export goes on through another alias or a package, or more than two files below the barrel (`MAX_REEXPORT_DEPTH`);
+  - an alias whose export goes on through a package or more than four files below the barrel (`MAX_REEXPORT_DEPTH`), or whose export crosses another alias on the certified route;
   - `import * as ns` and `require` through an alias the merged lane does not follow;
   - the props of an object literal through such an alias, and those of a JSX element unless the imported file declares the component or names it by one relative re-export (#1256): a member element, a wrapped component, `export *`, a longer chain and an import exported again get no props edge (the element's call may still be `Exact`);
   - an import in a file with a parse error (no ESM named import is recorded; the vendored TSX grammar does not parse `` styled.div<{ a?: T }>`..` ``); relative imports still bind there;
@@ -235,6 +235,9 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
   - A project can reach the importer only through another file's import and remap the package through `paths` in a preset outside the repository.
   - A project selected with `-p` can use a config filename Prism does not capture.
   - An exact key beside a matching wildcard that leads to a different file yields no answer.
+- **Re-export walks** (#352).
+  - The two-hop relative table uses the direct import's file selection, including when `impl.js` sits beside `impl.ts`, a folder has a `package.json`, or NodeNext disallows a folder import. It can keep a target beside a star that names a package or missing file or reaches beyond two hops.
+  - Added relative answers require a paths snapshot and a fully proved walk of at most four hops. An imported-local re-export through an alias can block the deeper proof, even when it reaches the same binding. A short answer survives a deeper alias branch.
 - **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;

@@ -2,9 +2,17 @@
 
 use crate::ast::{js_binding, js_export_memo, JsBinding, JsTsReceiverBindingEvidence, ParsedFile};
 use crate::languages::Language;
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 mod claims;
+
+#[derive(Debug, Clone, Default)]
+pub(in crate::ast) struct ExportFacts {
+    facts: super::exports::JsExportFacts,
+    binding_names: BTreeMap<String, String>,
+    syntax_complete: bool,
+}
 
 impl ParsedFile {
     /// Extract JS/TS module-level export facts: exported name (what an
@@ -30,16 +38,28 @@ impl ParsedFile {
     pub fn extract_js_ts_export_facts(&self) -> super::exports::JsExportFacts {
         self.js_export_facts
             .get_or_init(|| self.extract_js_ts_export_facts_uncached())
+            .facts
             .clone()
     }
 
-    fn extract_js_ts_export_facts_uncached(&self) -> super::exports::JsExportFacts {
+    pub(crate) fn js_ts_export_binding_name(&self, name: &str) -> Result<Option<String>, ()> {
+        let facts = self
+            .js_export_facts
+            .get_or_init(|| self.extract_js_ts_export_facts_uncached());
+        if !facts.syntax_complete {
+            return Err(());
+        }
+        Ok(facts.binding_names.get(name).cloned())
+    }
+
+    fn extract_js_ts_export_facts_uncached(&self) -> ExportFacts {
         let mut facts = super::exports::JsExportFacts::default();
+        let mut binding_names = BTreeMap::new();
         if !matches!(
             self.language,
             Language::JavaScript | Language::TypeScript | Language::Tsx
         ) {
-            return facts;
+            return ExportFacts::default();
         }
 
         let _session = js_export_memo::Session::new(self);
@@ -55,18 +75,37 @@ impl ParsedFile {
             Default::default(),
         );
         let mut has_esm_exports = false;
-        let mut unsupported_export = root.has_error();
+        let mut unsupported_export = root.is_error() || root.is_missing();
+        let mut explicit_claims = std::collections::BTreeSet::new();
         facts.namespace_proof_complete = true;
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
+            if child.kind() == "export_statement" {
+                if let Some(marker) = self.js_ts_type_only_star_marker(child) {
+                    has_esm_exports = true;
+                    self.collect_js_ts_reexport_claims(child, &mut explicit_claims);
+                    let mut export_cursor = child.walk();
+                    unsupported_export |= child
+                        .children(&mut export_cursor)
+                        .any(|n| n != marker && n.has_error());
+                    continue;
+                }
+            }
+            unsupported_export |= child.has_error();
             match child.kind() {
                 "export_statement" => {
                     has_esm_exports = true;
+                    self.collect_js_ts_reexport_claims(child, &mut explicit_claims);
                     let mut export_cursor = child.walk();
                     unsupported_export |= child
                         .children(&mut export_cursor)
                         .any(|n| matches!(n.kind(), "=" | "import_alias"));
-                    self.collect_js_ts_export_statement(child, &mut facts, &mut d4)
+                    self.collect_js_ts_export_statement(
+                        child,
+                        &mut facts,
+                        &mut d4,
+                        &mut binding_names,
+                    )
                 }
                 "expression_statement" => self.collect_js_ts_cjs_export_statement(child, &mut cjs),
                 _ => {}
@@ -76,10 +115,13 @@ impl ParsedFile {
         // independently extracted ESM export. Safe cross-form duplicates still
         // pass through the normal conflict-aware insertion path.
         let cjs_safe = self.js_ts_cjs_export_object_safe();
+        let syntax_complete = !unsupported_export
+            && cjs.is_empty()
+            && (cjs_safe || (root.has_error() && self.js_ts_cjs_export_object_uses_safe(root)));
         facts.namespace_proof_complete &= has_esm_exports
             && !unsupported_export
             && cjs.is_empty()
-            && cjs_safe
+            && (cjs_safe || (root.has_error() && self.js_ts_cjs_export_object_uses_safe(root)))
             && facts.skipped_expr_count == 0
             && facts.local_export_refusals.is_empty();
         facts.skipped_expr_count += cjs.skipped_expr_count;
@@ -115,6 +157,14 @@ impl ParsedFile {
                 }
             }
         }
+        for name in explicit_claims {
+            if !facts.conflicted.contains(&name) {
+                facts
+                    .named
+                    .entry(name)
+                    .or_insert(super::exports::JsExportTarget::ExplicitClaim);
+            }
+        }
         self.js_ts_export_imports_and_functions(&mut facts);
         facts.type_only_imports = types;
         facts.module_value_bindings = self.js_ts_function_local_bindings(&root);
@@ -144,7 +194,11 @@ impl ParsedFile {
                     });
             }
         }
-        facts
+        ExportFacts {
+            facts,
+            binding_names,
+            syntax_complete,
+        }
     }
 
     /// The bounded class-export lane accepts only an undecorated named declaration.
@@ -227,6 +281,7 @@ impl ParsedFile {
         node: Node<'a>,
         facts: &mut super::exports::JsExportFacts,
         d4: &mut js_binding::ExportScope<'a>,
+        binding_names: &mut BTreeMap<String, String>,
     ) {
         use super::exports::JsExportTarget;
 
@@ -298,9 +353,10 @@ impl ParsedFile {
                         module_path: module_path.clone(),
                         imported: name,
                     },
-                    None => self
-                        .js_ts_forwarded_import(&name)
-                        .unwrap_or_else(|| self.js_ts_local_export_target(name, spec, facts, d4)),
+                    None => self.js_ts_forwarded_import(&name).unwrap_or_else(|| {
+                        binding_names.insert(exported_as.clone(), name.clone());
+                        self.js_ts_local_export_target(name, spec, facts, d4)
+                    }),
                 };
                 facts.insert_named(exported_as, target);
             }
@@ -310,6 +366,8 @@ impl ParsedFile {
         // `export default <expr>;` (no `declaration` field — a bare value).
         if let Some(value) = node.child_by_field_name("value") {
             if value.kind() == "identifier" {
+                // An expression initializes the module's synthetic default binding.
+                binding_names.insert("default".into(), String::new());
                 let name = self.node_text(&value).to_string();
                 if let Some(proven) = self.js_ts_local_default_class(&value, &name) {
                     facts.insert_named("default".to_string(), JsExportTarget::Class(name));
@@ -387,6 +445,7 @@ impl ParsedFile {
                             Some("arrow_function") | Some("function_expression") => {
                                 let target =
                                     self.js_ts_local_export_target(name_text.clone(), d, facts, d4);
+                                binding_names.insert(name_text.clone(), name_text.clone());
                                 facts.insert_named(name_text, target);
                                 continue;
                             }
@@ -395,6 +454,7 @@ impl ParsedFile {
                         };
                         match admitted {
                             Ok((local, start_line, end_line)) => {
+                                binding_names.insert(name_text.clone(), name_text.clone());
                                 facts.spanned_admitted += 1;
                                 let target = JsExportTarget::SpannedLocal {
                                     local,

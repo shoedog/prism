@@ -53,6 +53,8 @@ pub(super) struct Effective {
     pub(super) suffixes: Option<bool>,
     /// `rootDirs`, when a config sets it: whether it has a second root.
     pub(super) root_dirs: Option<bool>,
+    module: Option<String>,
+    resolution: Option<String>,
     /// `include` and `files`, as repository-relative patterns.
     pub(super) include: Option<Vec<String>>,
     pub(super) files: Option<Vec<String>>,
@@ -103,6 +105,7 @@ pub(super) struct Configs<'a> {
     /// Configs whose `include`/`files` leave their directory, with those patterns.
     reaching: OnceCell<Vec<(String, Vec<String>)>>,
     absolute_members: OnceCell<BTreeMap<String, Vec<Rc<Effective>>>>,
+    node_esm: OnceCell<bool>,
     paths_index: OnceCell<PathIndex>,
     memo: RefCell<BTreeMap<(String, String, usize), Rc<Effective>>>,
     /// The last importer asked about and its configs: the table asks importer by importer.
@@ -325,6 +328,7 @@ impl<'a> Configs<'a> {
             by_dir,
             reaching: OnceCell::new(),
             absolute_members: OnceCell::new(),
+            node_esm: OnceCell::new(),
             paths_index: OnceCell::new(),
             memo: RefCell::new(BTreeMap::new()),
             last: RefCell::new(None),
@@ -402,6 +406,8 @@ impl<'a> Configs<'a> {
                 e.type_roots = parent.type_roots.clone().or(e.type_roots);
                 e.suffixes = parent.suffixes.or(e.suffixes);
                 e.root_dirs = parent.root_dirs.or(e.root_dirs);
+                e.module = parent.module.clone().or(e.module);
+                e.resolution = parent.resolution.clone().or(e.resolution);
             }
         } else if !extends_entries(self.inv, path, bytes).is_empty() {
             e.unreadable = true; // the chain is deeper than the bound (a cycle included)
@@ -465,6 +471,12 @@ impl<'a> Configs<'a> {
             }
             if let Some(v) = opts.get("rootDirs") {
                 e.root_dirs = Some(v.as_array().is_none_or(|roots| roots.len() > 1));
+            }
+            if let Some(value) = opts.get("module").and_then(|v| v.as_str()) {
+                e.module = Some(value.to_ascii_lowercase());
+            }
+            if let Some(value) = opts.get("moduleResolution").and_then(|v| v.as_str()) {
+                e.resolution = Some(value.to_ascii_lowercase());
             }
             if let Some(map) = opts.get("paths").and_then(|v| v.as_object()) {
                 let mut keys = Vec::new();
@@ -645,6 +657,27 @@ impl<'a> Configs<'a> {
             index
         });
         index.rivals(spec, file, occupancy)
+    }
+
+    pub(super) fn may_use_node_esm_rules(&self) -> bool {
+        // A project can import a file outside its config directory.
+        *self.node_esm.get_or_init(|| {
+            self.by_dir.values().flatten().any(|path| {
+                let config = self.effective(path, dir(path), 0);
+                matches!(
+                    config.resolution.as_deref().or(config.module.as_deref()),
+                    Some("node16" | "node18" | "node20" | "nodenext")
+                )
+            })
+        })
+    }
+
+    pub(super) fn strict_relative_config(&self, importer: &str, index: bool) -> bool {
+        self.governing(importer).iter().all(|config| {
+            !config.external_parent
+                && !config.unproven
+                && !(index && config.resolution.as_deref() == Some("classic"))
+        })
     }
 
     fn matched(
