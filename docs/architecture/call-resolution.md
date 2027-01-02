@@ -92,8 +92,9 @@ Exact means that under Python's standard import of the repository's files, with
 the writes visible in the loaded source, the attribute read by the call is bound
 only to that definition. As for constructors and class methods, the proof does
 not model alternate import machinery (`sys.meta_path`, path hooks, changes to
-`__package__`, or `__path__` changed through `globals()`, `exec` or a star import), replacement of `__code__` or a module's `__class__`, native code,
-or writes from fixtures, `conftest.py`, or helpers in another test file.
+`__package__`, or `__path__` changed through `globals()`, `exec` or a star
+import), replacement of `__code__` or a module's `__class__`, native code, or
+writes from fixtures, `conftest.py`, or helpers in another test file.
 
 1. **Loading.** Every enclosing package from the repository root must have a
    loaded `__init__.py` with a stable `__path__` and no access to `sys.modules`.
