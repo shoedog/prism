@@ -245,7 +245,7 @@ impl JsPathsSnapshot {
     pub(crate) fn topology(&self) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> =
             self.module_inventory.topology().into_iter().collect();
-        if self.configs.is_empty() {
+        if self.configs.is_empty() && self.probes.lock().unwrap().is_empty() {
             return out;
         }
         for (p, b) in &self.configs {

@@ -537,6 +537,7 @@ mod stream;
 /// - v327: a Go method on a value that writes its type (`T(x)`, `new(T)`, `make(L)`, a literal) and
 ///   behind three or more written fields (#1257). Same layout.
 /// - v329: Python call targets follow the binding read at the call (#1087). The constructor index layout grows.
+/// - v334: a JS/TS re-export chain is followed through four files, not two.
 /// - v336: Python overload stubs stay in the inventory and leave call targets (#1087).
 const CACHE_VERSION: u32 = 336;
 

@@ -383,6 +383,52 @@ impl<'a> JsModuleRouter<'a> {
         self.record(importer, specifier).route
     }
 
+    pub(super) fn strict_relative_file(&self, importer: &str, spec: &str) -> Option<String> {
+        if !is_relative(spec) || spec.trim() != spec {
+            return None;
+        }
+        let JsModuleRoute::File { file, .. } = self.js_module_route(importer, spec) else {
+            return None;
+        };
+        let explicit_extension = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+            .iter()
+            .any(|ext| spec.ends_with(ext));
+        let p = super::paths_syntax::norm(super::paths_syntax::dir(importer), spec)?;
+        let index = file
+            .strip_prefix(&p)
+            .is_some_and(|rest| rest.starts_with('/'));
+        if !self.configs.strict_relative_config(importer, index) {
+            return None;
+        }
+        if (!explicit_extension || index) && self.requires_esm_extension(importer)? {
+            return None;
+        }
+        Some(file)
+    }
+
+    fn requires_esm_extension(&self, importer: &str) -> Option<bool> {
+        if importer.ends_with(".cjs") || importer.ends_with(".cts") {
+            return Some(false);
+        }
+        if importer.ends_with(".mjs") || importer.ends_with(".mts") {
+            return Some(true);
+        }
+        if !importer.ends_with(".js") && !self.configs.may_use_node_esm_rules() {
+            return Some(false);
+        }
+        let mut dir = super::paths_syntax::dir(importer);
+        loop {
+            if let Some(bytes) = self.snapshot.module_inventory.packages.get(dir) {
+                let package = manifest::package_json(bytes.as_deref())?;
+                return Some(package.get("type").and_then(|v| v.as_str()) == Some("module"));
+            }
+            if dir.is_empty() {
+                return Some(false);
+            }
+            dir = super::paths_syntax::dir(dir);
+        }
+    }
+
     /// The route with its census class and link proof.
     pub fn record(&self, importer: &str, spec: &str) -> RouteRecord {
         let f = rule_f::RuleF {

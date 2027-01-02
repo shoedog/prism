@@ -271,13 +271,13 @@ fn refused() -> Vec<Refused> {
         barrel(
             "export type * in the index",
             "export type * from \"./Card\";\n",
-            UI_CARD,
+            &[],
         ),
         through_mid(
             "a hop to a file with export type *",
             "export { Card } from \"./mid\";\n",
             "export type * from \"./Card\";\n",
-            UI_CARD,
+            &[],
         ),
         barrel(
             "export type { Card }",

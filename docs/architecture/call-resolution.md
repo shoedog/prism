@@ -159,6 +159,16 @@ path that is not indexed finds the same-stem `.ts` then `.tsx`, `.`/`..` find th
 `//`, `/./`, `/../` segments are normalized within the repo root. Import-forwarding uses it for
 `./`-spelled specifiers and refuses the bare `.`/`..` forms; the tsconfig `paths` lane keeps its own
 rules; a namespace import whose module only this fallback finds and whose proof fails stays NameOnly.
+
+Relative named and default imports use the two-hop export table first. An unambiguous answer from
+that table stands, including when a competing star reaches beyond two hops. A paths snapshot can
+add a source-backed callable whose name was left unresolved by the two-hop limit. The four-hop
+walk requires a uniquely selected relative file at the import and each re-export, and it refuses
+unread stars, blocking claims and conflicts. Branches must agree on the exported binding, so a
+default expression and a live export of its operand cannot corroborate each other. Named type-only
+exports claim their names before stars. The project paths and certified alias tables use four hops
+and require the star closure to be readable.
+
 JS/TS module routes (js-modules slices 0 and 1a, #352, `src/resolution/js_ts/routes.rs` and `routes/`) compute, for
 every import binding prism records in a JS/TS/TSX file, one route for its specifier (a specifier with no
 binding, such as a side-effect or dynamic import, has no row and no verdict). The table is positive: it lists

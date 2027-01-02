@@ -203,6 +203,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v169: `.h` files whose text is C++ are read as C++ (#529, CPG v326).
 // v170: calls on Go values that write their type and behind three written fields (#1257, CPG v327).
 // v172: Python call targets follow the binding read at the call (#1087, CPG v329).
+// v177: JS/TS re-export chains through four files (CPG v334).
 // v179: Python call edges omit overload stubs (#1087, CPG v336).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 179;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
