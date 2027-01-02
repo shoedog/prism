@@ -543,7 +543,8 @@ mod stream;
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
 /// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
 ///   which functions are call arguments.
-/// - v341: a React `lazy` component binds the default export of its module (Refs #1086).
+/// - v341: JS call sites store React `lazy` bindings with the loader module, ordinary
+///   returned-value proof and fallback reason (Refs #1086).
 const CACHE_VERSION: u32 = 341;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
@@ -1813,6 +1814,8 @@ mod tests {
         sources.insert(
             "caller.js".to_string(),
             "import { target } from './callee';\nimport * as N from './callee';\n\
+             import { lazy } from 'react';\nconst View = lazy(() => import('./callee'));\n\
+             export function render() { return <View />; }\n\
              function real() {\n  return 0;\n}\n\
              export function run() {\n  const a = target;\n  const b = N.target;\n  \
              const c = real;\n  return [a(), b(), c()];\n}\n"
@@ -1833,7 +1836,12 @@ mod tests {
         let cpg = crate::cpg::CodePropertyGraph::build(&files);
         let hashes = compute_file_hashes(&sources);
         let dump = call_site_dump(&cpg).join("\n");
-        for variant in ["AliasImport", "AliasNamespaceMember", "AliasCallable("] {
+        for variant in [
+            "AliasImport",
+            "AliasNamespaceMember",
+            "AliasCallable(",
+            "Lazy {",
+        ] {
             assert!(dump.contains(variant), "{variant} missing from {dump}");
         }
 

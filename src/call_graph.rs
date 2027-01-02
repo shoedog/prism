@@ -218,6 +218,15 @@ pub enum JsLocalBinding {
         path: crate::ast::js_ts::returns::JsReturnPath,
         kept: String,
     },
+    /// React lazy loader with the ordinary returned-value proof and fallback reason.
+    Lazy {
+        module_path: String,
+        returned: Option<(
+            crate::ast::JsFollow,
+            crate::ast::js_ts::returns::JsReturnPath,
+        )>,
+        kept: String,
+    },
     /// #598: a callee that names an export of an in-repo module by relative `require`: `member`
     /// is the exported member, or `None` for the module value itself (`m(..)`). The export
     /// facts decide the target; where they prove none, the site behaves as it did without this
@@ -238,6 +247,7 @@ impl JsLocalBinding {
                 | JsLocalBinding::AliasImport { .. }
                 | JsLocalBinding::AliasNamespaceMember { .. }
                 | JsLocalBinding::Returned { .. }
+                | JsLocalBinding::Lazy { .. }
                 | JsLocalBinding::RequireModule { .. }
         )
     }
@@ -4394,22 +4404,8 @@ impl CallGraph {
                     };
                 }
             }
-            if binding == JsBinding::MayCall {
-                if let Some(module_path) = parsed.js_ts_lazy_module(ident, callee, cache) {
-                    return JsLocalBinding::AliasNamespaceMember {
-                        module_path,
-                        member: "default".to_string(),
-                    };
-                }
-            }
-            // Keep the fallback reason when following a call result.
             if matches!(binding, JsBinding::Alias | JsBinding::MayCall) {
-                let followed = parsed.js_ts_follow_returned(ident, callee, cache);
-                let kept = parsed.js_ts_may_call_reason(ident, callee, binding, cache);
-                if let Some((hook, path)) = followed {
-                    return JsLocalBinding::Returned { hook, path, kept };
-                }
-                return JsLocalBinding::MayCall(kept);
+                return parsed.js_ts_call_result_binding(ident, callee, binding, cache);
             }
             binding
         } else if ident.kind() == "member_expression" {

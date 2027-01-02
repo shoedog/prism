@@ -4,6 +4,8 @@ use super::js_wrapped_export_test::graph;
 
 const PAGE: &str =
     "export default function Page() { return null; }\nexport function X() { return null; }\n";
+const NO_DEFAULT: &str = "export function X() { return null; }\n";
+const LAZY: &str = "import { lazy } from 'react'; const Page = lazy(() => import('./Page'));";
 
 /// What `<Page />` of `app.tsx` links to when `Page` is declared by `head`.
 fn page(head: &str, module: &str) -> String {
@@ -58,6 +60,150 @@ fn a_written_name_or_a_module_without_a_default_export_is_not_followed() {
     let written =
         "import { lazy } from 'react'; let Page = lazy(() => import('./Page')); Page = other;";
     assert!(!page(written, PAGE).contains("Page.tsx"));
-    let lazy = "import { lazy } from 'react'; const Page = lazy(() => import('./Page'));";
-    assert!(!page(lazy, "export function X() { return null; }\n").contains("Page.tsx"));
+    assert!(!page(LAZY, NO_DEFAULT).contains("Page.tsx"));
+}
+
+#[test]
+fn only_jsx_renders_a_lazy_component() {
+    let app = format!(
+        "{LAZY}\nexport function App(x: number) {{\n  Page();\n  Page?.();\n  \
+         Page<number>(x);\n  return <Page />;\n}}\n"
+    );
+    let graph = graph(&[("Page.tsx", PAGE), ("app.tsx", &app)]);
+    let page_sites: Vec<_> = sites(&graph, "app.tsx")
+        .into_iter()
+        .filter(|site| site.contains(" Page: "))
+        .collect();
+    assert_eq!(
+        page_sites,
+        [
+            "L3 Page: NameOnly local_def app.tsx:Page@1-1",
+            "L4 Page: NameOnly local_def app.tsx:Page@1-1",
+            "L5 Page: NameOnly local_def app.tsx:Page@1-1",
+            "L6 Page: Exact import_member Page.tsx:Page@1-1",
+        ]
+    );
+    let stats = prism::navigation::queries::call_stats(&graph);
+    assert_eq!(stats["local_binding_may_call"]["may_call"], 3);
+}
+
+#[test]
+fn a_repository_react_mapping_keeps_its_main_answer() {
+    use super::js_paths_common::{config, graph, write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "tsconfig.json",
+        &config(serde_json::json!({"react": ["shim.ts"]})),
+    );
+    write(
+        root,
+        "app.tsx",
+        &format!("{LAZY}\nexport function App() {{ return <Page />; }}\n"),
+    );
+    let mut outcomes = Vec::new();
+    for (shim, module) in [
+        (
+            "function Stub() {}\nexport function lazy() { return Stub; }",
+            PAGE,
+        ),
+        (
+            "function Stub() {}\nexport function lazy() { return Stub; }",
+            NO_DEFAULT,
+        ),
+        ("export function lazy() { return {}; }", PAGE),
+    ] {
+        write(root, "shim.ts", shim);
+        write(root, "Page.tsx", module);
+        let graph = graph(root);
+        let rows = sites(&graph, "app.tsx");
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("L1 lazy: Exact import_member shim.ts:lazy@")),
+            "{rows:?}"
+        );
+        outcomes.push(
+            rows.into_iter()
+                .find(|row| row.starts_with("L2 Page: "))
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        outcomes,
+        [
+            "L2 Page: Exact local_def shim.ts:Stub@1-1",
+            "L2 Page: Exact local_def shim.ts:Stub@1-1",
+            "L2 Page: NameOnly local_def app.tsx:Page@1-1",
+        ]
+    );
+}
+
+#[test]
+fn an_unproved_lazy_default_keeps_the_shadowed_function_possible() {
+    let head = "import { lazy } from 'react';\nfunction Page() { return null; }\n\
+                { const Page = lazy(() => import('./Page'));";
+    let app = format!("{head}\n  function App() {{ return <Page />; }}\n}}\n");
+    let graph = graph(&[("Page.tsx", NO_DEFAULT), ("app.tsx", &app)]);
+    let rows = sites(&graph, "app.tsx");
+    let outcome = rows
+        .iter()
+        .find(|row| row.starts_with("L4 Page: "))
+        .unwrap();
+    assert!(
+        outcome.contains("NameOnly local_def app.tsx:Page@2-2"),
+        "{outcome}"
+    );
+    assert!(!outcome.contains("Exact"), "{outcome}");
+}
+
+#[test]
+fn lazy_requires_a_plain_binding_name() {
+    let exact: Vec<_> = ["{ Page }", "[Page]", "{ _init: Page }"]
+        .into_iter()
+        .filter(|pattern| {
+            let head = format!(
+                "import {{ lazy }} from 'react'; const {pattern} = lazy(() => import('./Page'));"
+            );
+            page(&head, PAGE).contains("Exact")
+        })
+        .collect();
+    assert!(exact.is_empty(), "certified destructured names: {exact:?}");
+}
+
+#[test]
+fn lazy_refuses_rebinding_and_optional_calls() {
+    let exact: Vec<_> = [
+        format!("{LAZY} Page = other;"),
+        "import { lazy } from 'react'; const Page = lazy?.(() => import('./Page'));".into(),
+        "import React from 'react'; const Page = React?.lazy(() => import('./Page'));".into(),
+    ]
+    .into_iter()
+    .filter(|head| page(head, PAGE).contains("Exact"))
+    .collect();
+    assert!(exact.is_empty(), "certified refused forms: {exact:?}");
+}
+
+#[test]
+fn lazy_accepts_an_async_loader_and_multiple_plain_declarators() {
+    let app = "import { lazy } from 'react';\n\
+               const A = lazy(async () => import('./Page')), B = lazy(() => import('./Other'));\n\
+               export function App() { return <><A /><B /></>; }\n";
+    let graph = graph(&[
+        ("app.tsx", app),
+        ("Page.tsx", PAGE),
+        ("Other.tsx", "export default function Other() {}"),
+    ]);
+    let rows: Vec<_> = sites(&graph, "app.tsx")
+        .into_iter()
+        .filter(|row| row.starts_with("L3 A: ") || row.starts_with("L3 B: "))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "L3 A: Exact import_member Page.tsx:Page@1-1",
+            "L3 B: Exact import_member Other.tsx:Other@1-1"
+        ]
+    );
 }
