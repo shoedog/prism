@@ -112,6 +112,23 @@ impl<'a> JsFieldMembers<'a> {
 }
 
 impl ParsedFile {
+    /// A direct `this.m()` call on the enclosing instance, including in a lexical arrow.
+    pub(crate) fn js_ts_this_call<'a>(&'a self, call: Node<'a>) -> Option<(Node<'a>, &'a str)> {
+        let callee = call
+            .child_by_field_name("function")
+            .filter(|n| n.kind() == "member_expression")?;
+        callee
+            .child_by_field_name("object")
+            .filter(|n| n.kind() == "this")?;
+        let name = callee
+            .child_by_field_name("property")
+            .filter(|n| n.kind() == "property_identifier")?;
+        Some((
+            self.js_ts_instance_class_of_this(call)?,
+            self.node_text(&name),
+        ))
+    }
+
     pub(crate) fn js_ts_field_call<'a>(&'a self, call: Node<'a>) -> Option<JsFieldCall<'a>> {
         let callee = call
             .child_by_field_name("function")
@@ -128,13 +145,9 @@ impl ParsedFile {
         if object.kind() != "member_expression" || this.kind() != "this" {
             return None;
         }
-        let (class, member) = self.js_ts_class_of_this(call)?;
+        let class = self.js_ts_instance_class_of_this(call)?;
         let name = callee.child_by_field_name("property")?;
-        if member.kind() == "class_static_block"
-            || self.js_ts_method_is_static(&member)
-            || self.js_ts_has_explicit_this(member)
-            || name.kind() == "private_property_identifier"
-        {
+        if name.kind() == "private_property_identifier" {
             return None;
         }
         Some(JsFieldCall {
@@ -142,6 +155,14 @@ impl ParsedFile {
             name: self.node_text(&name),
             class,
         })
+    }
+
+    fn js_ts_instance_class_of_this<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
+        let (class, member) = self.js_ts_class_of_this(call)?;
+        (member.kind() != "class_static_block"
+            && !self.js_ts_method_is_static(&member)
+            && !self.js_ts_has_explicit_this(member))
+        .then_some(class)
     }
 
     pub(crate) fn js_ts_field_members<'a>(

@@ -218,10 +218,13 @@ findings. Its default, `nameonly`, retains all three confidence values, includin
 findings. The filter is supported only by finding-bearing `json`, `review`, `sarif`, and `targets`;
 the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
-CPG cache (currently v340) persists DataFlow labels, per-file RD statistics, Go interface return
+CPG cache (currently v345) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
 provenance, direct call result bindings, JS/TS written field class call edges, and
-Python and Go later-argument reads.
+Python and Go later-argument reads. Version 342 also stores the call form and Exact targets
+for [TypeScript instance `this.m()`](call-resolution.md#thism-in-a-typescript-instance-member-1086).
+These edges follow the written class and its proven bases, independently of subclass overrides
+and runtime changes.
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. For Go forwarded interface calls, the pre-forwarding
 ordinary target still governs ordinary return flow and certification. New bodies can add
