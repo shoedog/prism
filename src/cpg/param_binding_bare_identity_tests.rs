@@ -191,7 +191,7 @@ fn check_enclosing_call(call: &str, leaf: bool) {
         let parsed = &files["m.js"];
         let owner = target(&cpg, parsed, "take", BARE);
         let site = site(&cpg, parsed, call, "take");
-        let actual = cpg.call_graph.resolve_call_site(site);
+        let actual = cpg.call_graph.resolve_call_site_binding(site).resolved;
         assert!(object_literal_args::exact_singleton(&actual));
         assert_eq!(
             (actual[0].target, actual[0].kind),

@@ -169,7 +169,7 @@ fn te_use_callback_impostor_imported_from_elsewhere_keeps_base() {
         .into_iter()
         .filter(|s| s.contains(" cb:"))
         .collect();
-    assert_eq!(out, ["L4 cb: Exact local_def cb@3-3"]);
+    assert_eq!(out, ["L4 cb: NameOnly local_def cb@3-3"]);
     let stats = prism::navigation::queries::call_stats(&cg);
     assert_eq!(stats["local_binding_may_call"]["may_call"], 1);
 }

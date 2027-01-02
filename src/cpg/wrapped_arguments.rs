@@ -70,10 +70,11 @@ pub(super) fn collect(
             let [resolved] = targets.as_slice() else {
                 continue;
             };
-            // The reported grade: a cross-file JS/TS name match reads Exact as a binding
-            // and reports NameOnly (#891). A new edge does not add that guess.
+            // A cross-file JS/TS name match reads Exact as a binding and reports NameOnly
+            // (#891). A new edge does not add that guess.
             if resolved.kind == ResolutionKind::R6MultiOwnerCandidate
-                || cg.reported_confidence(site, resolved) != ResolutionConfidence::Exact
+                || cg.js_ts_foreign_free_single(site, resolved)
+                || resolved.confidence != ResolutionConfidence::Exact
             {
                 continue;
             }

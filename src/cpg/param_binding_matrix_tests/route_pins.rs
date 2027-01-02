@@ -234,7 +234,7 @@ const ROUTES: &[Route] = &[
         "m.js",
         (119, 133),
         "project",
-        &[("m.js", "project", "local_def", Exact, (67, 91))],
+        &[("m.js", "project", "local_def", NameOnly, (67, 91))],
         None,
     ),
     (

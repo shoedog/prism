@@ -35,6 +35,25 @@ fn with_sequential<T: Send>(op: impl FnOnce() -> T + Send) -> T {
 fn parsed(path: &str, source: &str) -> ParsedFile {
     ParsedFile::parse(path, source, Language::from_path(path).unwrap()).unwrap()
 }
+
+#[test]
+fn js_ts_call_argument_index_looks_through_transparent_syntax() {
+    let file = "wrap.ts";
+    let parsed = parsed(
+        file,
+        "const x = (later((() => 1) as () => number) as () => number);\n\
+         const y = later((0, () => 2));",
+    );
+    assert!(!parsed.tree.root_node().has_error());
+    let proof = build_file(file, &parsed).unwrap();
+    let lines: Vec<_> = proof
+        .call_arguments
+        .iter()
+        .map(|id| id.start_line)
+        .collect();
+    assert_eq!(lines, [1]);
+}
+
 // Reparse rather than cloning potentially primed OnceLocks.
 fn reparse(files: &BTreeMap<String, ParsedFile>) -> BTreeMap<String, ParsedFile> {
     files

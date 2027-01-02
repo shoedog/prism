@@ -1,11 +1,135 @@
 //! S1b-3 (SPEC §3.1 M1, B3, §3.8 (4)(11)): call-value classification, the closed "provably
 //! holds no function" class (NoFn), and the destructuring-default test.
 use super::js_binding::{JsBinding, JsBindingCache};
+use super::js_binding_alias::non_comment_child;
 use super::js_binding_walk::Walk;
 use super::ParsedFile;
 use tree_sitter::Node;
 
+const CALL_ARGUMENT_MAY_CALL: &str = "call_with_inline_argument";
+
+pub(crate) fn js_ts_call_argument_fallback(reason: &str) -> Option<(&str, Option<(usize, usize)>)> {
+    let suffix = reason.strip_prefix(CALL_ARGUMENT_MAY_CALL)?;
+    if suffix.is_empty() {
+        return Some(("may_call", None));
+    }
+    let (bucket, lines) = suffix.strip_prefix(':')?.split_once(':')?;
+    let lines = lines
+        .split_once(':')
+        .and_then(|(start, end)| Some((start.parse().ok()?, end.parse().ok()?)));
+    Some((bucket, lines))
+}
+
 impl ParsedFile {
+    pub(crate) fn js_ts_may_call_reason<'a>(
+        &'a self,
+        ident: Node<'a>,
+        name: &str,
+        binding: JsBinding,
+        cache: &mut JsBindingCache<'a>,
+    ) -> String {
+        let bucket = if binding == JsBinding::Alias {
+            "alias"
+        } else {
+            "may_call"
+        };
+        let initializer = self
+            .js_ts_alias_declarator(ident, name, cache)
+            .and_then(|(_, decl)| {
+                let declared = decl
+                    .child_by_field_name("name")
+                    .filter(|n| n.kind() == "identifier")?;
+                let call = self.js_ts_unwrap_value(decl.child_by_field_name("value")?)?;
+                let args = call.child_by_field_name("arguments")?;
+                (call.kind() == "call_expression" && args.kind() == "arguments")
+                    .then_some((declared, call, args))
+            });
+        let Some((declared, call, args)) = initializer else {
+            return bucket.to_string();
+        };
+        let mut cursor = args.walk();
+        if !args
+            .named_children(&mut cursor)
+            .any(|arg| self.js_ts_unwrap_value(arg).is_some_and(is_inline_function))
+        {
+            return bucket.to_string();
+        }
+        // Keep the exempt target's lines with the fallback reason used by cached call sites.
+        if let Some(first) = self
+            .js_ts_first_argument_keeps_grade(call, args, cache)
+            .filter(|first| self.language.function_name(first) == Some(declared))
+        {
+            let (start, end) = self.node_line_range(&first);
+            return format!("{CALL_ARGUMENT_MAY_CALL}:{bucket}:{start}:{end}");
+        }
+        format!("{CALL_ARGUMENT_MAY_CALL}:{bucket}:")
+    }
+
+    pub(crate) fn js_ts_unproven_call_argument<'a>(
+        &'a self,
+        owner: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> bool {
+        if !is_inline_function(owner) || owner.child_by_field_name("name").is_some() {
+            return false;
+        }
+        let Some(args) = self
+            .js_ts_value_parent(owner)
+            .filter(|n| n.kind() == "arguments")
+        else {
+            return false;
+        };
+        let Some(call) = args.parent().filter(|n| n.kind() == "call_expression") else {
+            return false;
+        };
+        self.js_ts_value_parent(call).is_some_and(|decl| {
+            decl.kind() == "variable_declarator"
+                && decl
+                    .child_by_field_name("value")
+                    .and_then(|v| self.js_ts_unwrap_value(v))
+                    == Some(call)
+        }) && self.js_ts_first_argument_keeps_grade(call, args, cache) != Some(owner)
+    }
+
+    fn js_ts_first_argument_keeps_grade<'a>(
+        &'a self,
+        call: Node<'a>,
+        args: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<Node<'a>> {
+        let first = non_comment_child(args, false)
+            .and_then(|arg| self.js_ts_unwrap_value(arg))
+            .filter(|arg| is_inline_function(*arg))?;
+        let callee = self.js_ts_unwrap_value(call.child_by_field_name("function")?)?;
+        if self.js_ts_memo_spelling(callee) {
+            return Some(first);
+        }
+        // Grade exceptions are separate from the binding proof.
+        let trace = cache.proof_trace.take();
+        let identity = self.js_ts_identity_helper(callee, cache).is_some();
+        cache.proof_trace = trace;
+        identity.then_some(first)
+    }
+
+    fn js_ts_memo_spelling(&self, callee: Node<'_>) -> bool {
+        let name = match callee.kind() {
+            "identifier" => Some(callee),
+            "member_expression"
+                if callee
+                    .child_by_field_name("object")
+                    .is_some_and(|o| o.kind() == "identifier") =>
+            {
+                let mut cursor = callee.walk();
+                let optional = callee
+                    .children(&mut cursor)
+                    .any(|c| c.kind() == "optional_chain");
+                callee.child_by_field_name("property").filter(|_| !optional)
+            }
+            _ => None,
+        };
+        name.is_some_and(|name| matches!(self.node_text(&name), "memo" | "forwardRef"))
+    }
+
     /// B3's admitted React wrapper (S1's predicate, wrapped) and M1: any other call with a
     /// direct function argument may-calls (base behavior); any other call value is an alias
     /// (owner 2026-09-29). `local_route` (SPEC §3.7, §3.8 (9)): a call-site binding lookup
@@ -102,6 +226,10 @@ impl ParsedFile {
     }
 }
 
+fn is_inline_function(node: Node<'_>) -> bool {
+    matches!(node.kind(), "arrow_function" | "function_expression")
+}
+
 /// M1: a call with a direct function argument may return a callable (base behavior, E5); any
 /// other call may return one by value flow (`alias`, owner 2026-09-29).
 pub(super) fn js_ts_call_may_call(call: Node<'_>) -> JsBinding {
@@ -109,9 +237,7 @@ pub(super) fn js_ts_call_may_call(call: Node<'_>) -> JsBinding {
         return JsBinding::Alias;
     };
     let mut cursor = args.walk();
-    let function_argument = args
-        .named_children(&mut cursor)
-        .any(|a| matches!(a.kind(), "arrow_function" | "function_expression"));
+    let function_argument = args.named_children(&mut cursor).any(is_inline_function);
     if function_argument {
         JsBinding::MayCall
     } else {

@@ -1422,6 +1422,16 @@ algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) n
 follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
+`x()` after `const x = f(() => ..)`, and `<X />` after `const X = ..`, report NameOnly when a same-file
+name match (`local_def`) finds the inline argument. Parentheses and TypeScript assertions around
+the initializer or argument are transparent. The declaration also demotes a same-named function it
+shadows. Proven React wrappers and followed returned values keep their existing resolution.
+The first argument keeps its existing grade when the callee is spelled `memo`, `forwardRef`,
+`X.memo` or `X.forwardRef`, regardless of the declaration keyword or wrapper provenance. The same
+exception applies when a bare callee directly names a same-file function whose entire body is
+`return p` or an arrow expression `p`, with `p` its first simple required parameter. The binding
+still uses the existing resolution route, and shadowed functions still report NameOnly.
+
 ## Go Import Identity Facts (#1088)
 
 Go import identity facts (#1088, PRs 1b and 1c): the Go dispatch pass builds a module-path directory index

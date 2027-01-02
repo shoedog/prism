@@ -7,6 +7,8 @@
 //! `Alias` or `MayCall` there (an admitted React wrapper is `Callable` and never reaches this
 //! query), so the outcome of every site it does not follow stays what the base gives.
 use super::js_binding::{JsBinding, JsBindingCache};
+use super::js_binding_alias::non_comment_child;
+use super::js_return_facts::is_async_or_generator;
 use super::ParsedFile;
 use crate::ast::js_ts::returns::JsReturnPath;
 use crate::ast::JsFollow;
@@ -46,6 +48,79 @@ impl ParsedFile {
         let hook_name = self.node_text(&hook).to_string();
         let terminal = self.js_ts_terminal_of(hook, &hook_name, cache)?;
         Some((terminal, path))
+    }
+
+    /// Whether this call names a local function that returns its first formal unchanged.
+    pub(super) fn js_ts_identity_helper<'a>(
+        &'a self,
+        callee: Node<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) -> Option<()> {
+        if callee.kind() != "identifier" {
+            return None;
+        }
+        let (binding, decl) =
+            self.js_ts_site_binding_and_declaration(callee, self.node_text(&callee), cache);
+        let (_, decl) = decl.filter(|_| matches!(binding, JsBinding::Callable(_)))?;
+        let func = if decl.kind() == "variable_declarator" {
+            self.js_ts_unwrap_value(decl.child_by_field_name("value")?)?
+        } else {
+            decl
+        };
+        if func.has_error() || is_async_or_generator(func) {
+            return None;
+        }
+        let params = self.parameter_binding_region(&func)?;
+        let mut cursor = params.walk();
+        let mut formals = params
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() != "comment");
+        let mut first = formals.next().unwrap_or(params);
+        if first.kind() == "required_parameter"
+            && first
+                .child_by_field_name("pattern")
+                .is_some_and(|p| p.kind() == "this")
+        {
+            first = formals.next()?;
+        }
+        let param = match first.kind() {
+            "identifier" => first,
+            "required_parameter" if first.child_by_field_name("value").is_none() => {
+                first.child_by_field_name("pattern")?
+            }
+            _ => return None,
+        };
+        let body = func.child_by_field_name("body")?;
+        let value = if body.kind() == "statement_block" {
+            let mut cursor = body.walk();
+            let mut statements = body
+                .named_children(&mut cursor)
+                .filter(|n| n.kind() != "comment")
+                .skip_while(|n| {
+                    n.kind() == "expression_statement"
+                        && non_comment_child(*n, false).is_some_and(|lit| lit.kind() == "string")
+                });
+            let ret = statements.find(|n| n.kind() != "empty_statement")?;
+            if ret.kind() != "return_statement" || statements.any(|n| n.kind() != "empty_statement")
+            {
+                return None;
+            }
+            non_comment_child(ret, false)?
+        } else {
+            body
+        };
+        let value = self.js_ts_unwrap_value(value)?;
+        let name = self.node_text(&param);
+        let mut names = Vec::new();
+        self.js_ts_pattern_bound_names(params, &mut names);
+        (param.kind() == "identifier"
+            && value.kind() == "identifier"
+            && self.node_text(&value) == name
+            && names.iter().filter(|n| n.as_str() == name).count() == 1
+            // A later default can change the first parameter.
+            && !self.js_ts_direct_eval_anywhere(&params)
+            && !self.js_ts_scoped_written(func, name, cache))
+        .then_some(())
     }
 
     /// The bare identifier `H` of a plain call `H(...)`: not `new`, not a tagged template, not

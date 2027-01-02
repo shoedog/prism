@@ -541,6 +541,8 @@ mod stream;
 /// - v336: Python overload stubs stay in the inventory and leave call targets (#1087).
 /// - v337: a call through an exact `exports` key of a workspace package that names a source file has
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
+/// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
+///   which functions are call arguments.
 /// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
 const CACHE_VERSION: u32 = 339;
 
