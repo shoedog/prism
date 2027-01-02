@@ -561,6 +561,25 @@ export class Base extends Top { get run() { return () => 1 } }
 export class Top { run() { return 1 } }
 --- other.ts
 export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== m-auto-accessor-in-base
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    this.run(); //= -
+  }
+  plain() {
+    this.other(); //= Base.other@self
+  }
+}
+--- base.ts
+import { Top } from "./top";
+export class Base extends Top {
+  accessor run = () => 1;
+  other = () => 2;
+}
+--- top.ts
+export class Top { run() { return 1 } }
 === m-abstract-in-base
 --- use.ts
 import { Base } from "./base";

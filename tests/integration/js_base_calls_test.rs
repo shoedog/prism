@@ -112,6 +112,7 @@ fn the_nearest_declaration_is_the_member() {
             "m-arrow-written",
             "m-field-in-base",
             "m-accessor-in-base",
+            "m-auto-accessor-in-base",
             "m-abstract-in-base",
             "m-static-in-base",
             "m-overloads",

@@ -1800,7 +1800,9 @@ supplying a target. An earlier single Exact target takes precedence.
 Exact (`self_receiver`) means the one callable that the written class of `this` and its proven
 base chain bind, independent of subclass overrides and runtime changes. The walk examines up
 to 16 classes and uses the field rule's strict module routes, including readable re-exports.
-A base absent from the review's loaded files stops the walk.
+A base absent from the review's loaded files stops the walk. The file of a base is the
+one that the module route of an import names, with the limits of that route: the same file as for a
+plain imported function or `super.m()` at that place.
 
 Static members, static blocks and plain JavaScript use the earlier ladder. A merged namespace
 can declare a static member, and a competing `base.js` beside `base.ts` makes the imported

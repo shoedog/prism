@@ -552,7 +552,7 @@ impl ParsedFile {
     ) -> bool {
         let mut cursor = slot.walk();
         let modifiers = slot.children(&mut cursor).any(|n| {
-            n.kind() == "decorator"
+            matches!(n.kind(), "decorator" | "accessor")
                 || matches!(
                     self.node_text(&n),
                     "private" | "protected" | "declare" | "abstract"
