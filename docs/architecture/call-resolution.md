@@ -1658,8 +1658,8 @@ files. Quoted constructor names also introduce parameter properties. Escaped cla
 stop the lookup. For an arrow-valued field `m`, the declaring class must have no public
 property occurrence of `m` inside a write target, including assignment, destructuring
 and loop targets and the operands of `++`, `--` and `delete`, regardless of receiver or
-syntax wrappers. An escaped property write counts as an unknown key, and so does `this` at any
-place other than before a member, as in `Object.assign(this, ..)` or `helper(this)`. Private field names are read only from the enclosing class,
+syntax wrappers. An escaped property write counts as an unknown key, and so does `this` as
+an argument of an `Object` or `Reflect` function, as in `Object.assign(this, ..)`. Private field names are read only from the enclosing class,
 and private method names are outside this lookup.
 
 An explicit type-only export claims its name before star exports. Both class walks keep

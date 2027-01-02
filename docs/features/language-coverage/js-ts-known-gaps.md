@@ -117,7 +117,8 @@ A class on the way with a computed field such as `['m'] = () => 2` gets no answe
 - An arrow-valued field `m` is refused if its declaring class uses the public property
   name `m` anywhere inside an assignment, destructuring or loop target or an operand
   of `++`, `--` or `delete`, regardless of receiver or syntax wrappers, or if the class
-  uses `this` other than before a member, as in `helper(this)`.
+  passes `this` to an `Object` or `Reflect` function. A helper that gets `this` and writes `m`
+  is not seen.
 - A `declare module` block in another file can add a member signature this lookup misses.
 - A non-relative re-export can lack a project route unless the barrel also imports the same specifier.
 - A type-only star export can still supply a class to this lookup.

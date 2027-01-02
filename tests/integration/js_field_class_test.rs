@@ -348,7 +348,7 @@ fn js_field_class_arrow_target_positions() {
         "arrow-target-rhs",
         "arrow-this-object-assign",
         "arrow-this-argument",
-        "arrow-this-alias",
+        "arrow-this-reflect",
         "arrow-this-member",
         "method-this-argument",
     ]);

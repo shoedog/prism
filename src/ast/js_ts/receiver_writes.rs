@@ -321,6 +321,28 @@ impl ParsedFile {
         })
     }
 
+    /// `Object.assign(this, ..)`, `Reflect.set(this, ..)`: a built-in that can write any field.
+    fn js_ts_reflects_on_this(&self, node: Node<'_>) -> bool {
+        let on_builtin = || {
+            let object = node
+                .child_by_field_name("function")
+                .and_then(strip_transparent_wrappers)?
+                .child_by_field_name("object")
+                .and_then(strip_transparent_wrappers)?;
+            Some(matches!(self.node_text(&object), "Object" | "Reflect"))
+        };
+        node.kind() == "call_expression"
+            && on_builtin() == Some(true)
+            && node.child_by_field_name("arguments").is_some_and(|args| {
+                let mut cursor = args.walk();
+                let found = args
+                    .named_children(&mut cursor)
+                    .filter_map(strip_transparent_wrappers)
+                    .any(|arg| arg.kind() == "this");
+                found
+            })
+    }
+
     /// The property names that a class body writes at any place, `None` for a name that is not
     /// known. A name counts wherever it stands inside a write target.
     pub(super) fn js_ts_field_write_keys<'a>(
@@ -330,10 +352,6 @@ impl ParsedFile {
         let mut keys = BTreeSet::new();
         let mut stack = vec![(body, false)];
         while let Some((node, in_target)) = stack.pop() {
-            // The object of `this.x`, `(this as T).x` and `this[x]`.
-            let this = node
-                .child_by_field_name("object")
-                .filter(|n| strip_transparent_wrappers(*n).is_some_and(|n| n.kind() == "this"));
             if in_target {
                 let key = match node.kind() {
                     "member_expression" => node
@@ -351,19 +369,22 @@ impl ParsedFile {
                 };
                 if let Some(key) = key {
                     keys.insert((!key.contains('\\')).then_some(key));
-                } else if node.kind() == "subscript_expression" && this.is_some() {
+                } else if node.kind() == "subscript_expression"
+                    && node
+                        .child_by_field_name("object")
+                        .and_then(strip_transparent_wrappers)
+                        .is_some_and(|n| n.kind() == "this")
+                {
                     keys.insert(None);
                 }
             }
-            // `helper(this)`: whoever gets the instance can write every field.
-            if node.kind() == "this" {
+            if self.js_ts_reflects_on_this(node) {
                 keys.insert(None);
             }
             let target = self.js_ts_write_target(node);
             let mut cursor = node.walk();
             stack.extend(
                 node.named_children(&mut cursor)
-                    .filter(|child| this != Some(*child))
                     .map(|child| (child, in_target || target == Some(child))),
             );
         }

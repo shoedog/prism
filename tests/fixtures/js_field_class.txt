@@ -2433,29 +2433,28 @@ export class Host {
   f = new Value();
   run() { return this.f.m(); } //= -
 }
+=== arrow-this-reflect
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { Reflect.set(this as Value, 'm', () => 2); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
 === arrow-this-argument
 --- use.ts
-function patch(v: Value) { v.m = () => 2; }
+function show(v: Value) { console.log(v.n); }
 class Value {
   m = () => 1;
   n = 0;
-  constructor() { patch(this as Value); }
+  constructor() { show(this); }
 }
 export class Host {
   f = new Value();
-  run() { return this.f.m(); } //= -
-}
-=== arrow-this-alias
---- use.ts
-function patch(v: Value) { v.m = () => 2; }
-class Value {
-  m = () => 1;
-  n = 0;
-  constructor() { const self = this; patch(self); }
-}
-export class Host {
-  f = new Value();
-  run() { return this.f.m(); } //= -
+  run() { return this.f.m(); } //= Value.m
 }
 === arrow-this-member
 --- use.ts
