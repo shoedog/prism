@@ -39,6 +39,14 @@ pub(crate) enum JsMember<'a> {
 }
 
 impl ParsedFile {
+    /// The class whose constructor runs `call` as `super(..)`.
+    pub(crate) fn js_ts_super_constructor_call<'a>(&self, call: Node<'a>) -> Option<Node<'a>> {
+        call.child_by_field_name("function")
+            .filter(|n| n.kind() == "super")?;
+        let (class, member) = self.js_ts_class_of_this(call)?;
+        (self.js_ts_own_constructor(class) == Some(member)).then_some(class)
+    }
+
     /// `call` as `super.m(..)` in a class body.
     pub(crate) fn js_ts_super_call<'a>(&'a self, call: Node<'a>) -> Option<JsSuperCall<'a>> {
         let callee = call

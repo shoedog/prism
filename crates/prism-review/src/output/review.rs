@@ -426,8 +426,10 @@ impl<'a> CallerSites<'a> {
                 let caller = (&site.caller, site.line);
                 // A target, even an exact one, does not prove that the call runs nothing else:
                 // an override, a generic implementation, a conditional import or definition.
-                // A followed alias is indexed by its target, never by its spelling.
-                if !graph.js_ts_alias_route_hit(site) {
+                // Followed aliases and proven `super(..)` sites use target identity.
+                if !graph.js_ts_alias_route_hit(site)
+                    && graph.js_ts_super_constructor_target(site).is_none()
+                {
                     by_name.entry(spelling.as_str()).or_default().push(caller);
                 }
                 // Index by target identity even when a followed alias spells it differently.

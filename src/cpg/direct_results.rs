@@ -411,9 +411,10 @@ pub(super) fn collect(
                 }) else {
                     continue;
                 };
-                let Some(producer) =
-                    target_at(inner).filter(|_| cg.python_constructors.target(inner).is_none())
-                else {
+                let Some(producer) = target_at(inner).filter(|_| {
+                    cg.python_constructors.target(inner).is_none()
+                        && cg.js_ts_super_constructor_target(inner).is_none()
+                }) else {
                     continue;
                 };
                 let Some((producer_file, function)) = declaration(producer) else {

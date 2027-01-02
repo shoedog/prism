@@ -64,10 +64,7 @@ pub(super) fn inspect(
     let call_span = span(*call);
     let listed: Vec<(usize, usize)> = cpg
         .call_graph
-        .callers
-        .get(target_function)
-        .into_iter()
-        .flatten()
+        .caller_sites_at((target_file, target_function, *target_start))
         .filter(|site| {
             site.caller.file == *file
                 && site.caller.name == *function

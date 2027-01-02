@@ -614,6 +614,20 @@ fn compute_scope(
         }
     }
 
+    // The skeleton has the written calls but no proof of a base class. The constructor that a
+    // `super(..)` runs, and the files that prove it, can be in any loaded JS/TS file.
+    let js_file = |file: &str| files.get(file).is_some_and(|f| f.language.is_js_family());
+    let changed_constructor = changed_fn_ids
+        .iter()
+        .any(|id| id.name == "constructor" && js_file(&id.file));
+    if skeleton_cg.callers.get("super").is_some_and(|sites| {
+        sites.iter().any(|site| {
+            js_file(&site.caller.file) && (changed_constructor || scope.contains(&site.caller.file))
+        })
+    }) {
+        scope.extend(files.keys().filter(|file| js_file(file)).cloned());
+    }
+
     // Only include files that are actually in the parsed files map.
     scope.retain(|f| files.contains_key(f));
     scope

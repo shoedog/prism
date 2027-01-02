@@ -128,7 +128,6 @@ impl CodePropertyGraph {
         }
         let CpgNode::Variable {
             access: VarAccess::Def,
-            function: callee_name,
             ..
         } = &self.graph[to]
         else {
@@ -137,25 +136,22 @@ impl CodePropertyGraph {
         // Here the line counts too: a JSX prop is filed at the first read of its name on the line,
         // which can stand before the element (`next && <Node current={next} />`).
         let line = self.graph[from].line();
-        self.own_calls(callee_name, from)
+        self.own_calls(to, from)
             .any(|site| site.line == line || holds(site, byte_span(&self.graph[from])))
     }
 
-    /// The calls of `from`'s owner that write the name `callee`; none for a `from` that is no
-    /// variable.
+    /// The sites in `from`'s owner that can bind arguments to `to`'s owner.
     fn own_calls<'a>(
         &'a self,
-        callee: &str,
+        to: NodeIndex,
         from: NodeIndex,
     ) -> impl Iterator<Item = &'a CallSite> {
         let owner = self
             .node_owner(from)
             .filter(|_| matches!(self.graph[from], CpgNode::Variable { .. }));
-        self.call_graph
-            .callers
-            .get(callee)
+        self.node_owner(to)
             .into_iter()
-            .flatten()
+            .flat_map(|target| self.call_graph.caller_sites_at(target))
             .filter(move |site| {
                 let caller = &site.caller;
                 owner
@@ -207,15 +203,16 @@ impl CodePropertyGraph {
         // The call-graph route: a site of the owner's own name holds the actual. A renamed
         // call (`const again = f; again({a: x})`) is filed under another name, so the graph's
         // own pairing is read as well.
-        self.call_graph.callers.get(function).is_some_and(|sites| {
-            sites.iter().any(|site| {
+        self.call_graph
+            .caller_sites_at((file, function, *function_start_line))
+            .any(|site| {
                 site.caller.file == *file
                     && site.caller.name == *function
                     && site.caller.start_line == *function_start_line
                     && site.start_byte <= *start_byte
                     && *end_byte <= site.end_byte
             })
-        }) || self.reads_own_formal(to)
+            || self.reads_own_formal(to)
     }
 
     /// Is `use_node` a read of a formal of its own owner: a DataFlow edge from a Def of the
@@ -376,15 +373,12 @@ impl CodePropertyGraph {
         if let Some(read) = self.later_read(from) {
             return Ok(&read.site);
         }
-        let CpgNode::Variable {
-            function: target, ..
-        } = &self.graph[to]
-        else {
+        if !matches!(self.graph[to], CpgNode::Variable { .. }) {
             return Err(LossReason::TargetNotBinding);
-        };
+        }
         let span = byte_span(&self.graph[from]);
         let holding: Vec<_> = self
-            .own_calls(target, from)
+            .own_calls(to, from)
             .filter(|site| holds(site, span))
             .collect();
         argument_site(&holding, span)

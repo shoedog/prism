@@ -271,6 +271,31 @@ fn fold_js_super_in_another_file_is_a_caller() {
 }
 
 #[test]
+fn a_super_constructor_call_is_a_caller_of_its_own_target_only() {
+    let base = "export class A {\n  constructor() {}\n}\nexport class B {\n  constructor() {}\n}\n";
+    let job = |name: &str| {
+        format!(
+            "import {{ {name} }} from './base';\nclass Job extends {name} {{\n  constructor() {{\n    super();\n  }}\n}}\n"
+        )
+    };
+    let out = callers(
+        &[
+            ("base.ts", base),
+            ("ua.ts", &job("A")),
+            ("ub.ts", &job("B")),
+        ],
+        &[("base.ts", &[2, 5])],
+        1,
+    );
+    for (i, file) in ["ua.ts", "ub.ts"].into_iter().enumerate() {
+        assert_eq!(
+            out["callers"][i]["callers"],
+            json!([{"name": "constructor", "file": file, "call_line": 4, "depth": 1}])
+        );
+    }
+}
+
+#[test]
 fn fold_java_super_in_another_file_is_a_caller() {
     let out = callers(
         &[

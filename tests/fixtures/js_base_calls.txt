@@ -3,7 +3,7 @@
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -18,7 +18,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import Base from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -36,7 +36,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import Base from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -55,7 +55,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base as Root } from "./base";
 export class Job extends Root {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -70,7 +70,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./index";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -88,7 +88,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./index";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -106,7 +106,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "@/base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -123,7 +123,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base<string> {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -141,7 +141,7 @@ class Base {
 }
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -154,7 +154,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -169,7 +169,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export abstract class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -184,7 +184,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -682,7 +682,7 @@ import { Base } from "./base";
 @Injectable()
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= Base.run@self
@@ -697,7 +697,7 @@ export class Other { constructor(x) {} run() { return 2 } static run() { return 
 import { Base } from "./base";
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= -
@@ -714,7 +714,7 @@ import { Base } from "./base";
 export interface Job { run(): number }
 export class Job extends Base {
   constructor() {
-    super(1); //= -
+    super(1); //= Base.constructor@super
   }
   go() {
     this.run(); //= -
