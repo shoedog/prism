@@ -2,7 +2,7 @@
 
 mod field;
 
-use super::{identity, Budget, Found, SuperSite};
+use super::{identity, Budget, Form, Found, SuperSite};
 use crate::ast::js_ts::exports::JsExportTarget;
 use crate::ast::js_ts::field_class::JsFieldMembers;
 use crate::ast::js_ts::props_keys::strip_transparent_wrappers;
@@ -39,7 +39,7 @@ pub(super) struct Reader<'a, 'r> {
     /// By file, class node and field name.
     field_classes: BTreeMap<(&'a str, usize, &'a str), Option<Class<'a>>>,
     field_members: BTreeMap<(&'a str, usize), Option<JsFieldMembers<'a>>>,
-    field_methods: BTreeMap<(&'a str, &'a str, usize, &'a str), Option<FunctionId>>,
+    instance_methods: BTreeMap<(&'a str, &'a str, usize, &'a str), Option<FunctionId>>,
 }
 
 impl<'a, 'r> Reader<'a, 'r> {
@@ -57,7 +57,7 @@ impl<'a, 'r> Reader<'a, 'r> {
             static_writes: BTreeMap::new(),
             field_classes: BTreeMap::new(),
             field_members: BTreeMap::new(),
-            field_methods: BTreeMap::new(),
+            instance_methods: BTreeMap::new(),
         }
     }
 
@@ -83,7 +83,7 @@ impl<'a, 'r> Reader<'a, 'r> {
                 .ok()
                 .and_then(|owner| identity(parsed, owner, file)),
             own,
-            field: false,
+            form: Form::SuperMethod,
             found: self.walk(class, call.name, call.is_static, &mut Budget::new()),
         })
     }

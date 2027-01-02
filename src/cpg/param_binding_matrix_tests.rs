@@ -911,7 +911,7 @@ mod harness {
     #[test]
     fn staged_ordinals_and_integrated_coverage() {
         let rows = read_rows(ROWS).unwrap();
-        assert_eq!(rows.len(), 574);
+        assert_eq!(rows.len(), 575);
         let ordinals = |id, slices: &[&str]| {
             rows.iter()
                 .find(|row| row.id == id)

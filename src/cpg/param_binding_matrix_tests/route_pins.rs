@@ -222,6 +222,25 @@ const ROUTES: &[Route] = &[
         None,
     ),
     (
+        "s5-9b",
+        "m.js",
+        (144, 166),
+        "project",
+        &[("m.js", "project", "self_receiver", Exact, (77, 107))],
+        None,
+    ),
+    (
+        "s5-9b",
+        "m.js",
+        (172, 196),
+        "project",
+        &[
+            ("m.js", "project", "qualifier_owner", NameOnly, (31, 63)),
+            ("m.js", "project", "qualifier_owner", NameOnly, (77, 107)),
+        ],
+        None,
+    ),
+    (
         "s5-11",
         "m.js",
         (67, 86),
@@ -381,25 +400,27 @@ fn param_binding_matrix_slice_c_routes() {
 #[test]
 fn param_binding_matrix_s5_9_crossed_edges_are_nameonly() {
     let rows = read_rows(ROWS).unwrap();
-    let row = rows.iter().find(|row| row.id == "s5-9").unwrap();
-    for ext in &row.langs {
-        let fixture = row.fixture(ext);
-        for ordinal in [5, 6] {
-            let assertion = &row.expect[ordinal - 1];
-            let Check::NoEdge {
-                from,
-                to: Some(to),
-                label: None,
-            } = &assertion.check
-            else {
-                panic!("s5-9 #{ordinal} must assert unconditional absence");
-            };
-            assert!(assertion.loss.is_some(), "s5-9 #{ordinal} must stay a loss");
-            assert_eq!(
-                fixture.edge_labels(Some(from), Some(to), true).unwrap(),
-                ["nameonly/call_nameonly"],
-                "s5-9/{ext} #{ordinal}"
-            );
+    for (id, ordinals) in [("s5-9", &[5, 6][..]), ("s5-9b", &[6][..])] {
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        for ext in &row.langs {
+            let fixture = row.fixture(ext);
+            for &ordinal in ordinals {
+                let assertion = &row.expect[ordinal - 1];
+                let Check::NoEdge {
+                    from,
+                    to: Some(to),
+                    label: None,
+                } = &assertion.check
+                else {
+                    panic!("{id} #{ordinal} must assert unconditional absence");
+                };
+                assert!(assertion.loss.is_some(), "{id} #{ordinal} must stay a loss");
+                assert_eq!(
+                    fixture.edge_labels(Some(from), Some(to), true).unwrap(),
+                    ["nameonly/call_nameonly"],
+                    "{id}/{ext} #{ordinal}"
+                );
+            }
         }
     }
 }
