@@ -26,6 +26,7 @@ fn a_lazy_component_is_the_default_export_of_its_module() {
         "import { lazy as l } from 'react'; const Page = l(() => import('./Page'));",
         "import React from 'react'; const Page = React.lazy(() => import('./Page'));",
         "import * as React from 'react'; const Page = React.lazy(() => import(/* chunk */ './Page'));",
+        "import { lazy } from 'react'; const Page = lazy(async (/* none */) => import('./Page'));",
     ] {
         assert_eq!(
             page(head, PAGE),
@@ -206,4 +207,93 @@ fn lazy_accepts_an_async_loader_and_multiple_plain_declarators() {
             "L3 B: Exact import_member Other.tsx:Other@1-1"
         ]
     );
+}
+
+/// What `<Page />` links to when `import('SPEC')` meets these files.
+fn rendered(spec: &str, files: &[(&str, &str)]) -> String {
+    let app = format!(
+        "{}\nexport function App() {{ return <Page />; }}\n",
+        LAZY.replace("./Page", spec)
+    );
+    let mut all = files.to_vec();
+    all.push(("app.tsx", &app));
+    let rows = sites(&graph(&all), "app.tsx");
+    let row = rows.iter().find(|row| row.contains(" Page: ")).unwrap();
+    row.split_once(": ").unwrap().1.to_string()
+}
+
+#[test]
+fn lazy_needs_one_file_for_the_module() {
+    const GUESS: &str = "NameOnly local_def app.tsx:Page@1-1";
+    const EXACT: &str = "Exact import_member Page.tsx:Page@1-1";
+    for (rival, want) in [
+        ("Page.js", GUESS),
+        ("Page.native.tsx", GUESS),
+        ("Page.web.js", GUESS),
+        ("Page.test.tsx", EXACT),
+        ("Page.stories.tsx", EXACT),
+        ("Pages.js", EXACT),
+    ] {
+        let of = rendered("./Page", &[("Page.tsx", PAGE), (rival, PAGE)]);
+        assert_eq!(of, want, "{rival}");
+    }
+}
+
+#[test]
+fn the_default_of_a_commonjs_module_is_its_exports_object() {
+    let member = "exports.default = function Cjs() { return null; };\n";
+    let whole = "module.exports = function Cjs() { return null; };\n";
+    let barrel = "export { default } from './Page.cjs';\n";
+    let guess = "NameOnly local_def app.tsx:Page@1-1";
+    let exact = "Exact import_member Page.cjs:Cjs@1-1";
+    assert_eq!(rendered("./Page.cjs", &[("Page.cjs", member)]), guess);
+    assert_eq!(rendered("./Page.cjs", &[("Page.cjs", whole)]), exact);
+    let through = [("Page.cjs", member), ("index.ts", barrel)];
+    assert_eq!(rendered("./index", &through), guess);
+}
+
+#[test]
+fn a_react_of_the_repository_is_not_the_dependency() {
+    use super::js_paths_common::{config, graph, write};
+
+    const SHIM: &str = "function Stub() {}\nexport function lazy() { return Stub; }\n";
+    const ROOT: &str =
+        r#"{"private":true,"workspaces":["packages/*"],"dependencies":{"react":"^18.0.0"}}"#;
+    let app = "import * as React from 'react';\nconst Page = React.lazy(() => import('./Page'));\n\
+               export function App() { return <Page />; }\n";
+    let page = |files: &[(&str, &str)]| {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "app.tsx", app);
+        write(dir.path(), "Page.tsx", PAGE);
+        for (path, text) in files {
+            write(dir.path(), path, text);
+        }
+        let rows = sites(&graph(dir.path()), "app.tsx");
+        let row = rows
+            .iter()
+            .find(|row| row.starts_with("L3 Page: "))
+            .unwrap();
+        row.split_once(": ").unwrap().1.to_string()
+    };
+    let mapped = config(serde_json::json!({"react": ["shim.ts"]}));
+    let alias = page(&[
+        ("tsconfig.json", &mapped),
+        ("shim.ts", SHIM),
+        ("package.json", ROOT),
+    ]);
+    assert!(!alias.contains("Page.tsx"), "{alias}");
+    let package = page(&[
+        (
+            "package.json",
+            r#"{"private":true,"workspaces":["packages/*"],"dependencies":{"react":"*"}}"#,
+        ),
+        (
+            "packages/react/package.json",
+            r#"{"name":"react","version":"1.0.0","main":"index.ts"}"#,
+        ),
+        ("packages/react/index.ts", SHIM),
+    ]);
+    assert!(!package.contains("Page.tsx"), "{package}");
+    let dependency = page(&[("package.json", ROOT)]);
+    assert_eq!(dependency, "Exact import_member Page.tsx:Page@1-1");
 }

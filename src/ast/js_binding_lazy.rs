@@ -54,11 +54,11 @@ impl ParsedFile {
             return None;
         }
         let loader = only_argument(call)?;
+        let parameters = loader.child_by_field_name("parameters")?;
         if loader.kind() != "arrow_function"
-            || loader
-                .child_by_field_name("parameters")?
-                .named_child_count()
-                != 0
+            || parameters
+                .named_children(&mut parameters.walk())
+                .any(|node| node.kind() != "comment")
         {
             return None;
         }

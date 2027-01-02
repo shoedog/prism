@@ -7,7 +7,6 @@
 //! textual function-pointer path stands down for the site, and the callers index counts the site
 //! once for that exact target. Where the predicate is false the site behaves exactly as a site
 //! bound `MayCall("alias")` does on main: the same rungs, records, grades and drop reasons.
-use super::routes::JsModuleRoute;
 use crate::call_graph::ImportBinding;
 use crate::resolution::{
     demoted, exact, CallGraph, CallSite, DropReason, FunctionId, ResolutionKind, ResolutionOutcome,
@@ -70,25 +69,7 @@ impl CallGraph {
                 let outcome = returned
                     .as_ref()
                     .and_then(|(hook, path)| self.js_ts_returned_route(hook, path, site));
-                outcome.or_else(|| {
-                    if !site.jsx_element {
-                        return None;
-                    }
-                    let file = &site.caller.file;
-                    // A repository implementation is governed by the ordinary returned-value
-                    // route, even when that route cannot prove what its lazy function returns.
-                    if self
-                        .js_ts_path_modules
-                        .contains_key(&(file.clone(), "react".into()))
-                        || matches!(
-                            self.js_module_route(file, "react"),
-                            Some(JsModuleRoute::File { .. })
-                        )
-                    {
-                        return None;
-                    }
-                    self.js_ts_alias_member_outcome(module_path, "default", site)
-                })
+                outcome.or_else(|| self.js_ts_lazy_outcome(module_path, site))
             }
             JsLocalBinding::RequireModule { .. } => self.js_ts_cjs_module_outcome(site),
             _ => None,
@@ -178,7 +159,7 @@ impl CallGraph {
     /// legacy fallback). A package or paths module, an unresolvable module, no entry, an entry
     /// without a span, a wrapped export at a non-JSX site, or anything short of one identity is
     /// not a proof: `None`.
-    fn js_ts_alias_member_outcome<'a>(
+    pub(super) fn js_ts_alias_member_outcome<'a>(
         &'a self,
         module_path: &str,
         member: &str,

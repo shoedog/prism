@@ -7,6 +7,7 @@ mod argument_name;
 mod certified_props;
 pub(crate) mod cjs;
 pub(crate) mod constructors;
+mod lazy;
 pub(crate) mod namespace;
 pub mod path_modules;
 pub(crate) mod paths;
