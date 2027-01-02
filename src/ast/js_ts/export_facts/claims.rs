@@ -87,6 +87,49 @@ impl ParsedFile {
         Some((readable, claim, class))
     }
 
+    /// A type-only export can claim a name before the value reader follows stars.
+    pub(crate) fn js_ts_has_type_export(&self, name: &str, facts: Option<&JsExportFacts>) -> bool {
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        let named = |node: Node<'_>| {
+            let text = self.js_ts_module_export_name(node)?;
+            if node.kind() != "string" && text.contains('\\') {
+                return Self::js_ts_decoded_identifier(&text);
+            }
+            Some(text)
+        };
+        let found = root.named_children(&mut cursor).any(|statement| {
+            if statement.kind() != "export_statement" {
+                return false;
+            }
+            let type_only = self.js_ts_import_statement_is_type_only(statement);
+            let local = statement.child_by_field_name("source").is_none();
+            let mut cursor = statement.walk();
+            let found = statement
+                .named_children(&mut cursor)
+                .filter(|n| n.kind() == "export_clause")
+                .any(|clause| {
+                    let mut cursor = clause.walk();
+                    let found = clause.named_children(&mut cursor).any(|spec| {
+                        let Some(original) = spec.child_by_field_name("name") else {
+                            return false;
+                        };
+                        let exported = spec.child_by_field_name("alias").unwrap_or(original);
+                        named(exported).as_deref() == Some(name)
+                            && (type_only
+                                || self.js_ts_import_specifier_is_type_only(spec)
+                                || (local
+                                    && named(original).is_some_and(|n| {
+                                        facts.is_some_and(|f| f.type_only_imports.contains_key(&n))
+                                    })))
+                    });
+                    found
+                });
+            found
+        });
+        found
+    }
+
     fn js_ts_value_export_claims(
         &self,
         statement: Node<'_>,

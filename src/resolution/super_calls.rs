@@ -65,6 +65,8 @@ struct SuperSite {
     caller: Option<FunctionId>,
     /// The methods of the class around the call that have the called name.
     own: Vec<FunctionId>,
+    /// `this.f.m()` in JS/TS. The target can also be the caller.
+    field: bool,
     found: Found,
 }
 
@@ -74,9 +76,13 @@ pub(crate) struct SuperCalls {
     sites: BTreeMap<String, BTreeMap<(usize, usize), SuperSite>>,
 }
 
-pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> SuperCalls {
+pub(crate) fn compute(
+    cg: &CallGraph,
+    files: &BTreeMap<String, ParsedFile>,
+    field_route: &mut js_ts::FieldRoute<'_>,
+) -> SuperCalls {
     let mut out = SuperCalls::default();
-    let mut js = js_ts::Reader::new(cg, files);
+    let mut js = js_ts::Reader::new(cg, files, field_route);
     let mut java = None;
     for ((file, parsed), sites) in cg
         .calls
@@ -89,8 +95,9 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
         }
         for site in sites {
             let span = (site.start_byte, site.end_byte);
+            let field = !is_java && site.qualifier.as_deref().is_some_and(may_be_field);
             if site.origin != CallSiteOrigin::Source
-                || !starts_at_super(parsed, span, is_java)
+                || !(field || starts_at_super(parsed, span, is_java))
                 || out.sites.get(file).is_some_and(|f| f.contains_key(&span))
             {
                 continue;
@@ -101,11 +108,15 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
                         .read(file, parsed, call)
                 })
             } else {
-                node_at(parsed, span, "call_expression")
-                    .and_then(|call| js.read(file, parsed, call))
+                node_at(parsed, span, "call_expression").and_then(|call| match field {
+                    true => js.read_field(file, parsed, call),
+                    false => js.read(file, parsed, call),
+                })
             };
             if let Some(mut found) = found {
-                found.settle(cg);
+                if !found.field {
+                    found.settle(cg);
+                }
                 out.sites
                     .entry(file.clone())
                     .or_default()
@@ -114,6 +125,13 @@ pub(crate) fn compute(cg: &CallGraph, files: &BTreeMap<String, ParsedFile>) -> S
         }
     }
     out
+}
+
+/// The receiver text of `this.f.m()`, `this.f!.m()` or `(this.f).m()`.
+fn may_be_field(qualifier: &str) -> bool {
+    qualifier
+        .split_once("this")
+        .is_some_and(|(_, rest)| rest.contains('.'))
 }
 
 /// The text before the arguments is `super.m`, or `X.super.m` in Java.
@@ -175,9 +193,20 @@ impl CallGraph {
         let Some(call) = sites.get(&site.caller.file).and_then(|f| f.get(&span)) else {
             return outcome;
         };
+        let runs = call.caller.as_ref() == Some(&site.caller);
+        if call.field
+            && (!runs
+                || outcome
+                    .resolved
+                    .iter()
+                    .filter(|r| r.confidence == ResolutionConfidence::Exact)
+                    .count()
+                    == 1)
+        {
+            return outcome;
+        }
         match &call.found {
             Found::Methods { targets, certain } => {
-                let runs = call.caller.as_ref() == Some(&site.caller);
                 let confidence = match *certain && runs {
                     true => ResolutionConfidence::Exact,
                     false => ResolutionConfidence::NameOnly,
@@ -185,7 +214,10 @@ impl CallGraph {
                 let callee = |target| ResolvedCallee {
                     target,
                     confidence,
-                    kind: ResolutionKind::SuperCall,
+                    kind: match call.field {
+                        true => ResolutionKind::FieldTyped,
+                        false => ResolutionKind::SuperCall,
+                    },
                 };
                 return ResolutionOutcome::hit(targets.iter().map(callee).collect());
             }

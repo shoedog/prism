@@ -1,11 +1,14 @@
 //! The way up from a JS/TS class.
 
+mod field;
+
 use super::{identity, Budget, Found, SuperSite};
 use crate::ast::js_ts::exports::JsExportTarget;
+use crate::ast::js_ts::field_class::JsFieldMembers;
 use crate::ast::js_ts::props_keys::strip_transparent_wrappers;
 use crate::ast::js_ts::super_calls::{JsBase, JsMember};
 use crate::ast::{JsBindingCache, ParsedFile};
-use crate::call_graph::{CallGraph, ImportBindingKind};
+use crate::call_graph::{CallGraph, FunctionId, ImportBindingKind};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
@@ -24,22 +27,37 @@ impl<'a> Class<'a> {
     }
 }
 
-pub(super) struct Reader<'a> {
+pub(super) type FieldRoute<'r> = dyn FnMut(&str, &str, &str, &str) -> bool + 'r;
+
+pub(super) struct Reader<'a, 'r> {
     cg: &'a CallGraph,
     files: &'a BTreeMap<String, ParsedFile>,
+    field_route: &'r mut FieldRoute<'r>,
     caches: BTreeMap<&'a str, JsBindingCache<'a>>,
     prototype_access: BTreeMap<&'a str, bool>,
     static_writes: BTreeMap<&'a str, StaticWrites<'a>>,
+    /// By file, class node and field name.
+    field_classes: BTreeMap<(&'a str, usize, &'a str), Option<Class<'a>>>,
+    field_members: BTreeMap<(&'a str, usize), Option<JsFieldMembers<'a>>>,
+    field_methods: BTreeMap<(&'a str, &'a str, usize, &'a str), Option<FunctionId>>,
 }
 
-impl<'a> Reader<'a> {
-    pub(super) fn new(cg: &'a CallGraph, files: &'a BTreeMap<String, ParsedFile>) -> Self {
+impl<'a, 'r> Reader<'a, 'r> {
+    pub(super) fn new(
+        cg: &'a CallGraph,
+        files: &'a BTreeMap<String, ParsedFile>,
+        field_route: &'r mut FieldRoute<'r>,
+    ) -> Self {
         Self {
             cg,
             files,
+            field_route,
             caches: BTreeMap::new(),
             prototype_access: BTreeMap::new(),
             static_writes: BTreeMap::new(),
+            field_classes: BTreeMap::new(),
+            field_members: BTreeMap::new(),
+            field_methods: BTreeMap::new(),
         }
     }
 
@@ -65,6 +83,7 @@ impl<'a> Reader<'a> {
                 .ok()
                 .and_then(|owner| identity(parsed, owner, file)),
             own,
+            field: false,
             found: self.walk(class, call.name, call.is_static, &mut Budget::new()),
         })
     }
@@ -87,16 +106,17 @@ impl<'a> Reader<'a> {
                 JsBase::None => return Found::Nothing,
                 JsBase::Unknown => return Found::Unknown,
                 JsBase::Local(node) => Class { node, ..class },
-                JsBase::Import(local) => match self.imported(class.file, local, &mut files, budget)
-                {
-                    Ok((class, exports_readable)) => {
-                        certain &= exports_readable;
-                        // The name here of `export default class {}`.
-                        class_names.insert(Cow::Borrowed(local));
-                        class
+                JsBase::Import(local) => {
+                    match self.imported(class.file, local, &mut files, budget, None) {
+                        Ok((class, exports_readable)) => {
+                            certain &= exports_readable;
+                            // The name here of `export default class {}`.
+                            class_names.insert(Cow::Borrowed(local));
+                            class
+                        }
+                        Err(found) => return found,
                     }
-                    Err(found) => return found,
-                },
+                }
             };
             if seen.contains(&(class.file, class.node.id())) {
                 return Found::Unknown;
@@ -162,6 +182,7 @@ impl<'a> Reader<'a> {
         local: &str,
         files: &mut BTreeSet<&'a str>,
         budget: &mut Budget,
+        field_caller: Option<&str>,
     ) -> Result<(Class<'a>, bool), Found> {
         let mut bindings = self
             .cg
@@ -183,6 +204,7 @@ impl<'a> Reader<'a> {
             binding.member.as_deref().ok_or(Found::Unknown)?,
             files,
             budget,
+            field_caller,
         )
     }
 
@@ -193,6 +215,7 @@ impl<'a> Reader<'a> {
         name: &'a str,
         files: &mut BTreeSet<&'a str>,
         budget: &mut Budget,
+        field_caller: Option<&str>,
     ) -> Result<(Class<'a>, bool), Found> {
         let mut pending = vec![(from, spec, name, Vec::new())];
         let mut seen = BTreeSet::new();
@@ -215,12 +238,18 @@ impl<'a> Reader<'a> {
                 unread = true;
                 continue;
             };
+            if field_caller.is_some_and(|caller| !(self.field_route)(caller, from, spec, file)) {
+                return Err(Found::Unknown);
+            }
             if !seen.insert((file, name)) {
                 again.push((file.as_str(), route));
                 continue;
             }
             route.push(file.as_str());
             let facts = self.cg.js_ts_exports.get(file);
+            if field_caller.is_some() && parsed.js_ts_has_type_export(name, facts) {
+                return Err(Found::Nothing);
+            }
             let (readable, explicit, declaration) =
                 parsed.js_ts_super_export(name).ok_or(Found::Nothing)?;
             claims_readable &= readable;

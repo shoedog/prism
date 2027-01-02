@@ -42,6 +42,10 @@ fn substitutions(p: &str) -> (Vec<String>, Option<String>) {
     (Vec::new(), None)
 }
 
+pub(in crate::resolution) fn ts_source(file: &str) -> bool {
+    ts_family(file) && !declaration(file)
+}
+
 /// TypeScript-family and JavaScript-family files: Node and tsc order a file against a
 /// directory index differently across the two families.
 fn ts_family(p: &str) -> bool {
