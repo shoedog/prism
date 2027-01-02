@@ -199,10 +199,6 @@ fn scan_sources(jobs: &[SourceJob], remaining: u64) -> std::io::Result<ScanResul
 }
 
 impl JsPathsSnapshot {
-    pub(in crate::resolution::js_ts) fn is_captured(&self) -> bool {
-        self.complete || !self.root_spelling.is_empty()
-    }
-
     // Loading hints deliberately overapproximate supported configs: inherited
     // files/options are already in the captured config set. Explicit include
     // prefixes scan their source subtree. A hidden segment must be explicit

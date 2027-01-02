@@ -44,7 +44,7 @@ impl CallGraph {
             return None;
         }
         let (file, _) = self.js_ts_import_module(&binding.module_path, caller)?;
-        if !self.js_ts_written_member_step(caller, &binding.module_path, &file) {
+        if !self.js_ts_has_no_twin(&binding.module_path, &file) {
             return None;
         }
         let name = binding.member.as_deref()?;
@@ -78,7 +78,7 @@ impl CallGraph {
                 return None;
             }
             let to = self.resolve_js_ts_member_module(module, file)?;
-            if !self.js_ts_written_member_step(file, module, &to) {
+            if !self.js_ts_has_no_twin(module, &to) {
                 return None;
             }
             // A barrel can import and mutate the same value even when its
@@ -150,17 +150,10 @@ impl CallGraph {
         Some(found)
     }
 
-    fn js_ts_written_member_step(&self, from: &str, spec: &str, to: &str) -> bool {
+    /// Whether no JS file stands beside the TS file `to` of a relative step, and the reverse.
+    fn js_ts_has_no_twin(&self, spec: &str, to: &str) -> bool {
         if !super::routes::is_relative(spec.trim()) {
             return true;
-        }
-        if self
-            .js_anonymous
-            .strict_member_steps
-            .as_ref()
-            .is_some_and(|steps| !steps.get(from).is_some_and(|specs| specs.contains(spec)))
-        {
-            return false;
         }
         const JS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
         const TS: [&str; 4] = [".ts", ".tsx", ".mts", ".cts"];

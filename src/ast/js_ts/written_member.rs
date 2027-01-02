@@ -91,7 +91,7 @@ impl<'a> WrittenMemberCandidates<'a> {
                     .and_then(|n| uses.get(n))
                     .is_some_and(|keys| key_written(keys, &member))
                 || deferred_static_field(entry).is_some_and(|initializer| {
-                    key_written(&parsed.js_ts_field_write_keys(initializer, true), &member)
+                    key_written(&parsed.js_ts_field_write_keys(initializer), &member)
                 })
             {
                 continue;
@@ -286,9 +286,7 @@ impl ParsedFile {
             n.named_children(&mut n.walk())
                 .find(|child| child.kind() == "class_heritage")
         }) {
-            writes
-                .keys
-                .extend(self.js_ts_field_write_keys(heritage, true));
+            writes.keys.extend(self.js_ts_field_write_keys(heritage));
         }
         for entry in holder
             .named_children(&mut holder.walk())
@@ -300,7 +298,7 @@ impl ParsedFile {
             }
             let deferred = class.is_some() && deferred_static_field(entry).is_some();
             if !deferred {
-                writes.keys.extend(self.js_ts_field_write_keys(entry, true));
+                writes.keys.extend(self.js_ts_field_write_keys(entry));
             }
             if entry.kind().ends_with("method_signature")
                 || class.is_some() && !has(entry, "static")
@@ -308,21 +306,12 @@ impl ParsedFile {
                 continue;
             }
             let key = self.js_ts_entry_name(entry);
-            if class.is_some() && field(entry) {
-                if key.is_none()
-                    || !deferred
-                        && entry
-                            .child_by_field_name("value")
-                            .is_some_and(|initializer| {
-                                !self.js_ts_static_initializer_reads(
-                                    initializer,
-                                    class_name,
-                                    name.map(|n| self.node_text(&n)),
-                                )
-                            })
-                {
-                    return None;
-                }
+            let eager = class.is_some() && field(entry) && !deferred;
+            let names = [class_name, name.map(|n| self.node_text(&n))];
+            if class.is_some() && field(entry) && key.is_none()
+                || !self.js_ts_keeps_to_itself(entry, names, eager)
+            {
+                return None;
             }
             if let Some(key) = key {
                 *writes.entries.entry(key).or_insert(0) += 1;
@@ -333,21 +322,37 @@ impl ParsedFile {
         Some(writes)
     }
 
-    fn js_ts_static_initializer_reads(
+    /// Whether `entry` uses `this`, `super` and the `names` of its value only as the object of a
+    /// member, and writes none with a computed key. The value of a static field runs at once
+    /// (`eager`) and may neither write nor call through them.
+    fn js_ts_keeps_to_itself(
         &self,
-        initializer: Node<'_>,
-        class: Option<&str>,
-        local: Option<&str>,
+        entry: Node<'_>,
+        names: [Option<&str>; 2],
+        eager: bool,
     ) -> bool {
-        let mut pending = vec![initializer];
+        let mut pending = vec![entry];
         while let Some(node) = pending.pop() {
             let receiver = matches!(node.kind(), "this" | "super")
-                || reference_name(self, node)
-                    .is_some_and(|name| class == Some(&name) || local == Some(&name));
-            if receiver && !self.is_in_erased_type_context(node) {
-                let Some(mut member) = member_of(through_wrappers(node)) else {
+                || reference_name(self, node).is_some_and(|name| names.contains(&Some(&name)));
+            if receiver && !self.is_in_erased_type_context(node) && !binding_occurrence(node) {
+                let value = through_wrappers(node);
+                let Some(mut member) = member_of(value) else {
+                    if !eager && self.js_ts_admitted_member_use(value) {
+                        continue;
+                    }
                     return false;
                 };
+                if !eager {
+                    let key = member.child_by_field_name("property");
+                    if self.member_is_write_target(member)
+                        && key.and_then(|key| definite_key(self, key)).is_none()
+                    {
+                        return false;
+                    }
+                    pending.extend(node.named_children(&mut node.walk()));
+                    continue;
+                }
                 while let Some(next) = member_of(through_wrappers(member)) {
                     member = next;
                 }

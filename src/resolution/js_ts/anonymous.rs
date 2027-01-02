@@ -89,7 +89,7 @@ impl FileProofs {
         let (imports, duplicates, complete) = parsed.js_ts_written_member_export_facts();
         (self.written_members, self.imported_member_writes) =
             candidates.finish(parsed, cache, imports);
-        self.duplicate_member_exports = duplicates.clone();
+        self.duplicate_member_exports = duplicates;
         self.member_export_syntax_complete = complete;
     }
 }
@@ -97,8 +97,6 @@ impl FileProofs {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProofIndex {
     files: BTreeMap<String, FileProofs>,
-    /// None for an in-memory graph, otherwise the relative hops the snapshot proved.
-    pub(super) strict_member_steps: Option<BTreeMap<String, BTreeSet<String>>>,
     pub(crate) arg_follow: super::arg_follow::ArgIndex,
     /// The links of `new C()`, read by navigation only (#892).
     pub(crate) constructors: super::constructors::ConstructorIndex,
@@ -126,9 +124,6 @@ impl ProofIndex {
         collect(files, build_file)
     }
     pub(crate) fn remove_files(&mut self, files: &BTreeSet<String>) {
-        if let Some(steps) = &mut self.strict_member_steps {
-            steps.clear();
-        }
         self.arg_follow = Default::default();
         self.constructors = Default::default();
         self.super_calls = Default::default();
@@ -161,9 +156,6 @@ impl ProofIndex {
         }
     }
     pub(crate) fn merge(&mut self, other: Self) {
-        if self.strict_member_steps.is_some() || other.strict_member_steps.is_some() {
-            self.strict_member_steps = Some(BTreeMap::new());
-        }
         self.arg_follow = Default::default();
         self.constructors = Default::default();
         self.super_calls = Default::default();
@@ -190,11 +182,6 @@ impl ProofIndex {
     ) -> Option<&(bool, FunctionId)> {
         let members = &self.files.get(file)?.written_members;
         members.get(&(value.to_owned(), member.to_owned()))
-    }
-    pub(super) fn has_written_members(&self) -> bool {
-        self.files
-            .values()
-            .any(|proof| !proof.written_members.is_empty())
     }
     pub(super) fn imported_member_written(&self, file: &str, local: &str, member: &str) -> bool {
         self.files

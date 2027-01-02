@@ -71,9 +71,39 @@ fn writes_inside_the_value_refuse() {
             GUESS,
         ),
         (
-            "unknown key elsewhere in a target",
-            "export const Q = { m() { getObject()[key] = m; } };",
+            "computed write of a local",
+            "export const Q = { m(x) { const all = {}; all[x] = 1; return all; } };",
+            EXACT,
+        ),
+        (
+            "computed write through a name for `this`",
+            "export const Q = { n() { const self = this; self[key] = m; }, m() {} };",
             GUESS,
+        ),
+        (
+            "`this` is passed on",
+            "export const Q = { n() { patch(this); }, m() {} };",
+            GUESS,
+        ),
+        (
+            "computed write through the inner name",
+            "export const Q = class Self { static n() { Self[key] = m; } static m() {} };",
+            GUESS,
+        ),
+        (
+            "computed write through `super`",
+            "export class Q extends B { static n() { super[key] = m; } static m() {} }",
+            GUESS,
+        ),
+        (
+            "`this` of an instance",
+            "export class Q { static m() {} n() { return use(this); } }",
+            EXACT,
+        ),
+        (
+            "the class is made by its own member",
+            "export class Q { static m() { return new Q(this.name); } }",
+            EXACT,
         ),
         (
             "class method replaces itself",
@@ -133,48 +163,6 @@ fn relative_hops_refuse_js_ts_twins() {
             GUESS,
         ),
     ]);
-}
-
-#[test]
-fn relative_hops_obey_the_paths_snapshot() {
-    use super::js_paths_common::write;
-
-    let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "package.json", r#"{"type":"module"}"#);
-    write(dir.path(), "jsconfig.json", "{}");
-    write(dir.path(), "q/value.js", LITERAL);
-    for (label, import, q, want) in [
-        ("implicit first hop", "./q", LITERAL, GUESS),
-        ("explicit first hop", "./q.js", LITERAL, EXACT),
-        (
-            "implicit re-export",
-            "./q.js",
-            "export { Q } from './q/value'; export function m() {}",
-            GUESS,
-        ),
-        (
-            "explicit re-export",
-            "./q.js",
-            "export { Q } from './q/value.js'; export function m() {}",
-            EXACT,
-        ),
-    ] {
-        write(dir.path(), "q.js", q);
-        write(
-            dir.path(),
-            "use.js",
-            &format!("import {{ Q }} from '{import}'; export function run() {{ Q.m(); }}"),
-        );
-        let repo = prism::repo_loader::load_repo(dir.path()).unwrap();
-        let scoped = prism::call_graph::CallGraph::build_with_scope_graph_inputs(
-            &repo.files,
-            repo.scope_graph_inputs.as_ref(),
-        );
-        let in_memory = sites(&prism::call_graph::CallGraph::build(&repo.files), "use.js");
-        assert!(in_memory[0].contains(EXACT), "{label}: {in_memory:?}");
-        let actual = sites(&scoped, "use.js");
-        assert!(actual[0].contains(want), "{label}: {actual:?}");
-    }
 }
 
 #[test]
@@ -278,6 +266,16 @@ fn duplicate_export_claims_refuse() {
             GUESS,
         ),
         ("one claim", LITERAL, EXACT),
+        (
+            "a type of the same name",
+            "export type Q = string; export const Q = { m() {} };",
+            EXACT,
+        ),
+        (
+            "an interface of the same name",
+            "export interface Q { n: string } export const Q = { m() {} };",
+            EXACT,
+        ),
     ]);
     check_rows(vec![
         (

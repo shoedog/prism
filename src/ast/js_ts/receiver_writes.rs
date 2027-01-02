@@ -343,12 +343,11 @@ impl ParsedFile {
             })
     }
 
-    /// Property names anywhere inside a write target. Unknown subscripts on `this`
-    /// always count. A value proof can require known keys on every receiver.
+    /// The property names that a class body writes at any place, `None` for a name that is not
+    /// known. A name counts wherever it stands inside a write target.
     pub(super) fn js_ts_field_write_keys<'a>(
         &'a self,
         body: Node<'a>,
-        all_receivers: bool,
     ) -> BTreeSet<Option<&'a str>> {
         let mut keys = BTreeSet::new();
         let mut stack = vec![(body, false)];
@@ -371,11 +370,10 @@ impl ParsedFile {
                 if let Some(key) = key {
                     keys.insert((!key.contains('\\')).then_some(key));
                 } else if node.kind() == "subscript_expression"
-                    && (all_receivers
-                        || node
-                            .child_by_field_name("object")
-                            .and_then(strip_transparent_wrappers)
-                            .is_some_and(|n| n.kind() == "this"))
+                    && node
+                        .child_by_field_name("object")
+                        .and_then(strip_transparent_wrappers)
+                        .is_some_and(|n| n.kind() == "this")
                 {
                     keys.insert(None);
                 }
