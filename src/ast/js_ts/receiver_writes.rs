@@ -1,5 +1,6 @@
 //! JS/TS receiver writes: constructor field types, member writes, closer bindings.
 
+use super::props_keys::strip_transparent_wrappers;
 use crate::ast::{is_js_ts_function_like, is_plain_ident, JsTsReceiverBindingEvidence, ParsedFile};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -40,15 +41,8 @@ impl ParsedFile {
         if self.js_ts_method_is_static(&member) {
             return None;
         }
-        if let Some(params) = member.child_by_field_name("parameters") {
-            let mut cursor = params.walk();
-            if params.named_children(&mut cursor).any(|p| {
-                p.child_by_field_name("pattern")
-                    .or_else(|| p.child_by_field_name("name"))
-                    .is_some_and(|n| self.node_text(&n) == "this")
-            }) {
-                return None;
-            }
+        if self.js_ts_has_explicit_this(member) {
+            return None;
         }
         let body = member.parent()?;
         let class = body.parent()?;
@@ -270,6 +264,20 @@ impl ParsedFile {
         written
     }
 
+    pub(super) fn js_ts_has_explicit_this(&self, member: Node<'_>) -> bool {
+        member
+            .child_by_field_name("parameters")
+            .is_some_and(|params| {
+                let mut cursor = params.walk();
+                let found = params.named_children(&mut cursor).any(|p| {
+                    p.child_by_field_name("pattern")
+                        .or_else(|| p.child_by_field_name("name"))
+                        .is_some_and(|n| self.node_text(&n) == "this")
+                });
+                found
+            })
+    }
+
     pub(crate) fn js_ts_write_target<'a>(&self, node: Node<'a>) -> Option<Node<'a>> {
         let writes = matches!(
             node.kind(),
@@ -299,8 +307,8 @@ impl ParsedFile {
         receiver: &str,
         member: Option<&str>,
     ) -> bool {
-        if matches!(target.kind(), "member_expression" | "subscript_expression") {
-            return target.child_by_field_name("object").is_some_and(|mut n| {
+        any_write_member(target, &mut |target| {
+            target.child_by_field_name("object").is_some_and(|mut n| {
                 while n.kind() == "parenthesized_expression" && n.named_child_count() == 1 {
                     n = n.named_child(0).unwrap();
                 }
@@ -309,30 +317,78 @@ impl ParsedFile {
                 || member.is_none()
                 || target
                     .child_by_field_name("property")
-                    .is_some_and(|n| Some(self.node_text(&n)) == member));
+                    .is_some_and(|n| Some(self.node_text(&n)) == member))
+        })
+    }
+
+    /// `Object.assign(this, ..)`, `Reflect.set(this, ..)`: a built-in that can write any field.
+    fn js_ts_reflects_on_this(&self, node: Node<'_>) -> bool {
+        let on_builtin = || {
+            let object = node
+                .child_by_field_name("function")
+                .and_then(strip_transparent_wrappers)?
+                .child_by_field_name("object")
+                .and_then(strip_transparent_wrappers)?;
+            Some(matches!(self.node_text(&object), "Object" | "Reflect"))
+        };
+        node.kind() == "call_expression"
+            && on_builtin() == Some(true)
+            && node.child_by_field_name("arguments").is_some_and(|args| {
+                let mut cursor = args.walk();
+                let found = args
+                    .named_children(&mut cursor)
+                    .filter_map(strip_transparent_wrappers)
+                    .any(|arg| arg.kind() == "this");
+                found
+            })
+    }
+
+    /// The property names that a class body writes at any place, `None` for a name that is not
+    /// known. A name counts wherever it stands inside a write target.
+    pub(super) fn js_ts_field_write_keys<'a>(
+        &'a self,
+        body: Node<'a>,
+    ) -> BTreeSet<Option<&'a str>> {
+        let mut keys = BTreeSet::new();
+        let mut stack = vec![(body, false)];
+        while let Some((node, in_target)) = stack.pop() {
+            if in_target {
+                let key = match node.kind() {
+                    "member_expression" => node
+                        .child_by_field_name("property")
+                        .filter(|key| key.kind() == "property_identifier")
+                        .map(|key| self.node_text(&key)),
+                    "subscript_expression" => node
+                        .child_by_field_name("index")
+                        .filter(|key| key.kind() == "string")
+                        .map(|key| {
+                            let text = self.node_text(&key);
+                            &text[1..text.len() - 1]
+                        }),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    keys.insert((!key.contains('\\')).then_some(key));
+                } else if node.kind() == "subscript_expression"
+                    && node
+                        .child_by_field_name("object")
+                        .and_then(strip_transparent_wrappers)
+                        .is_some_and(|n| n.kind() == "this")
+                {
+                    keys.insert(None);
+                }
+            }
+            if self.js_ts_reflects_on_this(node) {
+                keys.insert(None);
+            }
+            let target = self.js_ts_write_target(node);
+            let mut cursor = node.walk();
+            stack.extend(
+                node.named_children(&mut cursor)
+                    .map(|child| (child, in_target || target == Some(child))),
+            );
         }
-        if matches!(
-            target.kind(),
-            "pair_pattern" | "assignment_pattern" | "object_assignment_pattern"
-        ) {
-            return target
-                .child_by_field_name(if target.kind() == "pair_pattern" {
-                    "value"
-                } else {
-                    "left"
-                })
-                .is_some_and(|n| self.js_ts_target_writes_member(n, receiver, member));
-        }
-        if matches!(
-            target.kind(),
-            "object_pattern" | "array_pattern" | "rest_pattern" | "parenthesized_expression"
-        ) {
-            let mut cursor = target.walk();
-            return target
-                .named_children(&mut cursor)
-                .any(|n| self.js_ts_target_writes_member(n, receiver, member));
-        }
-        false
+        keys
     }
 
     pub(super) fn js_ts_direct_new_constructor(
@@ -507,5 +563,29 @@ impl ParsedFile {
             current = scope.parent();
         }
         true
+    }
+}
+
+fn any_write_member<'a>(
+    target: Node<'a>,
+    matches_member: &mut impl FnMut(Node<'a>) -> bool,
+) -> bool {
+    match target.kind() {
+        "member_expression" | "subscript_expression" => matches_member(target),
+        "pair_pattern" | "assignment_pattern" | "object_assignment_pattern" => target
+            .child_by_field_name(if target.kind() == "pair_pattern" {
+                "value"
+            } else {
+                "left"
+            })
+            .is_some_and(|n| any_write_member(n, matches_member)),
+        "object_pattern" | "array_pattern" | "rest_pattern" | "parenthesized_expression" => {
+            let mut cursor = target.walk();
+            let found = target
+                .named_children(&mut cursor)
+                .any(|n| any_write_member(n, matches_member));
+            found
+        }
+        _ => false,
     }
 }

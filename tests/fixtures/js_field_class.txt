@@ -1,0 +1,2502 @@
+=== f-param-private
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-public
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(public db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-protected
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(protected db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-readonly
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(readonly db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-decorated
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+declare function Inject(x?: any): any;
+export class K {
+  constructor(@Inject(Db) private readonly db: Db, @Inject() private o: Other) {}
+  go() {
+    this.db.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-decorated-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+declare function Injectable(x?: any): any;
+@Injectable()
+export class K {
+  constructor(private readonly db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-annotated
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  private b!: Db;
+  c?: Db;
+  d: Db | null = null;
+  e: undefined | Db;
+  readonly g: Db;
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+    this.c?.open(); //= Db.open
+    this.c!.open(); //= Db.open
+    this.d!.open(); //= Db.open
+    this.e.open(); //= Db.open
+    this.g.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-init-new
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a = new Db();
+  private readonly b = new Db();
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-private-name
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  #a: Db;
+  #b = new Db();
+  go() {
+    this.#a.open(); //= Db.open
+    this.#b.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-ctor-param
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  b;
+  constructor(a: Db, b: Other) {
+    this.a = a;
+    this.b = b;
+  }
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-generic
+--- use.ts
+import { Repo } from "./repo";
+export class K {
+  constructor(private r: Repo<string>) {}
+  go() {
+    this.r.open(); //= Repo.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- repo.ts
+export class Repo<T> {
+  open(): T { return null as any }
+}
+=== m-decorated
+--- use.ts
+import { Svc } from "./svc";
+import { Other } from "./other";
+export class K {
+  constructor(private s: Svc) {}
+  go() {
+    this.s.open(); //= Svc.open
+    this.s.read(); //= Svc.read
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- svc.ts
+declare function Injectable(): any;
+declare function Span(): any;
+@Injectable()
+export class Svc {
+  open() { return 1 }
+  @Span()
+  read() { return 1 }
+}
+=== m-decorated-class-arrow
+--- use.ts
+declare function decorate(value: unknown, context: unknown): any;
+@decorate
+class Provider {
+  open = () => 1;
+  replaced = () => 1;
+  constructor() {
+    this.replaced = () => 2;
+  }
+  overloaded(x: number): number;
+  overloaded(x: number) {
+    return x;
+  }
+}
+class Caller {
+  f!: Provider;
+  invoke() {
+    this.f.open(); //= Provider.open
+    this.f.replaced(); //= -
+    this.f.overloaded(1); //= -
+  }
+}
+=== i-type-only
+--- use.ts
+import type { Db } from "./db";
+import { type Other } from "./other";
+export class K {
+  constructor(private r: Db, private o: Other) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-renamed
+--- use.ts
+import { Db as D } from "./db";
+import type { Other as O } from "./other";
+export class K {
+  constructor(private r: D, private o: O) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-default
+--- use.ts
+import D from "./dd";
+import type E from "./dd";
+export class K {
+  constructor(private r: D, private e: E) {}
+  go() {
+    this.r.open(); //= Dd.open
+    this.e.open(); //= Dd.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+export default class Dd {
+  open() { return 1 }
+}
+=== i-default-name
+--- use.ts
+import D from "./dd";
+export class K {
+  constructor(private r: D) {}
+  go() {
+    this.r.open(); //= Dd.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+class Dd {
+  open() { return 1 }
+}
+export default Dd;
+=== i-barrel
+--- use.ts
+import { Db } from "./index";
+import type { Other } from "./index";
+export class K {
+  constructor(private r: Db, private o: Other) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.o.open(); //= Other.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export { Other } from "./other";
+=== i-same-file
+--- use.ts
+class Db {
+  open() { return 1 }
+}
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-later-class
+--- use.ts
+export class K {
+  constructor(private r: Zz) {}
+  go() {
+    this.r.open(); //= Zz.open
+  }
+}
+abstract class Zz {
+  open() { return 1 }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-same-named
+--- use.ts
+import { Db } from "./sub/db";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- sub/db.ts
+export class Db {
+  open() { return 9 }
+}
+=== t-mock
+--- use.ts
+import { Db } from "./db";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- .mocks./db.ts
+export class Db {
+  open() { return 0 }
+}
+=== m-inherited
+--- use.ts
+import { Low } from "./low";
+export class K {
+  constructor(private r: Low) {}
+  go() {
+    this.r.open(); //= Db.open
+    this.r.low(); //= Low.low
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- low.ts
+import { Db } from "./db";
+export class Low extends Db {
+  low() { return 1 }
+}
+=== m-own-field-fn
+--- use.ts
+class Q {
+  open = () => 1;
+  read = function () { return 1 };
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= Q.open
+    this.r.read(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-field-hides-base
+--- use.ts
+class Q {
+  open() { return 1 }
+}
+class S extends Q {
+  open: any = null;
+}
+class T extends Q {
+  constructor(public open: any) { super() }
+}
+class U extends Q {
+  constructor() { super(); this.open = () => 2 }
+}
+export class K {
+  constructor(private s: S, private t: T, private u: U) {}
+  go() {
+    this.s.open(); //= -
+    this.t.open(); //= -
+    this.u.open(); //= Q.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-accessor
+--- use.ts
+class Q {
+  get open() { return () => 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-static
+--- use.ts
+class Q {
+  static open() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    (this.r as any).open(); //= -
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-abstract
+--- use.ts
+abstract class Q {
+  abstract open(): number;
+}
+class R extends Q {
+  open() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-outside-base
+--- use.ts
+import { X } from "pkg";
+import { Other } from "./other";
+class Q extends X {
+  own() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= Q.own
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-index
+--- use.ts
+class Q {
+  [k: string]: any;
+  own() { return 1 }
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= Q.own
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-subclass
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class Sub extends Db {
+  open() { return 4 }
+}
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-self
+--- use.ts
+export class Node {
+  constructor(private next: Node) {}
+  open() {
+    this.next.open(); //= Node.open
+  }
+}
+export class Other {
+  open() { return 2 }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-nested
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go(xs: any[]) {
+    xs.map(function () {
+      this.db.open(); //= -
+    });
+    xs.map(() => {
+      this.db.open(); //= Db.open
+    });
+    const o = {
+      go() {
+        this.db.open(); //= -
+      },
+    };
+    const h = () => {
+      this.db.open(); //= Db.open
+    };
+    return [o, h];
+  }
+  arrow = () => {
+    this.db.open(); //= Db.open
+  };
+  fn = function () {
+    this.db.open(); //= -
+  };
+  get size() {
+    return this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-this-param
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go(this: any) {
+    this.db.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-inner-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    return class {
+      db = new Other();
+      go() {
+        this.db.open(); //= Other.open
+      }
+    };
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-class-expression
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export const K = class {
+  constructor(private db: Db) {}
+  go() {
+    this.db.open(); //= Db.open
+  }
+};
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-static-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  static a = new Other();
+  a = new Db();
+  static b: Db;
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= -
+  }
+  static run() {
+    this.a.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-inherited-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+class B {
+  constructor(protected db: Db) {}
+}
+export class K extends B {
+  go() {
+    this.db.open(); //= Db.open
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-param-plain-is-no-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(db: Db) {}
+  go() {
+    (this as any).db.open(); //= -
+    (this).db.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-union-other
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db | Other;
+  b: Db & Other;
+  c: Db[];
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= -
+    this.c.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-interface
+--- use.ts
+import { IDb } from "./idb";
+export class K {
+  constructor(private r: IDb) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- idb.ts
+export interface IDb { open(): number }
+export type TDb = IDb;
+=== f-alias
+--- use.ts
+import { Db } from "./db";
+type A = Db;
+export class K {
+  constructor(private r: A) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-type-param
+--- use.ts
+import { Db } from "./db";
+export class K<Db> {
+  constructor(private r: Db) {}
+  go() {
+    (this.r as any).open(); //= -
+    this.r.open(); //= -
+  }
+  other<Q>(q: Q) {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-namespace
+--- use.ts
+import * as D from "./db";
+export class K {
+  constructor(private r: D.Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== f-cast
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  constructor(private db: Db) {}
+  go() {
+    (this.db as unknown as Other).open(); //= -
+    (<any>this.db).open(); //= -
+    this.db.x.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== i-require
+--- use.ts
+import D = require("./dd");
+export class K {
+  constructor(private r: D) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- dd.ts
+class Dd {
+  open() { return 1 }
+}
+export = Dd;
+=== i-interface-hides-star
+--- use.ts
+import { Db } from "./index";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export interface Db { open(): number }
+=== i-two-stars
+--- use.ts
+import { Db } from "./index";
+export class K {
+  constructor(private r: Db) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- index.ts
+export * from "./db";
+export * from "./db2";
+--- db2.ts
+export class Db {
+  open() { return 5 }
+}
+=== w-shadowed-type
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export function f() {
+  class Db {
+    open() { return 7 }
+  }
+  return class K {
+    constructor(private r: Db) {}
+    go() {
+      this.r.open(); //= -
+    }
+  };
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-accessor-field
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  get a() { return new Other() as any }
+  get b(): Db { return new Db() }
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== w-twice
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  constructor(private a: Other) {}
+  go() {
+    this.a.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== m-merged
+--- use.ts
+class Q {
+  own() { return 1 }
+}
+interface Q {
+  open(): number;
+}
+export class K {
+  constructor(private r: Q) {}
+  go() {
+    this.r.open(); //= -
+    this.r.own(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== t-declaration-file
+--- use.ts
+import { Lib } from "./lib";
+import { Other } from "./other";
+export class K {
+  constructor(private r: Lib) {}
+  go() {
+    this.r.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+--- lib.d.ts
+export declare class Lib {
+  open(): number;
+}
+=== f-js-init
+--- use.js
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a = new Db();
+  constructor() {
+    this.b = new Other();
+  }
+  go() {
+    this.a.open(); //= -
+    this.b.open(); //= Other.open
+  }
+}
+--- db.js
+export class Db {
+  open() { return 1 }
+}
+--- other.js
+export class Other {
+  open() { return 2 }
+}
+=== m-provider-parse-error
+--- use.ts
+import { Provider } from "./provider";
+class Caller {
+  f!: Provider;
+  invoke() {
+    this.f.open(); //= -
+  }
+}
+--- provider.ts
+export class Provider {
+  open() { return 1 }
+  broken = ;
+}
+=== m-computed-field
+--- use.ts
+import { Hides, Own, Tagged } from "./provider";
+class Caller {
+  a!: Hides;
+  b!: Tagged;
+  c!: Own;
+  invoke() {
+    this.a.open(); //= -
+    this.b.open(); //= Base.open
+    this.c.open(); //= -
+  }
+}
+class Computed {
+  ["f"]!: Hides;
+  g!: Tagged;
+  invoke() {
+    this.f.open(); //= -
+    this.g.open(); //= -
+  }
+}
+--- provider.ts
+class Base {
+  open() { return 1 }
+}
+export class Hides extends Base {
+  ["open"] = () => 2;
+}
+export class Tagged extends Base {
+  [Symbol.toStringTag] = "tagged";
+}
+export class Own {
+  ["open"] = () => 3;
+  open() { return 4 }
+}
+=== w-second-class
+--- use.ts
+import { Db } from "./db";
+import { Other } from "./other";
+export class K {
+  a: Db;
+  b = new Db();
+  c;
+  constructor() {
+    this.a = new Other() as any;
+    this.c = new Db();
+  }
+  swap() {
+    this.b = new Other();
+    this.c = new Other();
+  }
+  go() {
+    this.a.open(); //= Db.open
+    this.b.open(); //= Db.open
+    this.c.open(); //= -
+  }
+}
+--- db.ts
+export class Db {
+  open() { return 1 }
+}
+--- other.ts
+export class Other {
+  open() { return 2 }
+}
+=== r1-earlier-exact
+--- use.ts
+import { Base } from "./base";
+import { Impl } from "./impl";
+export class Host {
+  f: Base;
+  constructor() { this.f = new Impl(); }
+  run() {
+    this.f.m(); //= Impl.m
+  }
+}
+export class Control {
+  f!: Base;
+  run() {
+    this.f.m(); //= Base.m
+  }
+}
+--- base.ts
+export class Base {
+  m() { return 1; }
+}
+--- impl.ts
+import { Base } from "./base";
+export class Impl extends Base {
+  m() { return 2; }
+}
+=== r1-caller
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+export class Host {
+  f!: Value;
+  m() { return 2; }
+  make() {
+    return () => {
+      this.m(); //= make:Host.m@self
+      this.f.m(); //= make:Value.m
+    };
+  }
+}
+export function factory() {
+  return class Inner {
+    f!: Value;
+    run() {
+      this.f.m(); //= factory:- run:Value.m
+    }
+  };
+}
+=== r1-type-exports
+--- use.ts
+import type { C as First } from "./first";
+import type { C as Second } from "./second";
+import type { C as Third } from "./third";
+import { C } from "./first";
+import { Value } from "./value";
+export class Host extends C {
+  a!: First;
+  b!: Second;
+  c!: Third;
+  control!: C;
+  ok!: Value;
+  run() {
+    this.a.m(); //= -
+    this.b.m(); //= -
+    this.c.m(); //= -
+    this.control.n(); //= -
+    this.ok.n(); //= Value.n
+    super.m(); //= Value.m@super
+  }
+}
+--- first.ts
+export * from "./value";
+export type { Other as C } from "./other";
+--- second.ts
+export * from "./value";
+export { type Other as C } from "./other";
+--- third.ts
+export * from "./value";
+import type { Other } from "./other";
+export { Other as C };
+--- value.ts
+class Value {
+  m() { return 1; }
+  n() { return 1; }
+}
+export { Value as C, Value };
+--- other.ts
+export class Other {
+  m() { return 2; }
+}
+=== r1-merges
+--- use.ts
+import { Parent, Provider } from "./bases";
+class Value {
+  m() { return 1; }
+}
+class Own {
+  f!: Value;
+  run() {
+    this.f.m(); //= -
+  }
+}
+interface Own {}
+class Host extends Parent {
+  p!: Provider;
+  ok!: Value;
+  run() {
+    this.f.m(); //= -
+    this.p.m(); //= -
+    this.ok.m(); //= Value.m
+  }
+}
+export function nested() {
+  interface Nested {}
+  class Nested {
+    f!: Value;
+    run() {
+      this.f.m(); //= nested:- run:-
+    }
+  }
+  return Nested;
+}
+--- bases.ts
+class Value {
+  m() { return 1; }
+}
+interface Parent {}
+export class Parent {
+  f!: Value;
+}
+class Root {
+  m() { return 2; }
+}
+interface Middle {
+  m(): number;
+}
+class Middle extends Root {}
+export class Provider extends Middle {}
+=== r1-private
+--- use.ts
+export class Good {
+  m() { return 1; }
+}
+export class Bad {
+  m() { return 2; }
+}
+export class Base {
+  f?: Sub;
+  #f = new Good();
+  #m() { return 1; }
+  run() {
+    this.f!.#m(); //= -
+    this.#f.m(); //= Good.m
+  }
+  static make() {
+    return class Inner extends Middle {
+      run() {
+        this.#f.m(); //= make:- run:-
+      }
+    };
+  }
+  static makeQuoted() {
+    return class InnerQuoted extends Base {
+      "#f" = new Bad();
+      run() {
+        this.#f.m(); //= makeQuoted:- run:-
+      }
+    };
+  }
+}
+export class Sub extends Base {
+  #m() { return 2; }
+}
+export class Middle extends Base {
+  #f = new Bad();
+}
+=== r1-comments
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+class Special extends Value {
+  m() { return 2; }
+}
+export class Host {
+  f!: Value;
+  p!: /* annotation */ (/* type */ Value | null);
+  explicit(/* receiver */ this: { f: Special }) {
+    this.f.m(); //= -
+  }
+  implicit() {
+    this.f.m(); //= Value.m
+    this.p!.m(); //= Value.m
+    (/* leading */ this.f).m(); //= Value.m
+  }
+}
+=== r1-escaped
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+class Special extends Value {
+  m() { return 2; }
+}
+class Parent {
+  f!: Value;
+}
+class EscapedProvider extends Value {
+  '\u006d' = () => 2;
+}
+class EscapedHost extends Parent {
+  '\u0066' = new Special();
+  run() {
+    this.f.m(); //= -
+  }
+}
+class Host extends Parent {
+  p!: EscapedProvider;
+  run() {
+    this.p.m(); //= -
+    this.f.m(); //= Value.m
+  }
+}
+=== r1-project-hop
+--- app/use.ts
+import { Value, g } from "@barrel";
+import { Control } from "../shared/control";
+export class Host {
+  f!: Value;
+  control!: Control;
+  run() {
+    this.f.m(); //= -
+    g(); //= -
+    this.control.m(); //= Control.m
+  }
+}
+--- app/tsconfig.json
+{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@barrel":["../lib/barrel.ts"],"@value":["../shared/a.ts"]}}}
+--- lib/barrel.ts
+import { marker } from "@value";
+export { Value, g } from "@value";
+export const localMarker = marker;
+--- lib/tsconfig.json
+{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@value":["../shared/b.ts"]}}}
+--- shared/a.ts
+export const marker = "a";
+export class Value {
+  m() { return 1; }
+}
+export function g() { return 1; }
+--- shared/b.ts
+export const marker = "b";
+export class Value {
+  m() { return 2; }
+}
+export function g() { return 2; }
+--- shared/control.ts
+export class Control {
+  m() { return 3; }
+}
+=== r1-wide
+--- use.ts
+class Value {
+  m() { return 1; }
+}
+export class Host {
+  f!: Value;
+  run() {
+    this.f.m(); //= Value.m
+    this.f.m(); //= Value.m
+  }
+}
+=== r2-project-base
+--- app/use.ts
+import { Provider } from "../lib/provider";
+export class Host extends Provider {
+  f!: Provider;
+  run() {
+    this.f.m(); //= -
+    this.inherited.m(); //= -
+    super.p(); //= Provider.p@super
+  }
+}
+--- app/tsconfig.json
+{"compilerOptions": {"moduleResolution": "node10", "paths": {"@barrel": ["../lib/barrel.ts"], "@base": ["../lib/a.ts"]}}}
+--- lib/a.ts
+export const marker = "a";
+export class Base { m() { return 1; } }
+--- lib/b.ts
+export const marker = "b";
+export class Base { m() { return 2; } }
+--- lib/barrel.ts
+import { marker } from "@base";
+export const tag = marker;
+export { Base } from "@base";
+--- lib/provider.ts
+import { Base } from "@barrel";
+export class Provider extends Base {
+  protected inherited!: Base;
+  p() { return 1; }
+}
+--- lib/use.ts
+import { Provider } from "./provider";
+export class Local {
+  f!: Provider;
+  run() {
+    this.f.m(); //= Base.m
+  }
+}
+--- lib/tsconfig.json
+{"compilerOptions": {"moduleResolution": "node10", "paths": {"@barrel": ["./barrel.ts"], "@base": ["./b.ts"]}}}
+=== r2-suffix
+--- use.ts
+import { Value, g } from "./value";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true, "moduleSuffixes": [".ios", ""]}}
+--- value.ios.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+--- value.ts
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+=== r2-js-shadow
+--- use.ts
+import { Value, g } from "./value.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true}, "exclude": ["value.js"]}
+--- value.js
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+--- value.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+=== r2-directory-types
+--- use.ts
+import { Value, g } from "./value";
+export class Host {
+  constructor(private f: Value) {}
+  run() {
+    g();
+    return this.f.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions": {"module": "nodenext", "allowJs": true, "strict": true}}
+--- value/index.ts
+export class Value { m() { return 1; } }
+export function g() { return 1; }
+--- value/package.json
+{"types":"./types.ts"}
+--- value/types.ts
+export class Value { m() { return 2; } }
+export function g() { return 2; }
+=== r2-switch
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      type Value = Alt;
+      break;
+    default:
+      class Host {
+        constructor(private f: Value) {}
+        run() {
+          return this.f.m(); //= -
+        }
+      }
+      return new Host(new Alt());
+  }
+}
+=== r2-namespace
+--- use.ts
+class Value { m() { return 1; } }
+namespace Providers { export class Alt { m() { return 2; } } }
+export namespace App {
+  import Value = Providers.Alt;
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+=== r2-switch-local-merge
+--- use.ts
+class Value { m() { return 1; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      interface Host {}
+      break;
+    default:
+      class Host {
+        f!: Value;
+        run() {
+          return this.f.m(); //= -
+        }
+      }
+      return Host;
+  }
+}
+=== r2-comment-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== r2-escaped-this-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this.\u006d = () => 2; }
+}
+export class Host {
+  f!: Value;
+  run() {
+    return this.f.m(); //= -
+  }
+}
+=== r2-direct-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this.m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== r2-quoted-constructor
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+class Parent { constructor(public f: Value) {} }
+export class Host extends Parent {
+  "constructor"(public override f: Alt) { super(f); }
+  run() {
+    return this.f.m(); //= Alt.m
+  }
+}
+=== r2-quoted-control
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+class Parent { constructor(public f: Value) {} }
+export class Host extends Parent {
+  constructor(public override f: Alt) { super(f); }
+  run() {
+    return this.f.m(); //= Alt.m
+  }
+}
+=== r2-project-control
+--- use.ts
+import { Provider } from "./provider";
+export class Host {
+  f!: Provider;
+  run() {
+    return this.f.m(); //= Base.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"moduleResolution":"node10","paths":{"@barrel":["./barrel.ts"],"@base":["./base.ts"]}}}
+--- provider.ts
+import { Base } from "@barrel";
+export class Provider extends Base {}
+--- barrel.ts
+import { marker } from "@base";
+export const tag = marker;
+export { Base } from "@base";
+--- base.ts
+export const marker = "b";
+export class Base { m() { return 2; } }
+=== r2-relative-barrel
+--- use.ts
+import { Value } from "./barrel";
+import { Control } from "./control";
+export class Host {
+  f!: Value;
+  c!: Control;
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= Control.m
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true}}
+--- barrel.ts
+export { Value } from "./value.js";
+--- control.ts
+export { Control } from "./unique";
+--- unique.ts
+export class Control { m() { return 3; } }
+--- value.js
+export class Value { m() { return 1; } }
+--- value.ts
+export class Other { m() { return 2; } }
+=== r2-nested-block
+--- use.ts
+class Value { m() { return 1; } }
+class Alt { m() { return 2; } }
+export function make(n: number) {
+  switch (n) {
+    case 0:
+      { type Value = Alt; }
+      break;
+    default:
+      class Host {
+        constructor(private f: Value) {}
+        run() {
+          return this.f.m(); //= Value.m
+        }
+      }
+      return new Host(new Value());
+  }
+}
+=== r2-no-write
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= Value.m
+  }
+}
+console.log(new Host().run());
+=== declaration-js-direct
+--- use.ts
+import type { Value } from "./value.js";
+import type { Control } from "./control.js";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.js
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.js
+export class Control { m() { return 3; } }
+=== declaration-js-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.js";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.js
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.js
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.js";
+=== declaration-mjs-direct
+--- use.ts
+import type { Value } from "./value.mjs";
+import type { Control } from "./control.mjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.mjs
+export class Value { m() { return 1; } }
+--- value.d.mts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.mjs
+export class Control { m() { return 3; } }
+=== declaration-mjs-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.mjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.mjs
+export class Value { m() { return 1; } }
+--- value.d.mts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.mjs
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.mjs";
+=== declaration-cjs-direct
+--- use.ts
+import type { Value } from "./value.cjs";
+import type { Control } from "./control.cjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.cjs
+export class Value { m() { return 1; } }
+--- value.d.cts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.cjs
+export class Control { m() { return 3; } }
+=== declaration-cjs-barrel
+--- use.ts
+import type { Value } from "./barrel";
+import type { Control } from "./control.cjs";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.cjs
+export class Value { m() { return 1; } }
+--- value.d.cts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.cjs
+export class Control { m() { return 3; } }
+--- barrel.ts
+export { Value } from "./value.cjs";
+=== namespace-reopened
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Value = P.Alt;
+}
+export namespace App {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Host(new P.Alt()).run());
+=== namespace-dotted
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Value = P.Alt;
+}
+export namespace App.Inner {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Inner.Host(new P.Alt()).run());
+=== namespace-script
+--- alias.ts
+namespace P { export class Alt { m() { return 2; } } }
+namespace App { export import Value = P.Alt; }
+--- use.ts
+class Value { m() { return 1; } }
+namespace App {
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= -
+    }
+  }
+}
+console.log(new App.Host(new P.Alt()).run());
+=== namespace-single
+--- use.ts
+class Value { m() { return 1; } }
+namespace P { export class Alt { m() { return 2; } } }
+export namespace App {
+  export import Alias = P.Alt;
+  export class Host {
+    constructor(private f: Value) {}
+    run() {
+      return this.f.m(); //= Value.m
+    }
+  }
+}
+console.log(new App.Host(new Value()).run());
+=== legacy-escaped-write
+--- use.ts
+class Service {
+  n = 0;
+  m = () => 1;
+  constructor() { this.\u006e = 2; }
+}
+export function run(s: Service) {
+  return s.m(); //= Service.m@param
+}
+=== legacy-commented-write
+--- use.ts
+class Service {
+  m = () => 1;
+  changeOther() {
+    function change(this: { m: () => number }) { (/* other */ this).m = () => 2; }
+    change.call({ m: () => 0 });
+  }
+}
+export function run(s: Service) {
+  return s.m(); //= Service.m@param
+}
+=== arrow-write-as
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this as Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-non-null
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { this!.m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-satisfies
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (this satisfies Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-assertion
+--- use.ts
+function decorate<T>(c: T): T { return c; }
+@decorate
+class Value {
+  m = () => 1;
+  constructor() { (<Value>this).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== arrow-write-undecorated
+--- use.ts
+class Value {
+  m = () => 1;
+  constructor() { (/* receiver */ this as Value).m = () => 2; }
+}
+export class Host {
+  f = new Value();
+  run() {
+    return this.f.m(); //= -
+  }
+}
+console.log(new Host().run());
+=== declaration-jsx-direct
+--- use.ts
+import type { Value } from "./value.jsx";
+import type { Control } from "./control.jsx";
+export class Host {
+  constructor(private f: Value, private c: Control) {}
+  run() {
+    this.f.m(); //= -
+    this.c.m(); //= -
+  }
+}
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+--- value.jsx
+export class Value { m() { return 1; } }
+--- value.d.ts
+export { Real as Value } from "./real";
+--- real.ts
+export class Real { m() { return 2; } }
+--- control.jsx
+export class Control { m() { return 3; } }
+=== typescript-js-target
+--- use.ts
+import type { Value } from "./value.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- value.js
+export class Value { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-barrel
+--- use.ts
+import type { Value } from "./barrel.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- barrel.js
+export { Value } from "./value";
+--- value.ts
+export class Value { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-base
+--- use.ts
+import { Base } from "./base.js";
+export class Value extends Base {}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+--- base.js
+export class Base { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-caller
+--- use.js
+import { Parent } from "./parent";
+export class Host extends Parent {
+  run() { return this.f.m(); } //= -
+}
+--- parent.ts
+class Value { m() { return 1; } }
+export class Parent { f = new Value(); }
+=== typescript-js-caller-local
+--- use.js
+class Value { m() { return 1; } }
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-non-null
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.m! = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-as
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m as T) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-assertion
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (<T>this.m) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-satisfies
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m satisfies T) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-array
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { [this.m!] = [replacement]; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-object
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { ({ a: this.m as T } = { a: replacement }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-object-pattern
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { ({ a: this.m! } = { a: replacement }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-for-of
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { for (this.m of [replacement]) {} }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-for-of-wrapped
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { for (this.m! of [replacement]) {} }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-alias
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = this; other.m = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-quoted
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = this; other["m"] = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-augmented
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m as T) ||= replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-delete
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other: Partial<Value> = this; delete other.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-update
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = { m: 0 }; other.m++; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-no-write
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() {  }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-other-name
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.n = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-read
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const g = this.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-private-name
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.#m = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-rhs
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.n = this.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-this-object-assign
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { Object.assign(this, { m: () => 2 }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-this-reflect
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { Reflect.set(this as Value, 'm', () => 2); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-this-argument
+--- use.ts
+function show(v: Value) { console.log(v.n); }
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { show(this); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-this-member
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { (this as Value).n = 1; this["n"]++; console.log((this).n); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== method-this-argument
+--- use.ts
+class Value {
+  m() { return 1; }
+  n = 0;
+  constructor() { console.log(this); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== type-only-star
+--- use.ts
+import type { Value } from "./barrel";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- barrel.ts
+export type * from "./value";
+--- value.ts
+export class Value { m() { return 1; } }
+=== plain-star-control
+--- use.ts
+import type { Value } from "./barrel";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= Value.m
+}
+--- barrel.ts
+export * from "./value";
+--- value.ts
+export class Value { m() { return 1; } }

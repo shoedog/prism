@@ -91,8 +91,6 @@ fn constructor_field_positive() {
 fn constructor_field_shape_barriers() {
     let mut failures = Vec::new();
     for source in [
-        "class App { client: Client; run() { this.client.m(); } }",
-        "class App { client = new Client(); run() { this.client.m(); } }",
         "class App { constructor() { if(ok) this.client = new Client(); } run() { this.client.m(); } }",
         "class App { constructor() { this.client.m(); this.client = new Client(); } }",
         "class App { constructor() { this.client = new Client(this.client.m()); } }",
