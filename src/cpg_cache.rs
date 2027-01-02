@@ -544,9 +544,10 @@ mod stream;
 /// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
 ///   which functions are call arguments.
 /// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
-/// - v341: JS call sites store React `lazy` bindings with the loader module, ordinary
+/// - v342: TypeScript instance `this.m()` uses the written class and its bases. The call index stores its form (#1086).
+/// - v346: JS call sites store React `lazy` bindings with the loader module, ordinary
 ///   returned-value proof and fallback reason (Refs #1086).
-const CACHE_VERSION: u32 = 341;
+const CACHE_VERSION: u32 = 346;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1099,7 +1100,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 341);
+        assert_eq!(super::CACHE_VERSION, 346);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

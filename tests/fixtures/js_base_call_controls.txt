@@ -1,0 +1,461 @@
+=== t-arrow
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    [1].map(() =>
+      this.run() //= go:Base.run@self
+    );
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-function
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    [1].map(function () {
+      this.run(); //= -
+    });
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-object-method
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    return { f() {
+      this.run(); //= -
+    } };
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-this-parameter
+--- use.ts
+import { Other } from "./other";
+import { Base } from "./base";
+export class Job extends Base {
+  go(this: Other) {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-accessor
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  get go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-nested-class
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    return class {
+      f() {
+        this.run(); //= -
+      }
+    };
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-static
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} static run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-static-overloads
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base {
+  constructor(x: number) {}
+  static run(a: string): number;
+  static run(a?: number) { return 1 }
+}
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-static-instance-member
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-static-written
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} static run() { return 1 } }
+Base.run = () => 2;
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-static-own-field
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static run = make();
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} static run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-not-written
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-written-two-above
+--- use.ts
+import { Middle } from "./middle";
+export class Job extends Middle {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- middle.ts
+import { Base } from "./base";
+export class Middle extends Base {}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-overloads
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base {
+  constructor(x: string);
+  constructor(x: number);
+  constructor(x) {}
+  run() { return 1 }
+}
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-signature-only
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base {
+  constructor(x: number);
+  run() { return 1 }
+}
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-parameter-property
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { constructor(private x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-prototype-set
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+Object.setPrototypeOf(Job, Other);
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-static-block
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base {
+  constructor(x: number) {}
+  static {}
+  run() { return 1 }
+}
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-two-on-a-line
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { constructor(x) {} run() { return 1 } } class Twin { constructor(x) {} }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-two-abstract-on-a-line
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export abstract class Base { constructor(x) {} run() { return 1 } } abstract class Twin { constructor(x) {} }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-arrow
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    (() =>
+    super(1) //= -
+    )();
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== mixed-eval
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+eval("Base = Other");
+=== mixed-parse-error
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { constructor(x: number) {} run() { return 1 } }
+const = ;
+=== j-import
+--- use.js
+import { Base } from "./base";
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= -
+  }
+}
+--- base.js
+export class Base { constructor(x) {} run() { return 1 } }
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== j-same-file
+--- use.js
+class Top {
+  run() { return 1 }
+}
+class Base extends Top {
+  constructor(x) { super() }
+}
+export class Job extends Base {
+  constructor() {
+    super(1); //= -
+  }
+  go() {
+    this.run(); //= -
+  }
+}
+--- other.ts
+export class Other { constructor(x) {} run() { return 2 } static run() { return 3 } }
+=== t-named-arrow
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  go() {
+    const invoke = () =>
+      this.run(); //= invoke:Base.run@self go:-
+    return invoke();
+  }
+}
+--- base.ts
+export class Base { run() { return 1 } }
+=== t-static-block
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static {
+    const invoke = () =>
+      this.run(); //= -
+    invoke();
+  }
+}
+--- base.ts
+export class Base { static run() { return 1 } }
+=== t-static-namespace
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base {}
+export namespace Base { export function run() { return 1 } }
+=== t-static-js-competitor
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { static run() { return 1 } }
+--- base.js
+export class Base { static run() { return 2 } }
+=== t-static-js-competitor-removed
+--- use.ts
+import { Base } from "./base";
+export class Job extends Base {
+  static go() {
+    this.run(); //= -
+  }
+}
+--- base.ts
+export class Base { static run() { return 1 } }
+=== main-wrong-getter
+--- use.ts
+class Job {
+  get run() { return () => 1 }
+  go() {
+    this.run(); //= Job.run@self
+  }
+}
+=== main-wrong-field
+--- use.ts
+class Base { run() { return 1 } }
+class Job extends Base {
+  run = make();
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
+=== main-wrong-parameter-property
+--- use.ts
+class Base { run() { return 1 } }
+class Job extends Base {
+  constructor(public run: () => number) { super() }
+  go() {
+    this.run(); //= Base.run@self
+  }
+}
