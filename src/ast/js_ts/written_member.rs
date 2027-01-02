@@ -439,7 +439,15 @@ impl ParsedFile {
             {
                 direct_eval = true;
             }
-            if local.is_none() && !imported
+            if local.is_none() && !imported {
+                continue;
+            }
+            let value = through_wrappers(node);
+            let member = member_of(value);
+            let written = member.filter(|member| self.member_is_write_target(*member));
+            let builtin = member.is_none() && imported && self.js_ts_builtin_argument(value);
+            // Of an imported name only the writes count, and they are rare.
+            if local.is_none() && written.is_none() && !builtin
                 || self.is_in_erased_type_context(node)
                 || binding_occurrence(node)
             {
@@ -453,23 +461,15 @@ impl ParsedFile {
                 }
                 _ => {}
             }
-            let value = through_wrappers(node);
-            let mut write = None;
-            if let Some(member) = member_of(value) {
-                if self.member_is_write_target(member) {
-                    write = Some(
-                        member
-                            .child_by_field_name("property")
-                            .and_then(|key| definite_key(self, key)),
-                    );
-                }
-            } else {
-                if local.is_some() && !self.js_ts_admitted_member_use(value) {
-                    uses.entry(name.to_string()).or_default().insert(None);
-                }
-                if imported && self.js_ts_builtin_argument(value) {
-                    write = Some(None);
-                }
+            let write = written
+                .map(|member| {
+                    member
+                        .child_by_field_name("property")
+                        .and_then(|key| definite_key(self, key))
+                })
+                .or(builtin.then_some(None));
+            if member.is_none() && local.is_some() && !self.js_ts_admitted_member_use(value) {
+                uses.entry(name.to_string()).or_default().insert(None);
             }
             if let Some(key) = write {
                 if local.is_some() {
