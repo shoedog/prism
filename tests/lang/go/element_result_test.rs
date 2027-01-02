@@ -320,14 +320,15 @@ fn each_local_has_the_result_of_its_own_declaration() {
     ]);
 }
 
-/// `load`, `p` or `h` is a local name here, or the called thing is a value of a function type.
+/// `load`, `p` or `h` is a local name here, or the called thing is a value of a function type, which
+/// writes its own result (`function_value_test.rs`).
 #[test]
-fn only_a_declared_function_gives_its_result() {
+fn a_declared_function_gives_its_result_only_where_its_name_means_it() {
     with_p(&[
         (
             "func A(load func() []*q.T) {\n\trows := load()\n\trows[0].Run()\n}",
             "rows[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         (
             "func B() {\n\tload := p.Load\n\trows := load()\n\trows[0].Run()\n}",
@@ -342,17 +343,17 @@ fn only_a_declared_function_gives_its_result() {
         (
             "func D(h *p.H) { h.F()[0].Run() }",
             "h.F()[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         (
             "var loader = func() []*q.T { return nil }\n\nfunc E() { loader()[0].Run() }",
             "loader()[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         (
             "func F() { func() []*q.T { return nil }()[0].Run() }",
             "func() []*q.T { return nil }()[0].Run()",
-            KEPT,
+            T_RUN,
         ),
         // A conversion.
         (

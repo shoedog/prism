@@ -569,13 +569,12 @@ fn calls_outside_the_rule_keep_their_answers() {
         &built,
         &[
             ("a/face.go", "c.Face().Do()", P),
-            ("a/value.go", "f().Err()", P),
             ("a/assert.go", "c.Ping().Err()", P),
             ("a/switch.go", "c.Ping().Err()", P),
             ("a/near.go", "c.Ping().Err()", P),
             ("a/declared.go", "c.Ping().Err()", P),
             ("a/block.go", "c.Ping().Err()", Is::Direct(OTHER_ERR)),
-            ("a/field.go", "c.Ping().Err()", P),
+            ("a/field.go", "c.Ping().Err()", Is::Direct(OTHER_ERR)),
             ("a/deeper.go", "c.ping().Err()", P),
         ],
     );
@@ -585,6 +584,7 @@ fn calls_outside_the_rule_keep_their_answers() {
         &built,
         &[
             ("a/copy.go", "w.Err()", status),
+            ("a/value.go", "f().Err()", status),
             ("a/sub.go", "c.Ping().Sub.Run()", Is::Direct(RUN)),
             ("a/range.go", "c.Ping().Err()", status),
             ("a/guess.go", "s.Ping().Err()", status),

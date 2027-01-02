@@ -399,7 +399,7 @@ type Holder struct {
         "rightLoad()[0].Run(\"declared\")",
         "Right main.go",
     );
-    no_certain_boundary_targets(&built, &[call]);
+    built.direct("main.go", call, "Right main.go");
     no_certain_boundary_targets(&vetted(&[("main.go", source)], &[""]), &[call]);
 }
 

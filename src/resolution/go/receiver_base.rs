@@ -492,7 +492,7 @@ impl CallGraph {
     }
 
     /// The methods of the generic type `owner`, by the receiver type that they write.
-    pub(super) fn go_generic_receivers<'a, 'b>(
+    pub(crate) fn go_generic_receivers<'a, 'b>(
         &'a self,
         owner: &'b GoOwnerIdentity,
     ) -> impl Iterator<Item = (&'a GoOwnerIdentity, &'a BTreeSet<GoMethodDeclaration>)> + 'b

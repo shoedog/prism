@@ -168,8 +168,8 @@ fn control_a_nearer_name_is_not_the_type() {
         &shared,
         &[""],
         &[
-            ("func A(Num func(int) *Other) { Num(1).Run() }", "Num(1).Run()", KEPT),
-            ("func B(o *Other) {\n\tNum := func(int) *Other { return o }\n\tn := Num(1)\n\tn.Run()\n}", "n.Run()", KEPT),
+            ("func A(Num func(int) *Other) { Num(1).Run() }", "Num(1).Run()", OTHER_RUN),
+            ("func B(o *Other) {\n\tNum := func(int) *Other { return o }\n\tn := Num(1)\n\tn.Run()\n}", "n.Run()", OTHER_RUN),
             ("func C(_ q.T, q struct{ Num func(int) *Other }) { q.Num(1).Run() }", "q.Num(1).Run()", KEPT),
             ("func D() {\n\ttype T struct{ Other }\n\tx := new(T)\n\tx.Run()\n}", "x.Run()", KEPT),
             ("func E() {\n\ttype Num struct{ Other }\n\tx := Num(struct{ Other }{})\n\tx.Run()\n}", "x.Run()", KEPT),
@@ -178,13 +178,13 @@ fn control_a_nearer_name_is_not_the_type() {
                 "T(o).Run()",
                 KEPT,
             ),
-            ("func G(new func(int) *Other, T int) { new(T).Run() }", "new(T).Run()", KEPT),
-            ("func H(o *Other) {\n\tnew := func(int) *Other { return o }\n\tx := new(1)\n\tx.Run()\n}", "x.Run()", KEPT),
+            ("func G(new func(int) *Other, T int) { new(T).Run() }", "new(T).Run()", OTHER_RUN),
+            ("func H(o *Other) {\n\tnew := func(int) *Other { return o }\n\tx := new(1)\n\tx.Run()\n}", "x.Run()", OTHER_RUN),
             ("func O() {\n\ttype T struct{ Other }\n\t(&T{}).Run()\n}", "(&T{}).Run()", KEPT),
-            ("func Q1(make func(int) *Other, T int) { make(T).Run() }", "make(T).Run()", KEPT),
+            ("func Q1(make func(int) *Other, T int) { make(T).Run() }", "make(T).Run()", OTHER_RUN),
             // The callee is a value behind a pointer, and a function that a call gives.
             ("var P *func(int) *Other\n\nfunc I() { (*P)(1).Run() }", "(*P)(1).Run()", KEPT),
-            ("func J(f func() func(int) *Other) { f()(1).Run() }", "f()(1).Run()", KEPT),
+            ("func J(f func() func(int) *Other) { f()(1).Run() }", "f()(1).Run()", OTHER_RUN),
             ("func K(T *func(int) *Other) { (*T)(1).Run() }", "(*T)(1).Run()", KEPT),
             // A function of the package is one by its declaration.
             ("func made(int) *Other { return nil }\n\nfunc L() { (made)(1).Run() }", "(made)(1).Run()", KEPT),
@@ -381,10 +381,13 @@ fn control_a_misread_file_does_not_lose_the_parameter() {
         let built = vetted(&files, &[""]);
         for call in ["N(1).Run()", "M(1).Run()"] {
             let got = built.ask("a/use.go", call).0;
-            assert!(
-                got.iter().all(|t| !t.ends_with(" exact")),
-                "{tail}: {got:?}"
-            );
+            match tail {
+                "" => assert_eq!(got, ["Other a/other.go exact"], "{call}"),
+                _ => assert!(
+                    got.iter().all(|t| !t.ends_with(" exact")),
+                    "{tail}: {got:?}"
+                ),
+            }
         }
     }
 }

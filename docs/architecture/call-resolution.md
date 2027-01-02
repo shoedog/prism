@@ -791,9 +791,22 @@ through a pointer. The last type passes the same admission as a field local, pub
 many there are. This reader skips elements that a type argument gives and written
 pointers to collections (`p *[3]T`). It reads elements of the built-in `make`
 through a local, so indexing or ranging directly over `make(...)` is unsupported. It skips results
-of other built-in functions, function values, and calls with a parenthesized callee such as `(f)()`. It also skips a result whose type is
+of other built-in functions and a declared function with parentheses such as `(f)()`. It also skips a result whose type is
 parenthesized (`func f() (([]T))`) or supplied by a dot import in the declaring file. Anonymous,
 function and channel elements have no name to read.
+
+The call of a function value has the result that the function type writes (`src/call_graph/go/function_value.rs`,
+#1257): `s.open().Run()` after `type S struct{ open func() *T }`, `r.Run()` after `r, err := dial(x)`. Which function
+the value holds does not matter, so another assignment changes nothing. The value is a field, an element, a parameter,
+a local, a package variable, the result of another call, a function literal or a method value (`get := pool.Get`), read
+as the collections above are. Its type is written in place or behind a name (`type Opener func() *T`, at most 4 names,
+each with one declaration in every build). The type must have as many results as the call has names, and the result is
+read where the function type is written: a type of the function, a type parameter there, or a name that differs per
+build refuses. The package of the function type and that of the result are read completely. A field that the struct
+writes hides a promoted method of the same name; a method that the type declares in any build hides the field of an
+embed. An interface result needs the same check as a written type (below).
+Not read: a declared function held by a local (`f := newT`), a method expression (`(*S).Get(s)`), a function from a
+type assertion, a type switch or a channel, a function type in parentheses (`f (func() *T)`), and a result that a type argument gives (`func() T`).
 
 A value can write its type (`Reader::given_type`, #1257): a conversion `T(x)`, `q.T(x)`, `(*q.T)(x)`, the built-in
 `new(T)`, and a literal where the older readers do not take it (`(&T{}).M()`, `T{}.f.M()`, `a, b := 1, T{}`). `make(L)`

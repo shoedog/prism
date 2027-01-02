@@ -9,6 +9,7 @@ mod clause_field;
 mod collection_receiver;
 pub(crate) mod element_value;
 mod field_local;
+mod function_value;
 mod generic_type;
 pub(crate) mod go_mod;
 pub(crate) mod import_index;

@@ -301,7 +301,7 @@ fn a_method_expression_names_a_type() {
         ),
         (
             "func f(Conn func(int) *Other) { use(Conn(1).value) }",
-            vec![],
+            vec!["Other.value: f"],
         ),
         (
             "func f() { use(Server.answer) }",

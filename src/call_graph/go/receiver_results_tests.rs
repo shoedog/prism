@@ -123,8 +123,8 @@ fn receiver_results_known_limit_cgo_only_library() {
 
 #[test]
 fn method_receiver_results_table() {
-    results_table("go_method_results", "RED", 45);
-    results_table("go_method_results", "STAY", 9);
+    results_table("go_method_results", "RED", 48);
+    results_table("go_method_results", "STAY", 6);
     results_table("go_method_results", "LIMIT", 1);
 }
 

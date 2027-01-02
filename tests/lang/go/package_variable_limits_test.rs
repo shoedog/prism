@@ -111,7 +111,14 @@ fn nameless_and_outside_types_give_no_answer() {
         .collect();
     let use_go = format!("package a\n\nimport \"example/v\"\n{bodies}");
     let built = with(&[("v/v.go", v), ("a/use.go", &use_go)], &[""]);
-    all(&built, &calls.map(|call| ("a/use.go", call, KEPT)));
+    all(
+        &built,
+        &calls.map(|call| {
+            // The type of a function value writes its result.
+            let value = call.starts_with("v.I(") || call.starts_with("v.J[");
+            ("a/use.go", call, if value { T_RUN } else { KEPT })
+        }),
+    );
 }
 
 /// `v.Hook()` calls the function that the variable holds, and is no method call.
@@ -127,7 +134,8 @@ fn control_a_variable_that_holds_a_function_stays_as_it_is() {
         let (targets, _) = built.ask("a/use.go", call);
         targets.iter().any(|target| target.ends_with(" exact"))
     };
-    for call in ["v.Go()", "v.Load().Run()", "v.Named()"] {
+    built.direct("a/use.go", "v.Load().Run()", "T q/q.go");
+    for call in ["v.Go()", "v.Named()"] {
         assert!(!exact(call), "{call}");
     }
 }

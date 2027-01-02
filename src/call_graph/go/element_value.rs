@@ -12,7 +12,8 @@
 //! read inside the type that writes the collection, in the file that writes it, a result's in the
 //! file of the one declaration of the function, and every type name on the way means the same
 //! declaration in every build (`settle_owner`). A collection with a name of its own
-//! (`type L []*T`) has the elements of the type that its declaration writes, read in that file.
+//! (`type L []*T`) has the elements of the type that its declaration writes, read in that file. The
+//! call of a function value has the result that its type writes (`function_value.rs`).
 //! What comes out, a concrete type or an interface, still has to pass `admit_new_receiver`.
 
 use super::asserted_operand::unparenthesized;
@@ -20,6 +21,7 @@ use super::collection_receiver::{
     element_range, is_plain_name, list_items, range_value_collection,
 };
 use super::field_local::{declared_values, has_written_type, is_named_literal};
+use super::function_value::{is_function_type, Called};
 use super::generic_type::{is_type_parameter, named_callee};
 use super::import_index::{base_of, dir_of};
 use super::method_result_receiver::{complete_package, declaration_root, files_cover_caller};
@@ -47,14 +49,16 @@ pub(super) enum Step<'t> {
 pub(super) enum Value {
     Owner(GoSettledOwner),
     Collection(Written),
+    /// A value of a function type (`function_value.rs`).
+    Function(Written),
 }
 
-/// A collection type as it is written.
+/// A collection or function type as it is written.
 pub(super) struct Written {
-    raw: String,
-    file: String,
+    pub(super) raw: String,
+    pub(super) file: String,
     /// The byte of the type in the caller's file, when a function writes it there.
-    at: Option<usize>,
+    pub(super) at: Option<usize>,
 }
 
 /// The names that may stand between a type and the collection it is.
@@ -82,6 +86,8 @@ pub(super) struct Reader<'r, 'f> {
     /// Whether a value on the way writes its type: `T(x)`, `new(T)`, `(&T{}).f`. The elements and
     /// results of `make(L)` were read before.
     pub(super) given: bool,
+    /// Whether the result of a function value is on the way.
+    pub(super) function_value: bool,
     /// Whether a package variable is on the way.
     pub(super) package_variable: bool,
     /// Whether an instance of a generic type or a generic function is on the way.
@@ -113,6 +119,7 @@ impl CallGraph {
             beyond_fields: false,
             long_path: false,
             given: false,
+            function_value: false,
             package_variable: false,
             generic: false,
             imported: false,
@@ -139,7 +146,8 @@ impl CallGraph {
             let beyond = reader.beyond_fields || reader.long_path || reader.given;
             beyond && (!reader.package_variable || closed())
         };
-        let written_only = reader.given || reader.long_path && !reader.beyond_fields;
+        let written_only =
+            reader.given || reader.function_value || reader.long_path && !reader.beyond_fields;
         read.then_some((owner, reader.generic, written_only))
     }
 }
@@ -158,7 +166,11 @@ impl<'r, 'f> Reader<'r, 'f> {
         let mut at = unparenthesized(node)?;
         while !matches!(
             at.kind(),
-            "identifier" | "call_expression" | "type_conversion_expression" | "composite_literal"
+            "identifier"
+                | "call_expression"
+                | "type_conversion_expression"
+                | "composite_literal"
+                | "func_literal"
         ) {
             let below = match at.kind() {
                 "selector_expression" => {
@@ -199,6 +211,7 @@ impl<'r, 'f> Reader<'r, 'f> {
                 }
             }
             "composite_literal" => self.given_type(at.child_by_field_name("type")?)?,
+            "func_literal" => self.literal_function(at)?,
             _ => {
                 let value = self.result(at, (0, 1))?;
                 (!(self.is_interface(&value) && self.is_conversion(at))).then_some(())?;
@@ -207,10 +220,15 @@ impl<'r, 'f> Reader<'r, 'f> {
         };
         while let Some(step) = steps.pop() {
             value = match (step, value) {
+                (Step::Field(name), Value::Owner(owner)) if steps.is_empty() => {
+                    self.member(owner, name)?
+                }
                 (Step::Field(name), Value::Owner(owner)) => self.field(owner, name)?,
                 (Step::Element, Value::Collection(written)) => self.element(written)?,
                 (Step::Element, Value::Owner(owner)) => {
-                    let written = self.named_collection(owner)?;
+                    let Value::Collection(written) = self.behind_name(owner)? else {
+                        return None;
+                    };
                     self.element(written)?
                 }
                 _ => return None,
@@ -343,26 +361,9 @@ impl<'r, 'f> Reader<'r, 'f> {
                 if let Some(converted) = self.given_type(callee) {
                     return Some(converted);
                 }
-                (callee.kind() == "selector_expression").then_some(())?;
-                let method = callee.child_by_field_name("field")?;
-                let method = self.ctx.parsed.node_text(&method);
-                let Value::Owner(owner) =
-                    self.path(callee.child_by_field_name("operand")?, None)?
-                else {
-                    return None;
-                };
-                let graph = facts.satisfiers.graph();
-                if graph.go_is_generic(facts, &owner) {
-                    let (_, declared) = graph.go_generic_method(owner.owner(), method, caller)?;
-                    let id = &declared.function_id;
-                    let (file, parsed) = facts.files.get_key_value(&id.file)?;
-                    (file.as_str(), crate::anon_owner::node_for_id(parsed, id)?)
-                } else {
-                    let found = graph.go_settled_signatures(facts, caller, &owner, method)?;
-                    let [one] = found.as_slice() else {
-                        return None;
-                    };
-                    (one.file, one.decl)
+                match self.called(callee)? {
+                    Called::Method(file, decl) => (file, decl),
+                    Called::Value(value) => return self.function_result(value, slot),
                 }
             }
         };
@@ -461,16 +462,27 @@ impl<'r, 'f> Reader<'r, 'f> {
                 .any(in_package)
     }
 
-    /// The collection type `ty` that the caller's function writes, `prefix` before it.
+    /// The collection or function type `ty` that the caller's function writes, `prefix` before it.
     fn local_collection(&self, prefix: &str, ty: Node<'_>) -> Option<Value> {
         let text = self.ctx.parsed.node_text(&ty).replacen("[...]", "[]", 1);
-        let raw = format!("{prefix}{text}");
-        element_range(self.facts, &raw)?;
-        Some(Value::Collection(Written {
-            raw,
-            file: self.ctx.caller_file.to_owned(),
-            at: Some(ty.start_byte()),
-        }))
+        self.nameless(
+            &format!("{prefix}{text}"),
+            self.ctx.caller_file,
+            Some(ty.start_byte()),
+        )
+    }
+
+    /// The collection or function type `raw`, which has no name.
+    fn nameless(&self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
+        let of = match is_function_type(raw) {
+            true => Value::Function,
+            false => {
+                element_range(self.facts, raw)?;
+                Value::Collection
+            }
+        };
+        let (raw, file) = (raw.to_owned(), file.to_owned());
+        Some(of(Written { raw, file, at }))
     }
 
     fn settled(&mut self, owner: GoOwnerIdentity) -> Option<Value> {
@@ -530,9 +542,8 @@ impl<'r, 'f> Reader<'r, 'f> {
 
     /// The type `raw` as `file` writes it, in a function when `at` is its byte.
     fn written(&mut self, raw: &str, file: &str, at: Option<usize>) -> Option<Value> {
-        if element_range(self.facts, raw).is_some() {
-            let (raw, file) = (raw.to_owned(), file.to_owned());
-            return Some(Value::Collection(Written { raw, file, at }));
+        if let Some(nameless) = self.nameless(raw, file, at) {
+            return Some(nameless);
         }
         self.plain(raw, file, at)
             .or_else(|| self.instance_of(raw, file, at))
@@ -596,8 +607,9 @@ impl<'r, 'f> Reader<'r, 'f> {
         self.settled(owner)
     }
 
-    /// The collection that the declaration of `owner` writes, or that of the type it names.
-    fn named_collection(&mut self, mut owner: GoSettledOwner) -> Option<Written> {
+    /// The collection or function type that the declaration of `owner` writes, or that of the type
+    /// it names.
+    pub(super) fn behind_name(&mut self, mut owner: GoSettledOwner) -> Option<Value> {
         for _ in 0..MAX_NAMES {
             let kind = self.facts.declaration_kinds.get(owner.owner())?;
             let file = kind.declaring_file.as_deref()?;
@@ -608,15 +620,15 @@ impl<'r, 'f> Reader<'r, 'f> {
             let raw = parsed.node_text(&spec.child_by_field_name("type")?).trim();
             (!is_type_parameter(self.facts, parsed, spec, raw)).then_some(())?;
             owner = match self.written(raw, file, None)? {
-                Value::Collection(written) => return Some(written),
                 Value::Owner(next) => next,
+                nameless => return Some(nameless),
             };
         }
         None
     }
 
     /// The field `name`: the one the struct writes, or the one of its only embed that has it.
-    fn field(&mut self, owner: GoSettledOwner, name: Node<'_>) -> Option<Value> {
+    pub(super) fn field(&mut self, owner: GoSettledOwner, name: Node<'_>) -> Option<Value> {
         let (graph, ctx, facts) = (self.graph, self.ctx, self.facts);
         let name = ctx.parsed.node_text(&name);
         let whole = |holder: &GoSettledOwner| {

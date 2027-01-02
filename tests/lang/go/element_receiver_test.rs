@@ -380,12 +380,12 @@ fn only_an_element_is_read() {
             (
                 "func H(fs []func() *Other) { fs[0]().Run() }",
                 "fs[0]().Run()",
-                KEPT,
+                OTHER_RUN,
             ),
             (
                 "func I(fs map[string]func() *q.T) {\n\tt := fs[\"a\"]()\n\tt.Run()\n}",
                 "t.Run()",
-                KEPT,
+                T_RUN,
             ),
             (
                 "func J(xs []struct{ t *q.T }) { xs[0].t.Run() }",
