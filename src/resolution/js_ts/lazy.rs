@@ -1,5 +1,5 @@
 //! `<Page />` of `const Page = lazy(() => import("./Page"))` renders the default export of `./Page`.
-use super::routes::{ExternalKind, JsModuleRoute, UnknownReason};
+use super::routes::{ExternalKind, JsModuleRoute, SpecClass, UnknownReason};
 use crate::resolution::{CallGraph, CallSite, ResolutionOutcome};
 
 /// Suffixes by which a platform build prefers a file beside the plain one.
@@ -17,18 +17,21 @@ impl CallGraph {
     ) -> Option<ResolutionOutcome<'_>> {
         let file = &site.caller.file;
         // An implementation of the repository is the ordinary returned-value route's, even when
-        // that cannot prove what `lazy` returns. A `declare module` only adds types.
-        let react = self.js_module_route(file, "react").is_none_or(|route| {
-            matches!(
-                route,
-                JsModuleRoute::External {
-                    kind: ExternalKind::Dependency
-                } | JsModuleRoute::Unknown {
-                    reason: UnknownReason::AmbientClaim
-                        | UnknownReason::Undeclared
-                        | UnknownReason::InventoryIncomplete
-                }
-            )
+        // that cannot prove what `lazy` returns. A `declare module` only adds types, and it must
+        // not hide an alias or a workspace package.
+        let key = (file.clone(), "react".to_owned());
+        let react = self.js_module_routes.rows.get(&key).is_none_or(|row| {
+            !matches!(row.class, SpecClass::Alias | SpecClass::Workspace)
+                && matches!(
+                    row.route,
+                    JsModuleRoute::External {
+                        kind: ExternalKind::Dependency
+                    } | JsModuleRoute::Unknown {
+                        reason: UnknownReason::AmbientClaim
+                            | UnknownReason::Undeclared
+                            | UnknownReason::InventoryIncomplete
+                    }
+                )
         });
         if !site.jsx_element || !react {
             return None;
@@ -39,12 +42,13 @@ impl CallGraph {
         }
         let outcome = self.js_ts_alias_member_outcome(module_path, "default", site)?;
         // `import()` of a CommonJS file gives `module.exports` as the default, not its member.
-        let member = outcome.resolved.iter().any(|callee| {
-            self.js_ts_exports
-                .get(&callee.target.file)
-                .is_some_and(|facts| facts.cjs_callables.contains_key("default"))
+        let refused = outcome.resolved.iter().any(|callee| {
+            let file = &callee.target.file;
+            let facts = self.js_ts_exports.get(file);
+            self.js_ts_has_rival(file)
+                || facts.is_some_and(|facts| facts.cjs_callables.contains_key("default"))
         });
-        (!member).then_some(outcome)
+        (!refused).then_some(outcome)
     }
 
     /// Whether another build would take a file beside `file`: a JS twin of a TS file, the

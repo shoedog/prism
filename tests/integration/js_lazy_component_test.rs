@@ -237,6 +237,16 @@ fn lazy_needs_one_file_for_the_module() {
         let of = rendered("./Page", &[("Page.tsx", PAGE), (rival, PAGE)]);
         assert_eq!(of, want, "{rival}");
     }
+    let index = ("home/index.ts", "export { default } from './Page';\n");
+    let page = ("home/Page.tsx", PAGE);
+    assert_eq!(
+        rendered("./home", &[index, page]),
+        "Exact import_member home/Page.tsx:Page@1-1"
+    );
+    for rival in ["home/Page.native.tsx", "home/Page.js"] {
+        let of = rendered("./home", &[index, page, (rival, PAGE)]);
+        assert_eq!(of, GUESS, "{rival}");
+    }
 }
 
 #[test]
@@ -294,6 +304,33 @@ fn a_react_of_the_repository_is_not_the_dependency() {
         ("packages/react/index.ts", SHIM),
     ]);
     assert!(!package.contains("Page.tsx"), "{package}");
+    // A file that extends the types of `react` hides neither of the two.
+    let types = (
+        "types.ts",
+        "export {};\ndeclare module 'react' { interface Attributes { css?: string } }\n",
+    );
+    let alias = page(&[
+        ("tsconfig.json", &mapped),
+        ("shim.ts", SHIM),
+        ("package.json", ROOT),
+        types,
+    ]);
+    assert!(!alias.contains("Page.tsx"), "{alias}");
+    let package = page(&[
+        (
+            "package.json",
+            r#"{"private":true,"workspaces":["packages/*"],"dependencies":{"react":"*"}}"#,
+        ),
+        (
+            "packages/react/package.json",
+            r#"{"name":"react","version":"1.0.0","main":"index.ts"}"#,
+        ),
+        ("packages/react/index.ts", SHIM),
+        types,
+    ]);
+    assert!(!package.contains("Page.tsx"), "{package}");
+    let extended = page(&[("package.json", ROOT), types]);
+    assert_eq!(extended, "Exact import_member Page.tsx:Page@1-1");
     let dependency = page(&[("package.json", ROOT)]);
     assert_eq!(dependency, "Exact import_member Page.tsx:Page@1-1");
 }
