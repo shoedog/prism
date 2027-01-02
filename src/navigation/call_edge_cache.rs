@@ -207,6 +207,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v179: Python call edges omit overload stubs (#1087, CPG v336).
 // v180: calls through an exact `exports` key of a workspace package (#352, CPG v337).
 // v181: JS/TS `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086, CPG v338).
+// v182: `this.f.m()` in JS/TS on a field whose class the source writes (CPG v339).
 // v184: React `lazy` components bind the default export of their module (Refs #1086, CPG v341).
 const NAV_CALL_EDGE_CACHE_VERSION: u32 = 184;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";

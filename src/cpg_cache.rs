@@ -543,6 +543,7 @@ mod stream;
 ///   a target (#352). The graph stores its module route (`PackageSource`) and the edge.
 /// - v338: `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086). The proof index keeps
 ///   which functions are call arguments.
+/// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
 /// - v341: JS call sites store React `lazy` bindings with the loader module, ordinary
 ///   returned-value proof and fallback reason (Refs #1086).
 const CACHE_VERSION: u32 = 341;

@@ -103,11 +103,14 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
+use super::path_modules::PathVia;
+use super::paths::Resolver;
 use crate::resolution::js_ts::paths_snapshot::JsPathsSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use alias::AliasLimits;
 pub use manager::Manager;
+pub(in crate::resolution) use rule_f::ts_source;
 pub(crate) use stats::route_stats;
 
 /// Where a JS/TS import specifier leads, for one importer.
@@ -618,8 +621,8 @@ fn browser_swaps(snapshot: &JsPathsSnapshot, file: &str) -> bool {
 
 impl crate::call_graph::CallGraph {
     /// The route table row of `(importer, specifier)`: present for every import binding of a
-    /// JS/TS/TSX file when the graph was built with scope inputs, so not for a side-effect or
-    /// dynamic import (slice 0: recorded, consulted by no resolution decision).
+    /// JS/TS/TSX file when the graph was built with scope inputs, and for relative re-exports
+    /// reached while proving a field call.
     pub fn js_module_route(&self, importer: &str, specifier: &str) -> Option<&JsModuleRoute> {
         self.js_module_routes
             .rows
@@ -635,14 +638,16 @@ impl crate::call_graph::CallGraph {
         inputs: Option<&crate::call_graph::ScopeGraphBuildInputs>,
     ) {
         self.js_module_routes = JsModuleRoutes::default();
-        let Some(inputs) = inputs else {
-            return;
-        };
-        let snapshot = &inputs.js_paths_snapshot;
-        let keys = self.js_module_route_keys();
-        if !keys.is_empty() {
-            let indexed = self.indexed_files.clone();
-            let router = JsModuleRouter::new(snapshot, &indexed).with_ambient(ambient_names(files));
+        let fallback = JsPathsSnapshot::default();
+        let snapshot = inputs.map_or(&fallback, |inputs| &inputs.js_paths_snapshot);
+        let keys = inputs
+            .map(|_| self.js_module_route_keys())
+            .unwrap_or_default();
+        let indexed = (!keys.is_empty()).then(|| self.indexed_files.clone());
+        let router = indexed.as_ref().map(|indexed| {
+            JsModuleRouter::new(snapshot, indexed).with_ambient(ambient_names(files))
+        });
+        if let Some(router) = &router {
             self.js_module_routes.rows = router.rows(keys);
             self.certify_path_modules(snapshot, &router);
             let terminals = self.certified_terminals();
@@ -652,7 +657,46 @@ impl crate::call_graph::CallGraph {
                 .map(|(importer, spec, _)| (importer, spec))
                 .collect();
         }
-        self.js_module_routes.names = snapshot.entry_names();
+        let router = router.unwrap_or_else(|| JsModuleRouter::new(snapshot, &self.indexed_files));
+        let mut resolver = Resolver::new(snapshot);
+        let mut projects = BTreeMap::new();
+        let mut extra = BTreeMap::new();
+        self.js_anonymous.super_calls = crate::resolution::super_calls::compute(
+            self,
+            files,
+            &mut |caller, from, spec, file| {
+                if !ts_source(file) {
+                    return false;
+                }
+                if is_relative(spec.trim()) {
+                    if from != caller && router.configs.other_file(caller).is_some() {
+                        return false;
+                    }
+                    let key = (from.to_owned(), spec.to_owned());
+                    let row = self.js_module_routes.rows.get(&key).unwrap_or_else(|| {
+                        extra
+                            .entry(key)
+                            .or_insert_with(|| router.record(from, spec))
+                    });
+                    matches!(&row.route, JsModuleRoute::File { file: target, .. } if target == file)
+                } else if from != caller {
+                    let project = projects
+                        .entry(caller.to_owned())
+                        .or_insert_with(|| resolver.project(caller));
+                    let row = self
+                        .js_ts_path_modules
+                        .get(&(from.to_owned(), spec.to_owned()));
+                    matches!((project.as_ref(), row), (Some(project), Some(row))
+                        if matches!(&row.via, PathVia::Project(via) if via == project))
+                } else {
+                    true
+                }
+            },
+        );
+        if inputs.is_some() {
+            self.js_module_routes.rows.extend(extra);
+            self.js_module_routes.names = snapshot.entry_names();
+        }
     }
 
     /// Whether the table of a graph read from the cache is the one a build over `inputs`
@@ -667,17 +711,16 @@ impl crate::call_graph::CallGraph {
         let Some(inputs) = inputs else {
             return self.js_module_routes.rows.is_empty();
         };
-        self.js_module_routes.names == inputs.js_paths_snapshot.entry_names() || {
-            let keys = self.js_module_route_keys();
-            let rows = if keys.is_empty() {
-                BTreeMap::new()
-            } else {
-                JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
+        if self.js_module_routes.names == inputs.js_paths_snapshot.entry_names() {
+            return true;
+        }
+        // The stored keys also include the relative re-exports reached by field proofs.
+        let keys: BTreeSet<_> = self.js_module_routes.rows.keys().cloned().collect();
+        keys.is_empty()
+            || self.js_module_routes.rows
+                == JsModuleRouter::new(&inputs.js_paths_snapshot, &self.indexed_files)
                     .with_ambient(ambient_names(files))
                     .rows(keys)
-            };
-            self.js_module_routes.rows == rows
-        }
     }
 
     /// Every `(importer, specifier)` pair the table answers.

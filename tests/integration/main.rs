@@ -56,6 +56,7 @@ mod js_cjs_named_fn_expr_test;
 mod js_export_reexport_test;
 mod js_export_relative_depth_test;
 mod js_export_test;
+mod js_field_class_test;
 mod js_free_single_demotion_seed_test;
 mod js_free_single_demotion_test;
 mod js_lazy_component_test;

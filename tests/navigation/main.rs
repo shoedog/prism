@@ -35,6 +35,7 @@ mod js_constructor_support;
 mod js_constructor_test;
 mod js_constructor_unchanged_test;
 mod js_constructor_view_test;
+mod js_field_class_cache_test;
 mod loader_test;
 mod location_seed_test;
 mod module_graph_test;

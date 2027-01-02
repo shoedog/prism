@@ -48,17 +48,23 @@ impl ParsedFile {
             .child_by_field_name("object")
             .filter(|n| n.kind() == "super")?;
         let name = self.node_text(&callee.child_by_field_name("property")?);
-        // Arrow functions take `super` from around them; every other function has none.
-        let mut node = call;
+        let (class, member) = self.js_ts_class_of_this(call)?;
+        Some(JsSuperCall {
+            name,
+            class,
+            is_static: member.kind() == "class_static_block" || has_static(member),
+        })
+    }
+
+    /// The class whose `this` and `super` hold at `node`, and the member of it around `node`.
+    /// Arrow functions take both from around them; every other function has its own or none.
+    pub(crate) fn js_ts_class_of_this<'a>(
+        &self,
+        mut node: Node<'a>,
+    ) -> Option<(Node<'a>, Node<'a>)> {
         while let Some(parent) = node.parent() {
             match parent.kind() {
-                "class_body" => {
-                    return Some(JsSuperCall {
-                        name,
-                        class: parent.parent()?,
-                        is_static: node.kind() == "class_static_block" || has_static(node),
-                    })
-                }
+                "class_body" => return Some((parent.parent()?, node)),
                 // A method of an object literal; a key or a decorator runs outside the member.
                 "method_definition" if parent.parent()?.kind() != "class_body" => return None,
                 "function_declaration"
@@ -231,7 +237,7 @@ impl ParsedFile {
         found
     }
 
-    fn js_ts_well_known_symbol<'a>(
+    pub(super) fn js_ts_well_known_symbol<'a>(
         &'a self,
         key: Node<'a>,
         cache: &mut JsBindingCache<'a>,

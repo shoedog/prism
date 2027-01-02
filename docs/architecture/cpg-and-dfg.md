@@ -220,7 +220,8 @@ the CLI rejects it for `text`, `paper`, `mermaid`, and `callers`.
 
 CPG cache (currently v341) persists DataFlow labels, per-file RD statistics, Go interface return
 bindings for result definitions and their return inputs, Python constructor argument
-provenance, direct call result bindings, and Python and Go later-argument reads.
+provenance, direct call result bindings, JS/TS written field class call edges, and
+Python and Go later-argument reads.
 Partial hits recompute these bindings against the current sources and implementers,
 including for callers in retained files. For Go forwarded interface calls, the pre-forwarding
 ordinary target still governs ordinary return flow and certification. New bodies can add

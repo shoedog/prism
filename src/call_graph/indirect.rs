@@ -3,6 +3,7 @@
 
 use super::{
     go, level4, CallGraph, CallKind, CallSite, CallSiteOrigin, FunctionId, JsLocalBinding,
+    ScopeGraphBuildInputs,
 };
 use crate::ast::ParsedFile;
 use crate::languages::Language;
@@ -13,20 +14,22 @@ mod c_dispatch_table;
 use c_dispatch_table::DispatchTables;
 
 impl CallGraph {
+    #[cfg(test)]
     pub(crate) fn recompute_indirect_calls(&mut self, files: &BTreeMap<String, ParsedFile>) {
-        self.recompute_indirect_calls_in(files, files);
+        self.recompute_indirect_calls_in(files, files, None);
     }
 
-    pub(super) fn recompute_indirect_calls_in(
+    pub(crate) fn recompute_indirect_calls_in(
         &mut self,
         files: &BTreeMap<String, ParsedFile>,
         all_files: &BTreeMap<String, ParsedFile>,
+        scope_inputs: Option<&ScopeGraphBuildInputs>,
     ) {
         self.executable_owner = None;
         self.clear_indirect_calls();
         // First: the steps below resolve calls.
         self.js_anonymous.cpp_headers = crate::resolution::cpp_headers::compute(self, all_files);
-        self.js_anonymous.super_calls = crate::resolution::super_calls::compute(self, files);
+        self.apply_js_module_routes(files, scope_inputs);
         let mut macros = None;
         self.js_anonymous.cpp_overloads =
             crate::resolution::cpp_overloads::compute(self, all_files, &mut macros);
