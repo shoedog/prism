@@ -227,9 +227,12 @@ impl<'a, 'r> Reader<'a, 'r> {
             if !budget.step() {
                 return Err(Found::Unknown);
             }
+            // This walk takes a relative hop to the first indexed file, so it stays out of the
+            // rows of a package entry: the certificate there proves one file, not its hops.
             let module = self
                 .cg
                 .js_ts_import_module(spec, from)
+                .filter(|_| !self.cg.js_ts_package_module(spec, from))
                 .and_then(|(target, _)| self.files.get_key_value(&target));
             let Some((file, parsed)) = module else {
                 unread = true;

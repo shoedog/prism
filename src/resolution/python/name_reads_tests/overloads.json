@@ -1,0 +1,561 @@
+{
+ "b1-overload": {
+  "files": {
+   "app.py": "from typing import overload\n\n\n@overload\ndef pick(a: int) -> int: ...\n@overload\ndef pick(a: str) -> str: ...\ndef pick(a):\n    return a\n\n\ndef go():\n    return pick(1)\n",
+   "use.py": "import app\nfrom app import pick\n\n\ndef one():\n    return pick(1)\n\n\ndef two():\n    return app.pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 13,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:8!"
+    ]
+   },
+   {
+    "file": "use.py",
+    "line": 6,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:8!"
+    ]
+   },
+   {
+    "file": "use.py",
+    "line": 10,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:8!"
+    ]
+   }
+  ]
+ },
+ "b10-the-name-in-a-c++-header": {
+  "files": {
+   "pkg/__init__.py": "from .impl import pick\n",
+   "pkg/impl.py": "from typing import overload\n\n\n@overload\ndef pick(a: int) -> int: ...\n@overload\ndef pick(a: str) -> str: ...\ndef pick(a):\n    return a\n",
+   "use.py": "from pkg import pick\n\n\ndef go():\n    return pick(1)\n",
+   "x.h": "namespace n {\nclass Q {};\ninline int pick(int a) { return a; }\n}\n"
+  },
+  "calls": [
+   {
+    "file": "use.py",
+    "line": 5,
+    "runs": "pkg/impl.py:8",
+    "head": [
+     "pkg/impl.py:8!"
+    ]
+   }
+  ]
+ },
+ "b2-spellings": {
+  "files": {
+   "app.py": "import typing as t\nfrom typing import overload as ov\n\n\n@t.overload\ndef a(x: int) -> int: ...\n@t.overload\ndef a(x: str) -> str: ...\ndef a(x):\n    return x\n\n\n@ov\ndef b(x: int) -> int: ...\n@ov\ndef b(x: str) -> str: ...\ndef b(x):\n    return x\n\n\ndef go():\n    a(1)\n    b(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 22,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 23,
+    "runs": "app.py:17",
+    "head": [
+     "app.py:17!"
+    ]
+   }
+  ]
+ },
+ "b2b-typing-extensions": {
+  "files": {
+   "app.py": "import typing_extensions as te\nfrom typing_extensions import overload\n\n\n@overload\ndef a(x: int) -> int: ...\n@te.overload\ndef a(x: str) -> str: ...\ndef a(x):\n    return x\n\n\ndef go():\n    return a(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 14,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   }
+  ]
+ },
+ "b3-own-overload": {
+  "files": {
+   "app.py": "def overload(f):\n    return f\n\n\n@overload\ndef pick(a):\n    return a\n\n\ndef keep():\n    return pick(1)\n\n\n@overload\ndef pick(a):\n    return a\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 11,
+    "runs": "app.py:5",
+    "head": [
+     "app.py:14!",
+     "app.py:5!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b4-methods": {
+  "files": {
+   "app.py": "from typing import overload\n\n\nclass Box:\n    @overload\n    def get(self, a: int) -> int: ...\n    @overload\n    def get(self, a: str) -> str: ...\n    def get(self, a):\n        return a\n\n    def go(self):\n        return self.get(1)\n\n\nclass Sub(Box):\n    def went(self):\n        return self.get(1)\n\n\ndef out(b: Box):\n    return b.get(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 13,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 18,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 22,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9?"
+    ]
+   }
+  ]
+ },
+ "b5-no-implementation": {
+  "files": {
+   "app.py": "from typing import Protocol, overload\n\n\nclass Has(Protocol):\n    @overload\n    def get(self, a: int) -> int: ...\n    @overload\n    def get(self, a: str) -> str: ...\n\n\ndef out(b: Has):\n    return b.get(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 12,
+    "runs": "nothing",
+    "head": [
+     "app.py:5?",
+     "app.py:7?"
+    ]
+   }
+  ]
+ },
+ "b6-init": {
+  "files": {
+   "app.py": "from typing import overload\n\n\nclass Box:\n    @overload\n    def __init__(self, a: int) -> None: ...\n    @overload\n    def __init__(self, a: str) -> None: ...\n    def __init__(self, a):\n        self.a = a\n\n\ndef go():\n    return Box(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 14,
+    "runs": "app.py:9",
+    "head": []
+   }
+  ]
+ },
+ "b7-builtin-in-an-opaque-file": {
+  "files": {
+   "app.py": "def show(locals=None):\n    return open(\"output.txt\")\n",
+   "progress.py": "from typing import overload\n\n\n@overload\ndef open(a: int) -> int: ...\n@overload\ndef open(a: str) -> str: ...\ndef open(a):\n    return a\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 2,
+    "runs": "outside",
+    "head": [
+     "progress.py:8?"
+    ]
+   }
+  ]
+ },
+ "b8-overload-that-is-called": {
+  "files": {
+   "app.py": "from numba.extending import overload\n\n\n@overload(len)\ndef size(a):\n    return 1\n\n\ndef go():\n    return size(1)\n\n\n@overload(sum)\ndef size(a):\n    return 2\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 10,
+    "runs": "app.py:4",
+    "head": [
+     "app.py:13!",
+     "app.py:4!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b9-stub-file": {
+  "files": {
+   "app.py": "from lib import pick\n\n\ndef go():\n    return pick(1)\n",
+   "lib.py": "def pick(a):\n    return a\n",
+   "lib.pyi": "from typing import overload\n@overload\ndef pick(a: int) -> int: ...\n@overload\ndef pick(a: str) -> str: ...\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 5,
+    "runs": "lib.py:1",
+    "head": [
+     "lib.py:1!"
+    ]
+   }
+  ]
+ },
+ "b11-pool-cap": {
+  "files": {
+   "app.py": "def run(x):\n    return x.get(1)\n",
+   "box.py": "from typing import overload\n\nclass Box:\n    @overload\n    def get(self, x: int) -> int: ...\n    @overload\n    def get(self, x: str) -> str: ...\n    def get(self, x):\n        return x\n",
+   "other.py": "class Other:\n    def get(self, x):\n        return x\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 2,
+    "runs": "unknown",
+    "head": []
+   }
+  ]
+ },
+ "b12-alias-with-spaces": {
+  "files": {
+   "app.py": "import typing as t\n\n@t . overload\ndef pick(x: int): ...\ndef pick(x): return x\n\ndef run(): return pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "app.py:5",
+    "head": [
+     "app.py:5!"
+    ]
+   }
+  ]
+ },
+ "b13-rebound-import": {
+  "files": {
+   "app.py": "from typing import overload\ndef overload(f): return f\n\n@overload\ndef pick(x): return x\ndef pick(x): return x\n\ndef run(): return pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "app.py:6",
+    "head": [
+     "app.py:4!",
+     "app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b14-own-typing": {
+  "files": {
+   "app.py": "from typing import overload\n\n@overload\ndef pick(x): return x\ndef pick(x): return x\n\ndef run(): return pick(1)\n",
+   "typing.py": "def overload(f): return f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 7,
+    "runs": "app.py:5",
+    "head": [
+     "app.py:3!",
+     "app.py:5!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b15-class-shadow": {
+  "files": {
+   "app.py": "from typing import overload\n\nclass C:\n    def overload(f): return f\n    @overload\n    def pick(self, x): return x\n    def pick(self, x): return x\n    def run(self): return self.pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "app.py:7",
+    "head": [
+     "app.py:5?",
+     "app.py:7?"
+    ]
+   }
+  ]
+ },
+ "b16-repository-write": {
+  "files": {
+   "app.py": "from patch import replace\nfrom typing import overload\n\n@overload\ndef pick(x): return x\ndef pick(x): return x\n\ndef run(): return pick(1)\n",
+   "patch.py": "import typing as t\nt.overload = lambda f: f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 8,
+    "runs": "app.py:6",
+    "head": [
+     "app.py:4!",
+     "app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b17-called-library-overload": {
+  "files": {
+   "app.py": "from typing import overload\n\n@overload\ndef pick(x): return x\n@overload(lambda x: x)\ndef other(x): return x\ndef pick(x): return x\ndef other(x): return x\n\ndef run(): return other(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 10,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:5!",
+     "app.py:8!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b18-typing-inside-a-package": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/api/__init__.py": "",
+   "pkg/api/typing/__init__.py": "",
+   "pkg/m.py": "from typing import overload\n\n\nclass Box:\n    @overload\n    def get(self, a: int) -> int: ...\n    @overload\n    def get(self, a: str) -> str: ...\n    def get(self, a):\n        return a\n\n    def go(self):\n        return self.get(1)\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/m.py",
+    "line": 13,
+    "runs": "pkg/m.py:9",
+    "head": [
+     "pkg/m.py:9!"
+    ]
+   }
+  ]
+ },
+ "b19-inside-a-function": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef outer():\n    @overload\n    def pick(a: int) -> int: ...\n    @overload\n    def pick(a: str) -> str: ...\n    def pick(a):\n        return a\n\n    return pick(1)\n\n\ndef local():\n    from typing import overload as ov\n\n    def deep():\n        @ov\n        def take(a: int) -> int: ...\n        @ov\n        def take(a: str) -> str: ...\n        def take(a):\n            return a\n\n        return take(1)\n\n    return deep()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 12,
+    "runs": "app.py:9",
+    "head": [
+     "app.py:9!"
+    ]
+   },
+   {
+    "file": "app.py",
+    "line": 26,
+    "runs": "app.py:23",
+    "head": [
+     "app.py:23!"
+    ]
+   }
+  ]
+ },
+ "b20-class-inside-a-function": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef outer():\n    class Box:\n        @overload\n        def get(self, a: int) -> int: ...\n        @overload\n        def get(self, a: str) -> str: ...\n        def get(self, a):\n            return a\n\n        def go(self):\n            return self.get(1)\n\n    return Box().go()\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 14,
+    "runs": "app.py:10",
+    "head": [
+     "app.py:10?",
+     "app.py:6?",
+     "app.py:8?"
+    ]
+   }
+  ]
+ },
+ "b21-both-libraries-written": {
+  "files": {
+   "app.py": "import patch\nfrom typing import overload\n\n\n@overload\ndef pick(a):\n    return a\ndef pick(a):\n    return a\n\n\ndef go():\n    return pick(1)\n",
+   "patch.py": "import typing\nimport typing_extensions\n\ntyping.overload = lambda f: f\ntyping_extensions.overload = lambda f: f\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 13,
+    "runs": "app.py:8",
+    "head": [
+     "app.py:5!",
+     "app.py:8!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b22-a-parameter-of-the-name": {
+  "files": {
+   "app.py": "from lib import pick\n\n\ndef own(pick):\n    return pick(1)\n\n\ndef go():\n    own(str)\n    return pick(1)\n",
+   "lib.py": "from typing import overload\n\n\n@overload\ndef pick(a: int) -> int: ...\n@overload\ndef pick(a: str) -> str: ...\ndef pick(a):\n    return a\n",
+   "web.js": "function pick(a) { return a; }\nfunction go() { return pick(1); }\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 10,
+    "runs": "lib.py:8",
+    "head": [
+     "lib.py:8!"
+    ]
+   },
+   {
+    "file": "web.js",
+    "line": 2,
+    "runs": "web.js:1",
+    "head": [
+     "web.js:1!"
+    ]
+   }
+  ]
+ },
+ "b23-a-global-of-the-name": {
+  "files": {
+   "app.py": "from typing import overload\n\n\ndef swap():\n    global overload\n    overload = lambda f: f\n\n\nswap()\n\n\n@overload\ndef pick(a):\n    return a\ndef pick(a):\n    return a\n\n\ndef go():\n    return pick(1)\n"
+  },
+  "calls": [
+   {
+    "file": "app.py",
+    "line": 20,
+    "runs": "app.py:15",
+    "head": [
+     "app.py:12!",
+     "app.py:15!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b24-script-typing-module": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing.py": "def overload(f): return f\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b25-script-typing-package": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing/__init__.py": "def overload(f): return f\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ },
+ "b26-package-typing-alias": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "import typing as t\n@t.overload\ndef pick(x: int): ...\ndef pick(x): return 'implementation'\ndef run(): return pick(1)\nprint(run())\n",
+   "pkg/typing.py": "import typing as t\nNumber = t.Union[int, float]\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 5,
+    "runs": "pkg/app.py:4",
+    "head": [
+     "pkg/app.py:4!"
+    ]
+   }
+  ]
+ },
+ "b27-reexport-with-javascript-name": {
+  "files": {
+   "lib.py": "from typing import overload\n@overload\ndef pick(value): ...\nimport client\ndef pick(value): return value\n",
+   "api.py": "from lib import pick\n",
+   "client.py": "from api import pick\ndef run(value): return pick(value)\ntry:\n    print(run(\"sentinel\"))\nexcept NotImplementedError:\n    print(\"overload placeholder\")\n",
+   "frontend.js": "export function pick(value) { return value; }\n"
+  },
+  "calls": [
+   {
+    "file": "client.py",
+    "line": 2,
+    "runs": "lib.py:5",
+    "head": [
+     "lib.py:5?"
+    ]
+   }
+  ]
+ },
+ "b28-reexport-without-javascript-name": {
+  "files": {
+   "lib.py": "from typing import overload\n@overload\ndef pick(value): ...\nimport client\ndef pick(value): return value\n",
+   "api.py": "from lib import pick\n",
+   "client.py": "from api import pick\ndef run(value): return pick(value)\ntry:\n    print(run(\"sentinel\"))\nexcept NotImplementedError:\n    print(\"overload placeholder\")\n"
+  },
+  "calls": [
+   {
+    "file": "client.py",
+    "line": 2,
+    "runs": "lib.py:5",
+    "head": [
+     "lib.py:5!"
+    ]
+   }
+  ]
+ },
+ "b29-script-typing-star-import": {
+  "files": {
+   "pkg/__init__.py": "",
+   "pkg/app.py": "from typing import overload\n@overload\ndef pick(x): return 'first'\ndef run(): return pick(1)\nprint(run())\ndef pick(x): return 'second'\n",
+   "pkg/typing.py": "from compat import *\n",
+   "pkg/compat.py": "def overload(fn): return fn\n"
+  },
+  "calls": [
+   {
+    "file": "pkg/app.py",
+    "line": 4,
+    "runs": "pkg/app.py:2",
+    "head": [
+     "pkg/app.py:2!",
+     "pkg/app.py:6!"
+    ],
+    "limit": true
+   }
+  ]
+ }
+}

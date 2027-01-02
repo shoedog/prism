@@ -15,6 +15,8 @@ pub(crate) struct FileScopes {
     // Ordered byte boundaries. Each scope applies until the next boundary.
     positions: Vec<(usize, Option<ScopeId>)>,
     scopes: Vec<Scope>,
+    // The legacy verdict requires ASCII identifiers.
+    non_ascii_identifiers: bool,
     /// The file's binding census for R5 (#1087, `bare_import`).
     #[serde(default)]
     pub(super) bare: super::bare_import::FileBindings,
@@ -32,7 +34,9 @@ enum Binding {
     Local,
     Def(FunctionId),
     Class,
-    // A global, import or mixed binding stops lookup without certifying a target.
+    /// Bound by imports only: what each one names.
+    Import(Vec<Imported>),
+    // A global or mixed binding stops lookup without certifying a target.
     Keep,
     Global,
     Nonlocal,
@@ -40,6 +44,24 @@ enum Binding {
     NonlocalWrite,
     // `nonlocal n` followed by a def, class, import or del of `n`: stops lookup, cell is stored to.
     NonlocalKeep,
+}
+
+/// `from module import member`, `import module as name` or, without an alias, the first
+/// segment that `import module.sub` binds.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Imported {
+    pub(super) module: String,
+    pub(super) member: Option<String>,
+}
+
+/// Where a bare name is looked up from inside a function.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Read<'a> {
+    /// No function scope binds the name: the module's binding, else the builtin.
+    Module,
+    /// The nearest scope that binds the name does it by imports alone.
+    Imports(&'a [Imported]),
+    Other,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -68,7 +90,30 @@ impl FileScopes {
         }
     }
 
+    /// The binding that `name` reads at `at`. `None`: `at` is in no function body.
+    pub(super) fn read(&self, at: usize, name: &str) -> Option<Read<'_>> {
+        let idx = self.positions.partition_point(|&(start, _)| start <= at);
+        let mut scope = &self.scopes[self.positions[..idx].last()?.1?];
+        if scope.in_class && super::bare_import::private(name) {
+            return Some(Read::Other);
+        }
+        loop {
+            match scope.bindings.get(name) {
+                Some(Binding::Global) => return Some(Read::Module),
+                Some(Binding::Import(names)) => return Some(Read::Imports(names)),
+                Some(Binding::Nonlocal) | None => match scope.parent {
+                    Some(parent) => scope = &self.scopes[parent],
+                    None => return Some(Read::Module),
+                },
+                Some(_) => return Some(Read::Other),
+            }
+        }
+    }
+
     pub(super) fn verdict(&self, at: usize, name: &str) -> Option<Verdict<'_>> {
+        if self.non_ascii_identifiers {
+            return None;
+        }
         let idx = self.positions.partition_point(|&(start, _)| start <= at);
         let mut scope = &self.scopes[self.positions[..idx].last()?.1?];
         // Python mangles __x inside a class but leaves __x__ alone.
@@ -80,7 +125,9 @@ impl FileScopes {
                 Some(Binding::Local) => return Some(Verdict::Local),
                 Some(Binding::Def(id)) => return Some(Verdict::Def(id)),
                 Some(Binding::Class) => return Some(Verdict::Class),
-                Some(Binding::Keep | Binding::Global | Binding::NonlocalKeep) => return None,
+                Some(
+                    Binding::Keep | Binding::Global | Binding::NonlocalKeep | Binding::Import(_),
+                ) => return None,
                 Some(Binding::Nonlocal | Binding::NonlocalWrite) | None => {
                     scope = &self.scopes[scope.parent?]
                 }

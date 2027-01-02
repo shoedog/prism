@@ -1863,7 +1863,7 @@ impl CallGraph {
         profile.next("call_graph.apply_js_paths");
         cg.apply_js_paths(scope_inputs);
         profile.next("call_graph.apply_js_export_resolution");
-        cg.apply_js_export_resolution();
+        cg.apply_js_export_resolution_with_inputs(files, scope_inputs);
         profile.next("call_graph.indirect");
         cg.recompute_indirect_calls_in(files, all_files, scope_inputs);
         cg
@@ -1929,37 +1929,6 @@ impl CallGraph {
         I: IntoIterator<Item = (&'a String, &'a ParsedFile)>,
     {
         js_ts_facts::extract(files)
-    }
-
-    /// P4: whole-program resolution of JS/TS export facts — recomputed from
-    /// `js_ts_exports` (raw, per-file) into `js_ts_resolved_exports`
-    /// (following re-export chains/barrels, depth-bounded, cycle-safe), the
-    /// same "recompute from scratch on the merged graph" pattern as
-    /// `apply_go_registrations`/`apply_go_interface_dispatch`: a barrel's
-    /// resolution can depend on an unchanged file elsewhere, so it can't be
-    /// incrementally patched per changed file.
-    pub fn apply_js_export_resolution(&mut self) {
-        self.clear_js_export_resolution();
-        let indexed_files = &self.indexed_files;
-        let resolve_module = |from: &str, module_path: &str| {
-            resolve_js_ts_relative_module(module_path, from, indexed_files)
-        };
-        let resolution =
-            crate::ast::js_ts::exports::resolve_js_exports(&self.js_ts_exports, &resolve_module);
-        self.js_ts_namespace_exports = crate::ast::js_ts::exports::resolve_js_namespace_exports(
-            &self.js_ts_exports,
-            &resolve_module,
-        );
-        self.js_ts_resolved_exports = resolution.resolved;
-        self.js_export_chain_unresolved = resolution.chain_unresolved;
-        self.js_export_barrel_conflicts = resolution.barrel_conflicts;
-    }
-
-    fn clear_js_export_resolution(&mut self) {
-        self.js_ts_resolved_exports.clear();
-        self.js_ts_namespace_exports.clear();
-        self.js_export_chain_unresolved = 0;
-        self.js_export_barrel_conflicts = 0;
     }
 
     /// Terminal owner proof for the bounded recovered-instance lane. Classes

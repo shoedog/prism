@@ -53,7 +53,7 @@ pub(super) fn route(module: &str, paths: &BTreeSet<String>) -> Route {
     }
 }
 
-fn extension_at(stem: &str, paths: &BTreeSet<String>) -> bool {
+pub(super) fn extension_at(stem: &str, paths: &BTreeSet<String>) -> bool {
     let prefix = format!("{stem}.");
     let bytecode = format!("{stem}.pyc");
     paths

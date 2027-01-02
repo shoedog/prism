@@ -908,7 +908,7 @@ impl CodePropertyGraph {
             // ALSO whole-program derived — recompute after merge, same
             // rationale as the Go passes above.
             cached_cg.apply_js_paths(scope_inputs);
-            cached_cg.apply_js_export_resolution();
+            cached_cg.apply_js_export_resolution_with_inputs(files, scope_inputs);
             // Match full construction: recompute the remaining indirect passes,
             // including Go B1 Level-3 callbacks, after every whole-program
             // resolution fact is restored.

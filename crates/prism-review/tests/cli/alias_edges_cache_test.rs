@@ -67,7 +67,6 @@ const BASE: [(&str, &str); 10] = [
 
 #[test]
 fn certified_alias_edges_are_the_same_warm_and_cold() {
-    // (what changes, path relative to the checkout, text, whether the edge survives)
     let rows = [
         (
             "only a parent config",
@@ -137,11 +136,18 @@ fn certified_alias_edges_are_the_same_warm_and_cold() {
         ),
         ("an unrelated file", "docs/readme.md", "x\n", true),
     ];
+    compare(&BASE, &rows);
+}
+
+/// (what changes, path relative to the checkout, text, whether the edge survives)
+type Change<'a> = (&'a str, &'a str, &'a str, bool);
+
+fn compare(base: &[(&str, &str)], rows: &[Change<'_>]) {
     let mut wrong = Vec::new();
-    for (what, path, text, survives) in rows {
+    for &(what, path, text, survives) in rows {
         let d = tempfile::TempDir::new().unwrap();
         let root = d.path().join("w/r");
-        for (path, text) in BASE {
+        for &(path, text) in base {
             put(&root, path, text);
         }
         let cache = tempfile::TempDir::new().unwrap();
@@ -238,4 +244,97 @@ fn other_import_kinds_are_the_same_warm_and_cold() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+// The entry of a workspace package (certificate E, an exact `exports` key): each input it reads
+// is part of the key of the stored navigation graph.
+#[test]
+fn package_entry_edges_are_the_same_warm_and_cold() {
+    let base = [
+        (
+            "package.json",
+            r#"{"name":"r","private":true,"workspaces":["ui","app","tools"]}"#,
+        ),
+        ("package-lock.json", "{}"),
+        ("tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        (
+            "ui/package.json",
+            r#"{"name":"@acme/ui","exports":{"./form":"./form/index.ts"}}"#,
+        ),
+        ("ui/form/index.ts", "export { f } from './impl';\n"),
+        ("ui/form/impl.ts", "export function f() { return 1; }\n"),
+        ("app/package.json", r#"{"name":"app"}"#),
+        (
+            "app/src/main.ts",
+            "import { f } from '@acme/ui/form';\nexport function run() { f(); }\n",
+        ),
+        (
+            "tools/jest.config.js",
+            "module.exports = { moduleNameMapper: { '^@other$': '<rootDir>/mock.ts' } };\n",
+        ),
+        ("tools/mock.ts", "export function f() { return 3; }\n"),
+    ];
+    let js = "export const f = 1;\n";
+    let rows = [
+        (
+            "the exports value",
+            "ui/package.json",
+            r#"{"name":"@acme/ui","exports":{"./form":"./dist/form.js"}}"#,
+            false,
+        ),
+        (
+            "the declaration of the importer",
+            "app/package.json",
+            r#"{"name":"app","dependencies":{"@acme/ui":"npm:other@1.0.0"}}"#,
+            false,
+        ),
+        ("a file at the plain subpath", "ui/form.js", js, false),
+        ("a platform variant of it", "ui/form.native.ts", js, false),
+        ("a .node file beside it", "ui/form.node", "x", false),
+        ("a sibling of a hop", "ui/form/impl.js", js, false),
+        (
+            "a manifest in the plain directory",
+            "ui/form/package.json",
+            r#"{"main":"x.js"}"#,
+            false,
+        ),
+        (
+            "an installed copy",
+            "app/node_modules/@acme/ui/form.js",
+            js,
+            false,
+        ),
+        (
+            "a file for the Classic walk",
+            "app/@acme/ui/form.ts",
+            js,
+            false,
+        ),
+        (
+            "a config that includes the importer",
+            "lib/tsconfig.json",
+            r#"{"compilerOptions":{"paths":{"@acme/ui/*":["../ui/form/impl"]}},"include":["../app"]}"#,
+            false,
+        ),
+        (
+            "the table of another package",
+            "tools/jest.config.js",
+            "module.exports = { moduleNameMapper: { '^@acme/ui/form$': '<rootDir>/mock.ts' } };\n",
+            false,
+        ),
+        (
+            "a partial hit: the entry",
+            "ui/form/index.ts",
+            "export const z = 1;\nexport { f } from './impl';\n",
+            true,
+        ),
+        (
+            "a partial hit: the terminal",
+            "ui/form/impl.ts",
+            "export const z = 1;\nexport function f() { return z; }\n",
+            true,
+        ),
+        ("an unrelated file", "docs/readme.md", "x\n", true),
+    ];
+    compare(&base, &rows);
 }

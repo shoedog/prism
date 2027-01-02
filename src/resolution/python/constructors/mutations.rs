@@ -280,6 +280,22 @@ pub(super) fn collect<'a>(
         assignments: &assignments,
     };
     for target in dotted {
+        if !test_source {
+            if let Some((head, suffix)) = target.split_once('.') {
+                let (parent, member) = suffix.rsplit_once('.').unwrap_or(("", suffix));
+                for import in aliases.get(head).into_iter().flatten() {
+                    let import: String = import.split_whitespace().collect();
+                    let module = qualified(&import, parent);
+                    if route(&module, paths) == Route::Outside {
+                        changes
+                            .outside
+                            .entry(module)
+                            .or_default()
+                            .insert(member.to_owned());
+                    }
+                }
+            }
+        }
         writer.record(target, &mut changes);
     }
     let mut strings = Strings::new(path, file, suite);
@@ -356,6 +372,8 @@ pub(super) fn collect<'a>(
         || !changes.unknown_slots.is_empty()
         || !changes.methods.is_empty()
         || !changes.builtins.is_empty()
+        || !changes.outside.is_empty()
+        || !changes.typing_overloads.is_empty()
     {
         if test_source {
             writes.tests.insert(path.to_owned(), changes);
@@ -520,6 +538,20 @@ impl Writer<'_, '_> {
                     .is_none_or(|(owner, _)| plausible(owner));
             if !(legacy_route || method_route) || !seen.insert(target.clone()) {
                 continue;
+            }
+            if tail == "overload" {
+                changes.typing_overloads.extend(
+                    std::iter::once(head)
+                        .chain(
+                            self.aliases
+                                .get(head)
+                                .into_iter()
+                                .flatten()
+                                .map(String::as_str),
+                        )
+                        .filter(|module| matches!(*module, "typing" | "typing_extensions"))
+                        .map(str::to_owned),
+                );
             }
             if legacy_route && self.roots.contains(head) {
                 record_dotted(&target, self.paths, changes);

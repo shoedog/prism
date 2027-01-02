@@ -23,7 +23,7 @@ pub(crate) struct CppHeaders {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Visible {
+pub(super) struct Visible {
     functions: BTreeMap<String, Vec<FunctionId>>,
     methods: BTreeMap<(String, String), Vec<FunctionId>>,
 }
@@ -127,7 +127,7 @@ fn excluded_from_c(parsed: &ParsedFile, function: Node<'_>) -> bool {
 }
 
 impl Visible {
-    fn filtered(cg: &CallGraph, hidden: impl Fn(&FunctionId) -> bool) -> Self {
+    pub(super) fn filtered(cg: &CallGraph, hidden: impl Fn(&FunctionId) -> bool) -> Self {
         Self {
             functions: filtered(&cg.functions, &hidden),
             methods: filtered(&cg.methods, &hidden),
@@ -194,8 +194,28 @@ impl CallGraph {
         }
     }
 
+    fn python_callable(&self, caller: &FunctionId) -> Option<&Visible> {
+        let view = &self.python_constructors.overloads.callable;
+        (!view.functions.is_empty() && Language::from_path(&caller.file) == Some(Language::Python))
+            .then_some(view)
+    }
+
     /// The functions `name` that a call in `caller` can mean.
     pub(crate) fn functions_for(
+        &self,
+        caller: &FunctionId,
+        name: &str,
+    ) -> Option<&Vec<FunctionId>> {
+        match self
+            .python_callable(caller)
+            .and_then(|view| view.functions.get(name))
+        {
+            Some(kept) => Some(kept).filter(|ids| !ids.is_empty()),
+            None => self.functions_with_overloads_for(caller, name),
+        }
+    }
+
+    pub(super) fn functions_with_overloads_for(
         &self,
         caller: &FunctionId,
         name: &str,
@@ -207,9 +227,12 @@ impl CallGraph {
             .filter(|ids| !ids.is_empty())
     }
 
-    /// The methods `name` that `x.name()` in `caller` can mean.
+    /// The receiver pool counts overload stubs toward the fanout limit.
     pub(crate) fn receiver_methods_for(&self, caller: &FunctionId, name: &str) -> Vec<&FunctionId> {
-        let all = self.functions_for(caller, name).into_iter().flatten();
+        let all = self
+            .functions_with_overloads_for(caller, name)
+            .into_iter()
+            .flatten();
         all.filter(|id| self.method_owners.contains_key(*id))
             .collect()
     }
@@ -224,8 +247,9 @@ impl CallGraph {
         let key = (owner.to_string(), name.to_string());
         let all = self.methods.get(&key)?;
         let kept = self
-            .cpp_header_view(caller)
-            .and_then(|view| view.methods.get(&key));
+            .python_callable(caller)
+            .and_then(|view| view.methods.get(&key))
+            .or_else(|| self.cpp_header_view(caller)?.methods.get(&key));
         Some(kept.unwrap_or(all)).filter(|ids| !ids.is_empty())
     }
 }

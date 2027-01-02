@@ -553,8 +553,8 @@ pub(super) struct Bundlers<'a> {
     inv: &'a RouteInventory,
     by_dir: BTreeMap<&'a str, Vec<&'a str>>,
     memo: RefCell<BTreeMap<String, Rc<Table>>>,
-    /// The directories whose tables map `(specifier, answer)` to another file.
-    others: RefCell<BTreeMap<(String, String), Vec<String>>>,
+    /// Rival table directories by specifier, answer and package-entry status.
+    others: RefCell<BTreeMap<(String, String, bool), Vec<String>>>,
 }
 
 impl<'a> Bundlers<'a> {

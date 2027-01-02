@@ -304,9 +304,9 @@ func f() {}
 
 #[test]
 fn call_stats_reports_js_export_reexport_telemetry() {
-    // P4: a 3-hop re-export chain exceeds ast::js_ts::exports::MAX_REEXPORT_DEPTH (2)
-    // and fails closed -- js_export_chain_unresolved must count it (the chain
-    // never emits an import_member edge, so there's no other trace of it).
+    // P4: a 3-hop re-export chain exceeds the relative export table (2 hops):
+    // js_export_chain_unresolved must count it. The counter speaks for that table
+    // only; the longer walk may still prove a target for the call.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("impl.ts"),

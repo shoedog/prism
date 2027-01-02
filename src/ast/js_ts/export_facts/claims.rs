@@ -1,6 +1,14 @@
 use super::{js_binding, ParsedFile};
 use crate::ast::js_ts::exports::JsExportFacts;
+use std::collections::BTreeSet;
 use tree_sitter::Node;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimUse {
+    UniqueValue,
+    ExplicitValue,
+    Barrel,
+}
 
 impl ParsedFile {
     pub(super) fn js_ts_export_statement_is_default(&self, node: Node<'_>) -> bool {
@@ -128,7 +136,60 @@ impl ParsedFile {
         member: &str,
         explicit_only: bool,
     ) -> Option<usize> {
-        let matches = |mut node: Node<'_>| {
+        if self.js_ts_type_only_star_marker(statement).is_some() {
+            return Some(0);
+        }
+        let use_for = if explicit_only {
+            ClaimUse::ExplicitValue
+        } else {
+            ClaimUse::UniqueValue
+        };
+        let mut count = 0;
+        self.visit_js_ts_explicit_exports(statement, use_for, |name| {
+            count += usize::from(name == member);
+        })
+        .or_else(|| {
+            // A bare star can supply any value name except `default`.
+            let mut cursor = statement.walk();
+            let star = statement.child_by_field_name("source").is_some()
+                && statement.children(&mut cursor).any(|n| n.kind() == "*");
+            (star && (explicit_only || member == "default")).then_some(())
+        })?;
+        Some(count)
+    }
+
+    pub(super) fn collect_js_ts_reexport_claims(
+        &self,
+        statement: Node<'_>,
+        out: &mut BTreeSet<String>,
+    ) {
+        self.visit_js_ts_explicit_exports(statement, ClaimUse::Barrel, |name| {
+            out.insert(name);
+        });
+    }
+
+    pub(super) fn js_ts_type_only_star_marker<'a>(&self, statement: Node<'a>) -> Option<Node<'a>> {
+        // The grammar recovers `type` before a star as an error node.
+        statement.child_by_field_name("source")?;
+        let mut cursor = statement.walk();
+        let mut children = statement
+            .children(&mut cursor)
+            .filter(|n| !n.is_extra() || n.is_error())
+            .skip_while(|n| n.kind() != "export")
+            .skip(1);
+        let marker = children.next().filter(|n| {
+            !n.is_missing() && (n.kind() == "type" || (n.is_error() && self.node_text(n) == "type"))
+        })?;
+        matches!(children.next()?.kind(), "*" | "namespace_export").then_some(marker)
+    }
+
+    fn visit_js_ts_explicit_exports(
+        &self,
+        statement: Node<'_>,
+        use_for: ClaimUse,
+        mut visit: impl FnMut(String),
+    ) -> Option<()> {
+        let mut named = |mut node: Node<'_>| {
             // A dotted TS namespace exports its outermost name.
             while matches!(node.kind(), "nested_identifier" | "member_expression") {
                 node = node.child_by_field_name("object")?;
@@ -139,16 +200,18 @@ impl ParsedFile {
             } else {
                 name
             };
-            Some(usize::from(name == member))
+            visit(name);
+            Some(())
         };
-        if self.js_ts_import_statement_is_type_only(statement) {
-            return Some(0);
+        if use_for != ClaimUse::Barrel && self.js_ts_import_statement_is_type_only(statement) {
+            return Some(());
         }
         if self.js_ts_export_statement_is_default(statement) {
-            return Some(usize::from(member == "default"));
+            visit("default".to_owned());
+            return Some(());
         }
         if let Some(mut declaration) = statement.child_by_field_name("declaration") {
-            while explicit_only && declaration.kind() == "ambient_declaration" {
+            while use_for != ClaimUse::UniqueValue && declaration.kind() == "ambient_declaration" {
                 if declaration.has_error() {
                     return None;
                 }
@@ -159,10 +222,14 @@ impl ParsedFile {
                 declaration = inner?;
             }
             return match declaration.kind() {
-                "interface_declaration" | "type_alias_declaration" => Some(0),
+                "interface_declaration" | "type_alias_declaration"
+                    if use_for != ClaimUse::Barrel =>
+                {
+                    Some(())
+                }
                 "lexical_declaration" | "variable_declaration" => {
                     let mut cursor = declaration.walk();
-                    let mut names = std::collections::BTreeSet::new();
+                    let mut names = BTreeSet::new();
                     for declarator in declaration
                         .named_children(&mut cursor)
                         .filter(|node| node.kind() == "variable_declarator")
@@ -172,41 +239,44 @@ impl ParsedFile {
                             &mut names,
                         );
                     }
-                    Some(usize::from(names.contains(member)))
+                    names.into_iter().for_each(visit);
+                    Some(())
                 }
-                _ => matches(declaration.child_by_field_name("name")?),
+                "import_alias" if use_for == ClaimUse::Barrel => {
+                    let mut cursor = declaration.walk();
+                    let local = declaration
+                        .named_children(&mut cursor)
+                        .find(|n| !n.is_extra())?;
+                    named(local)
+                }
+                _ => named(declaration.child_by_field_name("name")?),
             };
         }
         let mut cursor = statement.walk();
         let clause = statement
             .named_children(&mut cursor)
-            .find(|node| matches!(node.kind(), "export_clause" | "namespace_export"));
-        let Some(clause) = clause else {
-            // A bare star can supply any value name except `default`.
-            let bare_star = statement.child_by_field_name("source").is_some()
-                && statement
-                    .children(&mut cursor)
-                    .any(|node| node.kind() == "*");
-            return (bare_star && (explicit_only || member == "default")).then_some(0);
-        };
+            .find(|node| matches!(node.kind(), "export_clause" | "namespace_export"))?;
         let mut cursor = clause.walk();
         if clause.kind() == "namespace_export" {
-            return matches(
+            return named(
                 clause
                     .named_children(&mut cursor)
                     .find(|node| !node.is_extra())?,
             );
         }
-        let mut count = 0;
+        if use_for == ClaimUse::Barrel && clause.has_error() {
+            return None;
+        }
         for specifier in clause.named_children(&mut cursor).filter(|node| {
-            node.kind() == "export_specifier" && !self.js_ts_import_specifier_is_type_only(*node)
+            node.kind() == "export_specifier"
+                && (use_for == ClaimUse::Barrel || !self.js_ts_import_specifier_is_type_only(*node))
         }) {
-            count += matches(
+            named(
                 specifier
                     .child_by_field_name("alias")
                     .or_else(|| specifier.child_by_field_name("name"))?,
             )?;
         }
-        Some(count)
+        Some(())
     }
 }

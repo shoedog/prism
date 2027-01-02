@@ -321,6 +321,8 @@ fn js_field_class_typescript_sources() {
         "typescript-js-base",
         "typescript-js-caller",
         "typescript-js-caller-local",
+        "type-only-star",
+        "plain-star-control",
     ]);
 }
 

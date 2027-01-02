@@ -2478,3 +2478,25 @@ export class Host {
   f = new Value();
   run() { return this.f.m(); } //= Value.m
 }
+=== type-only-star
+--- use.ts
+import type { Value } from "./barrel";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- barrel.ts
+export type * from "./value";
+--- value.ts
+export class Value { m() { return 1; } }
+=== plain-star-control
+--- use.ts
+import type { Value } from "./barrel";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= Value.m
+}
+--- barrel.ts
+export * from "./value";
+--- value.ts
+export class Value { m() { return 1; } }

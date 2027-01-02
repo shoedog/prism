@@ -42,7 +42,7 @@ pub(crate) fn main_ladder<R>(f: impl FnOnce() -> R) -> R {
     out
 }
 
-fn hook_off() -> bool {
+pub(super) fn hook_off() -> bool {
     #[cfg(test)]
     {
         MAIN_LADDER.with(std::cell::Cell::get)
@@ -73,11 +73,16 @@ pub(super) fn file(parsed: &ParsedFile) -> FileBindings {
     extract::file(parsed)
 }
 
-fn private(name: &str) -> bool {
+pub(super) fn private(name: &str) -> bool {
     name.starts_with("__") && !name.ends_with("__")
 }
 
 impl FileBindings {
+    /// The census read the file and nothing in it can bind a name out of sight.
+    pub(super) fn complete(&self) -> bool {
+        self.read && !self.opaque
+    }
+
     /// The call node at `start..end` is a bare identifier spelled `name`.
     fn spelled(&self, start: usize, end: usize, name: &str) -> bool {
         self.bare_calls
