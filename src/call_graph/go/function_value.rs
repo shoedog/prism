@@ -42,20 +42,23 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// `x.name` for an `x` of the type `owner`: the method, which is none if a field hides it, or the
-    /// field. A method that the type declares in any build hides the field of an embed.
+    /// field. A method that the type declares in any build hides the field of an embed, and so may one
+    /// that the package declares for an alias.
     fn method_or_field(&mut self, owner: GoSettledOwner, name: Node<'_>) -> Option<Called<'f>> {
         let text = self.ctx.parsed.node_text(&name);
         if let Some((file, decl)) = self.method(&owner, text) {
             return Some(Called::Method(file, decl));
         }
         let graph = self.facts.satisfiers.graph();
-        let declared = {
+        // Go rejects a field and a method of one name that stand on the same type.
+        let hidden = self.written_field(&owner, text).is_none() && {
             let generic = graph.go_generic_receivers(owner.owner()).map(|of| of.1);
             let plain = graph.go_method_declarations.get(owner.owner());
-            let mut methods = plain.into_iter().chain(generic).flatten();
+            let of_alias = graph.go_alias_receivers(self.facts, owner.owner());
+            let mut methods = plain.into_iter().chain(generic).chain(of_alias).flatten();
             methods.any(|method| method.method_name == text)
         };
-        (!declared).then_some(())?;
+        (!hidden).then_some(())?;
         self.field(owner, name).map(Called::Value)
     }
 

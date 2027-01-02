@@ -220,7 +220,10 @@ fn control_an_uncertain_method_hides_the_field() {
         type Beside struct {\n\tOpener\n\tDeep\n}\n\ntype Deep struct{ Fld }\n\n\
         type Gen[E any] struct{ Fld }\n\nfunc (*Gen[E]) Open() *R { return nil }\n\n\
         type R2 struct{}\n\nfunc (*R2) Run() {}\n\ntype Per[E any] struct{ Fld }\n\n\
-         type OverGen struct{ Gen[int] }\n\ntype InGen[E any] struct{ Own }\n";
+         type OverGen struct{ Gen[int] }\n\ntype InGen[E any] struct{ Own }\n\n\
+        type ByAlias struct{ Fld }\n\ntype Alias = ByAlias\n\nfunc (Alias) Open() *R { return nil }\n\n\
+        type ByPointer struct{ Fld }\n\ntype Pointer = *ByPointer\n\nfunc (Pointer) Open() *R { return nil }\n\n\
+        type Writes struct{ Open func() *q.T }\n";
     let open = |tag: &str, of: &str| {
         format!(
             "{tag}package o\n\nfunc (*Own) Open() *{of} {{ return nil }}\n\n\
@@ -240,6 +243,10 @@ fn control_an_uncertain_method_hides_the_field() {
         ("*o.OverGen", "s6"),
         ("*o.InGen[int]", "s7"),
         ("*o.Per[int]", "s8"),
+        ("*o.ByAlias", "s9"),
+        ("*o.ByPointer", "s10"),
+        // The struct writes the field, so a method of another type does not matter.
+        ("*o.Writes", "own"),
     ];
     let body: String = calls
         .iter()
@@ -258,7 +265,7 @@ fn control_an_uncertain_method_hides_the_field() {
     for (_, s) in calls {
         for call in [format!("{s}.Open().Run()"), format!("v{s}().Run()")] {
             let targets = built.ask("a/use.go", &call).0;
-            if targets.iter().any(|t| t == "T q/q.go exact") {
+            if targets.iter().any(|t| t == "T q/q.go exact") != (s == "own") {
                 wrong.push(call);
             }
         }
@@ -405,16 +412,17 @@ fn control_an_interface_with_a_generic_implementer() {
     let g =
         "package g\n\ntype Goer interface{ Do() }\n\ntype One struct{}\n\nfunc (One) Do() {}\n\n\
         type Gen[T any] struct{ v T }\n\nfunc (*Gen[T]) Do() {}\n\nvar _ Goer = &Gen[int]{}\n";
-    let body = "package a\n\nimport \"example/g\"\n\nfunc A(f func() g.Goer) { f().Do() }\n";
+    let body = "package a\n\nimport \"example/g\"\n\nvar maker = func() g.Goer { return &g.Gen[int]{} }\n\n\
+        var stored = maker()\n\nfunc A(f func() g.Goer) { f().Do(); maker().Do(); stored.Do() }\n";
     let built = vetted(
         &[SHARED[0], SHARED[1], ("g/g.go", g), ("a/use.go", body)],
         &[""],
     );
-    let (targets, _) = built.ask("a/use.go", "f().Do()");
-    assert!(
-        !targets.iter().any(|t| t.ends_with(" exact")),
-        "{targets:?}"
-    );
+    for call in ["f().Do()", "maker().Do()", "stored.Do()"] {
+        let (targets, _) = built.ask("a/use.go", call);
+        let certain = targets.iter().any(|t| t.ends_with(" exact"));
+        assert!(!certain, "{call}: {targets:?}");
+    }
 }
 
 /// Go ends the field at the comment with a line break, so `T` is an embed and `Open` gives nothing. A dot

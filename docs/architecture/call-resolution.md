@@ -803,10 +803,10 @@ as the collections above are. Its type is written in place or behind a name (`ty
 each with one declaration in every build). The type must have as many results as the call has names, and the result is
 read where the function type is written: a type of the function, a type parameter there, or a name that differs per
 build refuses. The package of the function type and that of the result are read completely. A field that the struct
-writes hides a promoted method of the same name; a method that the type declares in any build hides the field of an
-embed. An interface result needs the same check as a written type (below).
+writes hides a promoted method of the same name; a method that the type declares in any build, or that the package
+declares for an alias, hides the field of an embed. An interface result needs the same check as a written type (below).
 Not read: a declared function held by a local (`f := newT`), a method expression (`(*S).Get(s)`), a function from a
-type assertion, a type switch or a channel, a function type in parentheses (`f (func() *T)`), and a result that a type argument gives (`func() T`).
+type assertion, a type switch or a channel, a function type in parentheses (`f (func() *T)`) or with a comment after `func`, and a result that a type argument gives (`func() T`).
 
 A value can write its type (`Reader::given_type`, #1257): a conversion `T(x)`, `q.T(x)`, `(*q.T)(x)`, the built-in
 `new(T)`, and a literal where the older readers do not take it (`(&T{}).M()`, `T{}.f.M()`, `a, b := 1, T{}`). `make(L)`

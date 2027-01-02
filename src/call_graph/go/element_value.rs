@@ -654,7 +654,11 @@ impl<'r, 'f> Reader<'r, 'f> {
     }
 
     /// The type that the struct `holder` writes for its field `name`, and its file.
-    fn written_field(&self, holder: &GoSettledOwner, name: &str) -> Option<(&'f str, &'f str)> {
+    pub(super) fn written_field(
+        &self,
+        holder: &GoSettledOwner,
+        name: &str,
+    ) -> Option<(&'f str, &'f str)> {
         let facts: &'r GoReceiverFacts<'f> = self.facts;
         let kind = facts.declaration_kinds.get(holder.owner())?;
         let file = kind.declaring_file.as_deref()?;
