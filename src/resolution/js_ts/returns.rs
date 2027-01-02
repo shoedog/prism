@@ -12,7 +12,8 @@ use crate::call_graph::JsLocalBinding;
 use crate::resolution::{CallGraph, CallSite, FunctionId, ResolutionConfidence, ResolutionOutcome};
 
 impl CallGraph {
-    /// The returned-value route for `site`, whose binding is `Returned { hook, path, .. }`.
+    /// The returned-value route for `site`, including the ordinary call-result proof of a
+    /// lazy binding.
     pub(in crate::resolution) fn js_ts_returned_route<'a>(
         &'a self,
         hook: &JsFollow,

@@ -296,15 +296,19 @@ pub(crate) fn call_stats_with_go_import_trace(
                             }
                             "cjs_module"
                         }
-                        crate::call_graph::JsLocalBinding::Returned { kept, .. } => {
-                            // Slice V: a returned-value site the fact does not prove still
-                            // counts under the base reason it always did.
+                        crate::call_graph::JsLocalBinding::Returned { kept, .. }
+                        | crate::call_graph::JsLocalBinding::Lazy { kept, .. } => {
+                            // An unproved call result still counts under its base reason.
                             if !hit {
                                 *local_binding_may_call
                                     .entry(may_call_bucket(kept))
                                     .or_default() += 1;
                             }
-                            "returned"
+                            if matches!(followed, crate::call_graph::JsLocalBinding::Lazy { .. }) {
+                                "lazy"
+                            } else {
+                                "returned"
+                            }
                         }
                         _ => "namespace_member",
                     };

@@ -396,6 +396,10 @@ impl CallGraph {
                     | JsLocalBinding::AliasImport { .. }
                     | JsLocalBinding::AliasNamespaceMember { .. }
                     | JsLocalBinding::Returned { .. }
+                    | JsLocalBinding::Lazy {
+                        returned: Some(_),
+                        ..
+                    }
             ) && one.confidence == ResolutionConfidence::Exact
                 && self.anonymous_target_supported(one.target)
                 && binding_imports_proven(&proof.binding, &proof.imports)
@@ -527,6 +531,9 @@ fn binding_imports_proven(binding: &JsLocalBinding, imports: &[ImportEvidence]) 
             .iter()
             .any(|p| p.binding.module_path == *module_path && p.binding.member.is_none()),
         JsLocalBinding::Returned { hook, .. } => terminal_imports_proven(hook, imports),
+        JsLocalBinding::Lazy { returned, .. } => returned
+            .as_ref()
+            .is_some_and(|(hook, _)| terminal_imports_proven(hook, imports)),
         _ => true,
     }
 }

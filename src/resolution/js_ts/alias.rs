@@ -61,6 +61,16 @@ impl CallGraph {
             JsLocalBinding::Returned { hook, path, .. } => {
                 self.js_ts_returned_route(hook, path, site)
             }
+            JsLocalBinding::Lazy {
+                module_path,
+                returned,
+                ..
+            } => {
+                let outcome = returned
+                    .as_ref()
+                    .and_then(|(hook, path)| self.js_ts_returned_route(hook, path, site));
+                outcome.or_else(|| self.js_ts_lazy_outcome(module_path, site))
+            }
             JsLocalBinding::RequireModule { .. } => self.js_ts_cjs_module_outcome(site),
             _ => None,
         }?;
@@ -96,11 +106,10 @@ impl CallGraph {
             .map(|outcome| outcome.resolved.iter().map(|r| r.target.clone()).collect())
     }
 
-    /// The public resolver's outcome for a followed-binding site (`Alias*` or `Returned`), only when the resolver itself
+    /// The public resolver's outcome for a followed binding, only when the resolver itself
     /// returned the alias route's hit for it (`via_alias_route`). Any answer produced before the
     /// alias arm (an intrinsic JSX tag, an installed owner, a pre-resolved target) is not one.
     fn alias_route_public_outcome(&self, site: &CallSite) -> Option<ResolutionOutcome<'_>> {
-        // The followed bindings: the three `Alias*` variants and slice V's `Returned`.
         if !site.local_binding.is_followed() {
             return None;
         }
@@ -150,7 +159,7 @@ impl CallGraph {
     /// legacy fallback). A package or paths module, an unresolvable module, no entry, an entry
     /// without a span, a wrapped export at a non-JSX site, or anything short of one identity is
     /// not a proof: `None`.
-    fn js_ts_alias_member_outcome<'a>(
+    pub(super) fn js_ts_alias_member_outcome<'a>(
         &'a self,
         module_path: &str,
         member: &str,

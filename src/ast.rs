@@ -29,6 +29,7 @@ mod js_binding_checks;
 mod js_binding_decls;
 #[cfg(test)]
 mod js_binding_helper_tests;
+mod js_binding_lazy;
 mod js_binding_namespace;
 mod js_binding_recovery;
 pub(crate) use js_binding_root::JsRootScope;

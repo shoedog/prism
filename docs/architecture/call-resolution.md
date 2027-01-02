@@ -1431,6 +1431,13 @@ The first argument keeps its existing grade when the callee is spelled `memo`, `
 exception applies when a bare callee directly names a same-file function whose entire body is
 `return p` or an arrow expression `p`, with `p` its first simple required parameter. The binding
 still uses the existing resolution route, and shadowed functions still report NameOnly.
+For `const Page = lazy(() => import('./Page'))`, the ordinary returned-value route runs first, so a
+`lazy` of the repository keeps its answer. For React's `lazy`, `<Page />` is then Exact to the loader
+module's proven default export (`src/ast/js_binding_lazy.rs`, `src/resolution/js_ts/lazy.rs`). This needs an
+unwritten, plain `const` name, a non-optional call, a loader arrow (`async` or not) whose body is the
+import, a `react` whose module route is the dependency (or undeclared), and one file for the module: no
+JS/TS twin, no platform variant (`.native`, `.web`, ..), and no `exports.default` of a CommonJS file. Ordinary calls
+of `Page` and everything unproved keep the ordinary fallback and its reason.
 
 ## Go Import Identity Facts (#1088)
 

@@ -141,6 +141,17 @@ fn ledger(
 }
 
 #[test]
+fn js_lazy_component_call_does_not_feed_default_export_parameter() {
+    let app = "import { lazy } from 'react';\n\
+               const Page = lazy(() => import('./Page'));\n\
+               export function run(x: number) { Page<number>(x); }\n";
+    let page = "export default function Page<T>(p: T) { return p; }\n";
+    let cpg = build(Language::Tsx, &[("app", app), ("Page", page)], "tsx");
+    let edges = crossings(&cpg);
+    assert!(edges.is_empty(), "{edges:?}");
+}
+
+#[test]
 fn wrapped_identifier_binds_the_parameter() {
     // (argument, end of the call, end of the argument, the read)
     let rows = [

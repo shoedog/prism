@@ -60,6 +60,7 @@ mod js_export_test;
 mod js_field_class_test;
 mod js_free_single_demotion_seed_test;
 mod js_free_single_demotion_test;
+mod js_lazy_component_test;
 mod js_method_name_binding_test;
 mod js_mixed_esm_cjs_paths_test;
 mod js_mixed_esm_cjs_test;

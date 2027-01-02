@@ -12,7 +12,9 @@ impl CallGraph {
     pub(crate) fn js_ts_argument_name(&self, site: &CallSite, callee: &ResolvedCallee<'_>) -> bool {
         let shadows_same_name = matches!(
             &site.local_binding,
-            JsLocalBinding::MayCall(reason) | JsLocalBinding::Returned { kept: reason, .. }
+            JsLocalBinding::MayCall(reason)
+                | JsLocalBinding::Returned { kept: reason, .. }
+                | JsLocalBinding::Lazy { kept: reason, .. }
                 if js_ts_call_argument_fallback(reason).is_some_and(|(_, first)|
                     first != Some((callee.target.start_line, callee.target.end_line)))
         ) && callee.target.file == site.caller.file
