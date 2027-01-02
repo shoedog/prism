@@ -24,6 +24,11 @@ impl Changes {
             .is_some_and(|names| names.contains(name))
     }
 
+    /// A write to the module `file` whose name the source does not tell.
+    pub(in crate::resolution::python::constructors) fn any_name(&self, file: &str) -> bool {
+        self.rebound(file, "*")
+    }
+
     pub(super) fn extend(&mut self, other: Self) {
         for (file, names) in other.bindings {
             self.bindings.entry(file).or_default().extend(names);
@@ -64,7 +69,7 @@ impl Changes {
 
 #[derive(Clone, Default)]
 pub(in crate::resolution::python::constructors) struct Writes {
-    pub(super) repository: Changes,
+    pub(in crate::resolution::python::constructors) repository: Changes,
     pub(in crate::resolution::python::constructors) tests: BTreeMap<String, Changes>,
 }
 

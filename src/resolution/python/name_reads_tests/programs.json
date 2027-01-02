@@ -84,7 +84,9 @@
     "file": "pkg/mine.py",
     "line": 5,
     "runs": "pkg/json/__init__.py:1",
-    "head": []
+    "head": [
+     "pkg/json/__init__.py:1!"
+    ]
    },
    {
     "file": "pkg/use.py",

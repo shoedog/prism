@@ -81,6 +81,62 @@ packages or unrecorded scopes. A qualified constructor link requires an empty la
 an `ImportQualified` pool and can fail for a base outside the repository. (6) An indirect
 `FreeSingle` candidate from `x.f = g` with a target in a test file is demoted for a product caller.
 
+(7) A source call `m.f()` gets one Exact target when a direct import binds `m` to a
+repository module and that file itself has one undecorated module-level `def f`
+(`constructors/module_calls.rs`). The import may be `from . import m`,
+`from .. import m`, `from a.b import m`, or `import a.b.m as m`. It must be
+unconditional and precede the call in the calling module or in the same function
+body. A competing binding or a local shadow prevents the proof.
+
+Exact means that under Python's standard import of the repository's files, with
+the writes visible in the loaded source, the attribute read by the call is bound
+only to that definition. As for constructors and class methods, the proof does
+not model alternate import machinery (`sys.meta_path`, path hooks, changes to
+`__package__`, or `__path__` changed through `globals()`, `exec` or a star
+import), replacement of `__code__` or a module's `__class__`, native code, or
+writes from fixtures, `conftest.py`, or helpers in another test file.
+The writes of another file are read as the rules for classes read them: an
+assignment, `del`, `setattr`, `delattr` or `patch` on a name that an import binds
+to the module. A write through a module that a third file holds, through
+`sys.modules`, a call result, a parameter or a container, and a search path
+changed from outside are not seen (#1420).
+
+1. **Loading.** Every enclosing package from the repository root must have a
+   loaded `__init__.py` with a stable `__path__` and no module registry access.
+   An initializer that is only loaded may use its own namespace or star
+   imports. The constructor route checks competing files for the full target
+   module path.
+2. **Package attribute reads.** `from a.b import m` reads `m` on `a.b`.
+   `from . import m` reads `m` on the resolved relative package.
+   `import a.b.m as x` reads `b` on `a` and `m` on `a.b`. At each of those
+   reads, star imports, a module-level `__getattr__`, a competing child
+   binding, or a visible or dynamic write that may change the child or the
+   hook prevent the proof. A computed `setattr` or `delattr` name or access
+   to a module dictionary through `m.__dict__` or `vars(m)` can affect any
+   name in that module.
+3. **The target module.** The file must bind the name to one undecorated
+   module-level function. Star imports, dynamic namespace access,
+   `__getattr__`, and visible writes can make that binding uncertain. An
+   import of a same-named child can replace a package function.
+4. **The calling file.** The import must bind the receiver at the call.
+   In the calling file and the packages whose attributes are read, uses of
+   builtin `globals`, `exec` or `eval` prevent the proof. A direct argument-free
+   `locals()` or `vars()` call counts at module or class scope. In a
+   function it exposes that function's namespace. Imports of `sys`, `builtins`,
+   and members of `builtins` are recognized by name throughout the file, including
+   aliases and names rebound elsewhere. Reading `sys.modules` or importing
+   `modules` from `sys` counts as registry access. Using an imported `sys` or
+   `builtins` module as a value counts as an escape. Attribute reads are checked
+   by name, as is a first call argument followed by a plain string literal naming
+   a harmless attribute. A test file's own writes count for its calls. Writes in
+   test package initializers count for both the calling and imported files they
+   enclose.
+
+Bare calls, function re-exports, decorated functions (including proved
+`typing.final`), and multi-attribute calls such as `a.b.m.f()` keep the existing
+resolution. The proof follows repository-root regular packages and does not infer
+packages installed from below `src/` or submodules loaded only by another file.
+
 The module check uses the repository listing, including files outside the loaded set. It looks for
 the dotted module or module plus imported member from the root or a folder without `__init__.py`,
 and for nonstandard modules also from folders above the caller. Membership keeps a route open.
