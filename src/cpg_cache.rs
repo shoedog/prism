@@ -545,7 +545,9 @@ mod stream;
 ///   which functions are call arguments.
 /// - v339: JS/TS `this.f.m()` call edges use the class written for `f` (#352, #1086). Same layout.
 /// - v342: TypeScript instance `this.m()` uses the written class and its bases. The call index stores its form (#1086).
-const CACHE_VERSION: u32 = 342;
+/// - v345: `Q.m()` through an imported value is NameOnly, or Exact when the value itself writes
+///   `m` (Refs #985). The proof index keeps the written members of exported values.
+const CACHE_VERSION: u32 = 345;
 
 pub const SKIP_POLICY_VERSION: u32 = 2;
 
@@ -1098,7 +1100,7 @@ mod tests {
 
     #[test]
     fn cache_versions_are_pinned_for_cpg_semantics() {
-        assert_eq!(super::CACHE_VERSION, 342);
+        assert_eq!(super::CACHE_VERSION, 345);
         assert_eq!(super::SKIP_POLICY_VERSION, 2);
     }
 

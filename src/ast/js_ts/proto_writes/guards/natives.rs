@@ -1,4 +1,5 @@
 //! File-local writes to names or properties used as native operations.
+use super::super::Lexical;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -10,18 +11,18 @@ type Aliases = BTreeMap<usize, BTreeSet<Path>>;
 #[derive(Default)]
 pub(in super::super) struct NativeWrites {
     paths: BTreeSet<Path>,
-    pub(super) exhausted: bool,
+    pub(in super::super) exhausted: bool,
 }
 
 impl NativeWrites {
     pub(in super::super) fn collect<'a>(
         file: &'a ParsedFile,
-        analysis: &Analysis<'a>,
+        lexical: &Lexical<'a>,
         mut charge: impl FnMut(usize) -> bool,
     ) -> Self {
         let mut census = Census {
             file,
-            bindings: Bindings::new(analysis),
+            lexical,
             charge: &mut charge,
         };
         census.collect().unwrap_or_else(|| Self {
@@ -30,7 +31,7 @@ impl NativeWrites {
         })
     }
 
-    pub(super) fn written(&self, path: &[&str]) -> bool {
+    pub(in super::super) fn written(&self, path: &[&str]) -> bool {
         for len in 0..=path.len() {
             // A path with a dynamic component is rare. The native paths
             // admitted by guard rules have at most three components.
@@ -51,7 +52,7 @@ impl NativeWrites {
 
 struct Census<'a, 'b, F> {
     file: &'a ParsedFile,
-    bindings: Bindings<'a, 'b>,
+    lexical: &'b Lexical<'a>,
     charge: &'b mut F,
 }
 
@@ -140,7 +141,7 @@ impl<'a, F: FnMut(usize) -> bool> Census<'a, '_, F> {
     }
 
     fn name(&self, node: Node<'a>) -> &str {
-        self.bindings.canonical(self.file.node_text(&node))
+        self.lexical.canonical(self.file.node_text(&node))
     }
 
     fn lexical_entry(&self, node: Node<'a>) -> Option<&Option<AstSpan>> {
@@ -148,7 +149,7 @@ impl<'a, F: FnMut(usize) -> bool> Census<'a, '_, F> {
         let scope = std::iter::successors(Some(node), Node::parent)
             .take(128)
             .find(|n| is_scope(*n))?;
-        self.bindings.lexical_entry(scope, node, self.name(node))
+        self.lexical.lexical_entry(scope, node, self.name(node))
     }
 
     fn key(&self, node: Node<'a>) -> Option<String> {
@@ -205,7 +206,7 @@ impl<'a, F: FnMut(usize) -> bool> Census<'a, '_, F> {
                 paths
             }
             "this"
-                if !self.bindings.in_module()
+                if !self.lexical.module_syntax
                     && !std::iter::successors(node.parent(), Node::parent).any(|owner| {
                         is_owner(owner) && !matches!(owner.kind(), "arrow_function" | "program")
                     }) =>

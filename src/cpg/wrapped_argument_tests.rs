@@ -375,6 +375,66 @@ fn import_target_binds() {
     }
 }
 
+/// `Q.m()` through an imported value that does not write `m` itself reports a NameOnly call; the
+/// data flow keeps the edge of the binding grade (Refs #985).
+#[test]
+fn a_member_name_guess_keeps_its_edge() {
+    let member =
+        "import { fmt } from \"./fmt\";\nfunction run(x: string) {\n  fmt.show(x as string);\n}\n";
+    let object = "export const fmt = make({\n  show(p: string) { sink(p); },\n});\n";
+    let files = parse_files(
+        Language::TypeScript,
+        &[("a", member), ("fmt", object)],
+        "ts",
+    );
+    let read = member.find("x as").unwrap();
+    let formal = object.find("p: string").unwrap();
+    assert_eq!(
+        crossings(&CodePropertyGraph::build(&files)),
+        [crossing(
+            "run",
+            (read, read + 1),
+            "show",
+            "p",
+            (formal, formal + 1)
+        )]
+    );
+}
+
+#[test]
+fn wrapped_argument_still_reaches_a_member_written_by_the_importer() {
+    let caller = "import { Q } from './q';\nfunction run(x: string) { Q.m = m; Q.m(x as string); }";
+    let provider = "export const Q = { m(p: string) { sink(p); } };";
+    let files = parse_files(
+        Language::TypeScript,
+        &[("a", caller), ("q", provider)],
+        "ts",
+    );
+    let cpg = CodePropertyGraph::build(&files);
+    let read = caller.find("x as").unwrap();
+    let formal = provider.find("p: string").unwrap();
+    assert_eq!(
+        crossings(&cpg),
+        [crossing(
+            "run",
+            (read, read + 1),
+            "m",
+            "p",
+            (formal, formal + 1)
+        )]
+    );
+    let site = cpg
+        .call_graph
+        .calls
+        .values()
+        .flatten()
+        .find(|s| s.callee_name == "m")
+        .unwrap();
+    let outcome = cpg.call_graph.resolve_call_site_full(site);
+    assert_eq!(outcome.resolved.len(), 1);
+    assert_eq!(outcome.resolved[0].kind.as_str(), "import_qualified");
+}
+
 /// `show` after `const show = later((p) => ..)` reports a NameOnly call; the data flow keeps the
 /// edge of the binding grade (Refs #1086).
 #[test]

@@ -16,3 +16,4 @@ pub(crate) mod paths_syntax;
 pub(crate) mod relative_exports;
 pub(crate) mod returns;
 pub mod routes;
+pub(in crate::resolution) mod written_member;

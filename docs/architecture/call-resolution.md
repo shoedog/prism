@@ -1422,6 +1422,28 @@ algorithms (`barrier_slice`, `spiral_slice`, `threed_slice`, `vertical_slice`) n
 follow these calls. Same-file, import-proven and non-JS
 resolutions are unchanged. See `docs/features/language-coverage/js-ts-known-gaps.md` §1.3.
 
+`Q.m()` and `<Q.m>` where `Q` is an imported name (`src/resolution/js_ts/written_member.rs`, Refs #985):
+R3 takes the functions named `m` of a file or directory that is spelled like the module. That is a guess
+and reports NameOnly (`import_qualified`) in the same way, with two exceptions.
+
+- **The value writes the member.** `Q` is a named or default import and the export facts lead to one value: a
+  module-level `const` object literal (also under `as`, `satisfies` or the built-in `Object.freeze`) or a class that
+  writes `m` once. Then that function is the one target, Exact `import_member`. The proof is positive:
+  - Route: each relative step has no JS/TS twin; two value exports of the name refuse; an explicit export hides a
+    star, a private name does not, and a star refuses when its file has an export that was not read.
+  - The name `Q`, in its file, is only exported, read or called as `Q.x`, a JSX tag, or used by `typeof`, `new`,
+    `instanceof`, `extends` and types. `this` stays inside the value in the same way.
+  - Nothing in the file, the caller or a barrel on the way writes `Q.m` or an unknown key of `Q`, and the value does
+    not write `m` itself. A spread or unknown key after `m` refuses.
+  - A class has no decorator, no static block and no static field with an unknown key. The value of another static
+    field is a function or only reads members of `this`, `super` and the class.
+  The facts are per file in the JS proof index (`written_members`, `imported_member_writes`).
+- **A namespace import with proof.** The whole-module proof (`js_ts_namespace_export_matches`) or the
+  proof per export that `const h = N.m` uses (`js_ts_alias_member_outcome`), the latter only if every
+  `export *` on the way was read (`via_unresolved_star`).
+
+See `docs/features/language-coverage/js-ts-known-gaps.md` §2 for the remaining cases.
+
 `x()` after `const x = f(() => ..)`, and `<X />` after `const X = ..`, report NameOnly when a same-file
 name match (`local_def`) finds the inline argument. Parentheses and TypeScript assertions around
 the initializer or argument are transparent. The declaration also demotes a same-named function it

@@ -168,6 +168,24 @@ impl ParsedFile {
         });
     }
 
+    /// Names that two explicit exports claim as a value. A type of the same name is no claim.
+    pub(super) fn js_ts_duplicate_value_exports(&self) -> BTreeSet<String> {
+        let root = self.tree.root_node();
+        let (mut seen, mut twice) = (BTreeSet::new(), BTreeSet::new());
+        for statement in root
+            .named_children(&mut root.walk())
+            .filter(|n| n.kind() == "export_statement")
+            .filter(|n| self.js_ts_type_only_star_marker(*n).is_none())
+        {
+            self.visit_js_ts_explicit_exports(statement, ClaimUse::ExplicitValue, |name| {
+                if !seen.insert(name.clone()) {
+                    twice.insert(name);
+                }
+            });
+        }
+        twice
+    }
+
     pub(super) fn js_ts_type_only_star_marker<'a>(&self, statement: Node<'a>) -> Option<Node<'a>> {
         // The grammar recovers `type` before a star as an error node.
         statement.child_by_field_name("source")?;

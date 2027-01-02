@@ -79,6 +79,7 @@ pub(crate) struct JsBindingCache<'a> {
     pub(super) require_locals: Option<BTreeSet<String>>,
     /// #598: member writes through each identifier of the file, by spelling.
     pub(super) member_writes: Option<BTreeMap<String, super::js_cjs_member_writes::MemberWrites>>,
+    pub(super) object_freeze_unwritten: Option<bool>,
 }
 
 impl<'a> JsBindingCache<'a> {

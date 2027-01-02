@@ -150,7 +150,7 @@ impl CallGraph {
     /// legacy fallback). A package or paths module, an unresolvable module, no entry, an entry
     /// without a span, a wrapped export at a non-JSX site, or anything short of one identity is
     /// not a proof: `None`.
-    fn js_ts_alias_member_outcome<'a>(
+    pub(in crate::resolution) fn js_ts_alias_member_outcome<'a>(
         &'a self,
         module_path: &str,
         member: &str,

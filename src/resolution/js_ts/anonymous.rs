@@ -1,5 +1,8 @@
 //! S2a-prep: the single fail-closed Exact admission boundary for anonymous JS owners.
 //! Source-backed proof facts persist with the content-validated graph; certificates are issued per resolution.
+use crate::ast::js_ts::written_member::{
+    ImportedMemberWrites, WrittenMemberCandidates, WrittenMembers,
+};
 use crate::ast::{JsBindingCache, ParsedFile};
 use crate::call_graph::{CallGraph, CallSite, FunctionId, ImportBinding, JsLocalBinding};
 use crate::resolution::{ResolutionConfidence, ResolutionOutcome};
@@ -62,6 +65,12 @@ struct FileProofs {
     program_supported: bool,
     // Negative syntax evidence, independent of callable/import proof support.
     property_methods: BTreeSet<FunctionId>,
+    /// `(value, member)` -> whether the declaration exports the value, and the function that it
+    /// writes as that member.
+    written_members: WrittenMembers,
+    imported_member_writes: ImportedMemberWrites,
+    duplicate_member_exports: BTreeSet<String>,
+    member_exports_read: bool,
     /// Inline arguments whose inferred names do not establish a binding.
     call_arguments: BTreeSet<FunctionId>,
     expression_scopes: function_expression::ExpressionScopes,
@@ -69,6 +78,22 @@ struct FileProofs {
     sites: BTreeMap<Span, BindingEvidence>,
     returns: BTreeMap<FunctionId, (bool, Vec<ImportEvidence>)>,
 }
+
+impl FileProofs {
+    fn record_written_members<'a>(
+        &mut self,
+        parsed: &'a ParsedFile,
+        candidates: WrittenMemberCandidates<'a>,
+        cache: &mut JsBindingCache<'a>,
+    ) {
+        let (imports, duplicates, complete) = parsed.js_ts_written_member_export_facts();
+        (self.written_members, self.imported_member_writes) =
+            candidates.finish(parsed, cache, imports);
+        self.duplicate_member_exports = duplicates;
+        self.member_exports_read = complete;
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProofIndex {
     files: BTreeMap<String, FileProofs>,
@@ -113,10 +138,18 @@ impl ProofIndex {
                 let property_methods = std::mem::take(&mut proof.property_methods);
                 let call_arguments = std::mem::take(&mut proof.call_arguments);
                 let expression_scopes = std::mem::take(&mut proof.expression_scopes);
+                let written_members = std::mem::take(&mut proof.written_members);
+                let imported_member_writes = std::mem::take(&mut proof.imported_member_writes);
+                let duplicate_member_exports = std::mem::take(&mut proof.duplicate_member_exports);
+                let member_exports_read = proof.member_exports_read;
                 *proof = FileProofs {
                     property_methods,
                     call_arguments,
                     expression_scopes,
+                    written_members,
+                    imported_member_writes,
+                    duplicate_member_exports,
+                    member_exports_read,
                     ..Default::default()
                 };
             }
@@ -140,6 +173,34 @@ impl ProofIndex {
         self.files
             .get(&id.file)
             .is_some_and(|p| p.property_methods.contains(id))
+    }
+    pub(crate) fn written_member(
+        &self,
+        file: &str,
+        value: &str,
+        member: &str,
+    ) -> Option<&(bool, FunctionId)> {
+        let members = &self.files.get(file)?.written_members;
+        members.get(&(value.to_owned(), member.to_owned()))
+    }
+    pub(super) fn imported_member_written(&self, file: &str, local: &str, member: &str) -> bool {
+        self.files
+            .get(file)
+            .and_then(|proof| proof.imported_member_writes.get(local))
+            .is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| key.as_deref().is_none_or(|key| key == member))
+            })
+    }
+    pub(super) fn member_export_conflicted(&self, file: &str, name: &str) -> bool {
+        self.files
+            .get(file)
+            .is_some_and(|proof| proof.duplicate_member_exports.contains(name))
+    }
+    pub(super) fn member_exports_read(&self, file: &str) -> bool {
+        self.files
+            .get(file)
+            .is_some_and(|proof| proof.member_exports_read)
     }
     pub(crate) fn is_call_argument(&self, id: &FunctionId) -> bool {
         self.files
@@ -205,6 +266,7 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
         ..Default::default()
     };
     let mut cache = JsBindingCache::for_sites();
+    let mut members = WrittenMemberCandidates::default();
     for owner in crate::anon_owner::candidate_nodes(parsed, true) {
         let Some(id) = crate::anon_owner::identity(parsed, &owner, file) else {
             continue;
@@ -217,6 +279,7 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
         {
             proof.property_methods.insert(id.clone());
         }
+        members.record(parsed, owner, &id, &mut cache);
         if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
             proof.call_arguments.insert(id.clone());
         }
@@ -228,6 +291,7 @@ fn build_file(file: &str, parsed: &ParsedFile) -> Option<FileProofs> {
         let (safe, imports) = dependencies(parsed, &mut cache);
         proof.returns.insert(id, (supported && safe, imports));
     }
+    proof.record_written_members(parsed, members, &mut cache);
     let mut stack = vec![parsed.tree.root_node()];
     while let Some(node) = stack.pop() {
         if matches!(

@@ -137,7 +137,8 @@ impl super::CallGraph {
 
     /// The grade a resolved callee reports: NameOnly, with the same kind and target, for the
     /// JS/TS answers that only a spelling chose (`js_ts_foreign_free_single`,
-    /// `js_ts_argument_name`; owner decision 2026-10-13: demote, do not drop). Only the reported
+    /// `js_ts_member_name_guess`, `js_ts_argument_name`; owner decision 2026-10-13: demote, do not
+    /// drop). Only the reported
     /// call grade changes: the data-flow builder decides by the binding grade
     /// (`resolve_call_site_binding`) and every DataFlow edge keeps main's label.
     pub(crate) fn reported_confidence(
@@ -145,7 +146,10 @@ impl super::CallGraph {
         site: &super::CallSite,
         callee: &super::ResolvedCallee<'_>,
     ) -> super::ResolutionConfidence {
-        if self.js_ts_foreign_free_single(site, callee) || self.js_ts_argument_name(site, callee) {
+        if self.js_ts_foreign_free_single(site, callee)
+            || self.js_ts_member_name_guess(site, callee)
+            || self.js_ts_argument_name(site, callee)
+        {
             super::ResolutionConfidence::NameOnly
         } else {
             callee.confidence

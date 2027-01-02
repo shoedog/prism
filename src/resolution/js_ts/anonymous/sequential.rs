@@ -25,6 +25,7 @@ where
             ..Default::default()
         };
         let mut cache = JsBindingCache::for_sites();
+        let mut members = WrittenMemberCandidates::default();
         for owner in crate::anon_owner::candidate_nodes(parsed, true) {
             let Some(id) = crate::anon_owner::identity(parsed, &owner, file) else {
                 continue;
@@ -37,6 +38,7 @@ where
             {
                 proof.property_methods.insert(id.clone());
             }
+            members.record(parsed, owner, &id, &mut cache);
             if parsed.js_ts_unproven_call_argument(owner, &mut cache) {
                 proof.call_arguments.insert(id.clone());
             }
@@ -48,6 +50,7 @@ where
             let (safe, imports) = dependencies(parsed, &mut cache);
             proof.returns.insert(id, (supported && safe, imports));
         }
+        proof.record_written_members(parsed, members, &mut cache);
         let mut stack = vec![parsed.tree.root_node()];
         while let Some(node) = stack.pop() {
             if matches!(

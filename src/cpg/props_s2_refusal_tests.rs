@@ -324,7 +324,10 @@ fn props_s2_namespace_proof_is_specific_to_the_spelled_export() {
         );
         let sites = recorded(&built, "App", "D");
         assert_eq!(sites.len(), 1, "{case}");
-        let resolved = built.call_graph.resolve_call_site(sites[0]);
+        let resolved = built
+            .call_graph
+            .resolve_call_site_binding(sites[0])
+            .resolved;
         assert_eq!(resolved.len(), 1, "{case}: {resolved:?}");
         assert_eq!(
             resolved[0].confidence,

@@ -4,6 +4,10 @@ const CROSS_IMPL: &str = "import {rootFn} from './lib'; const g=rootFn; export {
 fn exact(ext: &str, file: &str, name: &str, line: usize) -> String {
     format!("{file}.{ext}:{name}@{line}-{line} Exact/import_qualified")
 }
+/// The same rung without an export proof: the functions of a file spelled like the module.
+fn guess(ext: &str, file: &str, name: &str, line: usize) -> String {
+    format!("{file}.{ext}:{name}@{line}-{line} NameOnly/import_qualified")
+}
 // Controller re-scope 2026-10-01: review inputs are preservation rows unless
 // a unique Callable identity can filter candidates base actually selected.
 fn base_rows(cg: &CallGraph, member: &str) -> Vec<String> {
@@ -107,7 +111,8 @@ fn r1_opus_w2_revisited_file_is_no_cycle() {
                 ("app", APP),
             ],
         );
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib/c", "f", 1)]);
+        // The one target stays; a namespace proof follows two hops, so it is no certain one.
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib/c", "f", 1)]);
     }
 }
 #[test]
@@ -214,7 +219,13 @@ fn r1_rule2_uncertain_and_competing_stars_keep_base() {
                     .is_some_and(|e| e.contains_key("f")),
                 "{other}"
             );
-            assert_eq!(rows(&cg, "run", "f"), base_rows(&cg, "f"), "{other}");
+            let mut want = base_rows(&cg, "f");
+            // The proof per export: an unreadable `unrelated` does not hide `f`.
+            if other == "export const unrelated=make();" {
+                let certain = exact(ext, "lib/a", "f", 5);
+                want[0] = want[0].replace(&guess(ext, "lib/a", "f", 5), &certain);
+            }
+            assert_eq!(rows(&cg, "run", "f"), want, "{other}");
         }
         // The exact review inputs have no base stem candidates; uncertainty
         // must not mint a new target there either.

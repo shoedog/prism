@@ -1,5 +1,5 @@
 #[test]
-fn d15_executable_barrel_escape_keeps_exact() {
+fn d15_executable_barrel_escape_keeps_base() {
     for ext in ["jsx", "tsx"] {
         let lib = "import { setG } from './impl';\nfunction f(){}\nsetG(f);\nexport { g as f } from './impl';";
         let cg = graph(
@@ -15,7 +15,7 @@ fn d15_executable_barrel_escape_keeps_exact() {
         );
         // E5 also keeps the row; independently guard the non-escape premise.
         // Private-barrel exclusion was cut; this executable escape keeps base.
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib", "f", 2)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib", "f", 2)]);
     }
 }
 
@@ -71,7 +71,7 @@ fn d16_e5c_star_written_keeps_base() {
             ],
         );
         // Opaque/written terminals keep base without a private-barrel predicate.
-        assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib", "f", 1)]);
+        assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib", "f", 1)]);
     }
 }
 
@@ -93,7 +93,7 @@ fn d16_e5e_named_maycall_keeps_base() {
                     ("app", APP),
                 ],
             );
-            assert_eq!(rows(&cg, "run", "f"), [exact(ext, "lib", "f", 1)]);
+            assert_eq!(rows(&cg, "run", "f"), [guess(ext, "lib", "f", 1)]);
         }
     }
 }
@@ -124,15 +124,15 @@ fn d17_written_kinds_keep_base() {
                         rows(&cg, "run", "f"),
                         [format!(
                             "{}, {}",
-                            exact(ext, "lib", "f", 1),
-                            exact(ext, "lib", "f", 2)
+                            guess(ext, "lib", "f", 1),
+                            guess(ext, "lib", "f", 2)
                         )],
                         "{declaration}"
                     );
                 } else {
                     assert_eq!(
                         rows(&cg, "run", "f"),
-                        [exact(ext, "lib", "f", 1)],
+                        [guess(ext, "lib", "f", 1)],
                         "{declaration}"
                     );
                 }

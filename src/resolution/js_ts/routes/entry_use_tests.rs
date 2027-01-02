@@ -61,6 +61,19 @@ fn every_form_of_use_reaches_the_declaration() {
     assert_eq!(targets(MAIN, &named, &change, "f"), Vec::<String>::new());
 }
 
+/// The walk to a written member (`Q.f()`, #985) follows relative hops on its own, so an entry of a
+/// workspace package proves nothing for it.
+#[test]
+fn a_member_of_a_package_value_is_not_exact() {
+    let value = "export const Q = { f: () => 1 };\n";
+    let of = |spec: &str| {
+        let main = format!("import {{ Q }} from '{spec}';\nexport function run() {{ Q.f(); }}\n");
+        targets(MAIN, &main, &[(FORMAT, value)], "f")
+    };
+    assert_eq!(of(SPEC), Vec::<String>::new());
+    assert_eq!(of("../../../packages/ui/format"), [format!("{FORMAT}#f")]);
+}
+
 /// The walk behind an entry has the bound of the alias tables, and the rule about rivals holds at
 /// its last step too.
 #[test]

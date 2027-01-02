@@ -195,7 +195,7 @@ fn rest_namespace_spelling_fallback_does_not_witness_the_export() {
         let files = parsed_files(&[("main.js", caller), ("lib.js", definition)], Language::JavaScript);
         for cpg in build_both(&files) {
             let site = call_site(&cpg.call_graph, "main", "readFile");
-            let actual = cpg.call_graph.resolve_call_site(site);
+            let actual = cpg.call_graph.resolve_call_site_binding(site).resolved;
             assert!(object_literal_args::exact_singleton(&actual), "{actual:?}");
             assert_eq!(actual[0].kind, ResolutionKind::ImportQualified);
             assert_eq!(actual[0].target.file, "lib.js");

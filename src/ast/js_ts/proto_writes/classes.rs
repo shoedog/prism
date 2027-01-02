@@ -22,7 +22,7 @@ mod receivers;
 mod slots;
 mod store;
 const TARGET_WORK_LIMIT: usize = 16_384;
-const FILE_WORK_LIMIT: usize = 2_000_000;
+pub(super) const FILE_WORK_LIMIT: usize = 2_000_000;
 const RECEIVER_DEPTH_LIMIT: usize = 128;
 
 type Selectors<'a> = BTreeMap<usize, Selection<'a>>;

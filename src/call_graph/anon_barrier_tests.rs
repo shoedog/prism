@@ -235,7 +235,7 @@ fn named_owner_outcomes_are_unchanged() {
         let (graph, mut site) = fixture(source, LIB);
         site.caller.name = "named".into();
         assert_eq!(
-            graph.resolve_call_site_full(&site),
+            graph.resolve_call_site_binding(&site),
             graph.resolve_call_site_candidates(&site)
         );
     }

@@ -233,7 +233,7 @@ fn test_typescript_nested_block_binding_does_not_suppress_import_qualified() {
     ]);
 
     let s = site(&cg, "run", "m");
-    let out = cg.resolve_call_site(&s);
+    let out = cg.resolve_call_site_binding(&s).resolved;
     assert!(!s.receiver_lexically_bound);
     assert_eq!(s.receiver_type, None);
     assert!(!s.receiver_materialized);
@@ -289,11 +289,14 @@ fn test_typescript_lexical_receiver_bindings_respect_scope_and_hoisting() {
         let call = site(&cg, caller, "m");
         assert!(call.receiver_lexically_bound, "{caller}");
         assert!(
-            cg.resolve_call_site(&call).iter().all(|candidate| {
-                candidate.kind != ResolutionKind::ImportQualified
-                    || candidate.confidence != ResolutionConfidence::Exact
-                    || candidate.target.file != "api.ts"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .all(|candidate| {
+                    candidate.kind != ResolutionKind::ImportQualified
+                        || candidate.confidence != ResolutionConfidence::Exact
+                        || candidate.target.file != "api.ts"
+                }),
             "{caller} resolved through the shadowed module import"
         );
     }
@@ -302,11 +305,14 @@ fn test_typescript_lexical_receiver_bindings_respect_scope_and_hoisting() {
         let call = site(&cg, caller, "m");
         assert!(!call.receiver_lexically_bound, "{caller}");
         assert!(
-            cg.resolve_call_site(&call).iter().any(|candidate| {
-                candidate.kind == ResolutionKind::ImportQualified
-                    && candidate.confidence == ResolutionConfidence::Exact
-                    && candidate.target.file == "api.ts"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .any(|candidate| {
+                    candidate.kind == ResolutionKind::ImportQualified
+                        && candidate.confidence == ResolutionConfidence::Exact
+                        && candidate.target.file == "api.ts"
+                }),
             "{caller} lost the visible module import"
         );
     }
@@ -317,11 +323,15 @@ fn test_typescript_lexical_receiver_bindings_respect_scope_and_hoisting() {
         let call = site(&subset, caller, "m");
         assert!(call.receiver_lexically_bound, "direct subset {caller}");
         assert!(
-            subset.resolve_call_site(&call).iter().all(|candidate| {
-                candidate.kind != ResolutionKind::ImportQualified
-                    || candidate.confidence != ResolutionConfidence::Exact
-                    || candidate.target.file != "api.ts"
-            }),
+            subset
+                .resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .all(|candidate| {
+                    candidate.kind != ResolutionKind::ImportQualified
+                        || candidate.confidence != ResolutionConfidence::Exact
+                        || candidate.target.file != "api.ts"
+                }),
             "direct subset disagreed for {caller}"
         );
     }
@@ -362,11 +372,14 @@ fn test_typescript_receiver_bindings_include_enclosing_scopes_and_self_names() {
         let call = site(&cg, caller, "m");
         assert!(call.receiver_lexically_bound, "{caller}");
         assert!(
-            cg.resolve_call_site(&call).iter().all(|candidate| {
-                candidate.kind != ResolutionKind::ImportQualified
-                    || candidate.confidence != ResolutionConfidence::Exact
-                    || candidate.target.file != "api.ts"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .all(|candidate| {
+                    candidate.kind != ResolutionKind::ImportQualified
+                        || candidate.confidence != ResolutionConfidence::Exact
+                        || candidate.target.file != "api.ts"
+                }),
             "{caller} resolved through the shadowed module import"
         );
     }
@@ -374,11 +387,15 @@ fn test_typescript_receiver_bindings_include_enclosing_scopes_and_self_names() {
     for caller in ["loopEnded", "switchEnded"] {
         let call = site(&cg, caller, "m");
         assert!(!call.receiver_lexically_bound, "{caller}");
-        assert!(cg.resolve_call_site(&call).iter().any(|candidate| {
-            candidate.kind == ResolutionKind::ImportQualified
-                && candidate.confidence == ResolutionConfidence::Exact
-                && candidate.target.file == "api.ts"
-        }));
+        assert!(cg
+            .resolve_call_site_binding(&call)
+            .resolved
+            .iter()
+            .any(|candidate| {
+                candidate.kind == ResolutionKind::ImportQualified
+                    && candidate.confidence == ResolutionConfidence::Exact
+                    && candidate.target.file == "api.ts"
+            }));
     }
 }
 
@@ -402,11 +419,14 @@ fn test_typescript_value_declarations_bind_but_type_only_and_nested_names_do_not
         let call = site(&cg, "run", "m");
         assert!(call.receiver_lexically_bound, "{label}");
         assert!(
-            cg.resolve_call_site(&call).iter().all(|candidate| {
-                candidate.kind != ResolutionKind::ImportQualified
-                    || candidate.confidence != ResolutionConfidence::Exact
-                    || candidate.target.file != "api.ts"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .all(|candidate| {
+                    candidate.kind != ResolutionKind::ImportQualified
+                        || candidate.confidence != ResolutionConfidence::Exact
+                        || candidate.target.file != "api.ts"
+                }),
             "{label} resolved through the shadowed module import"
         );
     }
@@ -425,11 +445,14 @@ fn test_typescript_value_declarations_bind_but_type_only_and_nested_names_do_not
         let call = site(&cg, "run", "m");
         assert!(!call.receiver_lexically_bound, "{label}");
         assert!(
-            cg.resolve_call_site(&call).iter().any(|candidate| {
-                candidate.kind == ResolutionKind::ImportQualified
-                    && candidate.confidence == ResolutionConfidence::Exact
-                    && candidate.target.file == "api.ts"
-            }),
+            cg.resolve_call_site_binding(&call)
+                .resolved
+                .iter()
+                .any(|candidate| {
+                    candidate.kind == ResolutionKind::ImportQualified
+                        && candidate.confidence == ResolutionConfidence::Exact
+                        && candidate.target.file == "api.ts"
+                }),
             "{label} hid the visible module import"
         );
     }
@@ -443,11 +466,15 @@ fn test_typescript_value_declarations_bind_but_type_only_and_nested_names_do_not
     ]);
     let call = site(&cg, "run", "m");
     assert!(call.receiver_lexically_bound, "namespace-contained capture");
-    assert!(cg.resolve_call_site(&call).iter().all(|candidate| {
-        candidate.kind != ResolutionKind::ImportQualified
-            || candidate.confidence != ResolutionConfidence::Exact
-            || candidate.target.file != "api.ts"
-    }));
+    assert!(cg
+        .resolve_call_site_binding(&call)
+        .resolved
+        .iter()
+        .all(|candidate| {
+            candidate.kind != ResolutionKind::ImportQualified
+                || candidate.confidence != ResolutionConfidence::Exact
+                || candidate.target.file != "api.ts"
+        }));
 }
 
 #[test]
@@ -520,19 +547,27 @@ fn test_typescript_receiver_binding_parse_recovery_is_scope_bounded() {
 
     let recovered = site(&graph, "recovered", "m");
     assert!(recovered.receiver_lexically_bound);
-    assert!(graph.resolve_call_site(&recovered).iter().all(|candidate| {
-        candidate.kind != ResolutionKind::ImportQualified
-            || candidate.confidence != ResolutionConfidence::Exact
-            || candidate.target.file != "api.ts"
-    }));
+    assert!(graph
+        .resolve_call_site_binding(&recovered)
+        .resolved
+        .iter()
+        .all(|candidate| {
+            candidate.kind != ResolutionKind::ImportQualified
+                || candidate.confidence != ResolutionConfidence::Exact
+                || candidate.target.file != "api.ts"
+        }));
 
     let outer = site(&graph, "outer", "m");
     assert!(!outer.receiver_lexically_bound);
-    assert!(graph.resolve_call_site(&outer).iter().any(|candidate| {
-        candidate.kind == ResolutionKind::ImportQualified
-            && candidate.confidence == ResolutionConfidence::Exact
-            && candidate.target.file == "api.ts"
-    }));
+    assert!(graph
+        .resolve_call_site_binding(&outer)
+        .resolved
+        .iter()
+        .any(|candidate| {
+            candidate.kind == ResolutionKind::ImportQualified
+                && candidate.confidence == ResolutionConfidence::Exact
+                && candidate.target.file == "api.ts"
+        }));
 }
 
 #[test]

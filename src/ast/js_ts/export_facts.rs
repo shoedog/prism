@@ -2,7 +2,7 @@
 
 use crate::ast::{js_binding, js_export_memo, JsBinding, JsTsReceiverBindingEvidence, ParsedFile};
 use crate::languages::Language;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 mod claims;
@@ -12,6 +12,8 @@ pub(in crate::ast) struct ExportFacts {
     facts: super::exports::JsExportFacts,
     binding_names: BTreeMap<String, String>,
     syntax_complete: bool,
+    /// Every export statement was read. `exports` does not count beside an ESM export.
+    statements_read: bool,
 }
 
 impl ParsedFile {
@@ -52,6 +54,19 @@ impl ParsedFile {
         Ok(facts.binding_names.get(name).cloned())
     }
 
+    pub(crate) fn js_ts_written_member_export_facts(
+        &self,
+    ) -> (&BTreeSet<String>, BTreeSet<String>, bool) {
+        let exports = self
+            .js_export_facts
+            .get_or_init(|| self.extract_js_ts_export_facts_uncached());
+        (
+            &exports.facts.esm_named_imports,
+            self.js_ts_duplicate_value_exports(),
+            exports.statements_read,
+        )
+    }
+
     fn extract_js_ts_export_facts_uncached(&self) -> ExportFacts {
         let mut facts = super::exports::JsExportFacts::default();
         let mut binding_names = BTreeMap::new();
@@ -76,7 +91,7 @@ impl ParsedFile {
         );
         let mut has_esm_exports = false;
         let mut unsupported_export = root.is_error() || root.is_missing();
-        let mut explicit_claims = std::collections::BTreeSet::new();
+        let mut explicit_claims = BTreeSet::new();
         facts.namespace_proof_complete = true;
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
@@ -198,6 +213,7 @@ impl ParsedFile {
             facts,
             binding_names,
             syntax_complete,
+            statements_read: !unsupported_export && (has_esm_exports || syntax_complete),
         }
     }
 

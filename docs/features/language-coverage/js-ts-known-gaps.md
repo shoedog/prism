@@ -262,10 +262,18 @@ A note in `CLAUDE.md` saying such code is out of model was considered and reject
 - **Re-export walks** (#352).
   - The two-hop relative table uses the direct import's file selection, including when `impl.js` sits beside `impl.ts`, a folder has a `package.json`, or NodeNext disallows a folder import. It can keep a target beside a star that names a package or missing file or reaches beyond two hops.
   - Added relative answers require a paths snapshot and a fully proved walk of at most four hops. An imported-local re-export through an alias can block the deeper proof, even when it reaches the same binding. A short answer survives a deeper alias branch.
-- **Imported classes and objects as qualifiers.** `import { C } from './m'; C.m()` and `new C()` get no Exact edge. Lane S2, parked: #353.
+- **Imported classes and objects as qualifiers.** `import { obj } from './m'; obj.m()` is Exact when a unique export route leads to a literal or class that writes a stable `m` (#985). Relative steps require a single candidate, and duplicate export claims refuse proof. The declaring binding must stay within the admitted reference forms, and the proof checks writes inside the value and through the imported name in the caller and forwarding barrels. Classes with decorators, static blocks, unknown static field keys, or unsafe static initializers refuse. Other calls retain the functions `m` of a file or directory spelled like the module as NameOnly. A static method of a class whose name no such function has, and `new C()`, get no edge here. Lane S2, parked: #353.
+  - A dependency can replace the `Object.freeze` used to construct the value.
+  - An ES module with `declare const exports` can write its generated CommonJS exports.
+  - Two methods of the same name on one line can share a function identity.
+  - A file outside the caller, declaring file, or forwarding barrels can mutate the value.
+  - Shorthand members (`{ m }`) and members that name a helper (`m: helper`) account for 20 correct calls that became NameOnly and are follow-up work.
+  - Objects assembled with `Object.assign`, inherited static members and CommonJS objects are outside this proof.
+  - `N.m()` through a namespace import is proved over at most two re-export hops; a longer chain keeps its target as NameOnly.
+  - A value imported through a workspace package entry is not followed to its member.
 - **Relative import resolution** (all recorded in #371):
   - wrong, and refused by the alias certificate since slice 1a: `./x` (and an alias that the older `paths` lane resolves) binds `x.ts` Exact beside a platform variant (`x.web.ts`), an `x.mts`, an `x.json` that Node reads before `x/index.ts`, or a `browser` map that replaces the file. No such file stands beside a relative target in the five measured JS/TS repositories;
-  - wrong: when the namespace export proof fails, the fallback matches files by stem and grades eligible spelling matches Exact (private function-expression names excluded), so `N.f()` can bind `other/x.ts:f`;
+  - wrong: when the namespace export proof fails, the fallback matches files by stem (private function-expression names excluded), so `N.f()` can name `other/x.ts:f`, NameOnly;
   - missing:
     - a barrel conflict check that counts a forwarded type-only import;
     - an inherited method reached through an imported props type;
