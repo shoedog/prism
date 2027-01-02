@@ -171,7 +171,7 @@ impl<'a> Reader<'a> {
         Some(SuperSite {
             caller: call.method.and_then(|m| identity(parsed, m, file)),
             own,
-            field: false,
+            form: super::Form::SuperMethod,
             found,
         })
     }

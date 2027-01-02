@@ -208,7 +208,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // v180: calls through an exact `exports` key of a workspace package (#352, CPG v337).
 // v181: JS/TS `x()` after `const x = f(() => ..)` reports NameOnly (Refs #1086, CPG v338).
 // v182: `this.f.m()` in JS/TS on a field whose class the source writes (CPG v339).
-const NAV_CALL_EDGE_CACHE_VERSION: u32 = 182;
+// v185: TypeScript instance `this.m()` uses the written class and its bases (Refs #1086, CPG v342).
+const NAV_CALL_EDGE_CACHE_VERSION: u32 = 185;
 const CACHE_BIN: &str = "resolved-call-edge-index.bin";
 const CACHE_META: &str = "resolved-call-edge-index-meta.json";
 pub const LOAD_DIRTY_OVERRIDE: &str = "PRISM_NAV_EDGE_CACHE_LOAD_DIRTY";
@@ -846,7 +847,7 @@ mod tests {
 
     #[test]
     fn sidecar_version_is_pinned_for_receiver_authority() {
-        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 182);
+        assert_eq!(NAV_CALL_EDGE_CACHE_VERSION, 185);
     }
 
     #[test]
