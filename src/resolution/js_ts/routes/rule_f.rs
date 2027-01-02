@@ -42,12 +42,8 @@ fn substitutions(p: &str) -> (Vec<String>, Option<String>) {
     (Vec::new(), None)
 }
 
-/// The declaration that can describe a JavaScript source for a type lookup.
-pub(super) fn field_declaration(file: &str) -> Option<String> {
-    if let Some(stem) = file.strip_suffix(".jsx") {
-        return Some(format!("{stem}.d.ts"));
-    }
-    substitutions(file).1
+pub(in crate::resolution) fn ts_source(file: &str) -> bool {
+    ts_family(file) && !declaration(file)
 }
 
 /// TypeScript-family and JavaScript-family files: Node and tsc order a file against a

@@ -1622,11 +1622,13 @@ the call then has no target from here.
 ## `this.f.m()` on a field whose class is written (JS/TS)
 
 Prism reads the type annotation on `f` or on a parameter property such as
-`constructor(private f: C)`. In TypeScript and TSX, an unannotated field initializer or
+`constructor(private f: C)`. An unannotated field initializer or
 parameter-property default of the form `new C()` also supplies the class. An annotation can
 name `C`, `C<T>`, or one of those types unioned with `null` or `undefined`. Prism follows
 module imports and readable re-exports to a single class, including
 `import type`. Type arguments do not participate in member lookup.
+Every file from caller to target, including re-exports and bases, must be a
+TypeScript source (`.ts`, `.tsx`, `.mts` or `.cts`, excluding declaration files).
 
 The lookup starts at the enclosing instance class, including inside lexical arrow functions.
 An earlier single Exact target takes precedence. The field proof applies to the caller within the
@@ -1653,9 +1655,11 @@ import-equals alias shadows an outer type of the same name. Outer type names req
 each enclosing namespace to have a single declaration in a closed scope, including
 the outer name of a dotted declaration. A top-level script namespace can merge across
 files. Quoted constructor names also introduce parameter properties. Escaped class keys
-stop the lookup. The field proof checks every arrow slot for writes, peeling parentheses
-and erased TypeScript wrappers from the write receiver. An escaped property write
-counts as an unknown key. Private field names are read only from the enclosing class,
+stop the lookup. For an arrow-valued field `m`, the declaring class must have no public
+property occurrence of `m` inside a write target, including assignment, destructuring
+and loop targets and the operands of `++`, `--` and `delete`, regardless of receiver or
+syntax wrappers. An escaped property write counts as an unknown key, and so does `this` at any
+place other than before a member, as in `Object.assign(this, ..)` or `helper(this)`. Private field names are read only from the enclosing class,
 and private method names are outside this lookup.
 
 An explicit type-only export claims its name before star exports. Both class walks keep
@@ -1665,8 +1669,7 @@ own imports can use that file's route. Each relative hop must agree with the str
 module route (rule F), including re-exports. The route builder adds one row per distinct
 missing relative hop reached by the bounded field walk, using the existing repository
 snapshot. A missing, ambiguous or different strict target leaves the ladder's answer
-in place. For each hop to JavaScript, the field proof also checks the matching declaration
-path and records its availability for cache reuse.
+in place.
 
 ## JavaScript and TypeScript `new C()` links (#892)
 

@@ -109,17 +109,21 @@ prism resolves a bare call `f()` or element `<F />` by asking what the nearest b
 | A parameter: `function g(cb) { cb() }` | Dropped (`UnknownName` or `LocalBindingUnproven`) | Slice E1 records bounded argument-follow evidence; slice E2 resolves the proved sites as NameOnly `argument_follow` (at most eight callables, else `ArgFanout`). See §6 for the E1 evidence, the E2 route and slice D's receiver-to-callback flow. |
 
 The written-class lookup for `this.f.m()` does not follow `this.a.b.m()`, casts, type aliases,
-interfaces, namespace-qualified types or plain JavaScript field initializers.
+interfaces or namespace-qualified types.
 A class on the way with a computed field such as `['m'] = () => 2` gets no answer.
 
+- The caller, every re-export and base, and the target must be TypeScript source files
+  (`.ts`, `.tsx`, `.mts` or `.cts`, excluding declaration files).
+- An arrow-valued field `m` is refused if its declaring class uses the public property
+  name `m` anywhere inside an assignment, destructuring or loop target or an operand
+  of `++`, `--` or `delete`, regardless of receiver or syntax wrappers, or if the class
+  uses `this` other than before a member, as in `helper(this)`.
 - A `declare module` block in another file can add a member signature this lookup misses.
 - A non-relative re-export can lack a project route unless the barrel also imports the same specifier.
 - A type-only star export can still supply a class to this lookup.
 - An `instanceof` guard can narrow the type beyond the written class used here.
 - The field proof refuses relative routes that rule F cannot certify, including competing
   `.js` and `.ts` files, relative directory package entries, and `moduleSuffixes`.
-- A matching `.d.ts`, `.d.mts`, or `.d.cts` beside a JavaScript source prevents the field
-  proof from taking that route, including through a barrel.
 - A field annotation in a reopened or globally mergeable namespace cannot use an outer
   type name as proof of the field's class.
 

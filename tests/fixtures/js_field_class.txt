@@ -1803,7 +1803,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -1824,7 +1824,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -1847,7 +1847,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -1868,7 +1868,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -1891,7 +1891,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -1912,7 +1912,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -2091,7 +2091,7 @@ export class Host {
   constructor(private f: Value, private c: Control) {}
   run() {
     this.f.m(); //= -
-    this.c.m(); //= Control.m
+    this.c.m(); //= -
   }
 }
 --- tsconfig.json
@@ -2104,3 +2104,378 @@ export { Real as Value } from "./real";
 export class Real { m() { return 2; } }
 --- control.jsx
 export class Control { m() { return 3; } }
+=== typescript-js-target
+--- use.ts
+import type { Value } from "./value.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- value.js
+export class Value { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-barrel
+--- use.ts
+import type { Value } from "./barrel.js";
+export class Host {
+  constructor(private f: Value) {}
+  run() { return this.f.m(); } //= -
+}
+--- barrel.js
+export { Value } from "./value";
+--- value.ts
+export class Value { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-base
+--- use.ts
+import { Base } from "./base.js";
+export class Value extends Base {}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+--- base.js
+export class Base { m() { return 1; } }
+--- tsconfig.json
+{"compilerOptions":{"module":"nodenext","allowJs":true,"strict":true}}
+=== typescript-js-caller
+--- use.js
+import { Parent } from "./parent";
+export class Host extends Parent {
+  run() { return this.f.m(); } //= -
+}
+--- parent.ts
+class Value { m() { return 1; } }
+export class Parent { f = new Value(); }
+=== typescript-js-caller-local
+--- use.js
+class Value { m() { return 1; } }
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-non-null
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.m! = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-as
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m as T) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-assertion
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (<T>this.m) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-satisfies
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m satisfies T) = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-array
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { [this.m!] = [replacement]; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-object
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { ({ a: this.m as T } = { a: replacement }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-object-pattern
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { ({ a: this.m! } = { a: replacement }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-for-of
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { for (this.m of [replacement]) {} }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-for-of-wrapped
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { for (this.m! of [replacement]) {} }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-alias
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = this; other.m = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-quoted
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = this; other["m"] = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-augmented
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { (this.m as T) ||= replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-delete
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other: Partial<Value> = this; delete other.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-update
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const other = { m: 0 }; other.m++; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-target-no-write
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() {  }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-other-name
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.n = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-read
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { const g = this.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-private-name
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.#m = replacement; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-target-rhs
+--- use.ts
+type T = () => number;
+const replacement: T = () => 2;
+class Value {
+  m = () => 1;
+  #m = () => 0;
+  n = () => 0;
+  constructor() { this.n = this.m; }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== arrow-this-object-assign
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { Object.assign(this, { m: () => 2 }); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-this-argument
+--- use.ts
+function patch(v: Value) { v.m = () => 2; }
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { patch(this as Value); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-this-alias
+--- use.ts
+function patch(v: Value) { v.m = () => 2; }
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { const self = this; patch(self); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= -
+}
+=== arrow-this-member
+--- use.ts
+class Value {
+  m = () => 1;
+  n = 0;
+  constructor() { (this as Value).n = 1; this["n"]++; console.log((this).n); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}
+=== method-this-argument
+--- use.ts
+class Value {
+  m() { return 1; }
+  n = 0;
+  constructor() { console.log(this); }
+}
+export class Host {
+  f = new Value();
+  run() { return this.f.m(); } //= Value.m
+}

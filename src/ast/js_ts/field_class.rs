@@ -4,7 +4,6 @@
 
 use crate::ast::js_binding::{is_class, JsBindingCache};
 use crate::ast::ParsedFile;
-use crate::languages::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -66,8 +65,7 @@ impl<'a> JsFieldMembers<'a> {
         }
         field
             .child_by_field_name("value")
-            // JavaScript can give the field every class written to it.
-            .filter(|n| n.kind() == "new_expression" && parsed.language != Language::JavaScript)
+            .filter(|n| n.kind() == "new_expression")
             .and_then(|n| parsed.js_ts_new_class_name(n))
             .map_or(JsFieldClass::Other, JsFieldClass::New)
     }
@@ -94,6 +92,9 @@ impl<'a> JsFieldMembers<'a> {
         let Some(slot) = arrow.parent() else {
             return false;
         };
+        let Some(body) = slot.parent() else {
+            return false;
+        };
         let Some(key) = slot
             .child_by_field_name("name")
             .or_else(|| slot.child_by_field_name("property"))
@@ -103,18 +104,9 @@ impl<'a> JsFieldMembers<'a> {
         if self.computed_instance_key || parsed.js_ts_arrow_slot_unproven(arrow, slot, key) {
             return false;
         }
-        let writes = self.writes.get_or_insert_with(|| {
-            let mut writes = BTreeSet::new();
-            let mut stack: Vec<_> = slot.parent().into_iter().collect();
-            while let Some(node) = stack.pop() {
-                if let Some(target) = parsed.js_ts_write_target(node) {
-                    parsed.js_ts_field_write_keys(target, &mut writes);
-                }
-                let mut cursor = node.walk();
-                stack.extend(node.named_children(&mut cursor));
-            }
-            writes
-        });
+        let writes = self
+            .writes
+            .get_or_insert_with(|| parsed.js_ts_field_write_keys(body));
         !writes.contains(&None) && !writes.contains(&Some(name))
     }
 }

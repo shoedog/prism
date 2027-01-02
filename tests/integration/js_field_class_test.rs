@@ -312,3 +312,44 @@ fn js_field_class_wrapped_arrow_writes() {
         "r2-no-write",
     ]);
 }
+
+#[test]
+fn js_field_class_typescript_sources() {
+    check(&[
+        "typescript-js-target",
+        "typescript-js-barrel",
+        "typescript-js-base",
+        "typescript-js-caller",
+        "typescript-js-caller-local",
+    ]);
+}
+
+#[test]
+fn js_field_class_arrow_target_positions() {
+    check(&[
+        "arrow-target-non-null",
+        "arrow-target-as",
+        "arrow-target-assertion",
+        "arrow-target-satisfies",
+        "arrow-target-array",
+        "arrow-target-object",
+        "arrow-target-object-pattern",
+        "arrow-target-for-of",
+        "arrow-target-for-of-wrapped",
+        "arrow-target-alias",
+        "arrow-target-quoted",
+        "arrow-target-augmented",
+        "arrow-target-delete",
+        "arrow-target-update",
+        "arrow-target-no-write",
+        "arrow-target-other-name",
+        "arrow-target-read",
+        "arrow-target-private-name",
+        "arrow-target-rhs",
+        "arrow-this-object-assign",
+        "arrow-this-argument",
+        "arrow-this-alias",
+        "arrow-this-member",
+        "method-this-argument",
+    ]);
+}

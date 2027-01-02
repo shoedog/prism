@@ -9,6 +9,7 @@ use crate::ast::js_ts::new_sites::NewBinding;
 use crate::ast::js_ts::super_calls::JsBase;
 use crate::ast::{JsBindingCache, ParsedFile};
 use crate::call_graph::FunctionId;
+use crate::resolution::js_ts::routes::ts_source;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -22,6 +23,9 @@ impl<'a> Reader<'a, '_> {
         parsed: &'a ParsedFile,
         node: Node<'a>,
     ) -> Option<SuperSite> {
+        if !ts_source(file) {
+            return None;
+        }
         let call = parsed.js_ts_field_call(node)?;
         let owner = parsed.js_ts_new_caller(node).ok()?;
         if !call.class.byte_range().contains(&owner.start_byte()) {

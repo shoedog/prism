@@ -1,12 +1,8 @@
 use super::*;
+use crate::languages::Language;
 
-fn field_class(source: &str, language: Language) -> (&'static str, String) {
-    let path = if language == Language::JavaScript {
-        "a.js"
-    } else {
-        "a.ts"
-    };
-    let parsed = ParsedFile::parse(path, source, language).unwrap();
+fn field_class(source: &str) -> (&'static str, String) {
+    let parsed = ParsedFile::parse("a.ts", source, Language::TypeScript).unwrap();
     let mut cache = JsBindingCache::for_sites();
     let class = parsed
         .js_ts_module_class("Owner", &mut cache, true)
@@ -59,11 +55,7 @@ fn js_ts_field_class_reads_written_classes_and_refuses_other_fields() {
     ];
     for (body, kind, name) in cases {
         let source = format!("class Owner {{ {body} }}");
-        assert_eq!(
-            field_class(&source, Language::TypeScript),
-            (kind, name.into()),
-            "{source}"
-        );
+        assert_eq!(field_class(&source), (kind, name.into()), "{source}");
     }
     for source in [
         "interface C {} class Owner { f: C }",
@@ -71,14 +63,6 @@ fn js_ts_field_class_reads_written_classes_and_refuses_other_fields() {
         "enum C {} class Owner { f: C }",
         "class C {} class Owner<C> { f: C }",
     ] {
-        assert_eq!(
-            field_class(source, Language::TypeScript),
-            ("shadowed", "C".into()),
-            "{source}"
-        );
+        assert_eq!(field_class(source), ("shadowed", "C".into()), "{source}");
     }
-    assert_eq!(
-        field_class("class Owner { f = new C() }", Language::JavaScript),
-        ("other", String::new())
-    );
 }
