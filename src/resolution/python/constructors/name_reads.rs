@@ -58,7 +58,7 @@ impl NameReads {
 }
 
 /// The names under which Python can import the files of the repository.
-struct Modules {
+pub(super) struct Modules {
     /// First segments: every file or folder in a folder that is no regular package.
     tops: BTreeSet<String>,
     /// Whole dotted names of the `.py` files, from every such folder.
@@ -66,7 +66,7 @@ struct Modules {
 }
 
 impl Modules {
-    fn new(paths: &BTreeSet<String>) -> Self {
+    pub(super) fn new(paths: &BTreeSet<String>) -> Self {
         let mut out = Self {
             tops: BTreeSet::new(),
             names: BTreeSet::new(),
@@ -93,6 +93,22 @@ impl Modules {
             }
         }
         out
+    }
+
+    /// Whether `module` can be a file of the repository in `paths`, seen from `file`.
+    pub(super) fn held(&self, paths: &BTreeSet<String>, file: &str, module: &str) -> bool {
+        if self.names.contains(module) {
+            return true;
+        }
+        // A folder above the caller can be on the path, also a regular package: a script finds
+        // the files beside it. The standard library comes first in practice.
+        let path = module.replace('.', "/");
+        !stdlib::module(top(module))
+            && file.match_indices('/').any(|(slash, _)| {
+                ["", "/__init__"]
+                    .iter()
+                    .any(|end| paths.contains(&format!("{}/{path}{end}.py", &file[..slash])))
+            })
     }
 }
 
@@ -282,9 +298,13 @@ impl Reader<'_> {
             let modules = match self.modules {
                 Some(modules)
                     if !module.starts_with('.')
-                        && !self.held(modules, &module)
+                        && !modules.held(self.universe.paths, self.file, &module)
                         && !name.member.as_deref().is_some_and(|member| {
-                            self.held(modules, &format!("{module}.{member}"))
+                            modules.held(
+                                self.universe.paths,
+                                self.file,
+                                &format!("{module}.{member}"),
+                            )
                         }) =>
                 {
                     modules
@@ -307,23 +327,6 @@ impl Reader<'_> {
         } else {
             Rules::Elsewhere(lasts)
         })
-    }
-
-    /// Whether `module` can be a file of the repository, seen from the caller.
-    fn held(&self, modules: &Modules, module: &str) -> bool {
-        if modules.names.contains(module) {
-            return true;
-        }
-        // A folder above the caller can be on the path, also a regular package: a script finds
-        // the files beside it. The standard library comes first in practice.
-        let path = module.replace('.', "/");
-        !stdlib::module(top(module))
-            && self.file.match_indices('/').any(|(slash, _)| {
-                ["", "/__init__"].iter().any(|end| {
-                    let file = format!("{}/{path}{end}.py", &self.file[..slash]);
-                    self.universe.paths.contains(&file)
-                })
-            })
     }
 
     /// Every import names another file; a function of this file is not what the call reads.

@@ -432,6 +432,90 @@ fn python_name_reads_match_in_cold_incremental_and_stored_cpgs() {
 }
 
 #[test]
+fn python_overload_edits_match_in_cold_partial_and_stored_cpgs() {
+    use prism::api::{build_context, load_review_inputs, ReviewOptions};
+    use prism::call_graph::CallGraph;
+    use prism::cpg_cache::{self, CacheResult};
+    use prism::resolution::{ResolutionConfidence, ResolutionKind};
+    use std::collections::BTreeSet;
+
+    fn targets(graph: &CallGraph) -> Vec<(usize, ResolutionConfidence, ResolutionKind)> {
+        let sites: Vec<_> = graph
+            .calls
+            .values()
+            .flatten()
+            .filter(|site| site.caller.file == "app.py" && site.callee_name == "pick")
+            .collect();
+        assert_eq!(sites.len(), 1);
+        let mut result: Vec<_> = graph
+            .resolve_call_site_full(sites[0])
+            .resolved
+            .iter()
+            .map(|hit| {
+                assert_eq!(hit.target.file, "lib.py");
+                (hit.target.start_line, hit.confidence, hit.kind)
+            })
+            .collect();
+        result.sort_by_key(|hit| hit.0);
+        result
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut cached = ReviewOptions::new(root.path());
+    cached.cache_dir = Some(cache.path().into());
+    let mut cold = ReviewOptions::new(root.path());
+    cold.no_cache = true;
+    let diff = r#"{"files":[
+        {"file_path":"app.py","modify_type":"Modified","diff_lines":[]},
+        {"file_path":"lib.py","modify_type":"Modified","diff_lines":[]}
+    ]}"#;
+    write(
+        root.path(),
+        "app.py",
+        "from lib import pick\n\ndef run(): return pick(1)\n",
+    );
+    for (step, decorator) in ["", "@overload", ""].into_iter().enumerate() {
+        write(root.path(), "lib.py", &format!("from typing import overload\n{decorator}\ndef pick(x: int): ...\ndef pick(x): return x\n"));
+        let inputs = load_review_inputs(&cached, diff).unwrap();
+        let hashes = cpg_cache::compute_file_hashes(&inputs.sources);
+        let key =
+            cpg_cache::compute_topology_key(&hashes, &inputs.scope_graph_inputs.manifest_hashes);
+        let load = || cpg_cache::load_cache_with_topology(&hashes, &key, false, cache.path());
+        match load() {
+            CacheResult::Miss if step == 0 => {}
+            CacheResult::PartialHit { changed_files, .. } if step != 0 => {
+                assert_eq!(changed_files, BTreeSet::from(["lib.py".to_owned()]));
+            }
+            _ => panic!("unexpected cache status at step {step}"),
+        }
+        let fresh = targets(&build_context(&inputs, &cold).unwrap().ctx.cpg.call_graph);
+        assert_eq!(
+            targets(&build_context(&inputs, &cached).unwrap().ctx.cpg.call_graph),
+            fresh,
+            "rebuild at step {step}"
+        );
+        let CacheResult::Hit(stored) = load() else {
+            panic!("expected stored CPG at step {step}");
+        };
+        assert_eq!(targets(&stored.call_graph), fresh, "stored at step {step}");
+        let expected = if decorator.is_empty() {
+            vec![
+                (3, ResolutionConfidence::NameOnly),
+                (4, ResolutionConfidence::NameOnly),
+            ]
+        } else {
+            vec![(4, ResolutionConfidence::Exact)]
+        };
+        assert_eq!(
+            fresh.iter().map(|hit| (hit.0, hit.1)).collect::<Vec<_>>(),
+            expected,
+            "cold targets at step {step}"
+        );
+    }
+}
+
+#[test]
 fn python_name_reads_match_in_cold_and_warm_navigation_queries() {
     use prism::resolution::ResolutionConfidence;
 

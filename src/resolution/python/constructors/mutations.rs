@@ -373,6 +373,7 @@ pub(super) fn collect<'a>(
         || !changes.methods.is_empty()
         || !changes.builtins.is_empty()
         || !changes.outside.is_empty()
+        || !changes.typing_overloads.is_empty()
     {
         if test_source {
             writes.tests.insert(path.to_owned(), changes);
@@ -537,6 +538,20 @@ impl Writer<'_, '_> {
                     .is_none_or(|(owner, _)| plausible(owner));
             if !(legacy_route || method_route) || !seen.insert(target.clone()) {
                 continue;
+            }
+            if tail == "overload" {
+                changes.typing_overloads.extend(
+                    std::iter::once(head)
+                        .chain(
+                            self.aliases
+                                .get(head)
+                                .into_iter()
+                                .flatten()
+                                .map(String::as_str),
+                        )
+                        .filter(|module| matches!(*module, "typing" | "typing_extensions"))
+                        .map(str::to_owned),
+                );
             }
             if legacy_route && self.roots.contains(head) {
                 record_dotted(&target, self.paths, changes);
